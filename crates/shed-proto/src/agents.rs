@@ -22,6 +22,10 @@ pub struct Provider {
     pub id: String,
     /// The agent program's own name.
     pub agent: String,
+    /// The name a client shows, over the registry's.
+    pub name: Option<String>,
+    /// The icon a client shows (a URL, a data URI or a file path), over the registry's.
+    pub icon: Option<String>,
     /// Text in a line that says the login expired.
     pub auth_failures: Vec<String>,
     /// Text in a line that says a usage limit was hit.
@@ -310,6 +314,12 @@ pub struct Agent {
     pub distribution: String,
     /// The ACP adapter's command line (`env K=V …` first when the registry sets variables).
     pub cmd: Vec<String>,
+    /// The registry's display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The registry's icon, as it gives it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// One `agents` entry: an agent shed has a provider record for, installed, or both.
@@ -318,6 +328,12 @@ pub struct Agent {
 pub struct AgentInfo {
     /// The ACP agent id.
     pub id: String,
+    /// The name to show: the record's, else the registry's; none means show the id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The icon to show, as its source gives it: the record's, else the registry's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// Where the record came from: `built-in` or the user file's path.
     pub source: Option<String>,
     /// The provider record.
