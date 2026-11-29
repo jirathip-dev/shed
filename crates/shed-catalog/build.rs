@@ -1,5 +1,3 @@
-//! Builds in every record in `providers/*.toml`, so a new agent is one data file.
-
 #[path = "../../build/collect.rs"]
 mod collect;
 

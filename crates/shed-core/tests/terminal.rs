@@ -1,4 +1,3 @@
-//! Terminals on real PTYs.
 #![cfg(test)]
 
 use std::collections::BTreeSet;

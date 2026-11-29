@@ -1,5 +1,3 @@
-//! Terminal size, memory and lifetime settings.
-
 use super::var;
 
 /// `RxC` (rows by columns, each at least 1) as `(rows, cols)`.

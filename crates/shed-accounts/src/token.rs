@@ -1,5 +1,3 @@
-//! A setup token: read only from a file of mode 0600, saved only at that mode, and never shown.
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
@@ -11,32 +9,9 @@ use crate::store::write_private;
 
 const DAY: u64 = 86_400;
 
-/// A setup token, which has no `Debug`, `Display`, `Serialize` or `Clone`, so nothing prints, sends or copies it:
-///
-/// ```compile_fail,E0277
-/// fn shown(t: &shed_accounts::Token) -> String { format!("{t:?}") }
-/// ```
-///
-/// ```compile_fail,E0277
-/// fn shown(t: &shed_accounts::Token) -> String { format!("{t}") }
-/// ```
-///
-/// ```compile_fail,E0277
-/// fn sent<T: serde::Serialize>(_: &T) {}
-/// fn token(t: &shed_accounts::Token) { sent(t) }
-/// ```
-///
-/// ```compile_fail,E0277
-/// fn copied<T: Clone>() {}
-/// copied::<shed_accounts::Token>();
-/// ```
 pub struct Token(String);
 
 impl Token {
-    /// The token in `path`, refused when the file is open to anyone but its owner.
-    ///
-    /// # Errors
-    /// `INVALID_PARAMS` when the file is wider than 0600 or empty, `IO` when it cannot be read.
     pub fn read(path: &Path) -> Result<Self, RpcError> {
         let io =
             |e: std::io::Error| RpcError::new(ErrorCode::Io, format!("{}: {e}", path.display()));

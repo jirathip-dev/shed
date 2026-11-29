@@ -1,8 +1,3 @@
-//! ACP client mode end to end: `tests/fake_acp.py`, a scripted ACP agent, installed from a fixture
-//! registry and driven through the CLI against a real server.
-//!
-//! The turn with an approval is checked against `tests/golden/acp.txt` (commands, output and the event
-//! log). Regenerate with `just generate` (the tests in `golden.rs`).
 #![cfg(test)]
 
 #[path = "../common/mod.rs"]

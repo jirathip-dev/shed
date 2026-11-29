@@ -1,5 +1,3 @@
-//! `docs/protocol.md` and `docs/shed.openrpc.json` are generated from the types; these tests fail when
-//! they drift. Regenerate with `just generate`. One golden example file per domain.
 #![cfg(test)]
 
 mod accounts;

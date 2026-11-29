@@ -1,5 +1,3 @@
-//! The inside socket: what a sandboxed command may call, in a folder of its own beside the state file.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

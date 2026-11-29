@@ -1,5 +1,3 @@
-//! `shed secret`: shed's own secrets are set from stdin, never from an argument, and no output, log or state
-//! file shows a value again; `shed doctor` names a wide file with its fix.
 #![cfg(test)]
 
 mod common;

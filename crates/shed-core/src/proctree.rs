@@ -1,9 +1,3 @@
-//! Process trees: find a terminal's processes, sample their memory and CPU, and end them.
-//!
-//! Each terminal's program leads its own session and process group, so the tree is the group plus
-//! any descendants that left it. The process table comes from `/proc` on Linux and `ps` elsewhere
-//! (macOS), behind [`ProcessTable`].
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::time::Duration;
@@ -31,10 +25,6 @@ pub struct ProcessInfo {
 
 /// A source of the system's process list.
 pub trait ProcessTable {
-    /// Every process visible to this user.
-    ///
-    /// # Errors
-    /// When the process list cannot be read.
     fn list(&self) -> io::Result<Vec<ProcessInfo>>;
 }
 
@@ -218,8 +208,6 @@ pub struct Usage {
     pub cpu: Duration,
 }
 
-/// The live processes of the tree led by `root`: its process group, any descendants of those, and any
-/// of `known` still alive (orphans that left the group).
 #[must_use]
 pub fn tree(procs: &[ProcessInfo], root: i32, known: &BTreeSet<i32>) -> Vec<ProcessInfo> {
     let live: Vec<&ProcessInfo> = procs.iter().filter(|p| !p.zombie).collect();
@@ -278,12 +266,6 @@ fn live(table: &impl ProcessTable, root: i32, known: &BTreeSet<i32>) -> BTreeSet
     }
 }
 
-/// Ends the tree led by `root`: SIGTERM to every process, SIGHUP 100 ms later, then SIGKILL to what
-/// is left after `grace`, each with SIGCONT so a stopped process sees it.
-///
-/// `reap` is called while waiting so the caller can collect its exited child; the call returns once
-/// no process of the tree is alive, or a second after SIGKILL. While the process table cannot be read
-/// (out of file descriptors), only the process group is signalled and watched.
 pub fn kill_tree(table: &impl ProcessTable, root: i32, grace: Duration, mut reap: impl FnMut()) {
     let mut known = live(table, root, &BTreeSet::new());
     signal_tree(root, &known, Signal::TERM);

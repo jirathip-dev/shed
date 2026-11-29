@@ -1,5 +1,3 @@
-//! The machine: frames kept as data, the step loop in slices, fuel and depth, errors thrown and caught.
-
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::future::poll_fn;
@@ -50,19 +48,12 @@ impl Default for Limits {
 /// The limit that stopped a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Limit {
-    /// Its steps.
     Fuel,
-    /// Its live bytes.
     Memory,
-    /// Its call depth.
     Depth,
-    /// Its `console` lines.
     Logs,
-    /// Its `shed` calls.
     Calls,
-    /// The server's deadline.
     Deadline,
-    /// The server's reply limit.
     Reply,
 }
 
@@ -84,11 +75,8 @@ pub struct Counts {
 /// What one slice of a run came to.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
-    /// It has more to do: call [`Run::settle`], then [`Run::step`] again.
     More,
-    /// Every task waits on a call: [`Run::settle`] waits for one.
     Waiting,
-    /// It ended: what the program returned, as JSON, or why it stopped.
     Done(Result<Json, ScriptError>),
 }
 

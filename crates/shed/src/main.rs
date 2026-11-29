@@ -1,4 +1,3 @@
-//! The `shed` binary: argument parsing and wiring only.
 #![forbid(unsafe_code)]
 
 mod args;

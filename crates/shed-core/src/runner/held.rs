@@ -1,5 +1,3 @@
-//! A process held in a group of its own, for a conversation of lines or a run to its end.
-
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
@@ -22,11 +20,6 @@ impl Drop for Held {
     }
 }
 
-/// Starts `cmd` in `cwd` with `env` over this process's variables in a process group of its own, stdin and stdout
-/// piped, stderr piped too when `capture` and else ours.
-///
-/// # Errors
-/// When `cmd` is empty or cannot start.
 pub fn held(
     cmd: &[String],
     cwd: &Path,

@@ -1,5 +1,3 @@
-//! Tokens out of text a redacted terminal shows.
-
 const SECRET_KEYS: [&str; 4] = ["token", "secret", "password", "key"];
 
 fn tokenish(c: char) -> bool {
@@ -41,9 +39,6 @@ fn words(word: &str, out: &mut String) {
     }
 }
 
-/// `text` with anything that looks like a token replaced by `[redacted]`: a run of 20 or more token characters
-/// with both a letter and a digit, and in a link the values of `token`, `secret`, `password` and `key` parameters.
-/// A link that fills its line to the widest line's end goes on at the start of the next, as a wrapped screen row does.
 #[must_use]
 pub fn redact(text: &str) -> String {
     let width = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);

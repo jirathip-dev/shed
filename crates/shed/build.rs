@@ -1,5 +1,3 @@
-//! Builds in every command in `src/cmd/*.rs` and every `shed doctor` row in `src/doctor/*.rs`, one file each.
-
 #[path = "../../build/collect.rs"]
 mod collect;
 

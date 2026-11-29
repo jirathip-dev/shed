@@ -1,6 +1,3 @@
-//! The agent records in three layers, each a table of keys over the record of the same agent below it: the
-//! built-in `providers/<agent>.toml`, the host's `<config>/providers/<agent>.toml`, and an app's own rows.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -36,8 +33,6 @@ impl Catalog {
         catalog
     }
 
-    /// The built-in records under the host's files in `dir`, and an error for each file that is unreadable,
-    /// not TOML, or not a record; those are skipped.
     #[must_use]
     pub fn load(dir: &Path) -> (Self, Vec<String>) {
         let mut catalog = Self::built_in();
@@ -80,10 +75,6 @@ impl Catalog {
         }
     }
 
-    /// An app's row: its keys over `agent`'s record, or a new record.
-    ///
-    /// # Errors
-    /// A row that is not TOML or does not make a record, an unknown key included, named by `agent`.
     pub fn over(mut self, agent: &str, toml: &str) -> Result<Self, String> {
         self.put(agent, toml, "app")
             .map_err(|e| format!("{agent}: {e}"))?;

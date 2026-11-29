@@ -1,5 +1,3 @@
-//! The client against fake servers: the handshake and its refusals, the pool, `once`, the typed calls
-//! and the streams.
 #![cfg(test)]
 
 use std::io::{BufRead as _, BufReader, Write as _};

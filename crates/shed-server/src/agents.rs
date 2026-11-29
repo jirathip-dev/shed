@@ -1,6 +1,3 @@
-//! The installed ACP agents: `agents.json` next to the state file, each pinned to the version the ACP
-//! registry listed when it was added. Nothing upgrades an agent; `rm` and `add` again does.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -36,10 +33,6 @@ pub fn file(state: &Path) -> PathBuf {
     state.with_file_name("agents.json")
 }
 
-/// The installed agents, by id; none when `agents.json` does not exist.
-///
-/// # Errors
-/// [`Error::Io`] or [`Error::Json`] when the file cannot be read.
 pub fn list(state: &Path) -> Result<Vec<Agent>, Error> {
     match fs::read(file(state)) {
         Ok(bytes) => Ok(serde_json::from_slice::<AgentsFile>(&bytes)?.agents),
@@ -166,13 +159,6 @@ fn install_npx(package: &str, dir: &Path) -> Result<String, Error> {
     Ok(program.to_string_lossy().into_owned())
 }
 
-/// Installs agent `id` at the version the registry at `source` (a URL or a file) lists: this platform's
-/// binary (unpacked under `agents/<id>/<version>/` beside the state file), else `npx` (npm installs it
-/// there, `node` runs it), else `uvx`.
-///
-/// # Errors
-/// [`Error::Agents`] when it is installed already, the registry has no such agent or no distribution
-/// shed runs here, or a download, checksum, unpack or `npm install` fails.
 pub fn add(state: &Path, id: &str, source: &str) -> Result<Agent, Error> {
     if !safe(id) {
         return Err(fail(format!("bad agent id {id:?}")));
@@ -228,10 +214,6 @@ pub fn add(state: &Path, id: &str, source: &str) -> Result<Agent, Error> {
     Ok(agent)
 }
 
-/// Removes agent `id` (and its unpacked binary, if any).
-///
-/// # Errors
-/// [`Error::Agents`] when it is not installed.
 pub fn rm(state: &Path, id: &str) -> Result<Agent, Error> {
     let mut agents = list(state)?;
     let at = agents

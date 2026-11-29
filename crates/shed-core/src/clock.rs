@@ -1,6 +1,3 @@
-//! The one module that reads the clock or sleeps (CI bans `Instant::now`, `SystemTime::now` and
-//! `thread::sleep` elsewhere).
-
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Now, on the monotonic clock.

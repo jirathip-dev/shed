@@ -1,6 +1,3 @@
-//! `account login --remote`: no browser opens on the host, the sign-in link comes back unredacted while the
-//! login's screen stays redacted, and the answer goes back the record's way: pasted, fetched as a localhost
-//! callback, or none for a device-code login.
 #![cfg(test)]
 
 mod common;

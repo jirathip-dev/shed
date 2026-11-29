@@ -1,6 +1,3 @@
-//! The ACP benches (`scripts/bench-acp.sh` runs them): `fake_acp.py` streams 1,000 `session/update`s
-//! through the bridge to a socket client, and 10,000 canned ones that time shed alone (both at a PR's
-//! base and head), and a 1,000-event replay of shed's transcript on a resume and the hibernation bench (at the head).
 #![cfg(test)]
 
 mod common;

@@ -1,6 +1,3 @@
-//! The record's status, usage, login and logout commands for one account, through the runner, with the
-//! account's folder set and none of the record's `scrub` or `api_vars` inherited.
-
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::ErrorKind;
@@ -136,11 +133,6 @@ async fn compare(record: &CredentialsRecord, folder: Option<&Path>, home: &Path)
     }
 }
 
-/// Compares the account's keychain item with its credentials file by their sha256, in memory, from this
-/// process's session, and keeps what it finds; none for a provider without `[credentials]`.
-///
-/// # Errors
-/// `NO_ACCOUNT`, or `IO` when the finding cannot be kept.
 pub async fn drift(
     store: &Store,
     provider: &Provider,
@@ -160,11 +152,6 @@ pub async fn drift(
     Ok(Some(drift))
 }
 
-/// Runs the record's status command, drift check, usage probe and balance probe for the account now, and keeps
-/// what they say; `home` holds the default config folder.
-///
-/// # Errors
-/// `NO_ACCOUNT`, or `IO` when the reading cannot be kept.
 pub async fn status(
     store: &Store,
     provider: &Provider,
@@ -210,11 +197,6 @@ pub async fn status(
     store.account(provider, name)
 }
 
-/// Marks the account limited until `resets`, else the fullest window's reset in a reading taken now, else the
-/// record's `usage.hold` from now.
-///
-/// # Errors
-/// `NO_ACCOUNT`, or `IO` when the mark cannot be kept.
 pub async fn limit(
     store: &Store,
     provider: &Provider,
@@ -239,8 +221,6 @@ pub async fn limit(
     store.account(provider, name)
 }
 
-/// Whether the account's reading is older than the record's `usage.fresh` or `balance.fresh`; never for a
-/// provider without a probe or an account signed out.
 #[must_use]
 pub fn stale(provider: &Provider, account: &Account, now: u64) -> bool {
     let read = |fresh| account.checked_at.is_none_or(|t| t + fresh <= now);
@@ -252,10 +232,6 @@ pub fn stale(provider: &Provider, account: &Account, now: u64) -> bool {
     signed_in && fresh.min().is_some_and(read)
 }
 
-/// Runs the record's logout for the account, whatever it answers.
-///
-/// # Errors
-/// `NO_ACCOUNT`.
 pub async fn logout(store: &Store, provider: &Provider, name: &str) -> Result<(), RpcError> {
     let folder = store.folder(provider, name)?;
     if let Some(line) = &provider.logout {

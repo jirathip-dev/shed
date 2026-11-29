@@ -1,5 +1,3 @@
-//! Key names (`enter`, `ctrl+c`, `up`, …) to the bytes a terminal sends for them.
-
 use crate::Error;
 
 const NAMED: &[(&str, &[u8])] = &[
@@ -20,13 +18,6 @@ const NAMED: &[(&str, &[u8])] = &[
     ("delete", b"\x1b[3~"),
 ];
 
-/// The bytes for one key: a name from the table above, `ctrl+<letter>` (or `ctrl-<letter>`), or one
-/// literal character.
-///
-/// Names are case-insensitive; a single character is sent as itself (UTF-8).
-///
-/// # Errors
-/// [`Error::UnknownKey`] for anything else.
 pub fn encode(key: &str) -> Result<Vec<u8>, Error> {
     let mut chars = key.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {

@@ -1,7 +1,3 @@
-//! What shed knows about each agent: the records ([`Catalog`], the built-in ones under the user's providers
-//! folder), the agents installed and their timings, and the line formats of the stream driver,
-//! `providers/<wire>.rs`.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write as _;
@@ -82,10 +78,6 @@ fn medians(state: &Path) -> BTreeMap<String, Medians> {
         .collect()
 }
 
-/// Each agent with a record in `dir` or installed beside the state file `state`, by id.
-///
-/// # Errors
-/// [`crate::agents::list`]'s.
 pub fn known(state: &Path, dir: &Path) -> Result<Vec<AgentInfo>, Error> {
     let catalog = Catalog::load(dir).0;
     let mut all: BTreeMap<_, _> = (catalog.iter())

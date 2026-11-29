@@ -1,5 +1,3 @@
-//! shed's session index: a record and a transcript per session, in `sessions/` beside the state file.
-
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Write as _};
@@ -72,10 +70,6 @@ pub(super) fn title(prompt: &str) -> String {
         .collect()
 }
 
-/// The sessions shed ran, newest first, each with its transcript's path.
-///
-/// # Errors
-/// When the folder exists but cannot be read.
 pub fn list(state: &Path) -> io::Result<Vec<SessionRecord>> {
     let dir = state.with_file_name("sessions");
     let entries = match fs::read_dir(dir) {

@@ -1,5 +1,3 @@
-//! Stamps the build with its git commit (`SHED_BUILD`), writes `Method` and `ErrorCode` from `methods/*.md` and `errors/*.md`, one file a row, and each flow's `State`, `Fact`, `Action` and `row()` from `flows/*.md`, refusing a gap.
-
 #[path = "../../build/collect.rs"]
 mod collect;
 #[path = "../../build/flows.rs"]

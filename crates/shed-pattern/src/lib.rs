@@ -1,11 +1,3 @@
-//! shed's pattern matcher, for `wait --output` and code search, on std alone.
-//!
-//! Supported: literals, `.`, classes `[a-z_]` and `[^…]` (`\d \w \s` inside too), `\d \w \s \D \W \S`,
-//! `\n \t`, `\` before punctuation, groups `( … )` and `(?: … )`, alternation `a|b`, the counts `* + ?`,
-//! `{n}`, `{n,}` and `{n,m}` up to 1,000 (a lazy `?` after one is accepted), `\b`, and `^ $` anywhere.
-//! A pattern compiles to a program run as a Pike VM without captures, so one line costs at most the
-//! program's size times the line's length, whatever the pattern.
-
 use std::fmt;
 
 /// A pattern that does not compile, or a construct shed lacks, by name.
@@ -411,19 +403,10 @@ pub struct Pattern {
 }
 
 impl Pattern {
-    /// Compiles `re`.
-    ///
-    /// # Errors
-    /// [`Error`] for a pattern that does not parse, a count over 1,000, a program over 4,000 steps, or a
-    /// construct shed lacks (backreferences, lookaround, inline flags, named groups), named.
     pub fn new(re: &str) -> Result<Self, Error> {
         Self::with(re, Flags::default())
     }
 
-    /// Compiles `re` read by `flags`.
-    ///
-    /// # Errors
-    /// As [`Pattern::new`]; with `fixed` only for a program over 4,000 steps.
     pub fn with(re: &str, flags: Flags) -> Result<Self, Error> {
         let mut parser = Parser {
             re,

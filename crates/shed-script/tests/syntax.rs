@@ -1,4 +1,3 @@
-//! Every construct left out of the subset is a `SyntaxError` naming it, at its line and column.
 #![cfg(test)]
 
 use shed_script::ast::{Expr, Item, Stmt};

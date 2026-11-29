@@ -1,5 +1,3 @@
-//! shed's code search: grep, find and outlines by line rules, on shed-proto's types. Reads files in `walk` alone,
-//! starts no process, reads no clock and no environment, writes nothing.
 #![forbid(unsafe_code)]
 
 mod find;
@@ -51,11 +49,8 @@ pub const LIMITS: Limits = Limits {
 /// Why a query has no result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// A pattern that does not compile, or an empty one.
     Query(String),
-    /// It went over a limit.
     Limit(Over),
-    /// A file could not be read.
     Io(String),
 }
 
@@ -73,15 +68,10 @@ pub struct Over {
 /// A limit, by name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Limit {
-    /// [`Limits::files`].
     Files,
-    /// [`Limits::matches`].
     Matches,
-    /// [`Limits::symbols`].
     Symbols,
-    /// [`Limits::bytes`].
     Bytes,
-    /// [`Limits::deadline`], in seconds.
     Deadline,
 }
 
@@ -111,10 +101,6 @@ impl fmt::Display for Error {
     }
 }
 
-/// A file's symbols in file order.
-///
-/// # Errors
-/// [`Error::Io`] when the file cannot be read, [`Error::Limit`] over `limits`.
 pub fn outline(p: &OutlineParams, limits: &Limits) -> Result<OutlineResult, Error> {
     let path = p.path.display().to_string();
     let bytes = walk::read(&p.path, limits.bytes)?;
@@ -138,11 +124,6 @@ pub fn outline(p: &OutlineParams, limits: &Limits) -> Result<OutlineResult, Erro
     })
 }
 
-/// The lines under `p.root` that match, grouped by the symbols around them, files in name order.
-///
-/// # Errors
-/// [`Error::Query`] for a pattern that does not compile, [`Error::Io`] for a missing root,
-/// [`Error::Limit`] over `limits` or once `expired` is true; nothing is returned then.
 pub fn grep(
     p: &GrepParams,
     limits: &Limits,
@@ -200,11 +181,6 @@ pub fn grep(
     })
 }
 
-/// The files under `p.root` that best answer its words, best first, ties by path: the first `top` of `total`.
-///
-/// # Errors
-/// [`Error::Query`] for a query with no word, [`Error::Io`] for a missing root,
-/// [`Error::Limit`] over `limits` or once `expired` is true; nothing is returned then.
 pub fn find(
     p: &FindParams,
     limits: &Limits,

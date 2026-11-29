@@ -1,4 +1,3 @@
-//! The worked examples, run by the engine against the answers Node recorded, give the reply Node made.
 #![cfg(test)]
 
 #[path = "common/answers.rs"]

@@ -1,7 +1,3 @@
-//! The drain bench (`scripts/bench-drain.sh` runs it at a PR's base and head): `$SHED_DRAIN_MB` (default
-//! 100) MB each of plain text, coloured text with `EL` on every line and full-screen redraw frames
-//! (`drain/fixture.rs`), each `cat` into a terminal of a fresh `shed serve`, timed until `read` (polled every 2 ms) shows its last line, with serve's peak RSS
-//! (sampled every 10 ms) and CPU time. The raw-read ceiling is shed-core's `tests/drain_raw.rs`.
 #![cfg(test)]
 
 #[path = "drain/fixture.rs"]

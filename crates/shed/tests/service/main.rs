@@ -1,5 +1,3 @@
-//! `shed install|uninstall|doctor` with `HOME` in a temp dir: the job file they write and check. A fake
-//! `launchctl` and `systemctl` on `PATH` log what install runs, so no test touches the real job.
 #![cfg(test)]
 
 mod antigravity;

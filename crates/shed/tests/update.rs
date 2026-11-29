@@ -1,5 +1,3 @@
-//! `self-update` against a local git repo as main and a `file://` release folder: a copy of the shed
-//! binary is the live one, and a copy whose build stamp is patched to main's head is the new release.
 #![cfg(test)]
 
 mod common;

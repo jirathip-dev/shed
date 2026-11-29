@@ -1,5 +1,3 @@
-//! The one module that starts processes; every other module asks it (CI bans `Command::new` elsewhere).
-
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io;
@@ -15,10 +13,6 @@ pub use std::process::{Child, ExitCode, ExitStatus};
 
 pub mod held;
 
-/// Runs `program` with `args` and `envs` to its end, stdout and stderr captured, stdin empty.
-///
-/// # Errors
-/// When `program` cannot start.
 pub fn output<A: AsRef<OsStr>>(
     program: impl AsRef<OsStr>,
     args: impl IntoIterator<Item = A>,
@@ -30,10 +24,6 @@ pub fn output<A: AsRef<OsStr>>(
         .output()
 }
 
-/// Starts `program` with `args` in a process group of its own: stdin and stderr closed, stdout piped.
-///
-/// # Errors
-/// When `program` cannot start.
 pub fn detached<A: AsRef<OsStr>>(
     program: &Path,
     args: impl IntoIterator<Item = A>,
@@ -47,10 +37,6 @@ pub fn detached<A: AsRef<OsStr>>(
         .spawn()
 }
 
-/// Starts `program` with `args`, its stdin and stdout both `fd`.
-///
-/// # Errors
-/// When `fd` cannot be duplicated or `program` cannot start.
 pub fn over<A: AsRef<OsStr>>(
     program: &str,
     args: impl IntoIterator<Item = A>,
@@ -63,11 +49,6 @@ pub fn over<A: AsRef<OsStr>>(
         .spawn()
 }
 
-/// Starts `program` with `args` in `cwd` without the `unset` variables and with `set`, stdin, stdout and stderr
-/// piped.
-///
-/// # Errors
-/// When `program` cannot start.
 pub fn piped<A: AsRef<OsStr>>(
     program: &str,
     args: impl IntoIterator<Item = A>,
@@ -88,12 +69,6 @@ pub fn piped<A: AsRef<OsStr>>(
         .spawn()
 }
 
-/// Runs `cmd` in `cwd` with `env` over this process's variables, without a terminal, in a process group of its own that is ended when it
-/// returns or after `timeout`, `stdin` fed to it; its status, and stdout and stderr each read up
-/// to one byte past `limit`. Dropping the future ends the group too.
-///
-/// # Errors
-/// When `cmd` is empty or cannot start, or `TimedOut` after `timeout`.
 pub async fn exec(
     cmd: &[String],
     cwd: &Path,
