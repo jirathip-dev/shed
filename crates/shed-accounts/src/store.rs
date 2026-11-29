@@ -580,4 +580,43 @@ pub(crate) mod tests {
         fs::write(folder.join("plugins/installed_plugins.json"), "{}").expect("write");
         assert_eq!(setup(), ["skills", "plugins"]);
     }
+
+    #[test]
+    fn a_folder_with_only_agent_written_entries_is_one_auto_picks() {
+        let dir = temp("store-usable");
+        let store = Store::beside(&dir.path().join("state.json"));
+        let mut p = provider();
+        p.setup_files = vec!["skills".into(), "plugins".into()];
+        p.setup_ignore = [
+            "skills/synced",
+            "plugins/synced",
+            "plugins/store",
+            "plugins/.last_inuse_sweep",
+        ]
+        .map(String::from)
+        .to_vec();
+        let folder = store.add(&p, &add("jk", None)).expect("added").folder;
+        let folder = folder.expect("folder");
+        fs::create_dir_all(folder.join("skills/synced/x")).expect("mkdir");
+        fs::create_dir_all(folder.join("plugins/store")).expect("mkdir");
+        fs::write(folder.join("plugins/store/y.json"), "{}").expect("write");
+        let ready = super::Reading {
+            state: AccountState::Ready,
+            ..super::Reading::default()
+        };
+        store.keep(&p, "jk", ready).expect("kept");
+        let jk = || store.account(&p, "jk").expect("read");
+        assert!(jk().setup.is_empty(), "{:?}", jk().setup);
+        assert!(crate::choice::usable(&jk()).is_ok());
+        assert_eq!(
+            crate::choice::pick(&store.ls(&p), None, 0).expect("picked"),
+            "jk"
+        );
+        fs::create_dir_all(folder.join("skills/mine")).expect("mkdir");
+        fs::write(folder.join("skills/mine/SKILL.md"), "x").expect("write");
+        assert_eq!(jk().setup, ["skills"]);
+        let refused = crate::choice::usable(&jk()).expect_err("refused");
+        assert_eq!(refused.code, ErrorCode::AccountSetup.code());
+        assert!(crate::choice::pick(&store.ls(&p), None, 0).is_err());
+    }
 }
