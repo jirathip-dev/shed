@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::io::AsyncBufReadExt as _;
 
-use crate::call::{Call, Reply, Session};
+use crate::call::{Call, Reply, Session, blocking};
 use crate::proto::{self, ErrorCode, Method, Request, Response, RpcError};
 use crate::{Shared, WRITE_TIMEOUT, handover, links, lock, registry, send};
 
@@ -61,8 +61,14 @@ pub(crate) async fn connection(
         let flushed = lock(&registry).saver.flushed_to(changed);
         flushed.await;
         if let (Some(response), Some(out)) = (response, &mut out) {
-            let mut bytes = serde_json::to_vec(&response).unwrap_or_default();
-            bytes.push(b'\n');
+            let bytes = blocking(move || {
+                let mut bytes = serde_json::to_vec(&response).unwrap_or_default();
+                bytes.push(b'\n');
+                bytes
+            });
+            let Ok(bytes) = bytes.await else {
+                return;
+            };
             if !send(out, &bytes).await {
                 return;
             }
