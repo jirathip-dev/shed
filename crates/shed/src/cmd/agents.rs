@@ -1,5 +1,5 @@
 use clap::Subcommand;
-use shed_server::proto::SessionRecord;
+use shed_server::proto::{AgentInfo, SessionRecord};
 use shed_server::runner::ExitCode;
 use shed_server::{agents, lane};
 
@@ -35,9 +35,18 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         None => {
             let list = shed_server::providers::known(&paths.state, &paths.providers())?;
             cx.print(&list, || {
+                let shown = |i: &AgentInfo| {
+                    [("name", &i.name), ("icon", &i.icon)]
+                        .iter()
+                        .filter_map(|(k, v)| Some(format!("  {k}={}", v.as_deref()?)))
+                        .collect::<String>()
+                };
                 list.iter()
-                    .filter_map(|a| a.installed.as_ref())
-                    .map(|a| format!("{}  {}", line(a).trim_end(), a.cmd.join(" ")) + "\n")
+                    .filter_map(|i| Some((i, i.installed.as_ref()?)))
+                    .map(|(i, a)| {
+                        let (head, cmd) = (line(a), a.cmd.join(" "));
+                        format!("{}  {cmd}{}", head.trim_end(), shown(i)) + "\n"
+                    })
                     .collect()
             })
         }

@@ -233,12 +233,15 @@ fn agent_info() -> AgentInfo {
             api: 300,
             api_vars: strings(&["FAKE_API_KEY"]),
         }),
+        name: Some("Fake".into()),
         driver: DriverKind::Acp,
         stream: None,
         ..Provider::default()
     };
     AgentInfo {
         id: "fake-acp".into(),
+        name: Some("Fake".into()),
+        icon: Some("https://example.com/fake.svg".into()),
         source: Some("/home/me/.config/shed/providers/fake.toml".into()),
         provider: Some(provider),
         installed: Some(Agent {
@@ -246,6 +249,8 @@ fn agent_info() -> AgentInfo {
             version: "0.1.0".into(),
             distribution: "npx".into(),
             cmd: strings(&["npx", "-y", "fake-acp@0.1.0"]),
+            name: Some("Fake Agent".into()),
+            icon: Some("https://example.com/fake.svg".into()),
         }),
         medians: Some(Medians {
             sessions: 20,

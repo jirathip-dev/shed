@@ -3546,6 +3546,20 @@
             "type": "string",
             "description": "The ACP agent id."
           },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name to show: the record's, else the registry's; none means show the id."
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The icon to show, as its source gives it: the record's, else the registry's."
+          },
           "source": {
             "type": [
               "string",
@@ -3605,6 +3619,22 @@
             "type": "string",
             "description": "The agent program's own name.",
             "default": ""
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name a client shows, over the registry's.",
+            "default": null
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The icon a client shows (a URL, a data URI or a file path), over the registry's.",
+            "default": null
           },
           "auth_failures": {
             "type": "array",
@@ -4595,6 +4625,20 @@
               "type": "string"
             },
             "description": "The ACP adapter's command line (`env K=V …` first when the registry sets variables)."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The registry's display name."
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The registry's icon, as it gives it."
           }
         },
         "required": [
