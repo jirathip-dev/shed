@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
-use crate::call::{Call, Reply, io_error, json};
+use crate::call::{Call, Reply, blocking, io_error, json};
 use crate::proto::{self, ErrorCode, ExecParams, ExecResult, RpcError};
 use crate::{lock, runner};
 
@@ -29,9 +29,12 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     crate::files::within_limit(stdout.len() + stderr.len()).map_err(io_error)?;
     let signal = status.signal().map(|s| s.saturating_add(128));
     let code = status.code().or(signal).unwrap_or(1);
-    json(&ExecResult {
-        code,
-        stdout,
-        stderr,
+    blocking(move || {
+        json(&ExecResult {
+            code,
+            stdout,
+            stderr,
+        })
     })
+    .await?
 }
