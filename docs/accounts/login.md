@@ -11,6 +11,7 @@ the same name in `<config>/providers/` that overrides keys of it). The design is
 | `login`, `logout`, `status` | the agent's own commands to sign in, sign out and print who is signed in |
 | `config_dir_var` | the variable that points the agent at its config folder, where its login lives |
 | `setup_files` | the entries of that folder that are a setup (instructions, settings, hooks, skills), not a login |
+| `setup_ignore` | paths under `setup_files` the agent writes itself (Claude: `skills/synced`, `plugins/synced`, `plugins/store`, `plugins/.last_inuse_sweep`); a `setup_files` folder holding only these is no setup |
 | `session_files` | where a session's transcript lives in the folder; `{session}` is its id |
 | `scrub` | variables, besides `[cache] api_vars`, a run on an account never inherits |
 | `[status_read]` | how to read `status`: its `format` (`json`), the `signed_in` key whose `true` means signed in, the `who` keys (the first one set wins) and the `how` key (how it signed in) |
