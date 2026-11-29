@@ -112,13 +112,22 @@ fn holds(ignore: &[String], folder: &Path, rel: &str) -> bool {
     })
 }
 
-fn line(provider: &Provider, name: &str, drift: Option<Drift>, status: String) -> String {
+fn line(
+    provider: &Provider,
+    folder: Option<&Path>,
+    drift: Option<Drift>,
+    status: String,
+) -> String {
     let file = (provider.credentials.as_ref()).map_or("", |c| c.file.as_str());
-    let p = &provider.agent;
+    let login = provider.login.as_deref().unwrap_or_default();
+    let set = match (&provider.config_dir_var, folder) {
+        (Some(var), Some(f)) => format!("{var}='{}' ", f.display()),
+        _ => String::new(),
+    };
     match drift {
-        Some(Drift::Drifted) => {
-            format!("keychain and {file} disagree: run shed account login {p} {name}")
-        }
+        Some(Drift::Drifted) => format!(
+            "keychain and {file} disagree: run {set}{login} in a Terminal on this Mac's desktop session"
+        ),
         Some(Drift::Unknown) => "keychain not readable: drift unknown".to_owned(),
         _ => status,
     }
@@ -274,6 +283,7 @@ impl Store {
             AccountState::SignedOut if token.is_some_and(|t| !t.rejected) => AccountState::Ready,
             state => state,
         };
+        let line = line(provider, folder.as_deref(), reading.drift, reading.line);
         Ok(Account {
             provider: provider.agent.clone(),
             name: name.to_owned(),
@@ -285,7 +295,7 @@ impl Store {
             folder,
             state,
             who: reading.who,
-            line: line(provider, name, reading.drift, reading.line),
+            line,
             drift: reading.drift,
             checked_at: reading.checked_at,
             limited_until,

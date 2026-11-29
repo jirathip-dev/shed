@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use clap::Subcommand;
 use shed_client::Calls as _;
 use shed_server::proto::{
-    Account, AccountAdd, AccountAnswer, AccountLogin, Login, LoginAnswer, SendParams, State,
+    Account, AccountAdd, AccountAnswer, AccountLogin, Drift, Login, LoginAnswer, SendParams, State,
 };
 use shed_server::runner::ExitCode;
 
@@ -157,7 +157,18 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
                 Some(link) => remote_login(cx, &params, &started, link)?,
                 None => login(cx, &started.terminal)?,
             }
-            shed.account_status(&params.provider, &params.name)?
+            let account = shed.account_status(&params.provider, &params.name)?;
+            if account.drift == Some(Drift::Drifted) && !params.token {
+                let file = (account.line.strip_prefix("keychain and "))
+                    .and_then(|l| l.split_once(" disagree"))
+                    .map_or("the credentials file", |(f, _)| f);
+                anyhow::bail!(
+                    "login failed: login wrote {file} but the keychain item still differs: the keychain \
+                     is not writable from shed serve's session; {}",
+                    account.line
+                );
+            }
+            account
         }
     };
     cx.print(&account, || table(std::slice::from_ref(&account)))?;
