@@ -61,7 +61,6 @@ PRs touch by nature, held under N lines.
 | `README.md` | 12 / 7 | the command table, one long line per command (9 of its PRs) | rows in `docs/commands/*.md`; generated | 3 |
 | `crates/shed/tests/server.rs` | 12 / 10 | 15 tests in one file | `tests/server/<topic>.rs` | 4 |
 | `.github/workflows/ci.yml` | 11 / 0 | six jobs in one file | each PR-only bench job in its own file; shared ≤ 100 | 0 |
-| `ci/cap.toml` | 11 / 0 | the cap; `ci/cap.d/` replaced it in #222 | frozen | 0 |
 | `crates/shed-proto/tests/protocol_doc/acp.rs` | 11 / 1 | the ACP types' examples; split by area in #116, the area is busy | shared ≤ 300 | 0 |
 | `crates/shed/tests/fake_acp.py` | 11 / 3 | a chain of 16 prompts | `tests/fake_acp/<word>.py`, loaded by name; the core shared ≤ 260 | 4 |
 | `Cargo.toml` | 10 / 2 | pins; Cargo reads one file | shared ≤ 70 | 0 |
