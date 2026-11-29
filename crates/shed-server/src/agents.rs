@@ -166,9 +166,39 @@ fn install_npx(package: &str, dir: &Path) -> Result<String, Error> {
     Ok(program.to_string_lossy().into_owned())
 }
 
+fn listed<'r>(registry: &'r Value, id: &str) -> Option<&'r Value> {
+    (registry.get("agents").and_then(Value::as_array).into_iter())
+        .flatten()
+        .find(|a| a["id"] == id)
+}
+
+fn text(entry: &Value, key: &str) -> Option<String> {
+    entry[key]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn fill(agents: &mut [Agent], registry: &Value) -> bool {
+    let mut changed = false;
+    for agent in agents {
+        let Some(entry) = listed(registry, &agent.id) else {
+            continue;
+        };
+        for (slot, key) in [(&mut agent.name, "name"), (&mut agent.icon, "icon")] {
+            if slot.is_none() {
+                *slot = text(entry, key);
+                changed |= slot.is_some();
+            }
+        }
+    }
+    changed
+}
+
 /// Installs agent `id` at the version the registry at `source` (a URL or a file) lists: this platform's
 /// binary (unpacked under `agents/<id>/<version>/` beside the state file), else `npx` (npm installs it
-/// there, `node` runs it), else `uvx`.
+/// there, `node` runs it), else `uvx`, with the entry's `name` and `icon`. Once the registry is read, each
+/// installed agent missing a name or icon takes the registry's, its version and command unchanged.
 ///
 /// # Errors
 /// [`Error::Agents`] when it is installed already, the registry has no such agent or no distribution
@@ -178,20 +208,21 @@ pub fn add(state: &Path, id: &str, source: &str) -> Result<Agent, Error> {
         return Err(fail(format!("bad agent id {id:?}")));
     }
     let mut agents = list(state)?;
+    let registry = fetch(source).and_then(|b| Ok(serde_json::from_slice::<Value>(&b)?));
+    if let Ok(registry) = &registry
+        && fill(&mut agents, registry)
+    {
+        save(state, agents.clone())?;
+    }
     if let Some(a) = agents.iter().find(|a| a.id == id) {
         return Err(fail(format!(
             "{id} is installed at {}; rm it first to change versions",
             a.version
         )));
     }
-    let registry: Value = serde_json::from_slice(&fetch(source)?)?;
-    let entry = registry
-        .get("agents")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|a| a["id"] == id)
-        .ok_or_else(|| fail(format!("no agent {id:?} in {source}")))?;
+    let registry = registry?;
+    let entry =
+        listed(&registry, id).ok_or_else(|| fail(format!("no agent {id:?} in {source}")))?;
     let version = entry["version"].as_str().unwrap_or_default().to_owned();
     if !safe(&version) {
         return Err(fail(format!("{id}: bad version {version:?}")));
@@ -222,6 +253,8 @@ pub fn add(state: &Path, id: &str, source: &str) -> Result<Agent, Error> {
         version,
         distribution: distribution.to_owned(),
         cmd,
+        name: text(entry, "name"),
+        icon: text(entry, "icon"),
     };
     agents.push(agent.clone());
     save(state, agents)?;
