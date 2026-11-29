@@ -33,6 +33,7 @@ fn each_built_in_record_is_one_file_under_its_id_and_gemini_has_one_id() {
             ("antigravity-acp", "built-in"),
             ("claude-acp", "built-in"),
             ("codex-acp", "built-in"),
+            ("copilot-365", "built-in"),
             ("deepseek", "built-in"),
             ("gemini", "built-in"),
             ("opencode", "built-in"),

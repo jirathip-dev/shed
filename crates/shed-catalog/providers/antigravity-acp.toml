@@ -28,6 +28,7 @@ esac
 '''
 status = 'test -s "${GEMINI_HOME:-$HOME/.gemini}/antigravity-acp/acp_token.json" && echo signed in with Google'
 config_dir_var = "GEMINI_HOME"
+default_folder = "~/.gemini"
 install = "shed agents add antigravity-acp"
 model_env = "AGY_ACP_DEFAULT_MODEL"
 
@@ -39,3 +40,7 @@ AGY_ACP_FORCE_FILE_STORAGE = "1"
 [remote_login]
 link = "https://accounts.google.com/"
 answer = "callback"
+
+# The sign-in a persona's own GEMINI_HOME shares from default_folder: the forced file storage's token.
+[login_share]
+link = ["antigravity-acp/acp_token.json"]

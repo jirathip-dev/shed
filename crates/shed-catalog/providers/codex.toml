@@ -7,6 +7,7 @@ login = "codex login"
 status = "codex login status"
 logout = "codex logout"
 config_dir_var = "CODEX_HOME"
+default_folder = "~/.codex"
 install = "npm install -g @openai/codex"
 effort_args = ["-c", "model_reasoning_effort={effort}"]
 efforts = ["low", "medium", "high", "xhigh"]
@@ -65,3 +66,7 @@ command = "codex login --device-auth"
 link = "https://auth.openai.com/codex/device"
 code = "Enter this one-time code"
 answer = "none"
+
+# The sign-in a persona's own CODEX_HOME shares from default_folder: codex rewrites auth.json in place.
+[login_share]
+link = ["auth.json"]

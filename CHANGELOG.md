@@ -322,6 +322,11 @@ All notable changes to this project are documented here. The format follows
   `account.answer` (the CLI asks for it): pasted into the login for claude, fetched on the host as the localhost
   callback for antigravity-acp, none for codex's device-code login. Each provider's way is its record's
   `[remote_login]` (docs/accounts/login.md).
+- Provider records say how a persona's own config folder signs in: `[login_share]` (`link`, `copy` and
+  `keychain_token`) names the sign-in files to share from the owner's `default_folder`, and nothing else. The
+  built-in claude, codex and antigravity-acp records carry it with their `config_dir_var` (codex and
+  antigravity-acp gain `default_folder`), and a new built-in `copilot-365` record has none: copilot-chat cannot
+  move its folder. `shed agents --json`, the `agents` method and `Catalog::built_in` show it.
 
 ### Changed
 
