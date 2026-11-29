@@ -311,6 +311,10 @@ All notable changes to this project are documented here. The format follows
   `spend` (`month`, `tokens`, `cost`) in `account.ls` and `account.status`, priced by the event's own cost,
   else the record's new `[price]` table, else `"unknown"`. The totals survive a restart and start again each
   month, in the machine's local time (docs/accounts/usage.md).
+- An API-key account whose lanes report no tokens counts its month's cost from its balance's drops between
+  readings; the account's `spend.source` says `usage` or `balance`. Built-in `opencode` and `pi-acp` records run
+  on a `deepseek` key account with no user file (OpenCode's model through `OPENCODE_MODEL`). Every record has an
+  `id`: the built-in `deepseek` one says it, and a user file without one takes its file's name.
 - `caller = true` in a host's `providers/claude.toml` starts claude lanes, on the ACP adapter and the stream
   driver, with `CLAUDE_CODE_ENTRYPOINT=shed`; off in the shipped record (A/B in `docs/accounts/caller-ab.md`).
 - `shed account login <provider> <name> --remote` (`account.login` with `remote`) signs in from any device: no browser
@@ -318,6 +322,10 @@ All notable changes to this project are documented here. The format follows
   `account.answer` (the CLI asks for it): pasted into the login for claude, fetched on the host as the localhost
   callback for antigravity-acp, none for codex's device-code login. Each provider's way is its record's
   `[remote_login]` (docs/accounts/login.md).
+- Agents carry a display name and icon: `shed agents add` keeps the ACP registry entry's `name` and `icon`, a
+  provider record's `name` and `icon` keys set or override them (for a local agent the registry does not list),
+  and `shed agents` and the `agents` method's `AgentInfo` show the resolved `name` and `icon`. Agents installed
+  earlier take the registry's on the next `add`; an old `agents.json` loads as before.
 
 ### Changed
 
@@ -415,3 +423,9 @@ All notable changes to this project are documented here. The format follows
 - `shed self-update` run through a symlink installs into the file the symlink points to and leaves the symlink
   in place. When serve runs another binary than this one, the pass names both paths and swaps nothing instead
   of reporting `serve pending`. `hello`'s answer gains the server's `exe`.
+- A claude killed mid token refresh no longer locks every later claude lane out: before an ACP start shed removes
+  the record's `stale_lock` (`.oauth_refresh.lock`) from the login's config folder when it is empty and older
+  than its window (60 s), and logs a `lock_cleared` event (path, size, age). A lock with content or a fresh one
+  stays. `shed doctor` reports a stale one it finds.
+- A large `exec` reply over a held link no longer drops the link on a loaded host: a server now builds and
+  serializes replies off the threads that keep its timers, so its events heartbeat is not held behind them.

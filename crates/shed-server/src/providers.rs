@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::drivers::stream::Wire;
-use crate::proto::{AgentInfo, Medians};
+use crate::proto::{Agent, AgentInfo, Medians, Provider};
 pub use shed_catalog::Catalog;
 
 type MakeWire = fn() -> Box<dyn Wire>;
@@ -101,14 +101,37 @@ pub fn known(state: &Path, dir: &Path) -> Result<Vec<AgentInfo>, Error> {
         slot.2 = Some(agent);
     }
     let mut medians = medians(state);
-    let info = |(id, (provider, source, installed))| AgentInfo {
-        medians: medians.remove(&id),
-        id,
-        source,
-        provider,
-        installed,
+    let info = |(id, (provider, source, installed)): (_, (Option<Provider>, _, Option<Agent>))| {
+        let pick = |p: Option<&String>, a: Option<&String>| p.or(a).cloned();
+        AgentInfo {
+            name: pick(
+                provider.as_ref().and_then(|p| p.name.as_ref()),
+                installed.as_ref().and_then(|a| a.name.as_ref()),
+            ),
+            icon: pick(
+                provider.as_ref().and_then(|p| p.icon.as_ref()),
+                installed.as_ref().and_then(|a| a.icon.as_ref()),
+            ),
+            medians: medians.remove(&id),
+            id,
+            source,
+            provider,
+            installed,
+        }
     };
     Ok(all.into_iter().map(info).collect())
+}
+
+/// Where a run's agent keeps its login: the record's `config_dir_var` in `vars`, else its `default_folder`.
+#[must_use]
+pub fn config_folder(record: &Provider, vars: &[(String, String)]) -> Option<PathBuf> {
+    let var = record.config_dir_var.as_ref();
+    let set = var.and_then(|v| vars.iter().rev().find(|(k, _)| k == v));
+    let default = record.default_folder.as_deref().map(|d| {
+        d.strip_prefix("~/")
+            .map_or_else(|| d.into(), |rest| crate::accounts::home().join(rest))
+    });
+    set.map(|(_, v)| PathBuf::from(v)).or(default)
 }
 
 #[cfg(test)]

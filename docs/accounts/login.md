@@ -11,6 +11,7 @@ the same name in `<config>/providers/` that overrides keys of it). The design is
 | `login`, `logout`, `status` | the agent's own commands to sign in, sign out and print who is signed in |
 | `config_dir_var` | the variable that points the agent at its config folder, where its login lives |
 | `setup_files` | the entries of that folder that are a setup (instructions, settings, hooks, skills), not a login |
+| `setup_ignore` | paths under `setup_files` the agent writes itself (Claude: `skills/synced`, `plugins/synced`, `plugins/store`, `plugins/.last_inuse_sweep`); a `setup_files` folder holding only these is no setup |
 | `session_files` | where a session's transcript lives in the folder; `{session}` is its id |
 | `scrub` | variables, besides `[cache] api_vars`, a run on an account never inherits |
 | `[status_read]` | how to read `status`: its `format` (`json`), the `signed_in` key whose `true` means signed in, the `who` keys (the first one set wins) and the `how` key (how it signed in) |
@@ -24,7 +25,9 @@ Every key is optional. A record without `[status_read]`, or whose status output 
 by exit code: 0 is signed in, and the output (stdout, else stderr) on one line is the status. A record without `[usage]` has no usage reading.
 
 When both the keychain item and the credentials file exist and their sha256 differ, the account is `drifted`, its line
-names the `shed account login` to run, and `auto` skips it. One missing is no drift; a keychain that cannot be read
+names the record's `login` to run in a Terminal on the Mac's desktop session (a named folder's with its config folder
+variable set), and `auto` skips it. A `shed account login` that still ends `drifted` fails with that cause: the login
+under shed serve wrote only the file, as the keychain item is not writable from that session. One missing is no drift; a keychain that cannot be read
 (locked, or no GUI session) leaves drift `unknown`.
 
 ## Reading the status and the usage

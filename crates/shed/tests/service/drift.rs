@@ -8,16 +8,40 @@ use crate::{shed, text};
 
 const SAME: &str = "cred-same-5f1e";
 const OTHER: &str = "cred-other-9c3a";
-const LOGIN: &str = "keychain and .credentials.json disagree: run shed account login fake";
+const NEW: &str = "cred-new-71d4";
+const DRIFT: &str = "keychain and .credentials.json disagree: run";
+const DESKTOP: &str = "in a Terminal on this Mac's desktop session";
+
+fn login_line(home: &Path) -> String {
+    format!("sh {}/login", home.display())
+}
+
+fn fix(home: &Path, folder: Option<&Path>) -> String {
+    let login = login_line(home);
+    match folder {
+        Some(f) => format!("{DRIFT} FAKE_HOME='{}' {login} {DESKTOP}", f.display()),
+        None => format!("{DRIFT} {login} {DESKTOP}"),
+    }
+}
 
 fn record(home: &Path) -> String {
     let security = home.join("security");
     format!(
         "id = \"fake\"\nagent = \"fake\"\nconfig_dir_var = \"FAKE_HOME\"\nstatus = \"echo in\"\n\
-         [credentials]\nfile = \".credentials.json\"\ndefault_dir = \".fake\"\n\
+         login = \"{}\"\n[credentials]\nfile = \".credentials.json\"\ndefault_dir = \".fake\"\n\
          service = \"Fake-credentials\"\nfolder_hash = 8\nkeychain = [\"{}\", \"{{service}}\"]\nmissing = 44\n",
+        login_line(home),
         security.display()
     )
+}
+
+fn login_script(home: &Path) {
+    let script = format!(
+        "#!/bin/sh\nprintf '{NEW}' > '{h}/.fake/.credentials.json'\n\
+         test -f '{h}/both' && printf '{NEW}' > '{h}/items/Fake-credentials'\nexit 0\n",
+        h = home.display()
+    );
+    std::fs::write(home.join("login"), script).expect("fake login");
 }
 
 fn security(home: &Path) {
@@ -85,12 +109,12 @@ fn drift_between_the_keychain_and_the_credentials_file_marks_the_account() {
     std::fs::write(&item, OTHER).expect("item");
     let drifted = status(&home, "default", &mut seen);
     assert_eq!(drifted["state"], "drifted", "{drifted}");
-    assert_eq!(drifted["line"], format!("{LOGIN} default"));
+    assert_eq!(drifted["line"], fix(&home, None));
     let d = home.to_str().expect("utf-8");
     let ls = text(&shed(&home, &["--dir", d, "account", "ls"]));
     assert!(ls.contains("fake/default  drifted  "), "{ls}");
     let doctor = text(&shed(&home, &["--dir", d, "doctor"]));
-    let row = format!("account  fake/default drifted: {LOGIN} default\n");
+    let row = format!("account  fake/default drifted: {}\n", fix(&home, None));
     assert!(doctor.contains(&row), "{doctor}");
     seen.push_str(&ls);
     seen.push_str(&doctor);
@@ -127,7 +151,7 @@ fn drift_between_the_keychain_and_the_credentials_file_marks_the_account() {
     );
     std::fs::write(home.join("items").join(&service), OTHER).expect("item");
     let work = status(&home, "work", &mut seen);
-    assert_eq!(work["line"], format!("{LOGIN} work"), "{work}");
+    assert_eq!(work["line"], fix(&home, Some(&folder)), "{work}");
 
     let inputs = [
         cred.as_path(),
@@ -136,6 +160,70 @@ fn drift_between_the_keychain_and_the_credentials_file_marks_the_account() {
     ];
     files(&home, &inputs, &mut seen);
     for secret in [SAME, OTHER] {
+        assert!(!seen.contains(secret), "{secret} leaked");
+    }
+}
+
+#[test]
+fn a_login_that_leaves_the_keychain_behind_fails_with_its_cause() {
+    let home = temp_dir("drift-login");
+    let (h, d) = (home.to_str().expect("utf-8"), home.to_str().expect("utf-8"));
+    security(&home);
+    login_script(&home);
+    std::fs::create_dir_all(home.join("providers")).expect("providers");
+    std::fs::write(home.join("providers/fake.toml"), record(&home)).expect("record");
+    let _server = Server::with_env(&home, "3600", &[("HOME", h)]);
+    let (cred, item) = (
+        home.join(".fake/.credentials.json"),
+        home.join("items/Fake-credentials"),
+    );
+    std::fs::create_dir_all(home.join(".fake")).expect("default folder");
+    std::fs::write(&cred, SAME).expect("file");
+    std::fs::write(&item, OTHER).expect("item");
+    let mut seen = String::new();
+
+    let out = shed(&home, &["--dir", d, "account", "login", "fake", "default"]);
+    let said = format!("{}{}", text(&out), String::from_utf8_lossy(&out.stderr));
+    seen.push_str(&said);
+    assert!(!out.status.success(), "{said}");
+    assert!(
+        said.contains("login wrote .credentials.json but the keychain item still differs"),
+        "{said}"
+    );
+    assert!(said.contains(&fix(&home, None)), "{said}");
+    assert_eq!(std::fs::read_to_string(&cred).expect("file"), NEW);
+    let drifted = status(&home, "default", &mut seen);
+    assert_eq!(drifted["state"], "drifted", "{drifted}");
+    assert_eq!(drifted["line"], fix(&home, None), "{drifted}");
+    assert!(
+        !drifted["line"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("shed account login"),
+        "{drifted}"
+    );
+
+    std::fs::write(home.join("both"), "").expect("both");
+    let out = shed(
+        &home,
+        &["--dir", d, "--json", "account", "login", "fake", "default"],
+    );
+    let said = format!("{}{}", text(&out), String::from_utf8_lossy(&out.stderr));
+    seen.push_str(&said);
+    assert!(out.status.success(), "{said}");
+    let ready = status(&home, "default", &mut seen);
+    assert_eq!(
+        (&ready["state"], &ready["drift"]),
+        (&"ready".into(), &"clear".into()),
+        "{ready}"
+    );
+
+    files(
+        &home,
+        &[cred.as_path(), &home.join("items"), &home.join("login")],
+        &mut seen,
+    );
+    for secret in [SAME, OTHER, NEW] {
         assert!(!seen.contains(secret), "{secret} leaked");
     }
 }

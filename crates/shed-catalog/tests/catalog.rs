@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use shed_catalog::Catalog;
-use shed_proto::{AgentInfo, DriverKind, Picked};
+use shed_proto::{AgentInfo, DriverKind, Picked, StaleLock};
 
 fn host() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/host")
@@ -21,7 +21,7 @@ fn words(text: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn each_built_in_record_is_one_file_and_gemini_has_one_id() {
+fn each_built_in_record_is_one_file_under_its_id_and_gemini_has_one_id() {
     let catalog = Catalog::built_in();
     let ids: Vec<_> = catalog
         .iter()
@@ -33,8 +33,10 @@ fn each_built_in_record_is_one_file_and_gemini_has_one_id() {
             ("antigravity-acp", "built-in"),
             ("claude-acp", "built-in"),
             ("codex-acp", "built-in"),
-            ("", "built-in"),
-            ("gemini", "built-in")
+            ("deepseek", "built-in"),
+            ("gemini", "built-in"),
+            ("opencode", "built-in"),
+            ("pi-acp", "built-in")
         ]
     );
     let gemini = catalog.by_agent("gemini").cloned().unwrap_or_default();
@@ -67,6 +69,8 @@ fn a_host_file_sets_its_keys_over_the_built_in_record_and_a_bad_one_is_skipped()
         .map(|e| e.source.as_str());
     assert_eq!(fake, Some(file.as_str()));
     assert!(catalog.by_id("new-acp").is_none());
+    let keyed = catalog.by_id("keyed").map(|p| p.token_var.as_deref());
+    assert_eq!(keyed, Some(Some("KEYED_API_KEY")));
     let named: Vec<_> = bad
         .iter()
         .filter_map(|b| b.split(".toml: ").next())
@@ -97,6 +101,16 @@ fn an_apps_row_sets_its_keys_over_the_served_record_and_an_unknown_key_names_the
         .map(|e| e.source.as_str());
     assert_eq!(source, Some("app"));
     assert!(catalog.by_id("fake-acp").is_some());
+    let shared: Vec<_> = ["opencode", "pi-acp"]
+        .iter()
+        .filter_map(|id| catalog.by_id(id).map(|p| p.agent.as_str()))
+        .collect();
+    assert_eq!(shared, ["deepseek", "deepseek"]);
+    assert!(
+        catalog
+            .by_id("deepseek")
+            .is_some_and(|p| p.balance.is_some())
+    );
     let unknown = catalog
         .clone()
         .over("claude", "logins = \"x\"")
@@ -148,4 +162,15 @@ fn pick_places_a_model_and_an_effort_for_the_driver_that_runs() {
     assert!(gemini.pick(DriverKind::Acp, None, Some("low")).is_err());
     let codex = catalog.by_id("codex-acp").cloned().unwrap_or_default();
     assert!(codex.pick(DriverKind::Acp, Some("any"), None).is_err());
+}
+
+#[test]
+fn claudes_record_names_its_refresh_lock_and_the_60_s_window() {
+    let catalog = Catalog::built_in();
+    let claude = catalog.by_id("claude-acp").cloned().unwrap_or_default();
+    let lock = StaleLock {
+        file: ".oauth_refresh.lock".into(),
+        secs: 60,
+    };
+    assert_eq!(claude.stale_lock, Some(lock));
 }

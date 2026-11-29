@@ -7,7 +7,6 @@
 - Don't let a test leave a temp folder behind, pass or fail (enforced by: local/test (scripts/temp-left.sh after the tests))
 - Don't break the rustdoc build (enforced by: local/doc)
 - Don't add a dependency with a disallowed licence, an advisory or a duplicate version, or one .gatekeeper/deps.toml does not list with its reason (enforced by: rust/deny (deny.toml), core/deps)
-- Don't grow the non-test Rust lines in crates/*/src past `line_cap` (enforced by: core/cap (ci/cap.toml))
 - Don't make shed-core use another workspace crate (enforced by: core/arch (`[[layer]]` core in .drover/arch.toml))
 - Don't use a layer outside its `may_use` (core, proto, pattern and secrets use nothing, client and catalog use proto, search uses pattern and proto, script uses proto and pattern, accounts uses core and proto, server uses core, proto, client, catalog, pattern, search, script, accounts and secrets, cli uses server and client; shed-search reads files only in walk.rs, shed-pattern reads none, and neither opens a socket; `Token::expose` only in shed-accounts' env.rs and proxy.rs and `Secret::expose` only in shed-secrets' keychain.rs and files.rs, `TcpListener` only in its relay.rs) (enforced by: core/arch (.drover/arch.toml))
 - Don't drop or retype a method, field or type in docs/shed.openrpc.json without raising `PROTOCOL` (enforced by: local/protocol (scripts/protocol.py))

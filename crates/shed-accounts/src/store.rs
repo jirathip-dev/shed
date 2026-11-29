@@ -11,7 +11,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use shed_proto::{
     Account, AccountAdd, AccountState, Balance, Drift, ErrorCode, Money, Provider, RpcError, Spend,
-    TokenInfo, Tokens, Usage,
+    SpendSource, TokenInfo, Tokens, Usage,
 };
 
 use crate::token::{self, Token};
@@ -52,6 +52,9 @@ pub struct Reading {
     /// Its tokens and cost this month; only `spent` writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend: Option<Spend>,
+    /// Its balance's drops this month; only `fell` writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fell: Option<Spend>,
 }
 
 /// The accounts folder beside the state file.
@@ -109,13 +112,22 @@ fn holds(ignore: &[String], folder: &Path, rel: &str) -> bool {
     })
 }
 
-fn line(provider: &Provider, name: &str, drift: Option<Drift>, status: String) -> String {
+fn line(
+    provider: &Provider,
+    folder: Option<&Path>,
+    drift: Option<Drift>,
+    status: String,
+) -> String {
     let file = (provider.credentials.as_ref()).map_or("", |c| c.file.as_str());
-    let p = &provider.agent;
+    let login = provider.login.as_deref().unwrap_or_default();
+    let set = match (&provider.config_dir_var, folder) {
+        (Some(var), Some(f)) => format!("{var}='{}' ", f.display()),
+        _ => String::new(),
+    };
     match drift {
-        Some(Drift::Drifted) => {
-            format!("keychain and {file} disagree: run shed account login {p} {name}")
-        }
+        Some(Drift::Drifted) => format!(
+            "keychain and {file} disagree: run {set}{login} in a Terminal on this Mac's desktop session"
+        ),
         Some(Drift::Unknown) => "keychain not readable: drift unknown".to_owned(),
         _ => status,
     }
@@ -271,6 +283,7 @@ impl Store {
             AccountState::SignedOut if token.is_some_and(|t| !t.rejected) => AccountState::Ready,
             state => state,
         };
+        let line = line(provider, folder.as_deref(), reading.drift, reading.line);
         Ok(Account {
             provider: provider.agent.clone(),
             name: name.to_owned(),
@@ -282,13 +295,13 @@ impl Store {
             folder,
             state,
             who: reading.who,
-            line: line(provider, name, reading.drift, reading.line),
+            line,
             drift: reading.drift,
             checked_at: reading.checked_at,
             limited_until,
             usage: reading.usage,
             balance: reading.balance,
-            spend: reading.spend,
+            spend: Spend::of_month(reading.spend, reading.fell),
             token,
             runs: 0,
             login: None,
@@ -324,8 +337,17 @@ impl Store {
     pub fn keep(&self, provider: &Provider, name: &str, reading: Reading) -> Result<(), RpcError> {
         let key = format!("{}/{name}", provider.agent);
         self.update(|all| {
-            let spend = all.get(&key).and_then(|r| r.spend.clone());
-            all.insert(key, Reading { spend, ..reading });
+            let was = all.get(&key);
+            let spend = was.and_then(|r| r.spend.clone());
+            let fell = was.and_then(|r| r.fell.clone());
+            all.insert(
+                key,
+                Reading {
+                    spend,
+                    fell,
+                    ..reading
+                },
+            );
         })
     }
 
@@ -341,13 +363,44 @@ impl Store {
         tokens: Tokens,
         cost: Option<Money>,
     ) -> Result<(), RpcError> {
+        self.total(provider, name, month, tokens, cost, SpendSource::Usage)
+    }
+
+    /// Adds a drop of the account's balance to its drops for `month`; another month starts them again.
+    ///
+    /// # Errors
+    /// `IO` when `accounts.json` cannot be written.
+    pub fn fell(
+        &self,
+        provider: &Provider,
+        name: &str,
+        month: &str,
+        drop: Money,
+    ) -> Result<(), RpcError> {
+        let source = SpendSource::Balance;
+        self.total(provider, name, month, Tokens::default(), Some(drop), source)
+    }
+
+    fn total(
+        &self,
+        provider: &Provider,
+        name: &str,
+        month: &str,
+        tokens: Tokens,
+        cost: Option<Money>,
+        source: SpendSource,
+    ) -> Result<(), RpcError> {
         self.folder(provider, name)?;
         let key = format!("{}/{name}", provider.agent);
         self.update(|all| {
             let reading = all.entry(key).or_default();
-            reading.spend = Some(match reading.spend.take() {
+            let slot = match source {
+                SpendSource::Usage => &mut reading.spend,
+                SpendSource::Balance => &mut reading.fell,
+            };
+            *slot = Some(match slot.take() {
                 Some(s) => s.plus(month, tokens, cost),
-                None => Spend::new(month, tokens, cost),
+                None => Spend::new(month, tokens, cost, source),
             });
         })
     }
@@ -579,5 +632,44 @@ pub(crate) mod tests {
         assert_eq!(setup(), ["skills"]);
         fs::write(folder.join("plugins/installed_plugins.json"), "{}").expect("write");
         assert_eq!(setup(), ["skills", "plugins"]);
+    }
+
+    #[test]
+    fn a_folder_with_only_agent_written_entries_is_one_auto_picks() {
+        let dir = temp("store-usable");
+        let store = Store::beside(&dir.path().join("state.json"));
+        let mut p = provider();
+        p.setup_files = vec!["skills".into(), "plugins".into()];
+        p.setup_ignore = [
+            "skills/synced",
+            "plugins/synced",
+            "plugins/store",
+            "plugins/.last_inuse_sweep",
+        ]
+        .map(String::from)
+        .to_vec();
+        let folder = store.add(&p, &add("jk", None)).expect("added").folder;
+        let folder = folder.expect("folder");
+        fs::create_dir_all(folder.join("skills/synced/x")).expect("mkdir");
+        fs::create_dir_all(folder.join("plugins/store")).expect("mkdir");
+        fs::write(folder.join("plugins/store/y.json"), "{}").expect("write");
+        let ready = super::Reading {
+            state: AccountState::Ready,
+            ..super::Reading::default()
+        };
+        store.keep(&p, "jk", ready).expect("kept");
+        let jk = || store.account(&p, "jk").expect("read");
+        assert!(jk().setup.is_empty(), "{:?}", jk().setup);
+        assert!(crate::choice::usable(&jk()).is_ok());
+        assert_eq!(
+            crate::choice::pick(&store.ls(&p), None, 0).expect("picked"),
+            "jk"
+        );
+        fs::create_dir_all(folder.join("skills/mine")).expect("mkdir");
+        fs::write(folder.join("skills/mine/SKILL.md"), "x").expect("write");
+        assert_eq!(jk().setup, ["skills"]);
+        let refused = crate::choice::usable(&jk()).expect_err("refused");
+        assert_eq!(refused.code, ErrorCode::AccountSetup.code());
+        assert!(crate::choice::pick(&store.ls(&p), None, 0).is_err());
     }
 }
