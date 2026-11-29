@@ -424,3 +424,5 @@ All notable changes to this project are documented here. The format follows
   the record's `stale_lock` (`.oauth_refresh.lock`) from the login's config folder when it is empty and older
   than its window (60 s), and logs a `lock_cleared` event (path, size, age). A lock with content or a fresh one
   stays. `shed doctor` reports a stale one it finds.
+- A large `exec` reply over a held link no longer drops the link on a loaded host: a server now builds and
+  serializes replies off the threads that keep its timers, so its events heartbeat is not held behind them.
