@@ -178,3 +178,50 @@ fn exec_and_file_return_exact_bytes_and_codes_here_and_over_the_held_link() {
     exec_and_files(&root, &["--on", "box"]);
     assert_eq!(box_ssh(&root), ssh, "no ssh per call while the link is up");
 }
+
+#[test]
+fn a_heartbeat_is_not_held_behind_a_large_exec_reply() {
+    use shed_server::clock;
+    use shed_server::proto::{EventsParams, ExecParams, ExecResult, Method};
+    use std::io::BufRead as _;
+    use std::time::Duration;
+
+    let root = temp_dir("exec-beat");
+    let dir = root.join("remote");
+    let _server = common::Server::start(&dir);
+    let socket = shed_server::Paths::in_dir(&dir).socket;
+    let mut events = shed_client::Conn::connect(&socket).expect("connect");
+    let _: Value = events
+        .call(Method::Heartbeat, &json!({}))
+        .expect("heartbeat");
+    let _: Value = events
+        .call(Method::Events, &EventsParams::default())
+        .expect("events");
+    let start = clock::now();
+    let beat = Duration::from_secs(15);
+    let (reader, _writer) = events.split();
+    reader
+        .get_ref()
+        .set_read_timeout(Some(beat * 3))
+        .expect("timeout");
+    let exec = std::thread::spawn(move || {
+        clock::sleep(beat.saturating_sub(Duration::from_millis(500)));
+        let mut calls = shed_client::Conn::connect(&socket).expect("connect");
+        let params = ExecParams {
+            cmd: ["head", "-c", "8388608", "/dev/zero"]
+                .map(str::to_owned)
+                .into(),
+            ..ExecParams::default()
+        };
+        let ran: ExecResult = calls.call(Method::Exec, &params).expect("exec");
+        ran.stdout.len()
+    });
+    let line = reader.lines().next().expect("a line").expect("a beat");
+    let late = start.elapsed();
+    assert!(line.contains("\"heartbeat\""), "{line}");
+    assert_eq!(exec.join().expect("exec ends"), 8 << 20);
+    assert!(
+        late < beat + Duration::from_secs(1),
+        "the beat came {late:?} after the stream started, held behind the reply"
+    );
+}
