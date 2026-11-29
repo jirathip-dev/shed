@@ -49,7 +49,7 @@ pub(crate) async fn connection(
         if line.trim().is_empty() {
             continue;
         }
-        let answering = registry::answering(respond(&registry, &mut session, &line));
+        let answering = Box::pin(registry::answering(respond(&registry, &mut session, &line)));
         let (response, changed) = if scripted(&line) {
             tokio::select! {
                 answered = answering => answered,
