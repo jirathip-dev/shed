@@ -54,7 +54,7 @@ fn redacted(mut snap: Snapshot) -> Snapshot {
     let texts: Vec<String> = (snap.rows.iter())
         .map(|row| row.iter().map(|r| r.text.as_str()).collect())
         .collect();
-    let shown = shed_core::redact(&texts.join("\n"));
+    let shown = shed_core::redact(&texts.join("\n"), Some(snap.size.cols));
     for ((row, text), shown) in snap.rows.iter_mut().zip(&texts).zip(shown.split('\n')) {
         if shown != text {
             *row = vec![shed_core::Run {
