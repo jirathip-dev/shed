@@ -89,8 +89,8 @@ What shed's states and events use today (#88, #117, `crates/shed-server/src/acp.
 
 - Follow-up issue: `shed agents add` installs an `npx` distribution once (`npm install --prefix
   agents/<id>/<version>`, beside the binary installs) and records `node <the package's bin>` as its command.
-  Estimate: +25–40 lines in `crates/shed-server/src/agents.rs`. The repo is at 9,999 of its 10,000-line cap
-  (`ci/cap.toml`), so it needs a raise first.
+  Estimate: +25–40 lines in `crates/shed-server/src/agents.rs`. The repo is at 9,999 of its 10,000-line cap,
+  so it needs a raise first.
 - Not built: the direct bridge (estimated +500–800 lines: one stream-json module plus its provider data, #64,
   #129). Revisit only if an adapter change grows it well past 110 MB, or the CLI gains documented session listing
   and history replay. Before any such build, check that Anthropic's current terms still allow a plan login in the

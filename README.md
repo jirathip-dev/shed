@@ -148,7 +148,7 @@ shed/
 │   ├── shed-server/   # the per-user server: socket, JSON-RPC, events stream, machines over SSH
 │   └── shed/          # the CLI binary (thin client + `shed serve`)
 ├── tests/              # end-to-end: real PTYs, a fake agent that reports state
-├── docs/               # architecture.md, protocol.md, decisions/, cap-history/
+├── docs/               # architecture.md, protocol.md, decisions/
 └── xtask/ or justfile  # `just check` runs every CI gate locally
 ```
 
@@ -156,7 +156,7 @@ shed/
 - **Dependency direction** is enforced in CI (a small `cargo metadata` check): `shed-core` never depends on the server or
   CLI crates.
 - `docs/` holds `architecture.md` (one page, with a diagram), `protocol.md` (generated from the types), `decisions/`
-  (short ADRs, one per real choice) and `cap-history/`.
+  (short ADRs, one per real choice).
 
 ### Code quality gates (CI blocks a merge on any failure)
 
@@ -170,8 +170,8 @@ shed/
 - **Dependencies:** `cargo deny check` (licences: MIT/Apache/BSD/ISC only; advisories; no duplicate major versions) and
   a lockfile committed; Dependabot weekly, grouped.
 - **Docs:** `cargo doc --no-deps -D warnings` (every public item documented).
-- **Size:** the line cap check (`≤ 6,700` non-test lines across `crates/*/src`), plus a soft per-PR line budget stated in
-  the PR.
+- **Size:** per-file and per-function size rules in `.drover/arch.toml`, plus a soft per-PR line budget stated in the
+  PR.
 - **MSRV:** pinned in `rust-toolchain.toml` and the workspace `rust-version`; CI tests MSRV and stable.
 - **Platforms:** macOS (arm64) and Linux (x86_64, arm64) in the CI matrix.
 
