@@ -315,6 +315,8 @@ All notable changes to this project are documented here. The format follows
   readings; the account's `spend.source` says `usage` or `balance`. Built-in `opencode` and `pi-acp` records run
   on a `deepseek` key account with no user file (OpenCode's model through `OPENCODE_MODEL`). Every record has an
   `id`: the built-in `deepseek` one says it, and a user file without one takes its file's name.
+- `caller = true` in a host's `providers/claude.toml` starts claude lanes, on the ACP adapter and the stream
+  driver, with `CLAUDE_CODE_ENTRYPOINT=shed`; off in the shipped record (A/B in `docs/accounts/caller-ab.md`).
 - `shed account login <provider> <name> --remote` (`account.login` with `remote`) signs in from any device: no browser
   opens on the host, the sign-in link (and a one-time code) comes back unredacted, and the answer goes back with
   `account.answer` (the CLI asks for it): pasted into the login for claude, fetched on the host as the localhost
