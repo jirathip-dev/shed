@@ -126,8 +126,10 @@ fn registry(dir: &Path) -> PathBuf {
     );
     let missing = dir.join("missing.tgz");
     let registry = json!({"version": "1.0.0", "agents": [
-        {"id": "fake", "version": "0.1.0", "distribution": {"binary": binary(&sum)}},
-        {"id": "lister", "version": "0.1.0", "distribution": {"binary": lister}},
+        {"id": "fake", "version": "0.1.0", "name": "Fake Agent", "icon": "https://example.com/fake.svg",
+            "distribution": {"binary": binary(&sum)}},
+        {"id": "lister", "version": "0.1.0", "name": "Lister", "icon": "https://example.com/lister.svg",
+            "distribution": {"binary": lister}},
         {"id": "npx-agent", "version": "1.2.3", "distribution": {"npx": {
             "package": npx, "args": ["--acp"], "env": {"NO_UPDATE": "1"}}}},
         {"id": "no-bin", "version": "1.0.0", "distribution": {"npx": {"package": no_bin}}},

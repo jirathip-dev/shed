@@ -815,11 +815,11 @@ mod tests {
         typed.send(Input::Prompt("go".to_owned())).unwrap();
         let started = shed_core::clock::tokio_now();
         let mut launch = Launch::default();
-        let lane = talk(write, read, err_ours, pid, &mut launch, async |acp| {
+        let lane = Box::pin(talk(write, read, err_ours, pid, &mut launch, async |acp| {
             let mut lane = Lane::new(out, Policy::Ask, rules, Duration::from_secs(5));
             lane.drive(acp, &mut inputs, Path::new("/"), Start::default())
                 .await
-        });
+        }));
         let slept = tokio::time::timeout(Duration::from_hours(2), lane).await;
         let slept = matches!(slept, Ok(Ok(true))).then(|| started.elapsed());
         let mut states = Vec::new();

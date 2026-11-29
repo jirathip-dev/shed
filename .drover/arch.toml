@@ -350,10 +350,6 @@ paths = ["crates/shed-core/src/terminal/mod.rs"]
 max_file_lines = 350
 
 [[collect]]
-dir = "ci/cap.d"
-glob = "*.toml"
-
-[[collect]]
 dir = "docs/acp"
 glob = "**/[!R]*.md"
 

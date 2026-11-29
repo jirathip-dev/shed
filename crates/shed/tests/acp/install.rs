@@ -73,3 +73,77 @@ fn registry_installs_pinned_agents_from_a_fixture() {
     ok(&dir, &["agents", "rm", "npx-agent"]);
     assert!(!dir.join("agents/npx-agent").exists());
 }
+
+#[test]
+fn agents_show_the_record_or_registry_name_and_icon() {
+    let dir = temp_dir("acp-names");
+    let reg = registry(&dir);
+    let reg = reg.to_str().expect("utf-8");
+    let file = dir.join("agents.json");
+    let old = r#"{"agents": [{"id": "lister", "version": "0.0.9", "distribution": "binary", "cmd": ["/old/lister"]}]}"#;
+    std::fs::write(&file, old).expect("an old agents.json");
+    let gone = dir.join("gone.json");
+    let offline = shed(
+        &dir,
+        &[
+            "agents",
+            "add",
+            "fake",
+            "--registry",
+            gone.to_str().expect("utf-8"),
+        ],
+    );
+    assert!(!offline.status.success());
+    assert_eq!(std::fs::read_to_string(&file).expect("agents.json"), old);
+
+    let records = dir.join("providers");
+    std::fs::create_dir_all(&records).expect("providers dir");
+    std::fs::write(records.join("fake.toml"), "name = \"Mine\"\n").expect("record");
+    let local = "name = \"Local\"\nicon = \"data:image/svg+xml,<svg/>\"\n";
+    std::fs::write(records.join("local-agent.toml"), local).expect("record");
+    ok(&dir, &["agents", "add", "fake", "--registry", reg]);
+    ok(&dir, &["agents", "add", "uvx-agent", "--registry", reg]);
+
+    let list: Value = serde_json::from_str(&ok(&dir, &["--json", "agents"])).expect("JSON");
+    let shown = |id: &str| {
+        let a = (list.as_array().expect("a list").iter())
+            .find(|a| a["id"] == id)
+            .unwrap_or_else(|| panic!("{id} listed"));
+        (a["name"].clone(), a["icon"].clone(), a["installed"].clone())
+    };
+    let (name, icon, fake) = shown("fake");
+    assert_eq!(
+        (name, icon),
+        (json!("Mine"), json!("https://example.com/fake.svg"))
+    );
+    assert_eq!(
+        (&fake["name"], &fake["icon"]),
+        (&json!("Fake Agent"), &json!("https://example.com/fake.svg"))
+    );
+    let (name, icon, lister) = shown("lister");
+    assert_eq!(
+        (name, icon),
+        (json!("Lister"), json!("https://example.com/lister.svg"))
+    );
+    assert_eq!(
+        (&lister["version"], &lister["cmd"]),
+        (&json!("0.0.9"), &json!(["/old/lister"]))
+    );
+    let (name, icon, _) = shown("local-agent");
+    assert_eq!(
+        (name, icon),
+        (json!("Local"), json!("data:image/svg+xml,<svg/>"))
+    );
+    let (name, icon, uvx) = shown("uvx-agent");
+    assert_eq!(
+        (name, icon, &uvx["name"]),
+        (Value::Null, Value::Null, &Value::Null)
+    );
+
+    let text = ok(&dir, &["agents"]);
+    assert!(
+        text.contains("  name=Mine  icon=https://example.com/fake.svg\n"),
+        "{text}"
+    );
+    assert!(text.contains("uvx uvx-agent==0.4.0\n"), "{text}");
+}

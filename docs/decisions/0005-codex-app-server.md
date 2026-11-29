@@ -108,7 +108,7 @@ the review-mode entry item and nothing a shed state needs.
   the last argument with stdin closed, a clean exit after the turn's end counted as hibernated, not
   crashed) and takes the session id from the agent's first line. Estimate: `providers/codex.rs` +110–130,
   the driver +40–60, the `[stream]` table in `providers/codex.toml` (data, not counted); about +150–190
-  `src/` lines against `ci/cap.toml`. Lanes passing `--mcp` stay on ACP until the record maps servers to
+  `src/` lines against the line cap. Lanes passing `--mcp` stay on ACP until the record maps servers to
   `-c` overrides.
 - Until then, Codex lanes gain most from #170's `node` start: 1,659 → 1,111 MB for 10 awake lanes, and
   wake 16.0 → 8.8 s.
