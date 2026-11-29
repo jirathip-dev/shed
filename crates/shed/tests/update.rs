@@ -314,8 +314,8 @@ fn a_pass_through_a_symlink_swaps_its_target_and_keeps_the_symlink() {
         .output()
         .expect("runs");
     assert!(out.status.success(), "{out:?}");
-    let line = format!("updated {BUILD} -> {}; serve handed over", host.main);
-    assert!(says(&out).contains(&line), "{out:?}");
+    let handed = format!("updated {BUILD} -> {}; serve handed over", host.main);
+    assert!(says(&out).contains(&handed), "{out:?}");
     assert_eq!(
         std::fs::read_link(&link).expect("still a symlink"),
         host.exe
