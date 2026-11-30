@@ -100,6 +100,23 @@ pub struct Provider {
     pub sandbox: Option<Box<crate::SandboxNeeds>>,
     /// A lock a killed agent leaves in its config folder, cleared before a start once stale.
     pub stale_lock: Option<StaleLock>,
+    /// How a persona's own config folder gets the owner's sign-in from `default_folder`, and nothing else.
+    pub login_share: Option<LoginShare>,
+}
+
+/// The sign-in a persona's config folder shares from the owner's `default_folder`: paths under the config
+/// folder, sign-in only, never settings, MCP config, connectors, instructions, skills or plugins.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct LoginShare {
+    /// Paths symlinked to the owner's: the agent rewrites them in place, so a refresh reaches both.
+    pub link: Vec<String>,
+    /// Paths copied from the owner's: the agent replaces them whole, which would break a link.
+    pub copy: Vec<String>,
+    /// Whether, on a host where `credentials.folder_hash` names the keychain item by folder, the login
+    /// reaches a persona only as the owner's setup token in `token_var`, no file carrying it.
+    pub keychain_token: bool,
 }
 
 /// A lock file in the config folder that an agent killed mid-write leaves behind: an empty one unchanged for
