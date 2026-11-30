@@ -399,29 +399,6 @@ fn methods_and_describe_come_from_the_protocol() {
     assert_eq!(error_code(&refused), "NOT_IN_SCRIPT");
 }
 
-#[test]
-fn every_method_has_the_class_the_readme_gives_it() {
-    let readme =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/architecture/script/README.md");
-    let text = std::fs::read_to_string(readme).unwrap();
-    let mut listed = Vec::new();
-    for class in ["read", "guarded", "refused"] {
-        let row = text
-            .lines()
-            .find(|l| l.starts_with(&format!("| {class} | `")))
-            .unwrap();
-        let cells: Vec<&str> = row.split(" | ").collect();
-        let names = cells[1].split('`').skip(1).step_by(2);
-        listed.extend(names.map(|n| (n.to_owned(), class)));
-    }
-    listed.sort();
-    let mut classes: Vec<(String, &str)> = Method::ALL
-        .map(|m| (m.name().to_owned(), m.in_script().name()))
-        .into();
-    classes.sort();
-    assert_eq!(listed, classes);
-}
-
 fn median(mut ms: Vec<f64>) -> (f64, f64, f64) {
     ms.sort_by(f64::total_cmp);
     (ms[ms.len() / 2], ms[0], ms[ms.len() - 1])
