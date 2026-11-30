@@ -60,7 +60,9 @@ fn antigravity_signs_in_over_acp_into_the_account_s_folder_and_doctor_names_the_
     let row = format!("FAIL  account  {P}/work signed out; fix: shed account login {P} work\n");
     assert!(doctor.contains(&row), "{doctor}");
 
-    let missing = run(&home, &["account", "login", P, "work"]);
+    let missing = shed(&home, &["--dir", h, "account", "login", P, "work"]);
+    assert!(!missing.status.success(), "{missing:?}");
+    let missing = text(&missing);
     assert!(
         missing.contains("fix: shed agents add antigravity-acp"),
         "{missing}"
