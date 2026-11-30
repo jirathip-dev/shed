@@ -36,6 +36,7 @@ shared = [
     "crates/shed-server/src/config/mod.rs",
     "crates/shed/src/main.rs",
     "crates/shed/src/service.rs",
+    "crates/shed-server/src/drivers/launch.rs",
 ]
 
 [[layer]]
@@ -228,6 +229,12 @@ except = ["crates/shed-accounts/src/relay.rs"]
 reason = "shed listens on Unix sockets; the one TCP listener is the relay, on loopback"
 
 [[ban]]
+pattern = "SHED_ACP_"
+paths = ["crates/*/src/**"]
+except = ["crates/shed-server/src/config/**"]
+reason = "a run option is a field of RunParams, which the lane is handed whole (lane/order.rs); a host setting is read in config"
+
+[[ban]]
 pattern = "launchctl"
 paths = ["crates/*/src/**"]
 except = []
@@ -374,6 +381,10 @@ paths = ["crates/shed-core/src/lib.rs"]
 max_file_lines = 45
 
 [[size]]
+paths = ["crates/shed-server/src/drivers/launch.rs"]
+max_file_lines = 110
+
+[[size]]
 paths = ["crates/shed-server/Cargo.toml"]
 max_file_lines = 55
 
@@ -407,7 +418,7 @@ max_file_lines = 340
 
 [[size]]
 paths = [".drover/arch.toml"]
-max_file_lines = 535
+max_file_lines = 545
 
 [[collect]]
 dir = "crates/shed/tests"

@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::{AcpSession, EventKind};
 
 /// How an ACP bridge answers the agent's permission requests.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Policy {
@@ -20,6 +20,7 @@ pub enum Policy {
     /// Pick the first `reject_once` (else `reject_always`) option.
     Deny,
     /// Report `blocked` and wait for `shed approve`.
+    #[default]
     Ask,
     /// Run `judge` for each request and pick by its `allow` or `deny`; it fails closed.
     Judge,
@@ -67,7 +68,7 @@ pub struct RunParams {
     /// ACP, `policy` `judge`: seconds the judge may take before the request is denied (default 30).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge_secs: Option<u64>,
-    /// ACP: continue this session (`$SHED_ACP_RESUME` to the bridge): shed's transcript of it is replayed, then
+    /// ACP: continue this session: shed's transcript of it is replayed, then
     /// the agent loads it (`session/load`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<String>,

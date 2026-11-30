@@ -1,3 +1,4 @@
+pub(crate) mod order;
 pub mod sessions;
 pub mod transcript;
 pub(crate) mod writer;
@@ -5,6 +6,7 @@ pub(crate) mod writer;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
 use std::io;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,6 +30,7 @@ use writer::{Out, Writer};
 
 use crate::Error;
 use crate::drivers::{acp, stream};
+use order::Order;
 use shed_client::Conn;
 
 /// The states only an ACP lane reports, beside `working`, `done` and `error`.
@@ -129,15 +132,12 @@ pub(crate) trait Driver {
     fn forget(&mut self);
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Default)]
 pub(crate) struct Judge {
     pub(crate) cmd: Vec<String>,
     pub(crate) secs: Option<u64>,
-    #[serde(default)]
     pub(crate) labels: BTreeMap<String, String>,
-    #[serde(skip)]
     pub(crate) name: String,
-    #[serde(skip)]
     pub(crate) cwd: PathBuf,
 }
 
@@ -156,6 +156,16 @@ enum Decision {
 }
 
 impl Judge {
+    fn of(run: &shed_proto::RunParams, name: &str, cwd: &Path) -> Self {
+        Self {
+            cmd: run.judge.clone(),
+            secs: run.judge_secs,
+            labels: run.labels.clone(),
+            name: name.to_owned(),
+            cwd: cwd.to_owned(),
+        }
+    }
+
     async fn verdict(&self, ask: &Ask) -> Verdict {
         self.run(ask).await.unwrap_or_else(|reason| Verdict {
             decision: Decision::Deny,
@@ -257,15 +267,20 @@ impl Lane {
 
     fn bridged(
         out: UnboundedSender<Out>,
-        policy: Policy,
+        order: &Order,
         rules: Provider,
         (name, cwd): (&str, &Path),
     ) -> Self {
+        let policy = order.run.policy.unwrap_or_default();
         let mut lane = Self::new(out, policy, rules, turn_idle_timeout());
-        lane.hibernate_set = crate::config::var("SHED_ACP_HIBERNATE_AFTER");
-        let judge = crate::config::var(crate::drivers::launch::JUDGE);
-        lane.judge = (judge.and_then(|j| serde_json::from_str(&j).ok())).unwrap_or_default();
-        (lane.judge.name, lane.judge.cwd) = (name.to_owned(), cwd.to_owned());
+        lane.hibernate_set = if order.run.no_hibernate {
+            Some("0".to_owned())
+        } else {
+            crate::config::hibernate_after()
+        };
+        lane.judge = Judge::of(&order.run, name, cwd);
+        let account = order.run.account.clone().unwrap_or_default();
+        lane.auto = order.auto.then(|| (account, order.socket.clone()));
         lane
     }
 
@@ -794,26 +809,22 @@ fn hibernate_after(set: Option<String>, cache_lifetime: Option<u64>) -> Option<D
     (secs > 0).then(|| Duration::from_secs(secs))
 }
 
-pub fn bridge(
-    cmd: &[String],
-    cwd: &Path,
-    (socket, state): (&Path, &Path),
-    (agent, policy, rules): (&str, Policy, Provider),
-    (stream, why): (bool, Option<&str>),
-) -> Result<i32, Error> {
+pub fn bridge(cmd: &[String], cwd: &Path) -> Result<i32, Error> {
+    let taken = Order::take(io::stderr());
+    rustix::stdio::dup2_stderr(io::stdin()).map_err(io::Error::from)?;
+    let (pty, order) = taken?;
     let name = crate::config::var("SHED").ok_or_else(|| Error::Acp("$SHED is unset".to_owned()))?;
-    let launch = if stream {
-        Launch::Stream(Box::new(stream::Launch::from_env(
-            cmd,
-            rules.clone(),
-            state,
-        )?))
-    } else {
-        Launch::Acp(acp::Launch::from_env()?)
+    let agent = order.run.acp.as_deref().unwrap_or_default();
+    let catalog = crate::providers::Catalog::load(&order.providers).0;
+    let rules = catalog.by_id(agent).cloned().unwrap_or_default();
+    let launch = match &order.driver {
+        order::Driver::Stream => {
+            Launch::Stream(Box::new(stream::Launch::new(cmd, rules.clone(), &order)?))
+        }
+        order::Driver::Acp { .. } => Launch::Acp(acp::Launch::new(&order)?),
     };
-    let at = (socket, state);
-    let result = run(cmd, cwd, at, (agent, policy, rules), (&name, launch, why));
-    if let (Err(e), Ok(mut server)) = (&result, Conn::connect(socket)) {
+    let result = run(cmd, cwd, (pty, &order), (&name, launch, rules));
+    if let (Err(e), Ok(mut server)) = (&result, Conn::connect(&order.socket)) {
         let report = Reported {
             state: "error".to_owned(),
             note: Some(e.to_string()),
@@ -863,17 +874,13 @@ impl Launch {
 fn run(
     cmd: &[String],
     cwd: &Path,
-    (socket, state): (&Path, &Path),
-    (agent, policy, rules): (&str, Policy, Provider),
-    (name, mut launch, why): (&str, Launch, Option<&str>),
+    (master, order): (OwnedFd, &Order),
+    (name, mut launch, rules): (&str, Launch, Provider),
 ) -> Result<i32, Error> {
+    let (socket, state) = (order.socket.as_path(), order.state.as_path());
     let reported = Arc::default();
     let lent = pty_socket(socket, name);
-    let taken = crate::handover::take_over(io::stderr(), 1).map(|(fds, _)| fds.into_iter().next());
-    if let Ok(Some(master)) = taken {
-        rustix::stdio::dup2_stderr(io::stdin()).map_err(io::Error::from)?;
-        writer::lend(master, &lent, Arc::clone(&reported))?;
-    }
+    writer::lend(master, &lent, Arc::clone(&reported))?;
     let tty = File::options().write(true).open("/dev/tty").ok();
     let tty = tty.filter(|t| rustix::io::ioctl_fionbio(t, true).is_ok());
     let (out, outs) = unbounded_channel();
@@ -881,7 +888,7 @@ fn run(
         transcript: None,
         state: state.to_owned(),
         record: shed_proto::SessionRecord {
-            agent: agent.to_owned(),
+            agent: order.run.acp.clone().unwrap_or_default(),
             cwd: cwd.to_owned(),
             ..shed_proto::SessionRecord::default()
         },
@@ -893,17 +900,15 @@ fn run(
         preview: Preview::default(),
     };
     let (typed, mut inputs) = unbounded_channel();
-    let resume = crate::config::var("SHED_ACP_RESUME");
+    let resume = order.run.resume.clone();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()?;
     let writer = runtime.spawn(writer.run(outs));
     runtime.spawn(writer::read_input(typed));
-    let mut lane = Lane::bridged(out, policy, rules, (name, cwd));
-    let auto = crate::config::var(crate::drivers::launch::AUTO_ACCOUNT);
-    lane.auto = auto.map(|on| (on, socket.to_owned()));
-    if let Some(why) = why {
+    let mut lane = Lane::bridged(out, order, rules, (name, cwd));
+    if let order::Driver::Acp { why: Some(why) } = &order.driver {
         lane.say(format!("shed: on ACP: {why}")).ok();
     }
     let result = runtime.block_on(async move {

@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use shed_proto::{ErrorCode, RpcError, Sandbox, SandboxNeeds};
 
-pub(crate) const WRAP_VAR: &str = "SHED_SANDBOX";
-
 pub(crate) struct Own<'a> {
     pub(crate) state: &'a Path,
     pub(crate) providers: &'a Path,
