@@ -70,3 +70,8 @@ answer = "none"
 # The sign-in a persona's own CODEX_HOME shares from default_folder: codex rewrites auth.json in place.
 [login_share]
 link = ["auth.json"]
+
+# The rawInput keys of its execute tool calls that carry the command and the folder.
+[execute]
+command_keys = ["command", "cmd", "script"]
+cwd_keys = ["cwd", "workdir"]

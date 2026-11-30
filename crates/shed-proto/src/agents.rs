@@ -102,6 +102,9 @@ pub struct Provider {
     pub stale_lock: Option<StaleLock>,
     /// How a persona's own config folder gets the owner's sign-in from `default_folder`, and nothing else.
     pub login_share: Option<LoginShare>,
+    /// The `rawInput` keys of an `execute` tool call that carry its command and its folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execute: Option<ExecuteKeys>,
 }
 
 /// The sign-in a persona's config folder shares from the owner's `default_folder`: paths under the config
@@ -117,6 +120,17 @@ pub struct LoginShare {
     /// Whether, on a host where `credentials.folder_hash` names the keychain item by folder, the login
     /// reaches a persona only as the owner's setup token in `token_var`, no file carrying it.
     pub keychain_token: bool,
+}
+
+/// The `rawInput` keys of an agent's `execute` tool call, each list in the order a client tries them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ExecuteKeys {
+    /// The keys that carry the shell command.
+    pub command_keys: Vec<String>,
+    /// The keys that carry the working folder.
+    pub cwd_keys: Vec<String>,
 }
 
 /// A lock file in the config folder that an agent killed mid-write leaves behind: an empty one unchanged for

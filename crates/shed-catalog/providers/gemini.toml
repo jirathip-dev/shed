@@ -7,3 +7,8 @@ config_dir_var = "GEMINI_CLI_HOME"
 install = "npm install -g @google/gemini-cli"
 token_var = "GEMINI_API_KEY"
 model_env = "GEMINI_MODEL"
+
+# The rawInput keys of its execute tool calls that carry the command and the folder.
+[execute]
+command_keys = ["command", "cmd", "script"]
+cwd_keys = ["cwd", "workdir"]

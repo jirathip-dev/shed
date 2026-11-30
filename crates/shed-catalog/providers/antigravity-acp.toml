@@ -44,3 +44,8 @@ answer = "callback"
 # The sign-in a persona's own GEMINI_HOME shares from default_folder: the forced file storage's token.
 [login_share]
 link = ["antigravity-acp/acp_token.json"]
+
+# The rawInput keys of its execute tool calls that carry the command and the folder.
+[execute]
+command_keys = ["CommandLine"]
+cwd_keys = ["Cwd"]

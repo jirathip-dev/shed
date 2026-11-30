@@ -118,9 +118,22 @@ impl Catalog {
         {
             table.insert("id".to_owned(), agent.into());
         }
-        let provider = table
+        let provider: Provider = table
             .try_into()
             .map_err(|e: toml::de::Error| e.to_string())?;
+        let keys = provider
+            .execute
+            .iter()
+            .flat_map(|e| [&e.command_keys, &e.cwd_keys]);
+        if keys
+            .into_iter()
+            .any(|k| k.is_empty() || k.iter().any(String::is_empty))
+        {
+            return Err(format!(
+                "{}: [execute] command_keys and cwd_keys each need one key or more, none empty",
+                provider.id
+            ));
+        }
         let source = source.to_owned();
         self.entries
             .insert(agent.to_owned(), Entry { provider, source });

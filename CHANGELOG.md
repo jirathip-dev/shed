@@ -331,6 +331,9 @@ All notable changes to this project are documented here. The format follows
   built-in claude, codex and antigravity-acp records carry it with their `config_dir_var` (codex and
   antigravity-acp gain `default_folder`), and a new built-in `copilot-365` record has none: copilot-chat cannot
   move its folder. `shed agents --json`, the `agents` method and `Catalog::built_in` show it.
+- A provider record's `[execute]` table names the `rawInput` keys of an `execute` tool call that carry its
+  command and its folder (`command_keys`, `cwd_keys`); the built-in ACP records set them, a file in
+  `<config>/providers/` replaces them, and `shed agents --json` shows them under `provider.execute`.
 
 ### Changed
 
