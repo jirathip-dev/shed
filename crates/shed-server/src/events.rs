@@ -46,7 +46,7 @@ fn line(event: &Event) -> Line {
 
 fn mask(v: &mut Value) {
     match v {
-        Value::String(s) => *s = shed_core::redact(s),
+        Value::String(s) => *s = shed_core::redact(s, None),
         Value::Array(a) => a.iter_mut().for_each(mask),
         Value::Object(o) => o.values_mut().for_each(mask),
         _ => {}
