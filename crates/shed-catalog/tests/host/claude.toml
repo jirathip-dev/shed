@@ -3,3 +3,7 @@ limit = [
 ]
 # a comment
 resets = ["until "]
+
+[execute]
+command_keys = ["Shell"]
+cwd_keys = ["Dir"]

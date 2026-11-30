@@ -1,0 +1,8 @@
+# Microsoft 365 Copilot, through copilot-chat. It has no config_dir_var: copilot-chat names no variable for its
+# folder and keeps its sign-in in the user's keychain, so every run of it is on the owner's one sign-in and setup.
+# A file of the same name in <config>/providers/ overrides keys of this one.
+id = "copilot-365"
+agent = "copilot-365"
+login = "copilot-chat login"
+status = "copilot-chat status"
+logout = "copilot-chat logout"

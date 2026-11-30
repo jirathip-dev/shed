@@ -147,3 +147,28 @@ fn agents_show_the_record_or_registry_name_and_icon() {
     );
     assert!(text.contains("uvx uvx-agent==0.4.0\n"), "{text}");
 }
+
+#[test]
+fn agents_json_carries_each_records_execute_keys_and_an_override_replaces_them() {
+    let dir = temp_dir("acp-execute");
+    let records = dir.join("providers");
+    std::fs::create_dir_all(&records).expect("providers dir");
+    let over = "[execute]\ncommand_keys = [\"Shell\"]\ncwd_keys = [\"Dir\"]\n";
+    std::fs::write(records.join("claude.toml"), over).expect("record");
+    let list: Value = serde_json::from_str(&ok(&dir, &["--json", "agents"])).expect("JSON");
+    let execute = |id: &str| {
+        let a = (list.as_array().expect("a list").iter())
+            .find(|a| a["id"] == id)
+            .unwrap_or_else(|| panic!("{id} listed"));
+        a["provider"].get("execute").cloned()
+    };
+    assert_eq!(
+        execute("claude-acp"),
+        Some(json!({"command_keys": ["Shell"], "cwd_keys": ["Dir"]}))
+    );
+    assert_eq!(
+        execute("antigravity-acp"),
+        Some(json!({"command_keys": ["CommandLine"], "cwd_keys": ["Cwd"]}))
+    );
+    assert_eq!(execute("deepseek"), None);
+}

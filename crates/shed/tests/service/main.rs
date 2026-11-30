@@ -8,6 +8,7 @@ mod common;
 mod doctor;
 mod drift;
 mod install;
+mod login_share;
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};

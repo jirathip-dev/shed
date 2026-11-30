@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use shed_catalog::Catalog;
-use shed_proto::{AgentInfo, DriverKind, Picked, StaleLock};
+use shed_proto::{AgentInfo, DriverKind, ExecuteKeys, Picked, StaleLock};
 
 fn host() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/host")
@@ -12,6 +12,13 @@ fn owned(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         .iter()
         .map(|&(k, v)| (k.to_owned(), v.to_owned()))
         .collect()
+}
+
+fn keys(command: &[&str], cwd: &[&str]) -> ExecuteKeys {
+    ExecuteKeys {
+        command_keys: words(command),
+        cwd_keys: words(cwd),
+    }
 }
 
 fn words(text: &[&str]) -> Vec<String> {
@@ -31,6 +38,7 @@ fn each_built_in_record_is_one_file_under_its_id_and_gemini_has_one_id() {
             ("antigravity-acp", "built-in"),
             ("claude-acp", "built-in"),
             ("codex-acp", "built-in"),
+            ("copilot-365", "built-in"),
             ("deepseek", "built-in"),
             ("gemini", "built-in"),
             ("opencode", "built-in"),
@@ -73,8 +81,13 @@ fn a_host_file_sets_its_keys_over_the_built_in_record_and_a_bad_one_is_skipped()
         .iter()
         .filter_map(|b| b.split(".toml: ").next())
         .collect();
-    let want = ["codex", "new"].map(|n| host().join(n).display().to_string());
+    let want = ["codex", "empty", "new"].map(|n| host().join(n).display().to_string());
     assert_eq!(named, want, "{bad:?}");
+    assert!(
+        bad.iter().any(|b| b.ends_with(".toml: empty: [execute] command_keys and cwd_keys each need one key or more, none empty")),
+        "{bad:?}"
+    );
+    assert_eq!(claude.execute, Some(keys(&["Shell"], &["Dir"])));
 }
 
 #[test]
@@ -171,4 +184,25 @@ fn claudes_record_names_its_refresh_lock_and_the_60_s_window() {
         secs: 60,
     };
     assert_eq!(claude.stale_lock, Some(lock));
+}
+
+#[test]
+fn each_acp_record_names_its_execute_keys_and_an_empty_name_is_refused() {
+    let catalog = Catalog::built_in();
+    let execute = |id: &str| catalog.by_id(id).and_then(|p| p.execute.clone());
+    assert_eq!(
+        execute("antigravity-acp"),
+        Some(keys(&["CommandLine"], &["Cwd"]))
+    );
+    let common = keys(&["command", "cmd", "script"], &["cwd", "workdir"]);
+    for id in ["claude-acp", "codex-acp", "gemini", "opencode", "pi-acp"] {
+        assert_eq!(execute(id), Some(common.clone()), "{id}");
+    }
+    assert_eq!(execute("deepseek"), None);
+    let row = "[execute]\ncommand_keys = [\"\"]\ncwd_keys = [\"cwd\"]";
+    let refused = catalog.over("codex", row).err().unwrap_or_default();
+    assert!(
+        refused.starts_with("codex: codex-acp: [execute]"),
+        "{refused}"
+    );
 }

@@ -98,6 +98,13 @@ impl Watch {
     fn reply(&mut self, terminal: &str) {
         self.until(|e| e["name"] == json!(terminal) && e["event"] == json!("reply"));
     }
+
+    fn reply_and_moves(&mut self, terminal: &str, moves: usize) {
+        self.reply(terminal);
+        while self.moves.len() < moves {
+            self.until(|e| e["event"] == json!("account"));
+        }
+    }
 }
 
 fn refused(dir: &Path, name: &str) -> String {
@@ -179,7 +186,7 @@ fn account_use_moves_the_auto_and_default_lanes_and_leaves_a_named_one() {
     let used = json_of(&dir, &["account", "use", "fake", "b", "--json"]);
     let stayed = json!([{"terminal": "l3", "why": "on named account c"}]);
     assert_eq!(used, json!({"moved": ["l1", "l2"], "stayed": stayed}));
-    watch.reply("l2");
+    watch.reply_and_moves("l2", 2);
     let mut owner: Vec<_> = (watch.moves.iter())
         .map(|(n, e)| {
             (
