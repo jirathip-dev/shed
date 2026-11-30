@@ -222,8 +222,8 @@ pub async fn status(
             } else {
                 AccountState::SignedOut
             },
-            who: status.who.as_deref().map(redact),
-            line: redact(&status.line).chars().take(LINE).collect(),
+            who: status.who.as_deref().map(|w| redact(w, None)),
+            line: redact(&status.line, None).chars().take(LINE).collect(),
             checked_at: Some(now),
             ..reading
         };
