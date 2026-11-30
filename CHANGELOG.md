@@ -326,6 +326,9 @@ All notable changes to this project are documented here. The format follows
   provider record's `name` and `icon` keys set or override them (for a local agent the registry does not list),
   and `shed agents` and the `agents` method's `AgentInfo` show the resolved `name` and `icon`. Agents installed
   earlier take the registry's on the next `add`; an old `agents.json` loads as before.
+- A provider record's `[execute]` table names the `rawInput` keys of an `execute` tool call that carry its
+  command and its folder (`command_keys`, `cwd_keys`); the built-in ACP records set them, a file in
+  `<config>/providers/` replaces them, and `shed agents --json` shows them under `provider.execute`.
 
 ### Changed
 

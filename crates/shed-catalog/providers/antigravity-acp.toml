@@ -39,3 +39,8 @@ AGY_ACP_FORCE_FILE_STORAGE = "1"
 [remote_login]
 link = "https://accounts.google.com/"
 answer = "callback"
+
+# The rawInput keys of its execute tool calls that carry the command and the folder.
+[execute]
+command_keys = ["CommandLine"]
+cwd_keys = ["Cwd"]

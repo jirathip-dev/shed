@@ -100,6 +100,20 @@ pub struct Provider {
     pub sandbox: Option<Box<crate::SandboxNeeds>>,
     /// A lock a killed agent leaves in its config folder, cleared before a start once stale.
     pub stale_lock: Option<StaleLock>,
+    /// The `rawInput` keys of an `execute` tool call that carry its command and its folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execute: Option<ExecuteKeys>,
+}
+
+/// The `rawInput` keys of an agent's `execute` tool call, each list in the order a client tries them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ExecuteKeys {
+    /// The keys that carry the shell command.
+    pub command_keys: Vec<String>,
+    /// The keys that carry the working folder.
+    pub cwd_keys: Vec<String>,
 }
 
 /// A lock file in the config folder that an agent killed mid-write leaves behind: an empty one unchanged for

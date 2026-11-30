@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json, to_value};
 use shed_proto::{
     AcpSession, AcpUsage, Agent, AgentInfo, ApprovalOption, Cache, DriverKind, EmitParams, Event,
-    EventKind, EventsParams, MatchParams, Matched, Medians, Method, ModelParams, Provider, Quota,
-    SessionRecord, State, Tokens,
+    EventKind, EventsParams, ExecuteKeys, MatchParams, Matched, Medians, Method, ModelParams,
+    Provider, Quota, SessionRecord, State, Tokens,
 };
 
 use crate::terminal::{RESOURCES, done, info};
@@ -236,6 +236,10 @@ fn agent_info() -> AgentInfo {
         name: Some("Fake".into()),
         driver: DriverKind::Acp,
         stream: None,
+        execute: Some(ExecuteKeys {
+            command_keys: strings(&["command"]),
+            cwd_keys: strings(&["cwd"]),
+        }),
         ..Provider::default()
     };
     AgentInfo {
