@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::process::Command;
 
 use serde_json::{Value, json};
 
@@ -13,6 +14,32 @@ fn run(home: &Path, args: &[&str]) -> String {
     let out = shed(home, &[&["--dir", d], args].concat());
     assert!(out.status.success(), "{args:?}: {out:?}");
     text(&out)
+}
+
+fn agents(home: &Path, args: &[&str]) {
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_agy.py");
+    let cmd = [&["python3", fake.to_str().expect("utf-8")], args].concat();
+    let agents =
+        json!({"agents": [{"id": P, "version": "1.5.2", "distribution": "binary", "cmd": cmd}]});
+    std::fs::write(home.join("agents.json"), agents.to_string()).expect("agents.json");
+}
+
+fn assert_server_stopped(home: &Path, login: &str) {
+    let folder = home.join("accounts/antigravity-acp/work");
+    let pid = std::fs::read_to_string(folder.join("agy.pid")).expect("agy.pid");
+    let alive = Command::new("kill")
+        .args(["-0", &pid])
+        .output()
+        .expect("kill -0");
+    assert!(
+        !alive.status.success(),
+        "ACP server {pid} still runs: {login}"
+    );
+    assert!(
+        !folder.join("lingered").exists(),
+        "login waited out the ACP server: {login}"
+    );
+    assert_eq!(status(home)["login"], Value::Null, "{login}");
 }
 
 fn status(home: &Path) -> Value {
@@ -33,16 +60,15 @@ fn antigravity_signs_in_over_acp_into_the_account_s_folder_and_doctor_names_the_
     let row = format!("FAIL  account  {P}/work signed out; fix: shed account login {P} work\n");
     assert!(doctor.contains(&row), "{doctor}");
 
-    let missing = run(&home, &["account", "login", P, "work"]);
+    let missing = shed(&home, &["--dir", h, "account", "login", P, "work"]);
+    assert!(!missing.status.success(), "{missing:?}");
+    let missing = text(&missing);
     assert!(
         missing.contains("fix: shed agents add antigravity-acp"),
         "{missing}"
     );
 
-    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_agy.py");
-    let agents = json!({"agents": [{"id": P, "version": "1.5.2", "distribution": "binary",
-        "cmd": ["python3", fake.to_str().expect("utf-8")]}]});
-    std::fs::write(home.join("agents.json"), agents.to_string()).expect("agents.json");
+    agents(&home, &[]);
     let login = run(&home, &["account", "login", P, "work"]);
     assert!(
         login
@@ -52,6 +78,7 @@ fn antigravity_signs_in_over_acp_into_the_account_s_folder_and_doctor_names_the_
         "{login}"
     );
     assert!(token.is_file(), "{login}");
+    assert_server_stopped(&home, &login);
     let ready = status(&home);
     assert_eq!(
         (&ready["state"], &ready["line"]),
@@ -62,5 +89,20 @@ fn antigravity_signs_in_over_acp_into_the_account_s_folder_and_doctor_names_the_
     assert!(ls.contains("antigravity-acp/work  ready  "), "{ls}");
 
     std::fs::remove_file(&token).expect("rm token");
+    assert_eq!(status(&home)["state"], "signed-out");
+}
+
+#[test]
+fn a_failed_antigravity_sign_in_exits_non_zero_with_the_error_and_stops_the_acp_server() {
+    let home = temp_dir("antigravity-fail");
+    let h = home.to_str().expect("utf-8");
+    let _server = Server::with_env(&home, "3600", &[("HOME", h)]);
+    run(&home, &["account", "add", P, "work"]);
+    agents(&home, &["fail"]);
+    let out = shed(&home, &["--dir", h, "account", "login", P, "work"]);
+    let login = text(&out);
+    assert!(!out.status.success(), "{login}");
+    assert!(login.contains("sign-in failed: "), "{login}");
+    assert_server_stopped(&home, &login);
     assert_eq!(status(&home)["state"], "signed-out");
 }

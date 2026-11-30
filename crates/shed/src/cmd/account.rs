@@ -232,7 +232,10 @@ fn login(cx: &Cx<'_>, terminal: &str) -> anyhow::Result<()> {
             shown = screen;
         }
         if waited.terminal.state == State::Exited {
-            return Ok(());
+            return match waited.terminal.exit {
+                Some(code) if code != 0 => anyhow::bail!("login failed: it exited {code}"),
+                _ => Ok(()),
+            };
         }
     }
 }
