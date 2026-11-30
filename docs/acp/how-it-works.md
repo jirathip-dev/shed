@@ -3,7 +3,8 @@
 `run --acp` starts an ordinary terminal whose program is shed's bridge (`shed acp-bridge -- <agent command>`,
 hidden). Serve hands the bridge its terminal and its order, the whole run request with what serve decided for it
 (driver, sandbox prefix, auto account, its own paths), in one message on the bridge's stderr; the bridge reads its
-options only from that order. The bridge speaks ACP through the [`agent-client-protocol`](https://crates.io/crates/agent-client-protocol) SDK on a
+options only from that order, so its old `--socket`, `--state`, `--policy`, `--agent`, `--providers`, `--stream`
+and `--why` flags are gone. The bridge speaks ACP through the [`agent-client-protocol`](https://crates.io/crates/agent-client-protocol) SDK on a
 tokio runtime of its own. It runs the adapter with piped stdio, sends `initialize` (no `fs` or `terminal` client
 capabilities) and `session/new` (the terminal's cwd and MCP servers) or `session/load`, and then:
 

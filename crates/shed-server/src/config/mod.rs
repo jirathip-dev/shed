@@ -8,12 +8,10 @@ pub use sessions::*;
 pub use terminal::*;
 pub use update::*;
 
-/// The host's own hibernate delay in seconds, which a lane's agent never inherits.
-pub const HIBERNATE_VAR: &str = "SHED_ACP_HIBERNATE_AFTER";
+pub(crate) const HIBERNATE_VAR: &str = "SHED_ACP_HIBERNATE_AFTER";
 
-/// `$SHED_ACP_HIBERNATE_AFTER`, when set.
 #[must_use]
-pub fn hibernate_after() -> Option<String> {
+pub(crate) fn hibernate_after() -> Option<String> {
     var(HIBERNATE_VAR)
 }
 

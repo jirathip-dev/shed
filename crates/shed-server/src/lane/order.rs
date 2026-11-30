@@ -90,8 +90,10 @@ mod tests {
 
     #[test]
     fn an_order_over_the_socket_buffer_arrives_whole() {
-        let mut order = Order::default();
-        order.wrap = vec!["x".repeat(300 << 10)];
+        let order = Order {
+            wrap: vec!["x".repeat(300 << 10)],
+            ..Order::default()
+        };
         let (ours, theirs) = UnixStream::pair().expect("a pair");
         let (pty, _other) = UnixStream::pair().expect("a pty stand-in");
         let reader = std::thread::spawn(move || Order::take(&theirs).map(|(_, o)| o));
