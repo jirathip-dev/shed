@@ -233,6 +233,12 @@ except = ["crates/shed-accounts/src/relay.rs"]
 reason = "shed listens on Unix sockets; the one TCP listener is the relay, on loopback"
 
 [[ban]]
+pattern = "SHED_ACP_"
+paths = ["crates/*/src/**"]
+except = ["crates/shed-server/src/config/**"]
+reason = "a run option is a field of RunParams, which the lane is handed whole (lane/order.rs); a host setting is read in config"
+
+[[ban]]
 pattern = "launchctl"
 paths = ["crates/*/src/**"]
 except = []
@@ -377,6 +383,10 @@ max_file_lines = 30
 [[size]]
 paths = ["crates/shed-core/src/lib.rs"]
 max_file_lines = 45
+
+[[size]]
+paths = ["crates/shed-server/src/drivers/launch.rs"]
+max_file_lines = 110
 
 [[size]]
 paths = ["crates/shed-server/Cargo.toml"]

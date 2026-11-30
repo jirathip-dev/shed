@@ -123,7 +123,7 @@ impl Registry {
                         info.idle_after,
                         &history,
                         &[("SHED".to_owned(), info.name.clone())],
-                        false,
+                        None,
                     )
                     .ok()
                     .map(Arc::new);

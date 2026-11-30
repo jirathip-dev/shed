@@ -27,6 +27,7 @@ use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::Error;
+use crate::lane::order::Order;
 use crate::lane::{Ask, Driver, Heard, Opened, Start, Stop, Tool};
 
 type AcpResult<T> = Result<T, agent_client_protocol::Error>;
@@ -118,18 +119,16 @@ pub(crate) struct Launch {
     mcp: Vec<McpServer>,
     meta: Option<Meta>,
     model: Option<String>,
+    wrap: Vec<String>,
     pub(crate) account: shed_accounts::env::Injected,
 }
 
 impl Launch {
-    pub(crate) fn from_env() -> Result<Self, Error> {
-        let mcp = crate::config::var("SHED_ACP_MCP").unwrap_or_default();
-        let mcp = serde_json::from_str::<Vec<Value>>(&mcp).unwrap_or_default();
-        let meta = crate::config::var("SHED_ACP_META").and_then(|m| serde_json::from_str(&m).ok());
-        let mcp = mcp_servers(&mcp).map_err(Error::Acp)?;
+    pub(crate) fn new(order: &Order) -> Result<Self, Error> {
         Ok(Self {
-            mcp,
-            meta,
+            mcp: mcp_servers(&order.run.mcp_servers).map_err(Error::Acp)?,
+            meta: order.run.meta.clone(),
+            wrap: order.wrap.clone(),
             ..Self::default()
         })
     }
@@ -449,7 +448,7 @@ pub(crate) async fn run<T>(
     launch: &mut Launch,
     main: impl AsyncFnOnce(&mut Acp) -> Result<T, String>,
 ) -> Result<(Child, T), Error> {
-    let (child, stdin, stdout, stderr) = start(cmd, cwd, &launch.account)?;
+    let (child, stdin, stdout, stderr) = start(cmd, cwd, (&launch.account, &launch.wrap))?;
     let pid = child.id().and_then(|p| i32::try_from(p).ok());
     let done = Box::pin(talk(stdin, stdout, stderr, pid, launch, main)).await?;
     Ok((child, done))
@@ -511,12 +510,12 @@ async fn connect<T>(
 fn start(
     cmd: &[String],
     cwd: &Path,
-    account: &shed_accounts::env::Injected,
+    (account, wrap): (&shed_accounts::env::Injected, &[String]),
 ) -> Result<(Child, ChildStdin, ChildStdout, ChildStderr), Error> {
     let (program, args) = cmd
         .split_first()
         .ok_or_else(|| Error::Acp("empty agent command".to_owned()))?;
-    let mut child = super::launch::agent(program, args, cwd, account)
+    let mut child = super::launch::agent(program, args, cwd, account, wrap)
         .map_err(|e| Error::Acp(format!("{program}: {e}")))?;
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
@@ -536,7 +535,7 @@ fn oneshot<T>(
         .build()?;
     runtime.block_on(async {
         let none = shed_accounts::env::Injected::default();
-        let (child, stdin, stdout, stderr) = start(cmd, cwd, &none)?;
+        let (child, stdin, stdout, stderr) = start(cmd, cwd, (&none, &[]))?;
         let talk = connect(stdin, stdout, stderr, async |cx, _, _, _| {
             let can = handshake(&cx).await?;
             act(cx, can).await

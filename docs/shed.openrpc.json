@@ -2257,7 +2257,7 @@
               "string",
               "null"
             ],
-            "description": "ACP: continue this session (`$SHED_ACP_RESUME` to the bridge): shed's transcript of it is replayed, then\nthe agent loads it (`session/load`)."
+            "description": "ACP: continue this session: shed's transcript of it is replayed, then\nthe agent loads it (`session/load`)."
           }
         },
         {

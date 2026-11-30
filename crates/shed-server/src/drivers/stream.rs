@@ -12,6 +12,7 @@ use tokio::process::{Child, ChildStdout};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::Error;
+use crate::lane::order::Order;
 use crate::lane::{Driver, Heard, Opened, Start, Stop, sessions};
 
 pub(crate) trait Wire: Send {
@@ -102,20 +103,21 @@ pub(crate) struct Launch {
     cwd: PathBuf,
     session: String,
     resumed: bool,
+    wrap: Vec<String>,
     pub(crate) account: shed_accounts::env::Injected,
 }
 
 impl Launch {
-    pub(crate) fn from_env(cmd: &[String], record: Provider, state: &Path) -> Result<Self, Error> {
-        let mcp = crate::config::var("SHED_ACP_MCP").unwrap_or_default();
-        let mcp: Vec<Value> = serde_json::from_str(&mcp).unwrap_or_default();
+    pub(crate) fn new(cmd: &[String], record: Provider, order: &Order) -> Result<Self, Error> {
+        let mcp = order.run.mcp_servers.clone();
         let shown = super::acp::mcp_servers(&mcp).map_err(Error::Acp)?;
         Ok(Self {
             record,
-            state: state.to_owned(),
+            state: order.state.clone(),
             cmd: cmd.to_vec(),
             shown: super::acp::redacted(&shown),
             mcp,
+            wrap: order.wrap.clone(),
             ..Self::default()
         })
     }
@@ -160,8 +162,9 @@ impl Agent {
             args.extend(with(&record.mcp, "{file}", &file.to_string_lossy()));
         }
         let (program, args) = args.split_first().ok_or("empty agent command")?;
-        let mut child = super::launch::agent(program, args, &launch.cwd, &launch.account)
-            .map_err(|e| format!("{program}: {e}"))?;
+        let mut child =
+            super::launch::agent(program, args, &launch.cwd, &launch.account, &launch.wrap)
+                .map_err(|e| format!("{program}: {e}"))?;
         let (Some(mut stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
