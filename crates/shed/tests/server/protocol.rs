@@ -148,6 +148,11 @@ fn a_server_serves_its_protocol_and_the_previous_one_and_refuses_the_rest() {
         let (_, _, after) = c.call(2, "ls", &json!({}));
         (line, reply, after)
     };
+    let served = || {
+        let mut hello = ours();
+        hello["exe"] = json!(env!("CARGO_BIN_EXE_shed"));
+        hello
+    };
     let refused = |line: &str, client: &str, side: &str| {
         assert_eq!(
             line,
@@ -158,12 +163,12 @@ fn a_server_serves_its_protocol_and_the_previous_one_and_refuses_the_rest() {
     };
 
     let (_, reply, after) = hello(PROTOCOL, Some(PROTOCOL - 1));
-    assert_eq!(reply["result"], ours(), "a client on N gets N's hello");
+    assert_eq!(reply["result"], served(), "a client on N gets N's hello");
     assert_eq!(reply["result"]["oldest"], OLDEST_PROTOCOL);
     assert!(after["result"].is_array(), "{after}");
 
     let (_, reply, after) = hello(PROTOCOL - 1, None);
-    let mut previous = ours();
+    let mut previous = served();
     previous["protocol"] = json!(PROTOCOL - 1);
     previous.as_object_mut().expect("object").remove("oldest");
     assert_eq!(
@@ -173,7 +178,7 @@ fn a_server_serves_its_protocol_and_the_previous_one_and_refuses_the_rest() {
     assert!(after["result"].is_array(), "{after}");
 
     let (_, reply, _) = hello(PROTOCOL + 1, Some(PROTOCOL));
-    assert_eq!(reply["result"], ours(), "a newer client that accepts N");
+    assert_eq!(reply["result"], served(), "a newer client that accepts N");
 
     let (line, _, after) = hello(OLDEST_PROTOCOL - 1, None);
     refused(
@@ -203,7 +208,7 @@ fn a_server_serves_its_protocol_and_the_previous_one_and_refuses_the_rest() {
     let (_, _, reply) = same.call(1, "hello", &other_build);
     assert_eq!(
         reply["result"],
-        ours(),
+        served(),
         "same protocol, other build: accepted"
     );
 }
