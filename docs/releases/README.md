@@ -1,6 +1,6 @@
 # Releases (#160)
 
-shed ships as CI's signed release builds, the way drover does (drover's `docs/releases.md`), so no host has to
+shed ships as CI's signed release builds, the way drover does (drover's releases doc), so no host has to
 build it from source with `cargo install`. One topic a file:
 
 - [workflow.md](workflow.md): the release workflow, its tags, signing and failures
