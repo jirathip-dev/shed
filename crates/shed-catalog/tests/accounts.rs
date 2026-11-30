@@ -1,5 +1,3 @@
-//! The records' account keys through the status and usage readers.
-
 use shed_catalog::Catalog;
 use shed_proto::{Provider, Status, Usage, Window, when};
 

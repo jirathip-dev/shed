@@ -1,6 +1,3 @@
-//! The token proxy's per-run keys: `shk-` and 48 hex digits, made by `run` for one terminal on another
-//! machine; `proxy-keys.json` (0600) holds each one's sha256, never the key.
-
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Read as _;
@@ -29,10 +26,6 @@ pub struct Keys {
     file: PathBuf,
 }
 
-/// `bytes` random bytes from `/dev/urandom`, as hex.
-///
-/// # Errors
-/// `IO` when `/dev/urandom` cannot be read.
 pub fn random_hex(bytes: usize) -> Result<String, RpcError> {
     let mut buf = vec![0; bytes];
     let read = fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf));
@@ -75,11 +68,6 @@ impl Keys {
         Ok(out)
     }
 
-    /// A new live key for `terminal` on `provider`'s `account`, `auto` when the run may switch: the key and
-    /// what is kept of it.
-    ///
-    /// # Errors
-    /// `IO` when no random bytes can be read or the file cannot be written.
     pub fn mint(
         &self,
         terminal: &str,
@@ -135,10 +123,6 @@ impl Keys {
         changed.unwrap_or_default()
     }
 
-    /// Stops key `id` signing at once.
-    ///
-    /// # Errors
-    /// `INVALID_PARAMS` when no live key has that id.
     pub fn revoke(&self, id: &str) -> Result<(), RpcError> {
         match self.change(|k| k.id == id, |k| k.state = KeyState::Revoked) {
             0 => Err(RpcError::new(

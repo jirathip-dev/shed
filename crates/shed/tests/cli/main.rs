@@ -1,7 +1,3 @@
-//! The CLI end to end, against a real server.
-//!
-//! The human and JSON output is checked against `tests/golden/cli.txt` (the temp dir and pids
-//! normalised). Regenerate with `just generate` (the tests in `golden.rs`).
 #![cfg(test)]
 
 mod attach;

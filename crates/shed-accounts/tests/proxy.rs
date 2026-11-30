@@ -1,7 +1,3 @@
-//! The token proxy, moved from drover's: a live key's call goes upstream signed with the account's token and
-//! none of the caller's auth headers; a path outside the record's `proxy.paths` is refused before the token
-//! file opens; a revoked, ended or unknown key never reaches upstream; an upstream 401 marks the token
-//! `rejected` once, and the proxy answers 401 itself until a new token is saved.
 #![cfg(test)]
 
 use std::collections::BTreeMap;

@@ -313,7 +313,8 @@ max_file_lines = 100000
 max_fn_lines = 105
 
 [comments]
-policy = "on"
+policy = "strict"
+except = ["crates/shed-proto/src/**"]
 
 [[size]]
 paths = ["crates/*/src/**/*.rs"]

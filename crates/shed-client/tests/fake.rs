@@ -1,4 +1,3 @@
-//! The fake server through the real client: answers, errors, what it saw, streams, and its temp folder.
 #![cfg(test)]
 
 use serde_json::{Value, json};

@@ -1,4 +1,3 @@
-//! The gap check the build runs on each `flows/*.md` (the shipped tables pass, a gap or an untimed busy state fails the build, `docs/flows.md` is their chart: `just generate`), and the engine stepping the generated tables with time as a number.
 #![cfg(test)]
 
 #[path = "../../../build/flows.rs"]

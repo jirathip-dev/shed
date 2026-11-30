@@ -1,7 +1,3 @@
-//! `account use`: the owner's switch moves every live lane on `auto` or `default` to the named account (the
-//! session's files copied, the session loaded, `why: owner`), leaves a lane on another named account, sends the
-//! go-on prompt only to a lane that was rate-limited, writes nothing under `default`'s folder, and a lane moved
-//! off `default` follows `auto` on its next limit; a target that is not a ready named account is refused.
 #![cfg(test)]
 
 mod common;

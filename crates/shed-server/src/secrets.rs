@@ -1,6 +1,3 @@
-//! shed's own secrets (a VM provider's key): one store on the main host, the `shed-secret` Keychain service on
-//! macOS, else `secrets/` beside the state file.
-
 use std::path::Path;
 
 use shed_secrets::{Error, Place, Store};

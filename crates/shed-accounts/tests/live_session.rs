@@ -1,11 +1,3 @@
-//! Live: a Claude Code session made in one config folder loads in another once its `session_files` are copied
-//! there, which is what an account switch on a limit relies on (docs/architecture/accounts/adr.md). It needs
-//! `claude` on `PATH` and two signed-in config folders, e.g. two accounts' folders from `shed account ls`:
-//!
-//! ```sh
-//! SHED_LIVE_FROM=<folder A> SHED_LIVE_TO=<folder B> \
-//!   cargo test -p shed-accounts --test live_session -- --ignored --nocapture
-//! ```
 #![cfg(test)]
 
 use std::fs;

@@ -1,5 +1,3 @@
-//! `outline` on a real file: its result, and each limit it can go over, with small limits.
-
 use std::fs;
 
 use shed_proto::{Kind, Lang, OutlineParams};

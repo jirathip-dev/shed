@@ -1,4 +1,3 @@
-//! The fixed scripts' gate (exact counts, and ceilings) and `just script-bench`'s report of targets 3, 4 and 5, and big.js's hold.
 #![cfg(test)]
 
 #[path = "common/answers.rs"]

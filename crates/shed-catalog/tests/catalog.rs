@@ -1,5 +1,3 @@
-//! The catalog's layers, its built-in records and `pick`.
-
 use std::path::{Path, PathBuf};
 
 use shed_catalog::Catalog;

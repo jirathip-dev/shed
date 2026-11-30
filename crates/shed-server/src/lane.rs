@@ -1,15 +1,3 @@
-//! A lane: `shed run --acp` starts [`bridge`] as an ordinary terminal's program. It runs the agent
-//! through its driver and turns what the agent says into shed events (`emit`), reported states and a
-//! JSONL transcript that `read` renders.
-//!
-//! The bridge reads its PTY in raw mode: a line framed by [`frame`](shed_proto::frame) (`send`, `approve`, `cancel`,
-//! `model`), a plain line typed in `attach` (a prompt), or `Esc` / `Ctrl+C` alone (cancel).
-//!
-//! Its own tokio runtime runs the driver and the lane on this thread and, on one worker beside it, a
-//! task reading the PTY into [`Input`]s and one draining the lane's outputs into the transcript, the
-//! terminal and the server (as notifications), a batch at a time. The transcript is the session's own
-//! (`sessions`), whatever terminal runs it.
-
 pub mod sessions;
 pub mod transcript;
 pub(crate) mod writer;
@@ -806,27 +794,6 @@ fn hibernate_after(set: Option<String>, cache_lifetime: Option<u64>) -> Option<D
     (secs > 0).then(|| Duration::from_secs(secs))
 }
 
-/// Runs the ACP adapter `cmd` in `cwd` for terminal `$SHED` of the server on `socket` (state file
-/// `state`) as agent `agent`: `initialize`, then `session/load` of `$SHED_ACP_RESUME` (shed's transcript of
-/// it replayed first, the agent's own replay dropped) or `session/new`, both with the MCP servers in
-/// `$SHED_ACP_MCP` and the `_meta` in `$SHED_ACP_META`, then prompts, updates and permission requests until the agent exits, reading its limit and expired-login
-/// lines by `rules`. Returns the agent's exit code.
-///
-/// After `$SHED_ACP_HIBERNATE_AFTER` seconds `done` (default 600, or the record's shorter prompt cache
-/// lifetime on this login; `0` never) it stops the agent's process tree and reports `hibernated`, keeping
-/// the session (MCP servers included) in memory; the next input starts the agent again, loads the session
-/// and then delivers it.
-///
-/// With `stream` it runs the stream driver instead, by the record's `stream` table: `cmd` is then the
-/// agent's command, and a cancel or a model switch stops the agent until the next input. `why`, the reason
-/// a lane stays on ACP, is its first line.
-///
-/// A failure to start is reported as the terminal's state `error`, with the reason as its note.
-///
-/// # Errors
-/// [`Error::Acp`] when `$SHED` is unset, the agent cannot start, or the handshake fails (including
-/// an agent that does not speak ACP v1, or a resume the agent cannot load); [`Error::Io`] when its
-/// runtime or terminal cannot be set up.
 pub fn bridge(
     cmd: &[String],
     cwd: &Path,

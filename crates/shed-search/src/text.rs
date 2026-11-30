@@ -1,5 +1,3 @@
-//! A result as plain text.
-
 use std::fmt::Write as _;
 
 use shed_proto::{FindResult, GrepResult, OutlineResult, Symbol};

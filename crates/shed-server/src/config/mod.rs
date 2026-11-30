@@ -1,5 +1,3 @@
-//! The one module that reads the environment (CI bans `env::var` elsewhere).
-
 use std::ffi::OsString;
 
 pub mod sessions;

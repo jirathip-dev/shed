@@ -1,4 +1,3 @@
-//! The globals, the methods of strings and arrays, `JSON` and `console`, run on the machine.
 #![cfg(test)]
 
 mod common;

@@ -1,6 +1,3 @@
-//! Bounded terminal history: the scrollback caps, and the raw output log that outlives the server, of
-//! which a restart reads only the tail.
-
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
@@ -20,8 +17,6 @@ pub struct History {
     pub lines: usize,
     /// Scrollback bytes kept, and the most of the log read back on restore.
     pub bytes: usize,
-    /// The raw output log, appended to chunk by chunk and kept under twice `bytes` on disk. When it
-    /// exists at spawn, its tail seeds the screen.
     pub log: Option<PathBuf>,
 }
 
@@ -40,11 +35,6 @@ impl History {
         u64::try_from(self.bytes).unwrap_or(u64::MAX)
     }
 
-    /// A screen of `size` within the caps, fed the tail of the log (blank without one), then `repaint`,
-    /// or without one a new line off the alternate screen, as a restart leaves it.
-    ///
-    /// # Errors
-    /// [`io::Error`] when the log exists but cannot be read.
     pub fn restore(&self, size: Size, repaint: Option<&str>) -> io::Result<Screen> {
         let mut screen = Screen::bounded(size, self.lines, self.bytes);
         let file = self.log.as_ref().map(File::open);
@@ -62,11 +52,6 @@ impl History {
     }
 }
 
-/// At most the last `max` bytes of `r`, read from the cut on (nothing before it), with an incomplete
-/// UTF-8 character at the cut skipped.
-///
-/// # Errors
-/// [`io::Error`] when `r` cannot be read.
 pub fn tail(r: impl Read + Seek, max: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     copy_tail(r, max, &mut bytes)?;

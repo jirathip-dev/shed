@@ -1,16 +1,3 @@
-//! Machines over SSH: the `[machines]` table of the config file and a [`Conn`] through
-//! `ssh <target> shed connect`.
-//!
-//! The config file is a small TOML subset, written by `shed machine add|rm`:
-//!
-//! ```toml
-//! [machines]
-//! box = "user@box.example"
-//! ```
-//!
-//! Names are letters, digits, `-` and `_`; targets are plain strings without quotes, backslashes or
-//! spaces. Anything else is an error that names the line.
-
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
@@ -61,11 +48,6 @@ fn bad_target(target: &str) -> bool {
             .any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '\\')
 }
 
-/// The machines in the config file at `path`; none when it does not exist.
-///
-/// # Errors
-/// [`Error::Config`] on anything but the `[machines]` table of `name = "target"` lines;
-/// [`Error::Io`] when the file cannot be read.
 pub fn load(path: &Path) -> Result<Vec<Machine>, Error> {
     let text = match fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -112,10 +94,6 @@ pub fn load(path: &Path) -> Result<Vec<Machine>, Error> {
     Ok(machines)
 }
 
-/// Writes `machines` to the config file at `path` (atomically).
-///
-/// # Errors
-/// [`Error::Io`] when the file cannot be written.
 pub fn save(path: &Path, machines: &[Machine]) -> Result<(), Error> {
     let mut text = String::from("# shed machines; edit with `shed machine add|rm`.\n[machines]\n");
     for m in machines {
@@ -145,10 +123,6 @@ pub fn save(path: &Path, machines: &[Machine]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Adds machine `name` for `target` to the config file at `path`; the same pair again changes nothing.
-///
-/// # Errors
-/// [`Error::Config`] for a bad name or target, or a name taken by another target; [`load`]'s and [`save`]'s.
 pub fn add(path: &Path, name: &str, target: &str) -> Result<Machine, Error> {
     if bad_name(name) {
         return Err(Error::Config(format!(
@@ -179,10 +153,6 @@ pub fn add(path: &Path, name: &str, target: &str) -> Result<Machine, Error> {
     Ok(machine)
 }
 
-/// Removes machine `name` from the config file at `path`.
-///
-/// # Errors
-/// [`Error::NoMachine`] when there is none; [`load`]'s and [`save`]'s.
 pub fn remove(path: &Path, name: &str) -> Result<Machine, Error> {
     let mut machines = load(path)?;
     let at = machines
@@ -194,10 +164,6 @@ pub fn remove(path: &Path, name: &str) -> Result<Machine, Error> {
     Ok(machine)
 }
 
-/// Machine `name` from the config file at `path`.
-///
-/// # Errors
-/// [`Error::NoMachine`] when there is none; [`load`]'s.
 pub fn find(path: &Path, name: &str) -> Result<Machine, Error> {
     load(path)?
         .into_iter()
@@ -205,13 +171,6 @@ pub fn find(path: &Path, name: &str) -> Result<Machine, Error> {
         .ok_or_else(|| Error::NoMachine(name.to_owned()))
 }
 
-/// A client for the server on `machine`, through one `ssh <target> shed connect [--autostart]` with
-/// key login only (`BatchMode=yes`), a connect timeout and a shared connection (`ControlMaster=auto`,
-/// its socket in `control_dir`) where `ssh` supports it.
-///
-/// # Errors
-/// [`Error::MachineVersion`] when the shed there is another version; [`Error::Unreachable`] when
-/// `ssh` or the shed there gives no answer; [`Error::Io`] when `ssh` cannot start.
 pub fn connect(machine: &Machine, control_dir: &Path, autostart: bool) -> Result<Conn, Error> {
     Ok(line(machine, control_dir, autostart)?.0)
 }
@@ -396,11 +355,6 @@ pub struct Offline {
     pub last_seen: Option<u64>,
 }
 
-/// `machine.stats` on `machine` ([`connect`]), or [`Offline`] when it gives no answer within
-/// [`STATS_TIMEOUT`], however `ssh` hangs. Each answer's time is kept in `seen_dir`.
-///
-/// # Errors
-/// [`Error::MachineVersion`] when the shed there is another version.
 pub fn stats(
     machine: &Machine,
     control_dir: &Path,
@@ -433,8 +387,6 @@ pub fn stats(
     }
 }
 
-/// The wait before reconnecting after `failures` failed tries since a link dropped: 5 s for the first
-/// five, then doubling up to 60 s.
 #[must_use]
 pub fn backoff(failures: u32) -> Duration {
     let secs = if failures < 5 {

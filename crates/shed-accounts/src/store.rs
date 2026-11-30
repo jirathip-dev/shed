@@ -1,6 +1,3 @@
-//! The accounts on disk: `accounts/<provider>/<name>` folders (or links to adopted ones), their `.token` files,
-//! and `accounts.json`, what shed last read of each; every folder 0700, every file 0600.
-
 use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write as _;
@@ -183,10 +180,6 @@ impl Store {
             .map_err(io(dir))
     }
 
-    /// The account's folder: none for `default` or an account that is only a key.
-    ///
-    /// # Errors
-    /// `NO_ACCOUNT` when the provider has no such account.
     pub fn folder(&self, provider: &Provider, name: &str) -> Result<Option<PathBuf>, RpcError> {
         let key_only = provider.config_dir_var.is_none();
         if name == DEFAULT && !key_only {
@@ -204,11 +197,6 @@ impl Store {
         Ok((!key_only).then_some(fs::read_link(&entry).unwrap_or(entry)))
     }
 
-    /// Makes the account, or adopts `p.folder` by link; the same call twice is one account. A provider with
-    /// no config folder variable has accounts that are only a key: `p.token_file` and no folder.
-    ///
-    /// # Errors
-    /// `INVALID_PARAMS` for a bad name or folder, `ACCOUNT_SETUP` for a folder holding a setup, `IO`.
     pub fn add(&self, provider: &Provider, p: &AccountAdd) -> Result<Account, RpcError> {
         if !valid(&p.name) || p.name == DEFAULT {
             return Err(bad("name must match [a-z0-9-]+ and not be default"));
@@ -247,10 +235,6 @@ impl Store {
         self.account(provider, &p.name)
     }
 
-    /// Saves `token` as the account's setup token (0600).
-    ///
-    /// # Errors
-    /// `NO_ACCOUNT`, or `IO` when the file cannot be written.
     pub fn save_token(
         &self,
         provider: &Provider,
@@ -262,10 +246,6 @@ impl Store {
         token.save(&path).map_err(io(&path))
     }
 
-    /// The account as shed last read it.
-    ///
-    /// # Errors
-    /// `NO_ACCOUNT` when the provider has no such account.
     pub fn account(&self, provider: &Provider, name: &str) -> Result<Account, RpcError> {
         let folder = self.folder(provider, name)?;
         let key = format!("{}/{name}", provider.agent);
@@ -330,10 +310,6 @@ impl Store {
             .collect()
     }
 
-    /// The account as shed last read it, kept.
-    ///
-    /// # Errors
-    /// `IO` when `accounts.json` cannot be written.
     pub fn keep(&self, provider: &Provider, name: &str, reading: Reading) -> Result<(), RpcError> {
         let key = format!("{}/{name}", provider.agent);
         self.update(|all| {
@@ -351,10 +327,6 @@ impl Store {
         })
     }
 
-    /// Adds `tokens` costing `cost` to the account's totals for `month`; another month starts them again.
-    ///
-    /// # Errors
-    /// `IO` when `accounts.json` cannot be written.
     pub fn spent(
         &self,
         provider: &Provider,
@@ -366,10 +338,6 @@ impl Store {
         self.total(provider, name, month, tokens, cost, SpendSource::Usage)
     }
 
-    /// Adds a drop of the account's balance to its drops for `month`; another month starts them again.
-    ///
-    /// # Errors
-    /// `IO` when `accounts.json` cannot be written.
     pub fn fell(
         &self,
         provider: &Provider,
@@ -405,11 +373,6 @@ impl Store {
         })
     }
 
-    /// Marks the account's token refused by the proxy's upstream, until a new one is saved; whether it was not
-    /// marked yet.
-    ///
-    /// # Errors
-    /// `IO` when `accounts.json` cannot be written.
     pub fn reject(&self, provider: &Provider, name: &str) -> Result<bool, RpcError> {
         let Some(saved_at) =
             token::info(&self.token_file(provider, name), None).map(|t| t.saved_at)
@@ -426,10 +389,6 @@ impl Store {
         Ok(fresh)
     }
 
-    /// Makes `name` the provider's one preferred account; none drops the preference.
-    ///
-    /// # Errors
-    /// `IO` when `accounts.json` cannot be written.
     pub fn prefer(&self, provider: &Provider, name: Option<&str>) -> Result<(), RpcError> {
         let ours = format!("{}/", provider.agent);
         self.update(|all| {
@@ -449,10 +408,6 @@ impl Store {
         self.readings().remove(&key).unwrap_or_default()
     }
 
-    /// Removes the account's folder (an adopted one: its link), its token and its reading.
-    ///
-    /// # Errors
-    /// `INVALID_PARAMS` for `default`, `NO_ACCOUNT`, `IO`.
     pub fn remove(&self, provider: &Provider, name: &str) -> Result<(), RpcError> {
         if name == DEFAULT {
             return Err(bad(

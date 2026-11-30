@@ -1,5 +1,3 @@
-//! A stream (`events`, `screen.watch`) on a connection of its own, as a blocking iterator.
-
 use std::io::{self, BufRead as _, BufReader};
 use std::marker::PhantomData;
 use std::os::unix::net::UnixStream;
@@ -11,15 +9,10 @@ use serde_json::Value;
 /// What a stream gives: an item, a gap, a silent stretch, or a line this client cannot read.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Streamed<T> {
-    /// One item.
     Item(T),
-    /// The items up to this seq are gone.
     Reset(u64),
-    /// This client fell behind after this seq; the server closes the stream.
     Lagged(u64),
-    /// A tick, or the server's heartbeat, passed with nothing new.
     Quiet,
-    /// A line this client cannot read, as it came.
     Skipped(String),
 }
 

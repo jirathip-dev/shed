@@ -1,5 +1,3 @@
-//! The `script` method end to end, against a real server: the guard, the acting list, the deadline and
-//! cancelling, and `speed_report` for targets 2 and 6 (`just script-bench`).
 #![cfg(test)]
 
 mod common;

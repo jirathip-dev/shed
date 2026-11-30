@@ -1,6 +1,3 @@
-//! The ACP driver: the agent's ACP adapter on stdio, spoken through the `agent-client-protocol` SDK
-//! (v1). It turns the agent's updates and permission requests into what a lane hears.
-
 use std::collections::{BTreeSet, VecDeque};
 use std::io;
 use std::path::Path;
@@ -35,10 +32,6 @@ use crate::lane::{Ask, Driver, Heard, Opened, Start, Stop, Tool};
 type AcpResult<T> = Result<T, agent_client_protocol::Error>;
 type Asked = Responder<RequestPermissionResponse>;
 
-/// `run`'s `mcp_servers` as the SDK's entries; an error names the first unknown or malformed one.
-///
-/// # Errors
-/// The entry's index and name, never its values.
 pub fn mcp_servers(entries: &[Value]) -> Result<Vec<McpServer>, String> {
     let parse = |(i, e): (usize, &Value)| {
         let known = (e.get("type")).is_none_or(|t| ["stdio", "http", "sse"].iter().any(|k| t == k));

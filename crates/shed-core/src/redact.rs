@@ -1,5 +1,3 @@
-//! Tokens out of text a redacted terminal shows.
-
 use unicode_width::UnicodeWidthStr as _;
 
 const SECRET_KEYS: [&str; 4] = ["token", "secret", "password", "key"];
@@ -44,8 +42,6 @@ fn words(word: &str, out: &mut String) {
 }
 
 /// `text` with anything that looks like a token replaced by `[redacted]`: a run of 20 or more token characters
-/// with both a letter and a digit, and in a link the values of `token`, `secret`, `password` and `key` parameters.
-/// With `cols`, the screen's width, a link that fills its row to the last column goes on at the start of the next.
 #[must_use]
 pub fn redact(text: &str, cols: Option<u16>) -> String {
     let mut out = String::with_capacity(text.len());

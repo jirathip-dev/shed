@@ -1,4 +1,3 @@
-//! The heap counts what is live, stops growing at its limit, and collects in slices of bounded work.
 #![cfg(test)]
 
 use shed_script::heap::{Full, Heap};

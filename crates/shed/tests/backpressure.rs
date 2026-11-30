@@ -1,4 +1,3 @@
-//! A real `shed serve` against a subscriber that never reads and a reconnect after a flood of text (#74).
 #![cfg(test)]
 
 mod common;
