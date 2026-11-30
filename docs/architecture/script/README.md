@@ -591,11 +591,11 @@ LimitError 12:1: the reply is 9,437,201 bytes, over the limit of 8,388,608: retu
 | The fallback, `guard_per = "call"` | For a guard that is a plain hook and cannot stay up: a process for each call, the same line on its stdin and then the end of input. Allowed when it exits 0 and wrote nothing to stdout; any other exit is `GUARD_REFUSED`, the reason its stderr's last line, else `exit 3`; anything on stdout is `GUARD_FAILED`. It costs a process a call (46 ms here for a Python hook, [guard-trip.py](guard-trip.py)) |
 | A wrong `guard_per` | Refuses, both ways. A per-run guard asked per call writes its answer to stdout: `GUARD_FAILED`, the message naming the setting. A hook asked per run ends without a line, or waits for the end of input until the timeout |
 
-| class | methods | in a script |
-|---|---|---|
-| read | `ls`, `get`, `read`, `wait`, `machine.stats`, `machine.links`, `flow.report`, `agents`, `agents.match`, `rpc.discover`, `terminal.procs` | called as they are; work with no guard configured |
-| guarded | `run`, `send`, `keys`, `kill`, `rm`, `resize`, `state`, `acp.model`, `exec`, `file.write`, `file.read` (it changes nothing but reads any file the server's user can: the owner's decision), `code.outline`, `code.grep` and `code.find` (they read files too), `machine.add`, `machine.rm`, `account.add`, `account.rm`, `account.ls` and `account.status` (they run the provider's status command), `account.use` (it moves lanes), `proxy.keys` and `proxy.revoke` (they list or end the per-run keys), `secret.ls`, `secret.rm` (names only: no value) | the guard first |
-| refused | `events`, `attach`, `screen.watch`, `terminal.input`, `account.login`, `account.answer` (a person signs in at its screen or from another device), `proxy.relay` (it belongs to the link between machines), `secret.set` (its value would reach the guard), `terminal.keys`, `terminal.resize`, `terminal.readonly`, `handover`, `handover.check`, `install.find`, `install.ls`, `install.stage`, `install.swap`, `install.back` (they move a binary of the connection's own tool), `hello`, `heartbeat`, `emit`, `script` | `ShedError` `NOT_IN_SCRIPT`: they stream, belong to a person's keyboard or to the connection, or replace the server |
+Each method's class (`read`, `guarded` or `refused`) is listed in the generated
+[`skill/script/methods.md`](../../../skill/script/methods.md); `Method::in_script` in `shed-proto` is its source.
+A `read` is called as it is and works with no guard configured, a `guarded` one goes through the guard first, and a
+`refused` one is a `ShedError` `NOT_IN_SCRIPT`: it streams, belongs to a person's keyboard or to the connection, or
+replaces the server.
 
 A script runs under the guard of the server it runs on: with `--on box`, box's `[script]`. A call it
 forwards to another machine (`machine`, `box/t1`) is guarded here, with that machine named, and arrives

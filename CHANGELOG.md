@@ -175,7 +175,7 @@ All notable changes to this project are documented here. The format follows
   carries ACP's `locations` (paths) and `raw_input` (left out over 4 KiB). All additive.
 - CI publishes signed, notarized builds after green pushes: `build-<sha7>` releases from main and
   `build-staging-<sha7>` prereleases from staging, for macOS (arm64) and Linux (x86_64), with `SHA256SUMS`
-  (docs/releases.md).
+  (docs/releases/workflow.md).
 - `shed self-update` follows main's releases: it reads main's head, downloads that commit's `build-<sha7>` asset,
   checks it against `SHA256SUMS` and its `--version`, asks serve whether the new build can take over, swaps the
   binary and hands serve over without dropping terminals. No release yet, a bad checksum, another build or a
@@ -270,7 +270,7 @@ All notable changes to this project are documented here. The format follows
   `machine.add` and `machine.rm` do what `shed machine add|rm` do, and adding the same pair twice is one machine.
 - Client releases: after a green push to main the release workflow tags `client-v<PROTOCOL>.<n>` when
   `shed-proto`, `shed-client` or `shed-catalog` changed since the last such tag, so clients can pin shed's client
-  crates by tag (docs/releases.md). Starting the workflow by hand is a dry run that prints the tag it would push.
+  crates by tag (docs/releases/client.md). Starting the workflow by hand is a dry run that prints the tag it would push.
 - Keychain and credentials-file drift: `account.status`, the status beat (every account, `default` too) and the
   end of `shed account login` compare the sha256 of an account's keychain item (read from shed serve's own
   session) with its `.credentials.json`, in memory. When both exist and differ the account is `drifted`: its

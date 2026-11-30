@@ -2,7 +2,7 @@
 
 shed keeps itself on main's latest release. Nothing else installs, upgrades or restarts it: cooee and drover
 only check that the running build is compatible. The one other install path is the manual first install of a
-release in [releases.md](releases.md#a-manual-install), followed once by `shed install`.
+release in [releases/install.md](releases/install.md), followed once by `shed install`.
 
 ## The job
 

@@ -1,4 +1,4 @@
-frozen = ["docs/acp/README.md"]
+frozen = ["docs/acp/README.md", "docs/architecture/script/README.md", "docs/releases/README.md"]
 generated = [
     "CHANGELOG.md",
     "docs/protocol.md",
@@ -36,7 +36,11 @@ shared = [
     "crates/shed-server/src/config/mod.rs",
     "crates/shed/src/main.rs",
     "crates/shed/src/service.rs",
+    ".github/workflows/ci.yml",
+    ".github/workflows/release.yml",
+    "crates/shed-server/src/dispatch.rs",
     "crates/shed-server/src/drivers/launch.rs",
+    "crates/shed-server/src/machines.rs",
 ]
 
 [[layer]]
@@ -418,7 +422,7 @@ max_file_lines = 340
 
 [[size]]
 paths = [".drover/arch.toml"]
-max_file_lines = 545
+max_file_lines = 700
 
 [[collect]]
 dir = "crates/shed/tests"
@@ -535,3 +539,27 @@ pattern = "Tracker"
 paths = ["crates/*/src/**"]
 except = ["crates/shed-proto/src/flow.rs", "crates/shed-server/src/flows.rs"]
 reason = "only the runner steps a flow: give it a fact"
+
+[[collect]]
+dir = "docs/releases"
+glob = "[!R]*.md"
+
+[[size]]
+paths = [".github/workflows/ci.yml"]
+max_file_lines = 40
+
+[[size]]
+paths = ["crates/shed-server/src/drivers/launch.rs"]
+max_file_lines = 170
+
+[[size]]
+paths = [".github/workflows/release.yml"]
+max_file_lines = 230
+
+[[size]]
+paths = ["crates/shed-server/src/dispatch.rs"]
+max_file_lines = 480
+
+[[size]]
+paths = ["crates/shed-server/src/machines.rs"]
+max_file_lines = 610
