@@ -1,4 +1,3 @@
-//! The checks the build runs on each `methods/*.md` and `errors/*.md` file: a bad file fails the build, naming it.
 #![cfg(test)]
 
 #[path = "../../../build/collect.rs"]

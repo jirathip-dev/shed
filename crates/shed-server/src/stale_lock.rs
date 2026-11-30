@@ -1,5 +1,3 @@
-//! The lock an agent killed mid-write leaves in its config folder, as its record names it.
-
 use std::fs;
 use std::path::Path;
 use std::time::UNIX_EPOCH;

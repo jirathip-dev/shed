@@ -1,5 +1,3 @@
-//! Builds in every line format in `src/providers/*.rs` and every handler in `src/methods/*.rs`, one file each.
-
 #[path = "../../build/collect.rs"]
 mod collect;
 

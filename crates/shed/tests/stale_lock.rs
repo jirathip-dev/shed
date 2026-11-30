@@ -1,5 +1,3 @@
-//! `run --acp`: an empty lock the record names, older than its window, is removed from the agent's config folder
-//! before the start and a `lock_cleared` event says so; a start with no lock there logs none.
 #![cfg(test)]
 
 mod common;

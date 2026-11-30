@@ -1,5 +1,3 @@
-//! A command inside `srt`: the rules file shed writes on the machine that runs it, links resolved there, and the wrap.
-
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};

@@ -1,4 +1,3 @@
-//! test262's files for the constructs the machine runs: `run.txt` passes, `out.txt` is refused by name.
 #![cfg(test)]
 
 mod common;

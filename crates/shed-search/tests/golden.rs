@@ -1,5 +1,3 @@
-//! Each `tests/golden/<name>.outline` is the text outline of `<name>.in`, its language by `<name>`.
-
 use std::fs;
 use std::path::Path;
 

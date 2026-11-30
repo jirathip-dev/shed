@@ -1,4 +1,3 @@
-//! Programs run on the machine with no runtime and no clock: values, closures, destructuring, errors, limits.
 #![cfg(test)]
 
 mod common;

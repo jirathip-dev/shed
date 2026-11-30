@@ -1,6 +1,3 @@
-//! `run --account auto`: it starts on the named account `auto` picks, never `default`; when the lane hits a
-//! limit shed marks that account, copies the session's files to the next account's folder, starts the agent
-//! there on the same session and sends one prompt to go on; `account.ls` shows the mark and the runs.
 #![cfg(test)]
 
 mod common;

@@ -1,5 +1,3 @@
-//! The arena every cell lives in, its live-byte count, and a mark and sweep taken in slices.
-
 use std::mem;
 use std::sync::Arc;
 
@@ -11,9 +9,7 @@ const CHUNK: usize = 4096;
 /// Why the heap would not grow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Full {
-    /// A collection runs, or one could free room: finish one with [`Heap::collect`], then try again.
     Collect,
-    /// Over the limit with nothing to collect since the last sweep: the run ends with `MEMORY`.
     Memory,
 }
 
@@ -107,11 +103,6 @@ impl Heap {
         self.slot(handle).map(|slot| &slot.cell)
     }
 
-    /// Puts a cell in the heap.
-    ///
-    /// # Errors
-    ///
-    /// [`Full`] while a collection runs, or when the cell would pass the limit.
     pub fn alloc(&mut self, cell: Cell) -> Result<Handle, Full> {
         let bytes = cell.bytes();
         self.reserve(bytes)?;
@@ -138,20 +129,10 @@ impl Heap {
         Ok(Handle(full.saturating_add(last).saturating_sub(1)))
     }
 
-    /// Appends to an array; `false` when the handle is not one.
-    ///
-    /// # Errors
-    ///
-    /// [`Full`] while a collection runs, or when the slot would pass the limit.
     pub fn push(&mut self, array: Handle, value: Value) -> Result<bool, Full> {
         self.extend(array, &[value])
     }
 
-    /// Appends values to an array, all or none; `false` when the handle is not one.
-    ///
-    /// # Errors
-    ///
-    /// [`Full`] while a collection runs, or when the slots would pass the limit.
     pub fn extend(&mut self, array: Handle, values: &[Value]) -> Result<bool, Full> {
         if !matches!(self.get(array), Some(Cell::Array(_))) {
             return Ok(false);
@@ -174,11 +155,6 @@ impl Heap {
         self.slot_mut(handle).map(|slot| &mut slot.cell)
     }
 
-    /// Sets an object's field, adding it last when it is new; `false` when the handle is not an object.
-    ///
-    /// # Errors
-    ///
-    /// [`Full`] while a collection runs, or when a new field would pass the limit.
     pub fn set_field(
         &mut self,
         object: Handle,
@@ -209,8 +185,6 @@ impl Heap {
         Ok(true)
     }
 
-    /// Works on the collection for at most `units` cells, slots and fields, starting one from `roots`
-    /// when none runs; returns the units used. The collection is over when [`Heap::collecting`] is false.
     pub fn collect(&mut self, roots: &[Handle], units: u64) -> u64 {
         if let Phase::Idle = self.phase {
             self.black = !self.black;
@@ -306,11 +280,6 @@ impl Heap {
         self.phase = Phase::Sweep(at, live);
     }
 
-    /// Whether `bytes` more would fit now: a built-in asks before it builds what it will allocate.
-    ///
-    /// # Errors
-    ///
-    /// [`Full`] while a collection runs, or when they would pass the limit.
     pub fn fits(&self, bytes: usize) -> Result<(), Full> {
         if self.collecting() {
             return Err(Full::Collect);
@@ -325,11 +294,6 @@ impl Heap {
         Ok(())
     }
 
-    /// Replaces a cell, counting what it grew by; `false` when the handle is not live.
-    ///
-    /// # Errors
-    ///
-    /// [`Full`] while a collection runs, or when the growth would pass the limit.
     pub fn put(&mut self, handle: Handle, cell: Cell) -> Result<bool, Full> {
         let Some(old) = self.slot(handle).map(|slot| slot.bytes) else {
             return Ok(false);

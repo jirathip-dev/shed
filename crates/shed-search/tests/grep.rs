@@ -1,5 +1,3 @@
-//! `grep` and `find` on real trees: the goldens, the walk's rules, every limit and a clipped line.
-
 #![cfg(test)]
 
 use std::cell::Cell;

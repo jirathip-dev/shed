@@ -1,5 +1,3 @@
-//! The stream driver end to end: `tests/fake_stream.py` speaks the `plain` wire, its record turns the
-//! driver on, and lanes are driven through the CLI against a real server.
 #![cfg(test)]
 
 mod common;

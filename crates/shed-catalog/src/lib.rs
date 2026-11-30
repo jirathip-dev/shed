@@ -1,7 +1,3 @@
-//! The agent records in three layers, each a table of keys over the record of the same agent below it: the
-//! built-in `providers/<agent>.toml`, the host's `<config>/providers/<agent>.toml`, and an app's own rows. A
-//! record with no `id` takes its file's name.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -37,8 +33,6 @@ impl Catalog {
         catalog
     }
 
-    /// The built-in records under the host's files in `dir`, and an error for each file that is unreadable,
-    /// not TOML, or not a record; those are skipped.
     #[must_use]
     pub fn load(dir: &Path) -> (Self, Vec<String>) {
         let mut catalog = Self::built_in();
@@ -83,10 +77,6 @@ impl Catalog {
         }
     }
 
-    /// An app's row: its keys over `agent`'s record, or a new record.
-    ///
-    /// # Errors
-    /// A row that is not TOML or does not make a record, an unknown key included, named by `agent`.
     pub fn over(mut self, agent: &str, toml: &str) -> Result<Self, String> {
         self.put(agent, toml, "app")
             .map_err(|e| format!("{agent}: {e}"))?;
@@ -128,9 +118,22 @@ impl Catalog {
         {
             table.insert("id".to_owned(), agent.into());
         }
-        let provider = table
+        let provider: Provider = table
             .try_into()
             .map_err(|e: toml::de::Error| e.to_string())?;
+        let keys = provider
+            .execute
+            .iter()
+            .flat_map(|e| [&e.command_keys, &e.cwd_keys]);
+        if keys
+            .into_iter()
+            .any(|k| k.is_empty() || k.iter().any(String::is_empty))
+        {
+            return Err(format!(
+                "{}: [execute] command_keys and cwd_keys each need one key or more, none empty",
+                provider.id
+            ));
+        }
         let source = source.to_owned();
         self.entries
             .insert(agent.to_owned(), Entry { provider, source });

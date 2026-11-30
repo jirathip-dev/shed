@@ -1,5 +1,3 @@
-//! Copying a session's files, the record's `session_files`, from one account's folder to another's.
-
 use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::DirBuilderExt as _;
@@ -9,8 +7,6 @@ use shed_proto::Provider;
 
 use crate::store::{DEFAULT, Store};
 
-/// Where account `name`'s sessions live: its folder, or for `default` the record's `default_folder`, `~/`
-/// standing for `home`.
 #[must_use]
 pub fn folder(store: &Store, provider: &Provider, name: &str, home: &Path) -> Option<PathBuf> {
     if name != DEFAULT {
@@ -38,10 +34,6 @@ fn matches(dir: &Path, rel: &Path, parts: &[&str]) -> Vec<PathBuf> {
     held.flat_map(|r| matches(dir, &r, rest)).collect()
 }
 
-/// Copies session `session`'s files from folder `from` to `to`, at the same paths; how many it copied.
-///
-/// # Errors
-/// When a file cannot be copied.
 pub fn copy(provider: &Provider, session: &str, from: &Path, to: &Path) -> io::Result<usize> {
     let mut copied = 0;
     for pattern in &provider.session_files {

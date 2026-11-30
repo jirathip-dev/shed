@@ -1,5 +1,3 @@
-//! `run`'s and `exec`'s `sandbox`: drover's negative probes run inside a sandbox shed made, the refused writes,
-//! and the inside socket's six methods.
 #![cfg(test)]
 
 mod common;

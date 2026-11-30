@@ -1,4 +1,3 @@
-//! `handover`: serve replaces itself with its own build in place, keeping a shell and an ACP session.
 #![cfg(test)]
 
 mod common;

@@ -1,9 +1,5 @@
-//! Session, history and warm-spare settings.
-
 use super::var;
 
-/// How long shed keeps a session after its last turn: `$SHED_SESSIONS_KEEP` days of `shed serve`, else 30,
-/// in seconds.
 #[must_use]
 pub fn sessions_keep() -> u64 {
     let days = var("SHED_SESSIONS_KEEP").and_then(|s| s.parse().ok());

@@ -1,5 +1,3 @@
-//! `run --model --effort --env`: the record's words reach the agent, and the variables' values reach the
-//! program but never `get`, `agents`, events, logs or a hibernated session.
 #![cfg(test)]
 
 mod common;

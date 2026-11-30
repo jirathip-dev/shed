@@ -1,5 +1,3 @@
-//! The server: the socket, its terminals and the samplers.
-
 use std::fs;
 use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
@@ -95,13 +93,6 @@ async fn record_stats(registry: &Mutex<Registry>) -> Duration {
     Duration::from_secs(wait.max(1))
 }
 
-/// Loads the state, binds the socket (mode 0600, its directory 0700) or, with `inherit`, takes it and the
-/// terminals from the image it replaced, prints `shed ready <semver> (<sha>) <socket>` and serves
-/// until killed, sampling each terminal's memory and CPU every `sample_every`; `handover` restarts it as `again`.
-///
-/// # Errors
-/// [`Error::AlreadyRunning`] when another server answers on the socket or holds the state file; [`Error::Io`] or
-/// [`Error::Json`] when the state file or socket cannot be set up.
 pub fn serve(
     paths: &Paths,
     sample_every: Duration,

@@ -1,6 +1,3 @@
-//! What a run on an account gets and loses: the account's folder variable set (its token too while the folder's
-//! own login is signed out, or its key alone when it has no folder), and none of the record's `scrub` and `cache.api_vars` inherited.
-
 use std::collections::BTreeMap;
 
 use shed_proto::{AccountState, ErrorCode, Provider, RpcError};
@@ -30,12 +27,6 @@ fn owned(provider: &Provider) -> impl Iterator<Item = &String> {
 }
 
 impl Injected {
-    /// What a run on account `name` gets, `env` being the caller's own variables for it.
-    ///
-    /// # Errors
-    /// `INVALID_PARAMS` when `env` sets one of the account's variables, `NO_ACCOUNT`, `ACCOUNT_SETUP` when the
-    /// folder holds a setup, `ACCOUNT_LIMITED`, `ACCOUNT_SIGNED_OUT` for a refused key, and the token file's own
-    /// errors.
     pub fn for_run(
         store: &Store,
         provider: &Provider,

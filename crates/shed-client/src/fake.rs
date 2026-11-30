@@ -1,7 +1,3 @@
-//! A fake shed server for tests: a real socket in a temp folder, the answers or handlers a test gives it, the
-//! state its built-in methods keep (terminals, files, cued agent replies, a live event log) and the calls it
-//! saw. It shares no code with the client, so a client bug cannot hide in it.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::net::Shutdown;
@@ -37,8 +33,6 @@ struct Book {
     conns: Vec<UnixStream>,
 }
 
-/// What the built-in methods keep and a handler is given: terminals, files, cued replies, exec answers and
-/// the event log with its live `events` streams.
 #[derive(Default)]
 pub struct World {
     /// The terminals, by name.
@@ -63,11 +57,6 @@ pub struct Server {
 }
 
 impl Server {
-    /// Starts a server that answers `hello` as shed does, `run`, `get`, `ls`, `kill`, `rm`, `send`, `state`,
-    /// `exec`, `file.read`, `file.write` and `events` from its [`World`], and every other method `MethodNotFound`.
-    ///
-    /// # Errors
-    /// When the temp folder or the socket cannot be made.
     pub fn start() -> io::Result<Self> {
         let dir = folder()?;
         let socket = dir.join("shed.sock");
@@ -136,8 +125,6 @@ impl Server {
         lock(&self.book).seen.clone()
     }
 
-    /// Closes every connection, as a shed restart onto its own binary does: streams end, the terminals and
-    /// the event log live on.
     pub fn restart(&self) {
         let mut book = lock(&self.book);
         book.world.subs.clear();
@@ -163,10 +150,6 @@ impl Drop for Server {
 }
 
 impl World {
-    /// Starts a terminal as `run` does, emitting `started`.
-    ///
-    /// # Errors
-    /// `NAME_TAKEN` when a running terminal has its name.
     pub fn run(&mut self, params: RunParams) -> Result<TerminalInfo, RpcError> {
         let next = self.terminals.len() + 1;
         let name = params.name.unwrap_or_else(|| format!("t{next}"));
@@ -204,19 +187,11 @@ impl World {
         Ok(info)
     }
 
-    /// Terminal `name`.
-    ///
-    /// # Errors
-    /// `NO_SUCH_TERMINAL` when there is none.
     pub fn terminal(&mut self, name: &str) -> Result<&mut TerminalInfo, RpcError> {
         let gone = || RpcError::new(ErrorCode::NoSuchTerminal, name);
         self.terminals.get_mut(name).ok_or_else(gone)
     }
 
-    /// Terminal `name` reports `report`, as `state` does, emitting `state`.
-    ///
-    /// # Errors
-    /// As [`World::terminal`].
     pub fn report(&mut self, name: &str, report: Reported) -> Result<TerminalInfo, RpcError> {
         let terminal = self.terminal(name)?;
         terminal.reported = Some(report.clone());
@@ -225,17 +200,11 @@ impl World {
         Ok(info)
     }
 
-    /// Terminal `name`'s program exits by itself with `code`, emitting `exited`.
-    ///
-    /// # Errors
-    /// As [`World::terminal`].
     pub fn exit(&mut self, name: &str, code: i32) -> Result<TerminalInfo, RpcError> {
         let code = Some(code);
         self.end(name, code, EventKind::Exited { code })
     }
 
-    /// Terminal `name`'s agent answers each prompt `send` gives it with the next of `replies` (the last
-    /// repeated): `turn`, `text`, `reply`, then the state `done`.
     pub fn cue(&mut self, name: &str, replies: &[&str]) {
         let replies = replies.iter().map(|r| (*r).to_owned()).collect();
         self.cues.insert(name.to_owned(), replies);
@@ -267,8 +236,6 @@ impl World {
         self.seq
     }
 
-    /// Drops every kept event and skips `lost` seqs, as a shed whose ring moved on does: an `events` with an
-    /// older `since` gets `reset` first. The new floor.
     pub fn forget(&mut self, lost: u64) -> u64 {
         self.seq += lost;
         self.floor = self.seq;

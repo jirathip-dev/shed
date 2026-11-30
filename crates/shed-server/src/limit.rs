@@ -1,6 +1,3 @@
-//! A terminal's memory limit: its own systemd scope with `MemoryMax` where the user's systemd has the
-//! memory controller (Linux), else the sampler's guard.
-
 use std::sync::OnceLock;
 
 /// Whether this host starts each limited terminal in a scope of its own; probed once.

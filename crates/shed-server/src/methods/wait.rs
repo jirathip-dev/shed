@@ -57,9 +57,9 @@ async fn wait(registry: &Mutex<Registry>, p: &WaitParams) -> Result<WaitResult, 
                 t.report()
                     .is_some_and(|r| reported(&r.state, r.kind.as_deref()))
                     || pattern.as_ref().is_some_and(|re| {
-                        let screen = t.screen();
+                        let (screen, cols) = t.with_screen(|s| (s.text(), s.size().cols));
                         let screen = if info.redacted {
-                            shed_core::redact(&screen)
+                            shed_core::redact(&screen, Some(cols))
                         } else {
                             screen
                         };

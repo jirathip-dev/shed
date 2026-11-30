@@ -1,5 +1,3 @@
-//! Installs of shed's own binary and the calling tool's on the main host: find, stage, swap, back and ls.
-
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
@@ -33,10 +31,6 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> RpcError + '_ {
     move |e| RpcError::new(ErrorCode::Io, format!("{}: {e}", path.display()))
 }
 
-/// Refuses unless `tool` and `dest`, each where given, are shed's own binary or `caller`'s named one.
-///
-/// # Errors
-/// `NOT_OWN_BINARY`.
 pub fn own(caller: Option<&Tool>, tool: Option<&str>, dest: Option<&Path>) -> Result<(), RpcError> {
     let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
     let shed = std::env::current_exe().ok().map(|exe| ("shed", exe));
@@ -63,10 +57,6 @@ fn curl(url: &str) -> Result<Vec<u8>, String> {
     ran.status.success().then_some(ran.stdout).ok_or(err)
 }
 
-/// The release's assets from its `SHA256SUMS`.
-///
-/// # Errors
-/// `NO_RELEASE` when it cannot be read.
 pub fn find(src: &Source) -> Result<Release, RpcError> {
     let sums = curl(&format!("{}/{}/SHA256SUMS", src.releases, src.tag));
     let sums =
@@ -146,10 +136,6 @@ fn fetch(p: &Stage, part: &Path) -> Result<(), RpcError> {
     is(part, &p.build).map_err(|e| unstaged("version", e))
 }
 
-/// Fetches and checks the release into `dest.new`, leaving the live binary alone.
-///
-/// # Errors
-/// `NO_RELEASE`, `UNSTAGED` naming the failed check (the part file removed), `IO`.
 pub fn stage(p: &Stage) -> Result<Install, RpcError> {
     let new = beside(&p.dest, ".new");
     if is(&new, &p.build).is_err() {
@@ -163,10 +149,6 @@ pub fn stage(p: &Stage) -> Result<Install, RpcError> {
     Ok(ls(&p.dest))
 }
 
-/// Keeps the live binary as `dest.prev` and renames `dest.new` over it, once `dest.new` answers as `build`.
-///
-/// # Errors
-/// `UNSTAGED` when `dest.new` is not `build`, `IO`.
 pub fn swap(p: &Swap) -> Result<Install, RpcError> {
     if is(&p.dest, &p.build).is_ok() {
         return Ok(ls(&p.dest));
@@ -180,10 +162,6 @@ pub fn swap(p: &Swap) -> Result<Install, RpcError> {
     Ok(ls(&p.dest))
 }
 
-/// Renames `dest.prev` over the live binary, once `dest.prev` answers.
-///
-/// # Errors
-/// `UNSTAGED` when `dest.prev` does not answer, `IO`.
 pub fn back(dest: &Path) -> Result<Install, RpcError> {
     let prev = beside(dest, ".prev");
     if version(&prev).is_none() {

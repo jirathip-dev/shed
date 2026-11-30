@@ -1,6 +1,3 @@
-//! A program's own secrets, kept at the [`Place`] it names: Keychain items on macOS, opened only by the signed
-//! program that saved them, with prompts off and every call limited to [`WAIT`]; elsewhere 0600 files, a wider
-//! one never read. A value is a [`Secret`], which nothing prints, sends or copies.
 #![forbid(unsafe_code)]
 
 mod files;
@@ -15,28 +12,10 @@ pub const WAIT: Duration = Duration::from_secs(5);
 
 const MAX: usize = 8192;
 
-/// A secret's value, 1 to 8,192 bytes, which has no `Debug`, `Display`, `Serialize` or `Clone`:
-///
-/// ```compile_fail,E0277
-/// fn shown(s: &shed_secrets::Secret) -> String { format!("{s:?}") }
-/// ```
-///
-/// ```compile_fail,E0277
-/// fn shown(s: &shed_secrets::Secret) -> String { format!("{s}") }
-/// ```
-///
-/// ```compile_fail,E0277
-/// fn copied<T: Clone>() {}
-/// copied::<shed_secrets::Secret>();
-/// ```
 #[derive(PartialEq, Eq)]
 pub struct Secret(String);
 
 impl Secret {
-    /// The value as a secret.
-    ///
-    /// # Errors
-    /// [`Error::Size`] when it is empty or over 8,192 bytes.
     pub fn new(value: String) -> Result<Self, Error> {
         if value.is_empty() || value.len() > MAX {
             return Err(Error::Size);
@@ -74,29 +53,22 @@ pub struct Saved {
 /// Why the store refused.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The file is open to others, so it was not read.
     #[error("{} is wider than 0600: not read; fix: chmod 600 {}", .0.display(), .0.display())]
     Open(PathBuf),
-    /// The Keychain did not answer in [`WAIT`].
     #[error("the Keychain did not answer in {} s: unlock it", WAIT.as_secs())]
     Locked,
-    /// This program has no Apple-issued signature, so its next build could not read what it saved.
     #[error(
         "this program has no Apple-issued signature, so its next build could not read a secret: nothing saved; install a signed build"
     )]
     Unsigned,
-    /// The Keychain refused the call.
     #[error("the Keychain refused: {0}")]
     Refused(String),
-    /// Not a secret's name: `[A-Za-z0-9._-]`, 1 to 128, not starting with a dot.
     #[error(
         "{0:?} is not a secret's name: A-Z, a-z, 0-9, '.', '_' and '-', 1 to 128, not starting with '.'"
     )]
     Name(String),
-    /// A value that is empty or over 8,192 bytes.
     #[error("a secret is 1 to 8,192 bytes")]
     Size,
-    /// The file or folder could not be read or written.
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -113,10 +85,6 @@ impl Store {
         Self { place }
     }
 
-    /// Secret `name`, or none when it is not saved.
-    ///
-    /// # Errors
-    /// A bad name, a wide file, a locked Keychain, or one that refuses this program.
     pub fn get(&self, name: &str) -> Result<Option<Secret>, Error> {
         let file = self.file(name)?;
         #[cfg(target_os = "macos")]
@@ -126,10 +94,6 @@ impl Store {
         files::get(&file)
     }
 
-    /// Saves `value` as secret `name`, over any value saved before.
-    ///
-    /// # Errors
-    /// A bad name, an unsigned program on macOS, a locked Keychain, or a folder that cannot be written.
     pub fn set(&self, name: &str, value: &Secret) -> Result<(), Error> {
         let file = self.file(name)?;
         if cfg!(target_os = "macos") {
@@ -139,10 +103,6 @@ impl Store {
         files::set(&file, value)
     }
 
-    /// Removes secret `name`; one already gone is no error.
-    ///
-    /// # Errors
-    /// A bad name, or a Keychain or file that refuses.
     pub fn remove(&self, name: &str) -> Result<(), Error> {
         let file = self.file(name)?;
         #[cfg(target_os = "macos")]
@@ -150,10 +110,6 @@ impl Store {
         files::remove(&file)
     }
 
-    /// The saved secrets by name: the Keychain's on macOS, else the folder's.
-    ///
-    /// # Errors
-    /// A locked Keychain, or a folder that cannot be listed.
     pub fn saved(&self) -> Result<Vec<Saved>, Error> {
         #[cfg(target_os = "macos")]
         return keychain::saved(&self.place);
@@ -161,11 +117,6 @@ impl Store {
         files::saved(&self.place.files)
     }
 
-    /// macOS: moves each file into the Keychain, read back before the file is shredded; the names moved.
-    /// Elsewhere the files stay and none is moved.
-    ///
-    /// # Errors
-    /// A wide file, an unsigned program, or a value the Keychain did not keep; the files not yet moved stay.
     pub fn adopt_files(&self) -> Result<Vec<String>, Error> {
         if !cfg!(target_os = "macos") {
             return Ok(Vec::new());

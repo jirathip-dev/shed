@@ -1,7 +1,3 @@
-//! The balance probe against a fake provider: an account that is only a key is read with its key in the auth
-//! header, the reading lands on the account, the key appears in no output, and a 401 marks the key rejected
-//! and stops the probe until a new key is saved; the month's cost is the balance's drops while the lanes report
-//! no tokens.
 #![cfg(test)]
 
 use std::io::{BufRead as _, BufReader, Write as _};

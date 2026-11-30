@@ -24,7 +24,7 @@ pub(super) fn to_reported(r: Report) -> Reported {
     }
 }
 
-fn read_screen(s: &Screen, p: &ReadParams) -> ReadResult {
+fn read_screen(s: &Screen, p: &ReadParams, redacted: bool) -> ReadResult {
     let (visible, n, seq) = (s.text(), p.lines.unwrap_or(usize::MAX), s.scrolled());
     let screen = (visible.bytes()).fold(0x811c_9dc5, |h, b| {
         (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
@@ -42,6 +42,9 @@ fn read_screen(s: &Screen, p: &ReadParams) -> ReadResult {
         None if p.history => s.history(n),
         None => last_lines(&visible, n),
     };
+    if redacted {
+        read.text = shed_core::redact(&read.text, Some(s.size().cols));
+    }
     read
 }
 
@@ -63,8 +66,8 @@ impl Registry {
         let read = move || {
             let dead = || history(&state, &p.name).restore(size(None, None), None);
             match &term {
-                Some(term) if !acp => return Ok(term.with_screen(|s| read_screen(s, &p))),
-                None if !acp => return Ok(read_screen(&dead().map_err(internal)?, &p)),
+                Some(term) if !acp => return Ok(term.with_screen(|s| read_screen(s, &p, redacted))),
+                None if !acp => return Ok(read_screen(&dead().map_err(internal)?, &p, redacted)),
                 _ => {}
             }
             let file = fs::read_to_string(sessions::transcript(&state, &id)).unwrap_or_default();
@@ -73,6 +76,9 @@ impl Registry {
             if !p.events {
                 let all = crate::lane::transcript::render(&file);
                 read.text = last_lines(&all, p.lines.unwrap_or(usize::MAX));
+                if redacted {
+                    read.text = shed_core::redact(&read.text, None);
+                }
                 return Ok(read);
             }
             let (before, after) = (p.before.unwrap_or(u64::MAX), p.since.map_or(0, |c| c.seq));
@@ -82,13 +88,7 @@ impl Registry {
             (read.events).drain(..read.events.len().saturating_sub(p.n.unwrap_or(usize::MAX)));
             Ok(read)
         };
-        Ok(move || {
-            let mut read = read()?;
-            if redacted {
-                read.text = shed_core::redact(&read.text);
-            }
-            Ok(read)
-        })
+        Ok(read)
     }
 
     pub(crate) fn send(&self, p: SendParams) -> Result<Input, RpcError> {

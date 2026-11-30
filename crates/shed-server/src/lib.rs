@@ -1,7 +1,3 @@
-//! shed's per-user server: the socket, JSON-RPC, the events stream and machines over SSH.
-//!
-//! [`serve()`] owns the terminals and answers newline-delimited JSON-RPC 2.0 ([`shed_proto`]) on a
-//! Unix socket, one tokio task per connection. `shed_client` is the other end.
 #![forbid(unsafe_code)]
 
 mod accounts;
@@ -50,60 +46,40 @@ use tokio::io::AsyncWriteExt as _;
 /// Errors from the server and the client.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// `HOME` is not set.
     #[error("HOME is not set")]
     NoHome,
-    /// `XDG_RUNTIME_DIR` is not set (Linux), so there is no default socket path.
     #[error("XDG_RUNTIME_DIR is not set; pass a directory with --dir")]
     NoRuntimeDir,
-    /// A server already answers on the socket.
     #[error("a shed server already runs on {0}")]
     AlreadyRunning(PathBuf),
-    /// A call to a server failed.
     #[error(transparent)]
     Client(#[from] shed_client::Error),
-    /// The ACP agent could not start or failed the handshake.
     #[error("acp: {0}")]
     Acp(String),
-    /// Installing, listing or removing an ACP agent failed.
     #[error("agents: {0}")]
     Agents(String),
-    /// A JSON error.
     #[error(transparent)]
     Json(#[from] serde_json::Error),
-    /// An I/O error.
     #[error(transparent)]
     Io(#[from] io::Error),
-    /// The config file or a `machine add` argument is not valid.
     #[error("{0}")]
     Config(String),
-    /// No machine has that name.
     #[error("no machine {0}; see `shed machine ls`")]
     NoMachine(String),
-    /// The shed on a machine speaks another protocol.
     #[error(
         "SHED_VERSION: shed {here} here, {there} on {machine}; put both on main's latest release: \
          `shed self-update` on each (docs/self-update.md)"
     )]
     MachineVersion {
-        /// The machine.
         machine: String,
-        /// This shed's build.
         here: String,
-        /// The build of the server on the machine.
         there: String,
     },
-    /// `ssh` or the shed on a machine gave no answer.
     #[error(
         "no answer from shed on {machine}; check that `ssh {target} shed hello` works with key login \
          and that a server runs there (`shed serve --detach`)"
     )]
-    Unreachable {
-        /// The machine.
-        machine: String,
-        /// Its ssh target.
-        target: String,
-    },
+    Unreachable { machine: String, target: String },
 }
 
 /// Where a server listens and keeps its state.
@@ -134,13 +110,6 @@ impl Paths {
         }
     }
 
-    /// The per-user defaults. macOS: `~/Library/Caches/shed/shed.sock`, and `state.json` and
-    /// `config.toml` in `~/Library/Application Support/shed/`. Elsewhere: `$XDG_RUNTIME_DIR/shed.sock`,
-    /// `$XDG_STATE_HOME/shed/state.json` (default `~/.local/state`) and
-    /// `$XDG_CONFIG_HOME/shed/config.toml` (default `~/.config`). `$SHED_SOCKET` (a sandboxed run's) names the socket.
-    ///
-    /// # Errors
-    /// [`Error::NoHome`] or [`Error::NoRuntimeDir`] when the variables they need are unset.
     pub fn user() -> Result<Self, Error> {
         let mut paths = Self::user_default()?;
         if let Some(inside) = config::var_os("SHED_SOCKET").filter(|v| !v.is_empty()) {

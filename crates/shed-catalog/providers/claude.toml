@@ -19,7 +19,6 @@ setup_ignore = ["skills/synced", "plugins/store", "plugins/synced", "plugins/.la
 session_files = ["projects/*/{session}.jsonl"]
 default_folder = "~/.claude"
 scrub = ["CLAUDE_CODE_OAUTH_TOKEN"]
-# The caller name Claude Code sends; caller = true in <config>/providers/claude.toml starts lanes as `shed` (docs/accounts/caller-ab.md).
 caller_var = "CLAUDE_CODE_ENTRYPOINT"
 caller = false
 
@@ -85,6 +84,12 @@ service = "Claude Code-credentials"
 folder_hash = 8
 keychain = ["security", "find-generic-password", "-s", "{service}", "-w"]
 missing = 44
+
+# The sign-in a persona's own config folder shares from default_folder: the credentials file where it is one
+# (Linux), the setup token in token_var where the keychain item's name hashes the folder (macOS).
+[login_share]
+link = [".credentials.json"]
+keychain_token = true
 
 [proxy]
 upstream = "https://api.anthropic.com"
@@ -157,3 +162,8 @@ tmp_var = "CLAUDE_CODE_TMPDIR"
 read = ["~/.local/share/claude", "~/.local/bin/claude", "~/Library/Keychains"]
 write = ["{config}", "~/.claude.json"]
 hosts = ["*.anthropic.com", "claude.ai", "*.claude.ai"]
+
+# The rawInput keys of its execute tool calls that carry the command and the folder.
+[execute]
+command_keys = ["command", "cmd", "script"]
+cwd_keys = ["cwd", "workdir"]

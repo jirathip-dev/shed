@@ -1,6 +1,3 @@
-//! The machine side of the token proxy: one loopback port, kept for good, whose connections go byte for byte
-//! to the socket the main host's newest forward binds; it holds no key and no token.
-
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -24,11 +21,6 @@ async fn pass(mut tcp: TcpStream, socket: PathBuf) -> io::Result<()> {
 }
 
 impl Relay {
-    /// Binds 127.0.0.1 on the port kept beside the state file `state` (a new one the first time), its forward
-    /// sockets in `dir`, and relays from then on.
-    ///
-    /// # Errors
-    /// When no loopback port can be bound or the port cannot be kept.
     pub async fn start(state: &Path, dir: &Path) -> io::Result<Self> {
         let kept = state.with_file_name("relay-port");
         let port = std::fs::read_to_string(&kept)
@@ -65,10 +57,6 @@ impl Relay {
         self.addr
     }
 
-    /// A fresh socket path for the next forward, which it relays to from now on.
-    ///
-    /// # Errors
-    /// `IO` when no random bytes can be read.
     pub fn next(&self) -> Result<PathBuf, shed_proto::RpcError> {
         let path = self.dir.join(format!("up-{}.sock", random_hex(4)?));
         let mut socket = self.socket.lock().unwrap_or_else(PoisonError::into_inner);

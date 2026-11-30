@@ -326,6 +326,14 @@ All notable changes to this project are documented here. The format follows
   provider record's `name` and `icon` keys set or override them (for a local agent the registry does not list),
   and `shed agents` and the `agents` method's `AgentInfo` show the resolved `name` and `icon`. Agents installed
   earlier take the registry's on the next `add`; an old `agents.json` loads as before.
+- Provider records say how a persona's own config folder signs in: `[login_share]` (`link`, `copy` and
+  `keychain_token`) names the sign-in files to share from the owner's `default_folder`, and nothing else. The
+  built-in claude, codex and antigravity-acp records carry it with their `config_dir_var` (codex and
+  antigravity-acp gain `default_folder`), and a new built-in `copilot-365` record has none: copilot-chat cannot
+  move its folder. `shed agents --json`, the `agents` method and `Catalog::built_in` show it.
+- A provider record's `[execute]` table names the `rawInput` keys of an `execute` tool call that carry its
+  command and its folder (`command_keys`, `cwd_keys`); the built-in ACP records set them, a file in
+  `<config>/providers/` replaces them, and `shed agents --json` shows them under `provider.execute`.
 
 ### Changed
 
@@ -424,5 +432,8 @@ All notable changes to this project are documented here. The format follows
   the record's `stale_lock` (`.oauth_refresh.lock`) from the login's config folder when it is empty and older
   than its window (60 s), and logs a `lock_cleared` event (path, size, age). A lock with content or a fresh one
   stays. `shed doctor` reports a stale one it finds.
+- `shed self-update` run through a symlink installs into the file the symlink points to and leaves the symlink
+  in place. When serve runs another binary than this one, the pass names both paths and swaps nothing instead
+  of reporting `serve pending`. `hello`'s answer gains the server's `exe`.
 - A large `exec` reply over a held link no longer drops the link on a loaded host: a server now builds and
   serializes replies off the threads that keep its timers, so its events heartbeat is not held behind them.

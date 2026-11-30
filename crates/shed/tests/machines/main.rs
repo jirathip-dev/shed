@@ -1,8 +1,3 @@
-//! Machines over SSH end to end: `shed connect` over a socketpair (simulated SSH), and `--on` through a
-//! fake `ssh` that runs `shed connect` against a second server in a temp dir.
-//!
-//! The CLI output is checked against `tests/golden/machines.txt` (the temp dir and version
-//! normalised). Regenerate with `just generate` (the tests in `golden.rs`).
 #![cfg(test)]
 
 mod acp;

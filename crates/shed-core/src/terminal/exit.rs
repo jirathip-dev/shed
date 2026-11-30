@@ -1,5 +1,3 @@
-//! The program's end: its exit status, its process tree's usage, and killing it.
-
 use std::io::ErrorKind::BrokenPipe;
 use std::os::unix::process::ExitStatusExt as _;
 use std::sync::{Arc, OnceLock};
@@ -19,19 +17,11 @@ use crate::runner::ExitStatus;
 const REAP: Duration = Duration::from_millis(20);
 
 impl Terminal {
-    /// The program's exit status, if it has exited, as the reaper recorded it (never blocks).
-    ///
-    /// # Errors
-    /// [`Error::Io`] when the status could not be read.
     pub fn try_wait(&self) -> Result<Option<ExitStatus>, Error> {
         let exit = self.watch.borrow().exit;
         Ok(exit.transpose().map_err(std::io::Error::from)?)
     }
 
-    /// The live processes of the terminal's tree and their summed RSS and CPU time.
-    ///
-    /// # Errors
-    /// [`Error::Io`] when the process table cannot be read.
     pub fn usage(&self) -> Result<Usage, Error> {
         let procs = proctree::system().list()?;
         Ok(proctree::usage(&proctree::tree(
@@ -41,10 +31,6 @@ impl Terminal {
         )))
     }
 
-    /// Ends the whole process tree: SIGTERM, then SIGKILL after `grace`; returns the program's exit status and drops its `working` and `blocked` reports.
-    ///
-    /// # Errors
-    /// [`Error::Io`] when the exit status cannot be read.
     pub fn kill(&self, grace: Duration) -> Result<ExitStatus, Error> {
         proctree::kill_tree(&proctree::system(), self.pid, grace, || {});
         loop {

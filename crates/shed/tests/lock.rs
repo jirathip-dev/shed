@@ -1,4 +1,3 @@
-//! #72: one slow terminal never holds up the server for the others.
 #![cfg(test)]
 
 mod common;

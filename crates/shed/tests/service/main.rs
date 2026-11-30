@@ -1,5 +1,3 @@
-//! `shed install|uninstall|doctor` with `HOME` in a temp dir: the job file they write and check. A fake
-//! `launchctl` and `systemctl` on `PATH` log what install runs, so no test touches the real job.
 #![cfg(test)]
 
 mod antigravity;
@@ -10,6 +8,7 @@ mod common;
 mod doctor;
 mod drift;
 mod install;
+mod login_share;
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};

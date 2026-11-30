@@ -1,5 +1,3 @@
-//! The program's state: what it reported, the silence fallback, and waiting on them.
-
 use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
@@ -12,11 +10,8 @@ use crate::screen::Report;
 /// Why [`Terminal::wait_until`] returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wake {
-    /// The condition holds.
     Matched,
-    /// The program exited first.
     Exited,
-    /// The deadline passed first.
     Timeout,
 }
 
@@ -76,9 +71,6 @@ pub(super) fn bump(watch: &watch::Sender<Status>, change: impl FnOnce(&mut Statu
 }
 
 impl Terminal {
-    /// The state the program last reported (`shed state`, the OSC 7501 escape or another agent's). Without
-    /// one, `idle` once silent for the
-    /// [`set_idle_after`](Self::set_idle_after) time; `stuck` while a [`write`](Self::write) waits.
     #[must_use]
     pub fn report(&self) -> Option<Report> {
         let status = self.watch.borrow();
@@ -115,18 +107,10 @@ impl Terminal {
         bump(&self.watch, |s| s.apply(report));
     }
 
-    /// Turns the silence fallback on (`Some`) or off: [`report`](Self::report) says `idle` after this
-    /// long without output, until the program reports a state.
     pub fn set_idle_after(&self, after: Option<Duration>) {
         bump(&self.watch, |s| s.idle_after = after);
     }
 
-    /// Waits until `done` holds, the program exits or `deadline` passes, checking `done` again on every
-    /// output chunk and report and when the idle fallback comes due (no polling).
-    /// Needs a tokio runtime with time.
-    ///
-    /// # Errors
-    /// [`Error::Io`] when the exit status cannot be read.
     pub async fn wait_until(
         &self,
         mut done: impl FnMut(&Self) -> bool,
