@@ -208,3 +208,52 @@ fn caller_on_names_shed_to_the_adapter_unless_the_record_s_env_names_another() {
     let own = format!("{on}\nenv = {{ FAKE_CALLER = \"own-caller\" }}");
     assert_eq!(said("own", &own), "FAKE_CALLER has 10 chars");
 }
+
+#[test]
+fn a_lane_s_command_line_is_the_agent_s_and_its_whole_run_reaches_it() {
+    let (dir, _server) = lab("env-order", &[]);
+    let agent = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_acp.py");
+    let meta = serde_json::json!({"big": "m".repeat(300 << 10)});
+    let mcp = serde_json::json!([{"name": "m", "command": "true", "args": [], "env": []}]);
+    let (meta_file, mcp_file) = (dir.join("meta.json"), dir.join("mcp.json"));
+    std::fs::write(&meta_file, meta.to_string()).expect("write the meta");
+    std::fs::write(&mcp_file, mcp.to_string()).expect("write the MCP servers");
+    let fake: Vec<String> = [
+        "python3",
+        agent.to_str().expect("utf-8"),
+        "--meta",
+        meta_file.to_str().expect("utf-8"),
+        "--mcp",
+        mcp_file.to_str().expect("utf-8"),
+    ]
+    .map(str::to_owned)
+    .into();
+    let run = serde_json::json!({"name": "w", "cwd": dir, "cmd": fake, "acp": "fake",
+        "policy": "judge", "judge": ["true"], "mcp_servers": mcp, "meta": meta, "no_hibernate": true});
+    let mut client = Conn::connect(&Paths::in_dir(&dir).socket).expect("connect");
+    let info: Value = client.call(Method::Run, &run).expect("run");
+    let bridge = ["acp-bridge", "--"].map(str::to_owned);
+    let want: Vec<String> = bridge.into_iter().chain(fake).collect();
+    let cmd = info["cmd"].as_array().expect("cmd");
+    assert_eq!(
+        cmd[1..],
+        serde_json::json!(want).as_array().expect("want")[..]
+    );
+    let ready = [
+        "wait",
+        "w",
+        "--output",
+        "ACP session ready",
+        "--timeout",
+        "10",
+    ];
+    ok(&dir, &ready);
+    for var in [
+        "SHED_SANDBOX",
+        "SHED_ACP_MCP",
+        "SHED_ACP_META",
+        "SHED_ACP_JUDGE",
+    ] {
+        assert_eq!(turn(&dir, "w", &format!("env {var}")), format!("no {var}"));
+    }
+}

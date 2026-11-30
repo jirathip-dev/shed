@@ -7,7 +7,9 @@ use shed_server::Paths;
 use shed_server::proto::{Handover, Method};
 
 use crate::common::{self, Server, temp_dir};
-use crate::{first_turn, ok, sleepy_server, start_fake, start_with_history, stop, until};
+use crate::{
+    fake_agent, first_turn, ok, sleepy_server, start_fake, start_with_history, stop, until,
+};
 
 #[test]
 fn a_lane_runs_on_across_a_serve_restart_and_its_client_reattaches() {
@@ -37,6 +39,69 @@ fn a_lane_runs_on_across_a_serve_restart_and_its_client_reattaches() {
     until(&dir, "r", "done");
     assert!(ok(&dir, &["read", "r"]).ends_with("> hi\nyou said: hi\n"));
     ok(&dir, &["kill", "r"]);
+}
+
+#[test]
+fn a_lane_saved_by_the_previous_release_is_taken_back_takes_a_turn_and_closes_on_rm() {
+    let dir = temp_dir("acp-old-release");
+    let mut server = Server::start(&dir);
+    let (agent, closed) = (fake_agent(), dir.join("closed"));
+    let fake = [
+        "python3",
+        agent.to_str().expect("utf-8"),
+        "--sessions",
+        "--closed",
+        closed.to_str().expect("utf-8"),
+    ];
+    let run = ["run", "--name", "old", "--acp", "fake", "--"];
+    ok(&dir, &[&run[..], &fake].concat());
+    let ready = [
+        "wait",
+        "old",
+        "--output",
+        "ACP session ready",
+        "--timeout",
+        "10",
+    ];
+    ok(&dir, &ready);
+    let before: Value = serde_json::from_str(&ok(&dir, &["get", "old"])).expect("JSON");
+    stop(&mut server);
+    let paths = Paths::in_dir(&dir);
+    let at = |p: &std::path::Path| p.to_str().expect("utf-8").to_owned();
+    let old = [
+        before["cmd"][0].as_str().expect("the binary").to_owned(),
+        "acp-bridge".to_owned(),
+        "--socket".to_owned(),
+        at(&paths.socket),
+        "--state".to_owned(),
+        at(&paths.state),
+        "--policy".to_owned(),
+        "ask".to_owned(),
+        "--agent".to_owned(),
+        "fake".to_owned(),
+        "--providers".to_owned(),
+        at(&paths.providers()),
+        "--".to_owned(),
+    ];
+    let old: Vec<String> = old.into_iter().chain(fake.map(str::to_owned)).collect();
+    let mut file: Value =
+        serde_json::from_slice(&std::fs::read(&paths.state).expect("state")).expect("JSON");
+    file["terminals"][0]["cmd"] = json!(old);
+    std::fs::write(&paths.state, file.to_string()).expect("state written");
+    let _server = Server::start(&dir);
+    let after: Value = serde_json::from_str(&ok(&dir, &["get", "old"])).expect("JSON");
+    assert_eq!(
+        (&after["state"], &after["pid"], &after["cmd"]),
+        (&json!("running"), &before["pid"], &json!(old))
+    );
+    first_turn(&dir, "old");
+    assert!(ok(&dir, &["read", "old"]).ends_with("> hi\nyou said: hi\n"));
+    ok(&dir, &["kill", "old"]);
+    assert_eq!(ok(&dir, &["rm", "old"]), "old removed\n");
+    assert_eq!(
+        std::fs::read_to_string(&closed).ok().as_deref(),
+        Some("sess-1\n")
+    );
 }
 
 #[test]

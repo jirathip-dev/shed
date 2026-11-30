@@ -51,24 +51,19 @@ fn an_acp_session_is_started_waited_on_replied_approved_and_cancelled_on_a_machi
         .iter()
         .map(|a| a.as_str().expect("str"))
         .collect();
-    let (here, there) = (root.join("local"), remote.display().to_string());
+    let here = root.join("local");
     assert_eq!(
-        cmd[1..6],
+        cmd[1..],
         [
             "acp-bridge",
-            "--socket",
-            &format!("{there}/shed.sock"),
-            "--state",
-            &format!("{there}/state.json")
+            "--",
+            "python3",
+            agent.to_str().expect("utf-8")
         ]
     );
     assert!(
         !cmd.iter().any(|a| a.contains(&*here.to_string_lossy())),
         "{cmd:?}"
-    );
-    assert_eq!(
-        &cmd[cmd.len() - 2..],
-        ["python3", agent.to_str().expect("utf-8")]
     );
 
     let wait = |args: &[&str]| {

@@ -248,12 +248,15 @@ pub(crate) fn hand_over(to: impl AsFd, fds: &[BorrowedFd<'_>], said: &[u8]) -> i
     if !fds.is_empty() {
         ancillary.push(SendAncillaryMessage::ScmRights(fds));
     }
-    sendmsg(
-        to,
+    let mut sent = sendmsg(
+        &to,
         &[IoSlice::new(said)],
         &mut ancillary,
         SendFlags::empty(),
     )?;
+    while let Some(rest) = said.get(sent..).filter(|r| !r.is_empty()) {
+        sent += rustix::net::send(&to, rest, SendFlags::empty())?;
+    }
     Ok(())
 }
 
