@@ -8,6 +8,32 @@ read each time a lane starts, so a changed banner needs no rebuild. Keys: `id` (
 `models` (`[id, name]` pairs), `model_args` (`{model}` stands for the pick) or `model_env` (the variable that sets it), `effort_args` (`{effort}` stands for the level), `efforts`, the `[stream]` table's `model` and `effort` for the stream driver (`Provider::pick` places a model and an effort for the driver that runs), `[quota]` (`path`, the keys from a prompt response's `_meta` down to the turn's counters, and the `input`, `cache_read`, `cache_write` and `output` keys in it; see [Run one](run.md)) and `[cache]` (`plan` and `api`, the prompt cache's lifetime in seconds on each login, and `api_vars`, the variables that mean an API key; see [Prompt cache](prompt-cache.md)) and `[execute]` (`command_keys` and `cwd_keys`, the `rawInput` keys of an `execute` tool call that carry its shell command and its working folder, in the order a client tries them; each list needs one key or more, none empty, and a user file's `[execute]` replaces both lists). A user file that is not TOML or not a record
 is skipped, the built-in record staying in force, and `shed doctor` names it (`FAIL provider …`).
 
+## A persona's own config folder
+
+A caller (cooee) gives each persona its own config folder, so it never inherits the owner's settings, MCP
+servers, connectors, `AGENTS.md`/`CLAUDE.md`, skills or plugins, yet signs in once. The record says how:
+`config_dir_var` is the variable that points the agent at the persona's folder, `default_folder` the owner's
+real one, and `[login_share]` the sign-in to take from it, paths relative to the config folder and nothing but
+the sign-in:
+
+| Key | Type | What the caller does |
+|---|---|---|
+| `link` | paths | symlinks each to the owner's (the agent rewrites it in place, so a token refresh reaches both) |
+| `copy` | paths | copies each from the owner's (the agent replaces it whole, which would leave a link behind) |
+| `keychain_token` | bool | on a host where `[credentials]` has `folder_hash` (macOS: the keychain item's name hashes the folder), no file carries the login: it runs the persona on the owner's setup token in `token_var` |
+
+| Record | `config_dir_var` | `default_folder` | `[login_share]` |
+|---|---|---|---|
+| `claude` | `CLAUDE_CONFIG_DIR` | `~/.claude` | `link = [".credentials.json"]`, `keychain_token = true` |
+| `codex` | `CODEX_HOME` | `~/.codex` | `link = ["auth.json"]` |
+| `antigravity-acp` | `GEMINI_HOME` | `~/.gemini` | `link = ["antigravity-acp/acp_token.json"]` |
+| `copilot-365` | none | none | none |
+
+A record with no `config_dir_var` is an agent that cannot move its config folder (`copilot-365`: copilot-chat
+names no variable and keeps its sign-in in the user's keychain). A caller gives its personas no folder of their
+own and shares nothing: each runs on the owner's folder, sign-in and setup, and a caller that must keep a persona
+apart from the owner's setup does not offer that agent for it.
+
 A record whose `agent` is another record's runs on that record's accounts. The built-in `opencode` and `pi-acp`
 records have `agent = "deepseek"`, so both run on a `deepseek` key account with no user file: the key goes in
 `DEEPSEEK_API_KEY`. OpenCode takes shed's model as `deepseek/<model>` through `OPENCODE_MODEL`, which its config
