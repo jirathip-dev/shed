@@ -151,10 +151,10 @@ mod tests {
         let token = format!("sk-{}", "a1".repeat(12));
         let screen = format!("https://example.com/a?b=xyzzz\n中{token}");
         assert_eq!(redact(&screen, Some(30)), screen);
-        let narrow = format!("https://example.com/a?b=xyzzz\nx{token}");
+        let narrow = format!("https://example.com/a?b=xyzzz\n!{token}");
         assert_eq!(
             redact(&narrow, Some(30)),
-            "https://example.com/a?b=xyzzz\nx[redacted]"
+            "https://example.com/a?b=xyzzz\n![redacted]"
         );
     }
 }
