@@ -115,6 +115,7 @@ mod tests {
                 resets_at: Some(2_000),
             }],
             read_at: 900,
+            extra: None,
         });
         Account {
             provider: "fake".into(),

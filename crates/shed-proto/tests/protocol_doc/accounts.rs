@@ -24,6 +24,7 @@ fn work() -> Account {
                 resets_at: Some(1_762_430_400),
             }],
             read_at: 1_762_416_000,
+            extra: Some(false),
         }),
         balance: None,
         spend: None,

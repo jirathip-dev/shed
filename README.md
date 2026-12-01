@@ -102,7 +102,7 @@ Also out of scope:
 
 ## Constraints
 
-- **Rust, ≤ 6,700 non-test lines in `src/`** (CI-enforced, like herdsman).
+- **Rust**, with per-file and per-function size rules (see Size below).
 - **Few dependencies:** a PTY crate, a VT parser for the screen, serde/serde_json, clap. tokio for the server
   and the ACP bridge ([decision 0004](docs/decisions/0004-tokio.md)).
 - **Fast:** every CLI call that doesn't wait is < 20 ms locally.
@@ -128,9 +128,9 @@ shed runs them as a second kind of terminal, through the same API:
 `shed wait --until done` is exact. The PTY mode stays for agents without ACP. `run --account` runs an agent on one of
 shed's accounts; see [docs/accounts/accounts.md](docs/accounts/accounts.md).
 
-## Integration with herdsman
+## Integration with drover
 
-herdsman gets a `runtime = "herdr" | "shed"` setting (see herdsman's runtime spike). Lanes then:
+drover, the workflow driver, runs its lanes on shed. Lanes:
 - run with `shed run --label fleet=… --label issue=… --label role=…`;
 - report state through the harness hook (`shed state … working|done|blocked`);
 - are read with `shed read`;
@@ -146,15 +146,17 @@ shed/
 │   ├── shed-proto/    # the API types (serde) + JSON-RPC method list; the generated docs/protocol.md comes from here
 │   ├── shed-core/     # terminals, screen model (VT parser), state machine, persistence, process trees; no sockets
 │   ├── shed-server/   # the per-user server: socket, JSON-RPC, events stream, machines over SSH
-│   └── shed/          # the CLI binary (thin client + `shed serve`)
-├── tests/              # end-to-end: real PTYs, a fake agent that reports state
-├── docs/               # architecture.md, protocol.md, decisions/
-└── xtask/ or justfile  # `just check` runs every CI gate locally
+│   ├── shed/          # the CLI binary (thin client + `shed serve`)
+│   └── shed-accounts/, shed-catalog/, shed-client/, shed-pattern/, shed-script/, shed-search/, shed-secrets/
+├── docs/              # architecture.md, protocol.md, decisions/
+└── justfile           # `just check` runs every CI gate locally
 ```
 
+Each crate's tests sit in its own `tests/` folder. The layers each crate may use are in `.drover/rules.md`.
+
 - **Shipping:** one binary, with a library-first core. The binary crate holds only argument parsing and wiring.
-- **Dependency direction** is enforced in CI (a small `cargo metadata` check): `shed-core` never depends on the server or
-  CLI crates.
+- **Dependency direction** is enforced in CI by core/arch's `[[layer]]` rules in `.drover/arch.toml`: `shed-core` uses
+  no other workspace crate.
 - `docs/` holds `architecture.md` (one page, with a diagram), `protocol.md` (generated from the types), `decisions/`
   (short ADRs, one per real choice).
 
@@ -163,8 +165,7 @@ shed/
 - **Formatting:** `cargo fmt --check`.
 - **Lints:** `cargo clippy --all-targets -- -D warnings` with `clippy::pedantic` on. Every `allow` carries a reason,
   at most 10 in the workspace.
-- **No unsafe:** `#![forbid(unsafe_code)]` in every crate, except a single, reviewed PTY module
-  (shed) with a `// SAFETY:` note per block.
+- **No unsafe:** `unsafe_code = "forbid"` for the whole workspace in `Cargo.toml`, with no exception.
 - **Tests:** `cargo test --workspace` (unit tests next to the code; integration tests in `tests/`; golden files for every
   protocol message and CLI output). New behaviour comes with a test that fails without it.
 - **Dependencies:** `cargo deny check` (licences: MIT/Apache/BSD/ISC only; advisories; no duplicate major versions) and
@@ -178,7 +179,7 @@ shed/
 ### Error handling and style
 
 - **Errors:** `thiserror` error enums in library crates, and `anyhow` only in the binary.
-- **No panics:** no `unwrap()`/`expect()` outside tests and proven invariants (each with a comment).
+- **No panics:** no `unwrap`, `expect`, `panic!` or indexing outside tests (`.drover/rules.md`).
 - **No async by default:** add it only for a measured need, and write that down as an ADR.
 - **Logging:** structured logs with a level (`--log json|text`); secrets are never logged (redaction tested).
 - **Configuration:** one TOML file with a documented schema and defaults; unknown keys are an error with a hint.
@@ -198,7 +199,7 @@ shed/
   stops and starts `dev.shed.serve`, ending its terminals), so the binary and the running server are the same build.
   `shed --version` prints the build's git sha; a client and server of different protocols refuse each other at once.
 - **Repo files:** `LICENSE` (MIT OR Apache-2.0), `SECURITY.md` (private reporting), `CONTRIBUTING.md` (how to run the
-  gates locally: `just check`), and issue templates for bug and feature.
+  gates locally), and issue templates for bug and feature.
 - **Public-repo hygiene:** placeholders only in docs, tests and fixtures; a CI check bans setup-specific names; secret
   scanning on push; secret-shaped test fixtures are built at runtime.
 
@@ -209,4 +210,4 @@ shed/
    the socket API, persistence.
 2. **M2, state:** `state`, `wait`, `events`, OSC reporting, the per-terminal resource report.
 3. **M3, machines:** `--on`, `machine add/ls/rm`, `connect`, the same-version check.
-4. **M4, herdsman integration:** the `runtime = "shed"` adapter in herdsman, tried on one fleet.
+4. **M4, drover integration:** drover runs its lanes on shed, tried on one fleet.

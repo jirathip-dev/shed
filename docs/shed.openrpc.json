@@ -958,6 +958,20 @@
             "description": "ACP: the agent's context window use and cost changed (`usage_update`)."
           },
           {
+            "$ref": "#/components/schemas/Usage",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "quota"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the account's plan usage, as the agent's own rate-limit report gave it."
+          },
+          {
             "type": "object",
             "properties": {
               "event": {
@@ -3233,6 +3247,13 @@
             "format": "uint64",
             "minimum": 0,
             "description": "When it was read."
+          },
+          "extra": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the account draws paid extra usage now; none when its source does not say."
           }
         },
         "required": [
@@ -4311,6 +4332,14 @@
               "$ref": "#/components/schemas/WindowRead"
             },
             "description": "The windows it reads."
+          },
+          "extra": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The text the line that says paid extra usage is in use starts with; none: the probe does not say.",
+            "default": null
           }
         },
         "required": [
@@ -6134,6 +6163,20 @@
             "description": "ACP: the agent's context window use and cost changed (`usage_update`)."
           },
           {
+            "$ref": "#/components/schemas/Usage",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "quota"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the account's plan usage, as the agent's own rate-limit report gave it."
+          },
+          {
             "type": "object",
             "properties": {
               "event": {
@@ -7638,6 +7681,20 @@
               "event"
             ],
             "description": "ACP: the agent's context window use and cost changed (`usage_update`)."
+          },
+          {
+            "$ref": "#/components/schemas/Usage",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "quota"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the account's plan usage, as the agent's own rate-limit report gave it."
           },
           {
             "type": "object",

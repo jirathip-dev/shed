@@ -317,6 +317,10 @@ All notable changes to this project are documented here. The format follows
   `id`: the built-in `deepseek` one says it, and a user file without one takes its file's name.
 - `caller = true` in a host's `providers/claude.toml` starts claude lanes, on the ACP adapter and the stream
   driver, with `CLAUDE_CODE_ENTRYPOINT=shed`; off in the shipped record (A/B in `docs/accounts/caller-ab.md`).
+- Each login's usage reading carries `extra`: whether the account draws paid extra usage now. A Claude lane's
+  `rate_limit_event` becomes a `quota` event that updates its login's reading, and Claude's probe asks Claude
+  Code's `get_usage` control request (no model call) instead of reading `/usage`. A probe that reads no window
+  leaves no reading, never the old one.
 - `shed account login <provider> <name> --remote` (`account.login` with `remote`) signs in from any device: no browser
   opens on the host, the sign-in link (and a one-time code) comes back unredacted, and the answer goes back with
   `account.answer` (the CLI asks for it): pasted into the login for claude, fetched on the host as the localhost

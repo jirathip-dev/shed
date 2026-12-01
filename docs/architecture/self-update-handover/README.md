@@ -11,7 +11,7 @@ shapes, the boundaries, the statecharts and the slices.
 
 ## How it reads
 
-The owner, once per host (the manual first install, `docs/releases.md`):
+The owner, once per host (the manual first install, `docs/releases/install.md`):
 
 ```console
 $ shed install                      # writes dev.shed.serve and dev.shed.update, starts both

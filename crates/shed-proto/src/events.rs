@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{AcpSession, AcpUsage, Reported, Resources};
+use crate::{AcpSession, AcpUsage, Reported, Resources, Usage};
 
 /// `events` params.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +166,8 @@ pub enum EventKind {
     Session(Box<AcpSession>),
     /// ACP: the agent's context window use and cost changed (`usage_update`).
     Usage(AcpUsage),
+    /// ACP: the account's plan usage, as the agent's own rate-limit report gave it.
+    Quota(Usage),
     /// The terminal runs on an account: from `start`, or after a `limit` on the account it `was` on or the owner's
     /// `account.use`.
     Account {
