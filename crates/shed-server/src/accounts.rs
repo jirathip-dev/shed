@@ -179,12 +179,16 @@ pub(crate) async fn beat(registry: Shared) {
     }
 }
 
-pub(crate) fn limited(reg: &Registry, info: &TerminalInfo, was: Option<&str>) {
+pub(crate) fn reported(reg: &Registry, info: &TerminalInfo, was: Option<&str>) {
     let report = info.reported.as_ref();
-    let Some(report) = report.filter(|r| r.state == "rate-limited" && was != Some("rate-limited"))
-    else {
+    let Some(report) = report.filter(|r| was != Some(r.state.as_str())) else {
         return;
     };
+    let unauthed = report.state == "error"
+        && (report.note.as_deref()).is_some_and(|n| n.starts_with(crate::lane::AUTH));
+    if report.state != "rate-limited" && !unauthed {
+        return;
+    }
     let (Some(name), Some(id)) = (info.account.clone(), info.acp.as_deref()) else {
         return;
     };
@@ -197,8 +201,12 @@ pub(crate) fn limited(reg: &Registry, info: &TerminalInfo, was: Option<&str>) {
         return;
     };
     let now = clock::unix_now();
-    let resets = (report.note.as_deref()).and_then(|n| crate::proto::when(n, now));
     let store = Store::beside(&reg.path);
+    if unauthed {
+        store.unauthed(&provider, &name, &info.name, now).ok();
+        return;
+    }
+    let resets = (report.note.as_deref()).and_then(|n| crate::proto::when(n, now));
     tokio::spawn(async move { check::limit(&store, &provider, &name, resets).await.ok() });
 }
 

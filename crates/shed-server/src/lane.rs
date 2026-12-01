@@ -36,6 +36,7 @@ use shed_client::Conn;
 /// The states only an ACP lane reports, beside `working`, `done` and `error`.
 pub const LANE_STATES: [&str; 4] = ["running", "waiting-approval", "rate-limited", "hibernated"];
 
+pub(crate) const AUTH: &str = "auth: ";
 pub(crate) const GO_ON: &str = "Your account hit its usage limit, so shed moved this session to another account. \
                      Go on where you left off.";
 
@@ -316,7 +317,7 @@ impl Lane {
     }
 
     fn auth(&self, text: &str) -> Option<String> {
-        self.rules.auth_failure(text).map(|l| format!("auth: {l}"))
+        self.rules.auth_failure(text).map(|l| format!("{AUTH}{l}"))
     }
 
     fn fail(&mut self, why: String, driver: &mut impl Driver) -> Result<(), String> {

@@ -52,6 +52,26 @@ pub struct Reading {
     /// Its balance's drops this month; only `fell` writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fell: Option<Spend>,
+    /// A session's auth failure; only `unauthed` writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unauthed: Option<Unauthed>,
+}
+
+/// A live session on the account said its login is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unauthed {
+    /// The session that said it.
+    pub session: String,
+    /// When, in unix seconds.
+    pub at: u64,
+}
+
+impl Unauthed {
+    fn cleared(&self, reading: &Reading, token: Option<&TokenInfo>) -> bool {
+        let signed_in =
+            reading.state == AccountState::Ready && reading.checked_at.is_some_and(|t| t > self.at);
+        signed_in || token.is_some_and(|t| t.saved_at > self.at)
+    }
 }
 
 /// The accounts folder beside the state file.
@@ -257,13 +277,19 @@ impl Store {
         });
         let limited_until = (reading.limited_until).filter(|t| *t > shed_core::clock::unix_now());
         let drifted = reading.drift == Some(Drift::Drifted);
+        let unauthed = (reading.unauthed.as_ref()).filter(|u| !u.cleared(&reading, token.as_ref()));
         let state = match reading.state {
             _ if drifted => AccountState::Drifted,
+            _ if unauthed.is_some() => AccountState::SignedOut,
             _ if limited_until.is_some() => AccountState::Limited,
             AccountState::SignedOut if token.is_some_and(|t| !t.rejected) => AccountState::Ready,
             state => state,
         };
-        let line = line(provider, folder.as_deref(), reading.drift, reading.line);
+        let status = match unauthed {
+            Some(u) => format!("auth required (session {}, at {})", u.session, u.at),
+            None => reading.line,
+        };
+        let line = line(provider, folder.as_deref(), reading.drift, status);
         Ok(Account {
             provider: provider.agent.clone(),
             name: name.to_owned(),
@@ -316,11 +342,13 @@ impl Store {
             let was = all.get(&key);
             let spend = was.and_then(|r| r.spend.clone());
             let fell = was.and_then(|r| r.fell.clone());
+            let unauthed = was.and_then(|r| r.unauthed.clone());
             all.insert(
                 key,
                 Reading {
                     spend,
                     fell,
+                    unauthed,
                     ..reading
                 },
             );
@@ -371,6 +399,20 @@ impl Store {
                 None => Spend::new(month, tokens, cost, source),
             });
         })
+    }
+
+    /// Marks the account signed out: `session` said its login is gone at `at`.
+    pub fn unauthed(
+        &self,
+        provider: &Provider,
+        name: &str,
+        session: &str,
+        at: u64,
+    ) -> Result<(), RpcError> {
+        self.folder(provider, name)?;
+        let key = format!("{}/{name}", provider.agent);
+        let session = session.to_owned();
+        self.update(|all| all.entry(key).or_default().unauthed = Some(Unauthed { session, at }))
     }
 
     pub fn reject(&self, provider: &Provider, name: &str) -> Result<bool, RpcError> {
@@ -499,6 +541,56 @@ pub(crate) mod tests {
         assert_eq!(names, ["default", "work"]);
         assert!(store.add(&p, &add("Work", None)).is_err());
         assert!(store.add(&p, &add("default", None)).is_err());
+    }
+
+    #[test]
+    fn a_session_s_auth_failure_holds_until_a_later_sign_in() {
+        let dir = temp("store-unauthed");
+        let store = Store::beside(&dir.path().join("state.json"));
+        let p = provider();
+        let ready = |checked_at| super::Reading {
+            state: AccountState::Ready,
+            checked_at: Some(checked_at),
+            line: "in".into(),
+            ..super::Reading::default()
+        };
+        for name in ["a", "b"] {
+            store.add(&p, &add(name, None)).expect("added");
+            store.keep(&p, name, ready(100)).expect("kept");
+        }
+        store.prefer(&p, Some("a")).expect("preferred");
+        let pick = || crate::choice::pick(&store.ls(&p), None, 0).expect("picked");
+        assert_eq!(pick(), "a");
+        store.unauthed(&p, "a", "l", 200).expect("marked");
+        let a = || store.account(&p, "a").expect("read");
+        assert_eq!(a().state, AccountState::SignedOut);
+        assert_eq!(a().line, "auth required (session l, at 200)");
+        assert_eq!(pick(), "b");
+        assert_eq!(
+            store.account(&p, "b").expect("b").state,
+            AccountState::Ready
+        );
+        store.keep(&p, "a", ready(150)).expect("an earlier reading");
+        assert_eq!(a().state, AccountState::SignedOut);
+        let token = store.token_file(&p, "a");
+        let saved = |at| {
+            fs::write(&token, "t").expect("token");
+            let file = fs::File::options().write(true).open(&token).expect("open");
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at);
+            file.set_modified(at).expect("mtime");
+        };
+        saved(190);
+        assert_eq!(a().state, AccountState::SignedOut, "a token already there");
+        saved(250);
+        assert_eq!(a().state, AccountState::Ready, "a new token");
+        fs::remove_file(&token).expect("rm");
+        assert_eq!(a().state, AccountState::SignedOut);
+        store.keep(&p, "a", ready(201)).expect("a later reading");
+        assert_eq!(
+            (a().state, a().line),
+            (AccountState::Ready, "in".to_owned())
+        );
+        assert_eq!(pick(), "a");
     }
 
     #[test]
