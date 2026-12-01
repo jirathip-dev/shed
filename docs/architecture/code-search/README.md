@@ -517,8 +517,7 @@ order and the reasons.
 Totals start from staging at 13,248 of 13,250 (`48d5312`) and leave out every other issue in the queue. The
 estimates are the prototype's lines by area (about 1,330 once its JSON writer and command line are set
 aside), times 1.25 for typed errors, no indexing and one `///` per public item, plus the proto types, the
-handlers and the CLI; take them as within a fifth. Each raise is recorded in `docs/cap-history/`; open
-question 3 is whether to file one.
+handlers and the CLI; take them as within a fifth. Open question 3 is whether to file one.
 
 ## The prototype
 

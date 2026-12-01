@@ -94,7 +94,7 @@ Order and undo:
 
 - **The first hop is by hand, once per host.** A serve from before this cannot hand over: the pass says
   `deferred: serve <sha> predates handover; run shed install` and swaps nothing. `shed install` is the
-  manual first install of `docs/releases.md` and restarts serve cold, as today.
+  manual first install of `docs/releases/install.md` and restarts serve cold, as today.
 - **A host can sit deferred.** After a long time offline the new build may not inherit the old format,
   or a days-old ACP session may be two protocols behind. The updater never drops lanes to get past
   that. `shed doctor`'s `update` row names the reason and the fix (`shed install`, or let it end).
@@ -121,7 +121,7 @@ Order and undo:
 - **Hot files** (`shed-server/src/lib.rs`, `registry.rs`, `shed/src/main.rs`, `shed-proto/src/lib.rs`)
   get registration lines and two saved fields; the behaviour is in `handover.rs` and `update.rs`.
   `acp.rs`, 88 lines under its size limit, loses the two fd helpers. The docs are a new
-  `docs/self-update.md`, not a section of #160's `docs/releases.md`.
+  `docs/self-update.md`, not a section of #160's `docs/releases/`.
 - **cooee and drover** change nothing here. shed's own version-mismatch hints stop recommending
   `cargo install`.
 - **The cap** has 490 lines of headroom and this is about +530 (README, Slices).

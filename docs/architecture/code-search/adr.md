@@ -197,7 +197,7 @@ What the numbers say:
 Staging is at 13,248 of 13,250 (`48d5312`), so slice 1 cannot land without a raise. Recommended: one
 orchestrator-filed raise of 2,200 before slice 1 (2,010 plus a tenth), to 15,450 if nothing else moves,
 summed with the rest of the queue by `drover cap`. #192 asks for 19,500 on its own count; with both it is
-21,700. The alternative is four raises to the column above. Each is recorded in `docs/cap-history/`.
+21,700. The alternative is four raises to the column above.
 Slices 2 to 4 each rerun `just generate` for the two protocol documents.
 
 ## Hot files
