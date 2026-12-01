@@ -1,5 +1,5 @@
 use shed_catalog::Catalog;
-use shed_proto::{LoginShare, Provider, Status, Usage, Window, when};
+use shed_proto::{LoginShare, Provider, Status, Usage, Window};
 
 fn record(agent: &str) -> Provider {
     Catalog::built_in()
@@ -64,37 +64,34 @@ fn a_record_without_status_read_is_its_exit_and_output() {
 }
 
 #[test]
-fn claude_usage_from_its_usage_lines() {
+fn claude_usage_from_its_probe_lines() {
     let c = record("claude");
-    let now = when("Nov 10 at 9am", 1_762_000_000).unwrap_or_default();
-    let out = "Settings\n Current session: 83% used · resets 3:30pm (UTC)\n\
-               Current week (Fable): 0% used · resets Nov 16 at 2am (UTC)\n\
-               Current week (all models): 4% used · resets Nov 16 at 2am (UTC)\n";
-    let window = |id: &str, used_pct, at: &str| Window {
+    let now = 1_796_000_000;
+    let window = |id: &str, used_pct, resets_at| Window {
         id: id.to_owned(),
         used_pct,
-        resets_at: when(at, now),
+        resets_at,
     };
+    let out = "5h window: 100% used, resets 2026-12-01T05:00:00Z\n\
+               7d window: 41% used, resets 2026-12-07T01:59:59.719819+00:00\n\
+               extra usage: in use\n";
     assert_eq!(
         c.read_usage(out, now),
         Some(Usage {
-            windows: vec![window("5h", 83, "3:30pm"), window("7d", 4, "Nov 16 at 2am")],
+            windows: vec![
+                window("5h", 100, Some(1_796_101_200)),
+                window("7d", 41, Some(1_796_608_799))
+            ],
             read_at: now,
+            extra: Some(true),
         })
     );
-    let elsewhere = c.read_usage(
-        "Current session: 4% used · resets Nov 16 at 2am (Asia/Bangkok)",
-        now,
-    );
-    let windows = elsewhere.map(|u| u.windows).unwrap_or_default();
+    let quiet = c.read_usage("7d window: 41% used, resets \n", now);
     assert_eq!(
-        windows,
-        [Window {
-            resets_at: None,
-            ..window("5h", 4, "")
-        }]
+        quiet.map(|u| (u.windows, u.extra)),
+        Some((vec![window("7d", 41, None)], Some(false)))
     );
-    assert_eq!(c.read_usage("Current week (Fable): 0% used", now), None);
+    assert_eq!(c.read_usage("extra usage: in use", now), None);
     assert_eq!(c.read_usage("", now), None);
 }
 

@@ -19,7 +19,7 @@ use shed_core::proctree::{self, ProcessInfo, ProcessTable as _};
 pub use shed_proto::Policy;
 use shed_proto::{
     Account, AccountsParams, AcpSession, AcpUsage, ApprovalOption, ErrorCode, EventKind, Input,
-    Method, Provider, Reported, RpcError, StateParams, Tokens,
+    Method, Provider, Reported, RpcError, StateParams, Tokens, Usage,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWriteExt as _, BufReader};
 use tokio::process::Child;
@@ -62,6 +62,7 @@ pub(crate) enum Heard {
     Plan(Vec<Value>),
     Mode(String),
     Usage(Option<AcpUsage>),
+    Quota(Usage),
     Limit(Option<String>),
     Ask(Ask),
     TurnEnd {
@@ -566,6 +567,7 @@ impl Lane {
                 self.shown.usage = usage;
                 self.show_usage();
             }
+            Heard::Quota(usage) => self.emit(EventKind::Quota(usage)),
             Heard::Limit(resets) => self.limited(resets),
             Heard::Ask(ask) => return self.ask(ask, driver).await,
             Heard::TurnEnd { stop, error, meta } => {

@@ -1,5 +1,5 @@
 use serde_json::{Map, Value, json};
-use shed_proto::{AcpUsage, Provider, Stream};
+use shed_proto::{AcpUsage, Provider, Stream, Usage, Window};
 
 use crate::drivers::stream::Wire;
 use crate::lane::{Heard, Tool};
@@ -178,11 +178,35 @@ fn started(event: &Value, record: &Stream) -> Vec<Heard> {
     }
 }
 
+const WINDOWS: [(&str, &str); 2] = [("five_hour", "5h"), ("seven_day", "7d")];
+
 fn limit(info: &Value) -> Vec<Heard> {
     let rejected = info["status"] == "rejected";
     let resets = info["resetsAt"].as_u64().map(|at| at.to_string());
-    rejected.then_some(Heard::Limit(resets)).into_iter().collect()
+    let window = |(key, id): &(&str, &str)| {
+        let window = info["unifiedWindows"].get(key)?;
+        let used = (window["utilization"].as_f64()? * 100.0).round();
+        Some(Window {
+            id: (*id).to_owned(),
+            used_pct: format!("{used}").parse().ok()?,
+            resets_at: window["resetsAt"].as_u64(),
+        })
+    };
+    let windows: Vec<_> = WINDOWS.iter().filter_map(window).collect();
+    let quota = (!windows.is_empty()).then(|| {
+        Heard::Quota(Usage {
+            windows,
+            read_at: shed_core::clock::unix_now(),
+            extra: info["isUsingOverage"].as_bool(),
+        })
+    });
+    let limit = rejected.then_some(Heard::Limit(resets));
+    quota.into_iter().chain(limit).collect()
 }
+
+#[cfg(test)]
+#[path = "claude/usage.rs"]
+mod usage;
 
 #[cfg(test)]
 mod tests {
@@ -195,7 +219,7 @@ mod tests {
     use crate::drivers::stream::Wire as _;
     use crate::lane::Heard;
 
-    fn record() -> Provider {
+    pub(super) fn record() -> Provider {
         let catalog = crate::providers::Catalog::load(Path::new("/no-such-dir")).0;
         catalog.by_id("claude-acp").cloned().unwrap_or_default()
     }
@@ -217,6 +241,7 @@ mod tests {
             Heard::Mode(m) => format!("mode {m}"),
             Heard::Usage(u) => format!("usage {}", serde_json::to_string(u).unwrap_or_default()),
             Heard::Limit(at) => format!("limit {at:?}"),
+            Heard::Quota(u) => format!("quota {:?} {:?}", u.windows, u.extra),
             Heard::TurnEnd { stop, error, meta } => {
                 let tokens = meta.as_ref().and_then(|m| provider.tokens(m));
                 format!("end {stop} {error:?} {tokens:?}")
@@ -259,6 +284,7 @@ mod tests {
             "tool toolu_01VYNFgj92R5N4E6eHmMYytH None None Some(\"failed\") [] false".to_owned(),
             "tool toolu_01LeE8tGhGih4S9HBqXyVqPi Some(\"ToolSearch\") None Some(\"in_progress\") [] true".to_owned(),
             "tool toolu_01LeE8tGhGih4S9HBqXyVqPi None None Some(\"completed\") [] false".to_owned(),
+            "quota [Window { id: \"7d\", used_pct: 30, resets_at: Some(1795150800) }] Some(false)".to_owned(),
             "usage {\"used\":19165,\"size\":1000000,\"cost\":{\"amount\":0.00217633,\"currency\":\"USD\"}}".to_owned(),
             format!("end end_turn None {:?}", Some(Tokens { input: 4, cache_read: 29983, cache_write: 7768, output: 645 })),
         ];

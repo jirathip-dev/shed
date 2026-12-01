@@ -5,13 +5,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
+use shed_accounts::store::Reading;
 use shed_accounts::{Store, Token, check, choice, store};
 use shed_core::{Wake, clock, runner};
 
 use crate::call::{Call, blocking};
 use crate::proto::{
     Account, AccountAnswer, AccountLogin, AcpUsage, ErrorCode, Login, LoginAnswer, Money, Provider,
-    RemoteLogin, RpcError, RunParams, SendParams, State, TerminalInfo, Tokens,
+    RemoteLogin, RpcError, RunParams, SendParams, State, TerminalInfo, Tokens, Usage,
 };
 use crate::registry::Registry;
 use crate::{Shared, lock, providers};
@@ -79,6 +80,23 @@ pub(crate) fn spent(
         return Ok(());
     }
     Store::beside(&reg.path).spent(provider, name, month, tokens, cost)
+}
+
+pub(crate) fn quota(
+    reg: &Registry,
+    (acp, name): (&str, &str),
+    usage: Usage,
+) -> Result<(), RpcError> {
+    let catalog = providers::Catalog::load(&reg.providers).0;
+    let Some(provider) = catalog.by_id(acp).filter(|p| p.config_dir_var.is_some()) else {
+        return Ok(());
+    };
+    let store = Store::beside(&reg.path);
+    let reading = Reading {
+        usage: Some(usage),
+        ..store.reading(provider, name)
+    };
+    store.keep(provider, name, reading)
 }
 
 pub(crate) async fn open(cx: &Call<'_>, provider: &str) -> Result<(Store, Provider), RpcError> {
