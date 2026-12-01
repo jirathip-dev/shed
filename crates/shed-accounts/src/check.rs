@@ -223,7 +223,7 @@ pub async fn status(
         {
             reading.limited_until = None;
         }
-        (reading.usage, reading.checked_at) = (read.or(reading.usage), Some(now));
+        (reading.usage, reading.checked_at) = (read, Some(now));
     }
     store.keep(provider, name, reading)?;
     if let Some(drop) = drop {
@@ -258,7 +258,8 @@ pub async fn limit(
 
 #[must_use]
 pub fn stale(provider: &Provider, account: &Account, now: u64) -> bool {
-    let read = |fresh| account.checked_at.is_none_or(|t| t + fresh <= now);
+    let at = (account.checked_at).max(account.usage.as_ref().map(|u| u.read_at));
+    let read = |fresh| at.is_none_or(|t| t + fresh <= now);
     let signed_in = account.state != AccountState::SignedOut;
     let usage = provider.usage.as_ref().map(|u| u.fresh);
     let fresh = usage
@@ -374,6 +375,7 @@ mod tests {
                 used: "% used".into(),
                 resets: "resets ".into(),
             }],
+            extra: None,
         });
         let add = AccountAdd {
             provider: "fake".into(),

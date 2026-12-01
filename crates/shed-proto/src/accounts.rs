@@ -61,6 +61,9 @@ pub struct UsageProbe {
     pub hold: u64,
     /// The windows it reads.
     pub windows: Vec<WindowRead>,
+    /// The text the line that says paid extra usage is in use starts with; none: the probe does not say.
+    #[serde(default)]
+    pub extra: Option<String>,
 }
 
 /// How one usage window's line reads.
@@ -212,6 +215,9 @@ pub struct Usage {
     pub windows: Vec<Window>,
     /// When it was read.
     pub read_at: u64,
+    /// Whether the account draws paid extra usage now; none when its source does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra: Option<bool>,
 }
 
 /// One usage window.
@@ -696,9 +702,12 @@ impl Provider {
             })
         };
         let windows: Vec<_> = probe.windows.iter().filter_map(window).collect();
+        let extra =
+            (probe.extra.as_deref()).map(|e| stdout.lines().any(|l| l.trim().starts_with(e)));
         (!windows.is_empty()).then_some(Usage {
             windows,
             read_at: now,
+            extra,
         })
     }
 
@@ -728,7 +737,8 @@ impl Provider {
 }
 
 /// The time `text` names, seen at `now`, all in UTC: unix seconds, `3pm` or `3:30pm` (the next such time),
-/// `Nov 16 at 2am` (the nearest such date) or `in 2h 5m`; a trailing `(UTC)` is allowed, another zone is not.
+/// `Nov 16 at 2am` (the nearest such date), `in 2h 5m` or `2026-12-07T01:59:59.7+00:00`; a trailing `(UTC)`,
+/// `Z` or `+00:00` is allowed, another zone is not.
 #[must_use]
 pub fn when(text: &str, now: u64) -> Option<u64> {
     let text = text.trim().trim_end_matches('.').to_ascii_lowercase();
@@ -740,6 +750,9 @@ pub fn when(text: &str, now: u64) -> Option<u64> {
     }
     if let Some(span) = text.strip_prefix("in ") {
         return after(span, now);
+    }
+    if let Some(at) = iso(text) {
+        return Some(at);
     }
     let (date, time) = (text.rsplit_once(" at ")).map_or((None, text), |(d, t)| (Some(d), t));
     let secs = clock(time)?;
@@ -781,6 +794,23 @@ fn after(span: &str, now: u64) -> Option<u64> {
     })
 }
 
+fn iso(text: &str) -> Option<u64> {
+    let (date, time) = text.split_once('t')?;
+    let time = (time.strip_suffix('z')).or_else(|| time.strip_suffix("+00:00"))?;
+    let time = time.split_once('.').map_or(time, |(t, _)| t);
+    let numbers =
+        |text: &str, sep| -> Option<Vec<u64>> { text.split(sep).map(|n| n.parse().ok()).collect() };
+    let (date, time) = (numbers(date, '-')?, numbers(time, ':')?);
+    let ([y, mo, d], [h, mi, s]) = (
+        <[u64; 3]>::try_from(date).ok()?,
+        <[u64; 3]>::try_from(time).ok()?,
+    );
+    let valid =
+        y >= 1970 && (1..=12).contains(&mo) && (1..=31).contains(&d) && h < 24 && mi < 60 && s < 61;
+    valid.then_some(())?;
+    Some(civil_days(y, mo, d)? * DAY + h * 3600 + mi * 60 + s)
+}
+
 fn civil_days(y: u64, m: u64, d: u64) -> Option<u64> {
     let y = if m <= 2 { y - 1 } else { y };
     let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
@@ -819,6 +849,10 @@ mod tests {
             Some(day(2027, 1, 2))
         );
         assert_eq!(when("in 2h 5m", now), Some(now + 2 * 3600 + 5 * 60));
+        let iso = day(2026, 12, 7) + 3600 + 59 * 60 + 59;
+        assert_eq!(when("2026-12-07T01:59:59.719819+00:00", now), Some(iso));
+        assert_eq!(when("2026-12-07T01:59:59Z", now), Some(iso));
+        assert_eq!(when("2026-12-07T01:59:59+07:00", now), None);
         assert_eq!(when("Nov 16 at 2am (Asia/Bangkok)", now), None);
         assert_eq!(when("13:00pm", now), None);
         assert_eq!(when("in 2 weeks", now), None);

@@ -36,6 +36,7 @@ impl Registry {
         let old = info.session.clone().unwrap_or_default();
         let mut timed = None;
         let mut spend = None;
+        let mut quota = None;
         let session = match &p.kind {
             EventKind::Session(s) => {
                 let ready = (!p.replay).then_some(entry.started).flatten();
@@ -70,6 +71,13 @@ impl Registry {
                     .map(|on| (on, was, u.clone()));
                 !p.replay
             }
+            EventKind::Quota(u) => {
+                quota = (info.acp.clone())
+                    .zip(info.account.clone())
+                    .filter(|_| !p.replay)
+                    .map(|on| (on, u.clone()));
+                false
+            }
             EventKind::Turn { .. } if !p.replay => {
                 entry.prompted = entry.prompted.or(Some(now));
                 false
@@ -91,6 +99,9 @@ impl Registry {
             let on = (acp.as_str(), name.as_str());
             crate::accounts::spent(self, on, was.as_ref(), &now, &shed_accounts::check::month())
                 .ok();
+        }
+        if let Some(((acp, name), usage)) = quota {
+            crate::accounts::quota(self, (&acp, &name), usage).ok();
         }
         if session {
             self.save();
