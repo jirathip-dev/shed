@@ -5181,6 +5181,17 @@
             "format": "uint64",
             "minimum": 0,
             "description": "Milliseconds from the first prompt to the first chunk of its reply."
+          },
+          "stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AcpStats"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The turns shed counted and timed from the session's stream, once a turn has ended."
           }
         },
         "required": [
@@ -5234,6 +5245,69 @@
           "size"
         ],
         "description": "An ACP session's context window use and cost, as the agent last reported it."
+      },
+      "AcpStats": {
+        "type": "object",
+        "properties": {
+          "turns": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Prompt turns completed this session."
+          },
+          "turn": {
+            "$ref": "#/components/schemas/TurnTime",
+            "description": "The last turn's time."
+          },
+          "total": {
+            "$ref": "#/components/schemas/TurnTime",
+            "description": "The time over the session's turns."
+          }
+        },
+        "required": [
+          "turns",
+          "turn",
+          "total"
+        ],
+        "description": "An ACP session's completed turns and where their time went, measured by shed from the agent's stream."
+      },
+      "TurnTime": {
+        "type": "object",
+        "properties": {
+          "generating_ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "The agent generating: streaming its reply and thoughts, with no tool call running and nothing waiting."
+          },
+          "tools_ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "A tool call running, from its start to its end."
+          },
+          "waiting_ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "A permission request or a usage limit holding the turn."
+          },
+          "output_rate": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Output tokens per generating second, when the turns carry token counts and generating time."
+          }
+        },
+        "required": [
+          "generating_ms",
+          "tools_ms",
+          "waiting_ms"
+        ],
+        "description": "Where a turn's time went, in milliseconds, and how fast the agent wrote."
       },
       "Parent": {
         "type": "object",
@@ -6122,7 +6196,7 @@
             "description": "Before the start, the record's stale lock was removed from the agent's config folder."
           }
         ],
-        "description": "An event names its terminal, carries its labels and its `parent` (absent without one) and counts up in\n`seq`; `event` is `started`, `state` (the reported state changed), `exited` (by itself, with its `code`),\n`killed` (by `kill`), `resources` (memory or CPU moved by more than 10 % since the last one) or `mem-limit`\n(the tree passed `mem_max_mb`; `ended_by` is `kernel`, `shed` or `none`).\n\nAn ACP terminal (`shed run --acp`) adds its agent's events, emitted by its bridge: `turn` (a prompt), `text`\n(a reply chunk), `tool_call` (started or changed), `plan`, `mode`, `approval_request` (answer with\n`shed approve`), `approved`, `reply` (the turn's whole reply and its `stop_reason`), `session` (the session\nis ready, or its model or slash commands changed) and `usage` (the agent's `usage_update`: tokens `used` of\nthe context window's `size`, and its `cost`). A resumed session's history (`run` with `resume`) comes first, from\nshed's own transcript, its events marked `\"replay\": true` so a client does not count them as new; what the\nagent replays is dropped. An idle agent hibernates (state `hibernated`, its processes stopped); the next\nsend wakes it on the same session."
+        "description": "An event names its terminal, carries its labels and its `parent` (absent without one) and counts up in\n`seq`; `event` is `started`, `state` (the reported state changed), `exited` (by itself, with its `code`),\n`killed` (by `kill`), `resources` (memory or CPU moved by more than 10 % since the last one) or `mem-limit`\n(the tree passed `mem_max_mb`; `ended_by` is `kernel`, `shed` or `none`).\n\nAn ACP terminal (`shed run --acp`) adds its agent's events, emitted by its bridge: `turn` (a prompt), `text`\n(a reply chunk), `tool_call` (started or changed), `plan`, `mode`, `approval_request` (answer with\n`shed approve`), `approved`, `reply` (the turn's whole reply and its `stop_reason`), `session` (the session\nis ready, its model or slash commands changed, or a turn ended and its `stats` with it) and `usage` (the agent's `usage_update`: tokens `used` of\nthe context window's `size`, and its `cost`). A resumed session's history (`run` with `resume`) comes first, from\nshed's own transcript, its events marked `\"replay\": true` so a client does not count them as new; what the\nagent replays is dropped. An idle agent hibernates (state `hibernated`, its processes stopped); the next\nsend wakes it on the same session."
       },
       "Sandbox": {
         "type": "object",

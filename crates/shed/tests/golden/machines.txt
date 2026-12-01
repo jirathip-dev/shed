@@ -29,8 +29,8 @@ hello from box
 $ shed --on box kill t1
 t1 exited 143
 $ shed --on box ls
-NAME  STATE   EXIT  PID  RSS  CPU  LABELS  CMD
-t1    exited  143   -    -    -    -       sh -c echo hello from box; exec sleep 100
+NAME  STATE   EXIT  PID  RSS  CPU  TOK/S  LABELS  CMD
+t1    exited  143   -    -    -    -      -       sh -c echo hello from box; exec sleep 100
 $ shed --on old ls
 [exit 1] shed: SHED_VERSION: shed $BUILD here, 56de739 on old; put both on main's latest release: `shed self-update` on each (docs/self-update.md)
 $ shed machine rm old

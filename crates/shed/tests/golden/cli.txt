@@ -10,17 +10,17 @@ $ shed --json read shell --lines 1
 {"text":"$","cursor":{"seq":0,"screen":554469683}}
 $ shed send shell exit
 $ shed ls
-NAME   STATE   EXIT  PID  RSS  CPU  LABELS             CMD
-shell  exited  0     -    -    -    issue=7,role=impl  sh
+NAME   STATE   EXIT  PID  RSS  CPU  TOK/S  LABELS             CMD
+shell  exited  0     -    -    -    -      issue=7,role=impl  sh
 $ shed --json run --name rev --label role=rev --cwd $DIR -- sleep 100
 {"name":"rev","labels":{"role":"rev"},"cwd":"$DIR","cmd":["sleep","100"],"keep":false,"state":"running","exit":null,"pid":0}
 $ shed kill rev
 rev exited 143
 $ shed ls --label role=impl
-NAME   STATE   EXIT  PID  RSS  CPU  LABELS             CMD
-shell  exited  0     -    -    -    issue=7,role=impl  sh
+NAME   STATE   EXIT  PID  RSS  CPU  TOK/S  LABELS             CMD
+shell  exited  0     -    -    -    -      issue=7,role=impl  sh
 $ shed ls --label role=impl --label issue=8
-NAME  STATE  EXIT  PID  RSS  CPU  LABELS  CMD
+NAME  STATE  EXIT  PID  RSS  CPU  TOK/S  LABELS  CMD
 $ shed --json ls --label role=rev
 [{"name":"rev","labels":{"role":"rev"},"cwd":"$DIR","cmd":["sleep","100"],"keep":false,"state":"exited","exit":143,"pid":null}]
 $ shed get shell
@@ -51,7 +51,7 @@ shell removed
 $ shed --json rm rev
 {"name":"rev","labels":{"role":"rev"},"cwd":"$DIR","cmd":["sleep","100"],"keep":false,"state":"exited","exit":143,"pid":null}
 $ shed ls
-NAME  STATE  EXIT  PID  RSS  CPU  LABELS  CMD
+NAME  STATE  EXIT  PID  RSS  CPU  TOK/S  LABELS  CMD
 $ shed keys rev enter
 [exit 1] shed: NO_SUCH_TERMINAL: rev
 $ shed run --label nolabel -- true

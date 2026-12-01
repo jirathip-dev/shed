@@ -30,7 +30,7 @@ pub struct EventsParams {
 /// An ACP terminal (`shed run --acp`) adds its agent's events, emitted by its bridge: `turn` (a prompt), `text`
 /// (a reply chunk), `tool_call` (started or changed), `plan`, `mode`, `approval_request` (answer with
 /// `shed approve`), `approved`, `reply` (the turn's whole reply and its `stop_reason`), `session` (the session
-/// is ready, or its model or slash commands changed) and `usage` (the agent's `usage_update`: tokens `used` of
+/// is ready, its model or slash commands changed, or a turn ended and its `stats` with it) and `usage` (the agent's `usage_update`: tokens `used` of
 /// the context window's `size`, and its `cost`). A resumed session's history (`run` with `resume`) comes first, from
 /// shed's own transcript, its events marked `"replay": true` so a client does not count them as new; what the
 /// agent replays is dropped. An idle agent hibernates (state `hibernated`, its processes stopped); the next
