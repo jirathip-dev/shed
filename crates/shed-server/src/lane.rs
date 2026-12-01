@@ -1188,7 +1188,7 @@ mod tests {
             ..Provider::default()
         };
         let (out, mut outs) = unbounded_channel();
-        let mut lane = Lane::new(out, Policy::Ask, rules, Duration::from_secs(3600));
+        let mut lane = Lane::new(out, Policy::Ask, rules, Duration::from_hours(1));
         let start = Start::default();
         let ended = lane
             .drive(&mut driver, &mut inputs, Path::new("/"), start)
