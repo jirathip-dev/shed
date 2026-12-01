@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, VecDeque};
+use std::fmt::Write as _;
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::net::Shutdown;
+use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::{fs, thread};
 
@@ -12,8 +14,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use shed_proto::{
     ErrorCode, Event, EventKind, EventsParams, ExecParams, ExecResult, FileParams, Hello, Input,
-    LsParams, Method, Reported, Request, Response, RpcError, RunParams, SendParams, State,
-    StateParams, Target, TerminalInfo,
+    Line, LsParams, Method, ReadParams, ReadResult, Reported, Request, Response, RpcError, Run,
+    RunParams, ScreenUpdate, SendParams, State, StateParams, Target, TerminalInfo, WaitOutcome,
+    WaitParams, WaitResult, WatchParams,
 };
 
 type Handler = Arc<dyn Fn(&mut World, Value) -> Result<Value, RpcError> + Send + Sync>;
@@ -23,6 +26,7 @@ type Builtin = fn(&mut World, Value) -> Result<Value, RpcError>;
 enum Reply {
     Given(Result<Value, RpcError>),
     Handled(Handler),
+    Hangup,
 }
 
 #[derive(Default)]
@@ -31,7 +35,20 @@ struct Book {
     seen: Vec<(Method, Value)>,
     world: World,
     conns: Vec<UnixStream>,
+    held: Vec<(Method, Option<String>)>,
+    open: usize,
+    stopped: bool,
 }
+
+#[derive(Default)]
+struct Hub {
+    book: Mutex<Book>,
+    changed: Condvar,
+}
+
+/// A handle on a server's [`World`] a test can move into a thread of its own, e.g. one reading a real child.
+#[derive(Clone)]
+pub struct Shared(Arc<Hub>);
 
 #[derive(Default)]
 pub struct World {
@@ -45,6 +62,8 @@ pub struct World {
     seq: u64,
     floor: u64,
     pids: i32,
+    churn: bool,
+    screens: BTreeMap<String, String>,
     subs: Vec<(BTreeMap<String, String>, UnixStream)>,
 }
 
@@ -52,41 +71,55 @@ pub struct World {
 pub struct Server {
     dir: PathBuf,
     socket: PathBuf,
-    book: Arc<Mutex<Book>>,
-    stopped: Arc<AtomicBool>,
+    hub: Arc<Hub>,
 }
+
+const CLI: &str = r#"#!/bin/sh
+d="$(dirname "$0")/cli"
+printf '%s\n' "$*" >>"$d/log"
+key="$*"
+while true; do
+  f="$d/$(printf '%s' "$key" | od -An -tx1 | tr -d ' \n')"
+  if [ -e "$f.out" ]; then cat "$f.out"; exit "$(cat "$f.code")"; fi
+  case "$key" in *" "*) key="${key% *}" ;; *) break ;; esac
+done
+echo "fake shed: no answer for: $*" >&2
+exit 2
+"#;
 
 impl Server {
     pub fn start() -> io::Result<Self> {
         let dir = folder()?;
         let socket = dir.join("shed.sock");
-        let listener = match UnixListener::bind(&socket) {
+        let bound = write_cli(&dir).and_then(|()| UnixListener::bind(&socket));
+        let listener = match bound {
             Ok(listener) => listener,
             Err(e) => {
                 fs::remove_dir_all(&dir).ok();
                 return Err(e);
             }
         };
-        let (book, stopped) = (Arc::<Mutex<Book>>::default(), Arc::<AtomicBool>::default());
-        let (shared, stop) = (Arc::clone(&book), Arc::clone(&stopped));
+        let hub = Arc::<Hub>::default();
+        let shared = Arc::clone(&hub);
         thread::spawn(move || {
             for stream in listener.incoming().map_while(Result::ok) {
-                if stop.load(Ordering::SeqCst) {
+                let mut book = lock(&shared);
+                if book.stopped {
                     return;
                 }
                 if let Ok(conn) = stream.try_clone() {
-                    lock(&shared).conns.push(conn);
+                    book.conns.push(conn);
                 }
-                let book = Arc::clone(&shared);
-                thread::spawn(move || serve(stream, &book));
+                book.open += 1;
+                drop(book);
+                let hub = Arc::clone(&shared);
+                thread::spawn(move || {
+                    serve(stream, &hub);
+                    edit(&hub, |book| book.open -= 1);
+                });
             }
         });
-        Ok(Self {
-            dir,
-            socket,
-            book,
-            stopped,
-        })
+        Ok(Self { dir, socket, hub })
     }
 
     /// The socket to give the client.
@@ -114,37 +147,109 @@ impl Server {
         self.set(method, Reply::Handled(Arc::new(handler)));
     }
 
-    /// Runs `f` on the server's [`World`], as no call is answered.
+    /// Records each `method` call, then closes its connection unanswered.
+    pub fn hang_up(&self, method: Method) {
+        self.set(method, Reply::Hangup);
+    }
+
+    /// Holds each `method` call (only terminal `name`'s, given one) unanswered until [`Server::release`]; other calls go on.
+    pub fn hold(&self, method: Method, name: Option<&str>) {
+        let held = (method, name.map(str::to_owned));
+        edit(&self.hub, |book| book.held.push(held));
+    }
+
+    /// Lets the calls [`Server::hold`] held for `method` and `name` go on.
+    pub fn release(&self, method: Method, name: Option<&str>) {
+        let held = (method, name.map(str::to_owned));
+        edit(&self.hub, |book| book.held.retain(|h| *h != held));
+    }
+
+    /// Runs `f` on the server's [`World`], as no call is answered; a held `wait` or live `screen.watch` sees what it changed.
     pub fn with<R>(&self, f: impl FnOnce(&mut World) -> R) -> R {
-        f(&mut lock(&self.book).world)
+        edit(&self.hub, |book| f(&mut book.world))
+    }
+
+    /// A handle on its [`World`] for another thread.
+    #[must_use]
+    pub fn shared(&self) -> Shared {
+        Shared(Arc::clone(&self.hub))
     }
 
     /// Every call so far but `hello`, in order, with its params.
     #[must_use]
     pub fn seen(&self) -> Vec<(Method, Value)> {
-        lock(&self.book).seen.clone()
+        lock(&self.hub).seen.clone()
+    }
+
+    /// The connections open now.
+    #[must_use]
+    pub fn connections(&self) -> usize {
+        lock(&self.hub).open
     }
 
     pub fn restart(&self) {
-        let mut book = lock(&self.book);
-        book.world.subs.clear();
-        for conn in book.conns.drain(..) {
-            conn.shutdown(Shutdown::Both).ok();
+        edit(&self.hub, |book| {
+            book.world.subs.clear();
+            for conn in book.conns.drain(..) {
+                conn.shutdown(Shutdown::Both).ok();
+            }
+        });
+    }
+
+    /// Stops it as a killed shed: no new connection, its socket removed, each connection closed; returns once all are.
+    pub fn stop(&self) {
+        edit(&self.hub, |book| book.stopped = true);
+        self.restart();
+        UnixStream::connect(&self.socket).ok();
+        fs::remove_file(&self.socket).ok();
+        let mut book = lock(&self.hub);
+        while book.open > 0 {
+            book = wait(&self.hub, book);
         }
     }
 
+    /// The fake `shed` CLI for a test that shells out to it: it prints what [`Server::on_cli`] gave.
+    #[must_use]
+    pub fn cli(&self) -> PathBuf {
+        self.dir.join("shed")
+    }
+
+    /// The CLI run with `args`, or with more words after them, prints `out` and exits `code`; a run nothing answers exits 2.
+    pub fn on_cli(&self, args: &[&str], out: &str, code: i32) -> io::Result<()> {
+        let key = args.join(" ").bytes().fold(String::new(), |mut key, b| {
+            write!(key, "{b:02x}").ok();
+            key
+        });
+        let file = self.dir.join("cli").join(key);
+        fs::write(file.with_extension("out"), out)?;
+        fs::write(file.with_extension("code"), code.to_string())
+    }
+
+    /// Each CLI run's arguments so far, in order.
+    #[must_use]
+    pub fn cli_runs(&self) -> Vec<String> {
+        let log = fs::read_to_string(self.dir.join("cli").join("log")).unwrap_or_default();
+        log.lines().map(str::to_owned).collect()
+    }
+
     fn set(&self, method: Method, reply: Reply) {
-        let replies = &mut lock(&self.book).replies;
-        replies.retain(|(m, _)| *m != method);
-        replies.push((method, reply));
+        edit(&self.hub, |book| {
+            book.replies.retain(|(m, _)| *m != method);
+            book.replies.push((method, reply));
+        });
+    }
+}
+
+impl Shared {
+    /// Runs `f` on the server's [`World`], as [`Server::with`] does.
+    pub fn with<R>(&self, f: impl FnOnce(&mut World) -> R) -> R {
+        edit(&self.0, |book| f(&mut book.world))
     }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        self.stopped.store(true, Ordering::SeqCst);
-        self.restart();
-        UnixStream::connect(&self.socket).ok();
+        self.stop();
         fs::remove_dir_all(&self.dir).ok();
     }
 }
@@ -236,6 +341,25 @@ impl World {
         self.seq
     }
 
+    /// Writes `text` to terminal `name`'s screen, as its program printing it does; `read`, `wait` and `screen.watch` see it.
+    pub fn write(&mut self, name: &str, text: &str) {
+        self.screens
+            .entry(name.to_owned())
+            .or_default()
+            .push_str(text);
+    }
+
+    /// Terminal `name`'s screen so far.
+    #[must_use]
+    pub fn screen(&self, name: &str) -> &str {
+        self.screens.get(name).map_or("", String::as_str)
+    }
+
+    /// Makes its ring full and busy: each `reset` it sends loses one more seq.
+    pub fn churn(&mut self) {
+        self.churn = true;
+    }
+
     pub fn forget(&mut self, lost: u64) -> u64 {
         self.seq += lost;
         self.floor = self.seq;
@@ -321,6 +445,34 @@ impl World {
         given.map(|(_, result)| result.clone()).ok_or_else(failed)
     }
 
+    fn read(&mut self, params: &ReadParams) -> Result<ReadResult, RpcError> {
+        self.terminal(&params.name)?;
+        let lines: Vec<&str> = self.screen(&params.name).lines().collect();
+        let from = lines
+            .len()
+            .saturating_sub(params.lines.unwrap_or(lines.len()));
+        let text = lines.get(from..).unwrap_or_default().join("\n");
+        Ok(ReadResult {
+            text,
+            ..ReadResult::default()
+        })
+    }
+
+    fn waited(&mut self, params: &WaitParams) -> Result<Option<WaitResult>, RpcError> {
+        let output = params.output.as_deref();
+        let printed = output.is_some_and(|o| self.screen(&params.name).contains(o));
+        let terminal = self.terminal(&params.name)?.clone();
+        let reported = terminal.reported.as_ref().map(|r| &r.state);
+        let outcome = if printed || reported.is_some_and(|s| params.until.contains(s)) {
+            WaitOutcome::Matched
+        } else if terminal.state == State::Running {
+            return Ok(None);
+        } else {
+            WaitOutcome::Exited
+        };
+        Ok(Some(WaitResult { outcome, terminal }))
+    }
+
     fn file_read(&self, params: &FileParams) -> Result<Vec<u8>, RpcError> {
         let missing = || RpcError::new(ErrorCode::Io, params.path.display());
         self.files.get(&params.path).cloned().ok_or_else(missing)
@@ -357,6 +509,13 @@ fn builtin(method: Method) -> Option<Builtin> {
         },
         Method::Rm => |w, p| w.rm(&params::<Target>(p)?.name).map(|t| json!(t)),
         Method::Send => |w, p| w.send(&params(p)?).map(|()| json!({})),
+        Method::Input => |w, p| {
+            let SendParams { name, text, .. } = params(p)?;
+            w.terminal(&name)?;
+            w.write(&name, &text);
+            Ok(json!({}))
+        },
+        Method::Read => |w, p| w.read(&params(p)?).map(|r| json!(r)),
         Method::State => |w, p| {
             let StateParams { name, report } = params(p)?;
             w.report(&name, report).map(|t| json!(t))
@@ -381,20 +540,55 @@ fn folder() -> io::Result<PathBuf> {
     }
 }
 
-fn lock(book: &Mutex<Book>) -> MutexGuard<'_, Book> {
-    book.lock().unwrap_or_else(PoisonError::into_inner)
+fn write_cli(dir: &Path) -> io::Result<()> {
+    let cli = dir.join("shed");
+    fs::create_dir(dir.join("cli"))?;
+    fs::write(&cli, CLI)?;
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o755))
 }
 
-fn serve(stream: UnixStream, book: &Mutex<Book>) -> Option<()> {
+fn lock(hub: &Hub) -> MutexGuard<'_, Book> {
+    hub.book.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn wait<'a>(hub: &'a Hub, book: MutexGuard<'a, Book>) -> MutexGuard<'a, Book> {
+    hub.changed
+        .wait(book)
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn edit<R>(hub: &Hub, f: impl FnOnce(&mut Book) -> R) -> R {
+    let done = f(&mut lock(hub));
+    hub.changed.notify_all();
+    done
+}
+
+fn serve(stream: UnixStream, hub: &Hub) -> Option<()> {
     let mut writer = stream.try_clone().ok()?;
-    for line in BufReader::new(stream).lines() {
+    let mut lines = BufReader::new(stream).lines();
+    while let Some(line) = lines.next() {
         let request: Request = serde_json::from_str(&line.ok()?).ok()?;
         let method = Method::ALL.into_iter().find(|m| m.name() == request.method);
-        let given = |m| lock(book).replies.iter().any(|(r, _)| *r == m);
-        if method == Some(Method::Events) && !given(Method::Events) {
-            return subscribe(book, request.id?, request.params, writer);
-        }
-        let reply = reply(book, method, &request.method, request.params);
+        let given = match method {
+            Some(m) => Some(arrive(hub, m, &request.params)),
+            None => None,
+        };
+        let reply = match (method, given) {
+            (_, Some(Some(Reply::Hangup))) => return writer.shutdown(Shutdown::Both).ok(),
+            (Some(Method::Events), Some(None)) => {
+                subscribe(hub, request.id?, request.params, writer)?;
+                lines.map_while(Result::ok).for_each(drop);
+                return Some(());
+            }
+            (Some(Method::ScreenWatch), Some(None)) => {
+                return watch(hub, request.id?, request.params, writer);
+            }
+            (Some(m), Some(given)) => reply(hub, m, given, request.params),
+            (None, _) | (Some(_), None) => {
+                Err(RpcError::new(ErrorCode::MethodNotFound, &request.method))
+            }
+        };
+        hub.changed.notify_all();
         let Some(id) = request.id else { continue };
         let streamed = matches!(
             method,
@@ -419,9 +613,29 @@ fn serve(stream: UnixStream, book: &Mutex<Book>) -> Option<()> {
     Some(())
 }
 
-fn subscribe(book: &Mutex<Book>, id: Value, raw: Value, mut writer: UnixStream) -> Option<()> {
-    let mut book = lock(book);
-    book.seen.push((Method::Events, raw.clone()));
+fn arrive(hub: &Hub, method: Method, params: &Value) -> Option<Reply> {
+    let named = params.get("name").or_else(|| params.get("terminal"));
+    let name = named.and_then(Value::as_str);
+    let mut book = lock(hub);
+    if method != Method::Hello {
+        book.seen.push((method, params.clone()));
+    }
+    let held = |book: &Book| {
+        let mut held = book.held.iter();
+        held.any(|(m, n)| *m == method && n.as_deref().is_none_or(|n| Some(n) == name))
+    };
+    while held(&book) {
+        if book.stopped {
+            return Some(Reply::Hangup);
+        }
+        book = wait(hub, book);
+    }
+    let given = book.replies.iter().find(|(m, _)| *m == method);
+    given.map(|(_, reply)| reply.clone())
+}
+
+fn subscribe(hub: &Hub, id: Value, raw: Value, mut writer: UnixStream) -> Option<()> {
+    let mut book = lock(hub);
     let wanted: EventsParams = match params(raw) {
         Ok(wanted) => wanted,
         Err(e) => {
@@ -439,6 +653,10 @@ fn subscribe(book: &Mutex<Book>, id: Value, raw: Value, mut writer: UnixStream) 
             let reset =
                 json!({"jsonrpc": "2.0", "method": "reset", "params": {"seq": world.floor}});
             lines.push(reset.to_string());
+            if world.churn {
+                world.seq += 1;
+                world.floor = world.seq;
+            }
         }
         let kept = world.kept.iter();
         let replay = kept.filter(|e| e.seq > since && carries(e, &wanted.labels));
@@ -451,29 +669,112 @@ fn subscribe(book: &Mutex<Book>, id: Value, raw: Value, mut writer: UnixStream) 
     Some(())
 }
 
+const ROWS: u16 = 24;
+
+fn watch(hub: &Hub, id: Value, raw: Value, mut writer: UnixStream) -> Option<()> {
+    let mut book = lock(hub);
+    let wanted = params::<WatchParams>(raw);
+    let found = wanted.and_then(|w| book.world.terminal(&w.terminal).map(|_| w.terminal));
+    let name = match found {
+        Ok(name) => name,
+        Err(e) => return writeln!(writer, "{}", json!(Response::err(id, e))).ok(),
+    };
+    writer
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .ok()?;
+    writeln!(writer, "{}", json!(Response::ok(id, json!({})))).ok()?;
+    let (mut shown, mut seq) = (None, 0);
+    loop {
+        let rows = rows(book.world.screen(&name));
+        if shown.as_ref() != Some(&rows) {
+            seq += 1;
+            let update = update(seq, shown.as_deref(), &rows);
+            writeln!(writer, "{}", json!(update)).ok()?;
+            shown = Some(rows);
+        }
+        let running = book.world.terminal(&name).map(|t| t.state);
+        if running != Ok(State::Running) || book.stopped {
+            return writer.shutdown(Shutdown::Both).ok();
+        }
+        book = wait(hub, book);
+    }
+}
+
+fn rows(screen: &str) -> Vec<String> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let from = lines.len().saturating_sub(usize::from(ROWS));
+    let shown = lines.get(from..).unwrap_or_default().iter();
+    shown.map(|line| (*line).to_owned()).collect()
+}
+
+fn update(seq: u64, shown: Option<&[String]>, rows: &[String]) -> ScreenUpdate {
+    let run = |text: &String| Run {
+        text: text.clone(),
+        fg: None,
+        bg: None,
+        bold: false,
+        italic: false,
+        underline: false,
+        inverse: false,
+    };
+    let at = |rows: &[String], row: u16| rows.get(usize::from(row)).cloned();
+    let changed = (0..ROWS).filter(|&row| shown.is_none_or(|s| at(s, row) != at(rows, row)));
+    let lines = changed.map(|row| Line {
+        row,
+        runs: rows
+            .get(usize::from(row))
+            .filter(|t| !t.is_empty())
+            .map(run)
+            .into_iter()
+            .collect(),
+    });
+    let last = u16::try_from(rows.len()).unwrap_or(ROWS).min(ROWS - 1);
+    ScreenUpdate {
+        seq,
+        full: shown.is_none(),
+        rows: ROWS,
+        cols: 80,
+        cursor: [last, 0],
+        scrollback: 0,
+        lines: lines.collect(),
+    }
+}
+
+fn waiting(hub: &Hub, raw: Value) -> Result<Value, RpcError> {
+    let wanted: WaitParams = params(raw)?;
+    let mut book = lock(hub);
+    loop {
+        if let Some(done) = book.world.waited(&wanted)? {
+            return Ok(json!(done));
+        }
+        if book.stopped {
+            return Err(RpcError::new(
+                ErrorCode::Internal,
+                "the fake server stopped",
+            ));
+        }
+        book = wait(hub, book);
+    }
+}
+
 fn reply(
-    book: &Mutex<Book>,
-    method: Option<Method>,
-    name: &str,
+    hub: &Hub,
+    method: Method,
+    given: Option<Reply>,
     params: Value,
 ) -> Result<Value, RpcError> {
-    let unknown = || RpcError::new(ErrorCode::MethodNotFound, name);
-    let Some(method) = method else {
-        return Err(unknown());
-    };
-    let book = &mut *lock(book);
-    let given = book.replies.iter().find(|(m, _)| *m == method);
-    let given = given.map(|(_, reply)| reply.clone());
-    if method == Method::Hello {
-        let hello = serde_json::from_value(params.clone()).unwrap_or_else(|_| Hello::ours());
-        let ours = || Ok(json!(Hello::answer(&hello)));
-        return given.map_or_else(ours, |r| answer(r, &mut book.world, params));
+    if given.is_none() && method == Method::Wait {
+        return waiting(hub, params);
     }
-    book.seen.push((method, params.clone()));
+    let world = &mut lock(hub).world;
     match (given, builtin(method)) {
-        (Some(r), _) => answer(r, &mut book.world, params),
-        (None, Some(builtin)) => builtin(&mut book.world, params),
-        (None, None) => Err(unknown()),
+        (Some(reply), _) => answer(reply, world, params),
+        (None, _) if method == Method::Hello => {
+            let hello = serde_json::from_value(params).unwrap_or_else(|_| Hello::ours());
+            Ok(json!(Hello::answer(&hello)))
+        }
+        (None, Some(builtin)) => builtin(world, params),
+        (None, None) => Err(RpcError::new(ErrorCode::MethodNotFound, method.name())),
     }
 }
 
@@ -481,5 +782,6 @@ fn answer(reply: Reply, world: &mut World, params: Value) -> Result<Value, RpcEr
     match reply {
         Reply::Given(given) => given,
         Reply::Handled(handler) => handler(world, params),
+        Reply::Hangup => Err(RpcError::new(ErrorCode::Internal, "hung up")),
     }
 }

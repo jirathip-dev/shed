@@ -1,10 +1,16 @@
 #![cfg(test)]
 
+use std::collections::BTreeMap;
+use std::io::{Read as _, Write as _};
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
+
 use serde_json::{Value, json};
 use shed_client::fake::Server;
 use shed_client::proto::{
     ErrorCode, Event, EventKind, EventsParams, ExecParams, ExecResult, FileParams, Hello, LsParams,
-    Method, RpcError, RunParams, State, TerminalInfo,
+    Method, RpcError, RunParams, ScreenUpdate, SendParams, State, TerminalInfo, WaitOutcome,
+    WaitParams, WaitResult,
 };
 use shed_client::{Calls as _, Error, Shed, Streamed};
 
@@ -272,4 +278,210 @@ fn exec_answers_the_program_it_was_given_and_files_are_written_then_read() {
     shed.file_write(&file(Some(b"hi"))).unwrap();
     assert_eq!(shed.file_read(&file(None)).unwrap(), b"hi");
     assert_eq!(fake.with(|world| world.files.len()), 1);
+}
+
+fn arrived(fake: &Server, method: Method) {
+    while !fake.seen().iter().any(|(m, _)| *m == method) {
+        std::thread::yield_now();
+    }
+}
+
+fn wait_exit(shed: &Shed, name: &str) -> WaitResult {
+    shed.wait(&WaitParams {
+        name: name.into(),
+        ..WaitParams::default()
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_held_call_waits_for_its_release_while_other_calls_and_the_tests_emits_go_on() {
+    let fake = Server::start().unwrap();
+    let shed = Shed::at(fake.socket());
+    run(&shed, "t1", &[]);
+    fake.hold(Method::Send, Some("t1"));
+    let held = std::thread::spawn({
+        let shed = shed.clone();
+        move || {
+            shed.send(&SendParams {
+                name: "t1".into(),
+                text: "hi".into(),
+                ..SendParams::default()
+            })
+        }
+    });
+    arrived(&fake, Method::Send);
+    let mut stream = events(&shed, None);
+    fake.with(|world| world.emit("t1", EventKind::Killed));
+    assert_eq!(next(&mut stream).kind, EventKind::Killed);
+    assert_eq!(shed.get("t1").unwrap().name, "t1");
+    run(&shed, "t2", &[]);
+    assert!(!held.is_finished());
+    fake.release(Method::Send, Some("t1"));
+    held.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_wait_for_exit_is_answered_once_the_terminal_exits() {
+    let fake = Server::start().unwrap();
+    let shed = Shed::at(fake.socket());
+    run(&shed, "t1", &[]);
+    let waiting = std::thread::spawn({
+        let shed = shed.clone();
+        move || wait_exit(&shed, "t1")
+    });
+    arrived(&fake, Method::Wait);
+    assert_eq!(shed.get("t1").unwrap().state, State::Running);
+    assert!(!waiting.is_finished());
+    fake.with(|world| world.exit("t1", 3)).unwrap();
+    let done = waiting.join().unwrap();
+    assert_eq!(
+        (done.outcome, done.terminal.exit),
+        (WaitOutcome::Exited, Some(3))
+    );
+}
+
+fn child(fake: &Server) {
+    let inputs: Arc<Mutex<BTreeMap<String, ChildStdin>>> = Arc::default();
+    let (shared, stdins) = (fake.shared(), Arc::clone(&inputs));
+    fake.handle(Method::Run, move |world, p| {
+        let params: RunParams =
+            serde_json::from_value(p).map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
+        let mut proc = Command::new(&params.cmd[0])
+            .args(&params.cmd[1..])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| RpcError::new(ErrorCode::SpawnFailed, e))?;
+        let info = world.run(params)?;
+        stdins
+            .lock()
+            .unwrap()
+            .insert(info.name.clone(), proc.stdin.take().unwrap());
+        let (shared, name, mut out) = (
+            shared.clone(),
+            info.name.clone(),
+            proc.stdout.take().unwrap(),
+        );
+        std::thread::spawn(move || {
+            let mut buf = [0; 256];
+            while let Ok(len @ 1..) = out.read(&mut buf) {
+                let text = String::from_utf8_lossy(&buf[..len]).into_owned();
+                shared.with(|world| world.write(&name, &text));
+            }
+            let code = proc.wait().unwrap().code().unwrap_or(143);
+            shared.with(|world| world.exit(&name, code)).unwrap();
+        });
+        Ok(json!(info))
+    });
+    fake.handle(Method::Input, move |_, p| {
+        let mut stdins = inputs.lock().unwrap();
+        let stdin = stdins.get_mut(p["terminal"].as_str().unwrap_or_default());
+        stdin.map(|s| s.write_all(p["text"].as_str().unwrap_or_default().as_bytes()));
+        Ok(json!({}))
+    });
+}
+
+fn row_with(stream: &mut shed_client::Stream<ScreenUpdate>, text: &str) -> ScreenUpdate {
+    loop {
+        match stream.next() {
+            Some(Streamed::Item(u))
+                if u.lines
+                    .iter()
+                    .any(|l| l.runs.iter().any(|r| r.text == text)) =>
+            {
+                return u;
+            }
+            Some(Streamed::Item(_)) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn screen_watch_shows_a_real_child_live_until_it_exits() {
+    let fake = Server::start().unwrap();
+    child(&fake);
+    let shed = Shed::at(fake.socket());
+    let script = "echo one; read x; echo \"got $x\"";
+    shed.run(&RunParams {
+        name: Some("t1".into()),
+        cmd: vec!["sh".into(), "-c".into(), script.into()],
+        ..RunParams::default()
+    })
+    .unwrap();
+    let mut stream = shed.watch("t1", None).unwrap();
+    row_with(&mut stream, "one");
+    shed.call_raw(Method::Input, json!({"terminal": "t1", "text": "hi\n"}))
+        .unwrap();
+    let got = row_with(&mut stream, "got hi");
+    assert!(!got.full && got.lines.iter().all(|l| l.row == 1), "{got:?}");
+    assert_eq!(stream.next(), None);
+    let done = wait_exit(&shed, "t1");
+    assert_eq!(
+        (done.outcome, done.terminal.exit),
+        (WaitOutcome::Exited, Some(0))
+    );
+    assert_eq!(shed.screen("t1").unwrap(), "one\ngot hi");
+}
+
+#[test]
+fn a_hang_up_records_the_call_then_closes_its_connection_unanswered() {
+    let fake = Server::start().unwrap();
+    let shed = Shed::at(fake.socket());
+    fake.hang_up(Method::Get);
+    assert!(shed.get("t1").is_err());
+    assert_eq!(fake.seen(), [(Method::Get, json!({"name": "t1"}))]);
+    fake.answer(Method::Get, terminal("t1"));
+    assert_eq!(shed.get("t1").unwrap().name, "t1");
+}
+
+#[test]
+fn stop_closes_every_connection_and_removes_the_socket() {
+    let fake = Server::start().unwrap();
+    let shed = Shed::at(fake.socket());
+    let mut stream = events(&shed, None);
+    assert!(fake.connections() >= 1);
+    fake.stop();
+    assert_eq!(fake.connections(), 0);
+    assert!(!fake.socket().exists());
+    assert_eq!(stream.next(), None);
+    assert!(Shed::at(fake.socket()).hello().is_err());
+}
+
+#[test]
+fn a_churning_ring_loses_one_more_seq_on_each_reset() {
+    let fake = Server::start().unwrap();
+    let shed = Shed::at(fake.socket());
+    fake.with(|world| {
+        world.forget(10);
+        world.churn();
+    });
+    assert_eq!(events(&shed, Some(1)).next(), Some(Streamed::Reset(10)));
+    assert_eq!(events(&shed, Some(1)).next(), Some(Streamed::Reset(11)));
+}
+
+#[test]
+fn the_fake_cli_prints_the_answer_to_the_longest_given_start_of_its_args() {
+    let fake = Server::start().unwrap();
+    fake.on_cli(&["machine", "ls"], "[]\n", 0).unwrap();
+    fake.on_cli(
+        &["--on", "m", "machine", "stats"],
+        "{\"online\":false}\n",
+        1,
+    )
+    .unwrap();
+    let cli = |args: &[&str]| Command::new(fake.cli()).args(args).output().unwrap();
+    let ls = cli(&["machine", "ls"]);
+    assert_eq!((ls.status.code(), &ls.stdout[..]), (Some(0), &b"[]\n"[..]));
+    let stats = cli(&["--on", "m", "machine", "stats", "--since", "5"]);
+    assert_eq!(
+        (stats.status.code(), &stats.stdout[..]),
+        (Some(1), &b"{\"online\":false}\n"[..])
+    );
+    assert_eq!(cli(&["agents"]).status.code(), Some(2));
+    assert_eq!(
+        fake.cli_runs(),
+        ["machine ls", "--on m machine stats --since 5", "agents"]
+    );
 }
