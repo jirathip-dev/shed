@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json, to_value};
 use shed_proto::{
-    AcpSession, AcpUsage, Agent, AgentInfo, ApprovalOption, Cache, DriverKind, EmitParams, Event,
-    EventKind, EventsParams, ExecuteKeys, MatchParams, Matched, Medians, Method, ModelParams,
-    Provider, Quota, SessionRecord, State, Tokens,
+    AcpSession, AcpStats, AcpUsage, Agent, AgentInfo, ApprovalOption, Cache, DriverKind,
+    EmitParams, Event, EventKind, EventsParams, ExecuteKeys, MatchParams, Matched, Medians, Method,
+    ModelParams, Provider, Quota, SessionRecord, State, Tokens, TurnTime,
 };
 
 use crate::terminal::{RESOURCES, done, info};
@@ -29,6 +29,21 @@ fn session() -> AcpSession {
         cache_likely: Some("warm".into()),
         ready_ms: Some(2400),
         first_token_ms: Some(1800),
+        stats: Some(AcpStats {
+            turns: 3,
+            turn: TurnTime {
+                generating_ms: 2500,
+                tools_ms: 6000,
+                waiting_ms: 3000,
+                output_rate: Some(20),
+            },
+            total: TurnTime {
+                generating_ms: 9000,
+                tools_ms: 21_000,
+                waiting_ms: 3000,
+                output_rate: Some(25),
+            },
+        }),
     }
 }
 

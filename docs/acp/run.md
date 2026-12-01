@@ -49,6 +49,14 @@ follows others means the prompt cache was lost: a model switch, a changed system
 past the cache's lifetime (minutes) before a hibernated lane woke. The first turn of a session is always low,
 since it writes the cache. Codex reports cache reads but no cache writes, and has no `[quota]` record yet.
 
+shed also times each turn from the stream it already reads, with no extra calls: `session.stats` (sent in a
+`session` event as each turn ends) holds `turns`, the prompt turns completed this session, and for the last
+`turn` and the session's `total` where the time went: `generating_ms` (the agent streaming, no tool call open
+and nothing waiting), `tools_ms` (a tool call open, from its start to its end) and `waiting_ms` (a permission
+request or a usage limit holding the turn), plus `output_rate`, output tokens per generating second, when the
+turns carry token counts. A cancelled or failed turn is not counted. `shed ls` shows the session's rate as
+`TOK/S`.
+
 shed owns sessions, whatever the agent offers. Each session shed runs has a record `sessions/<id>.json` (a
 `SessionRecord` in [protocol.md](../protocol.md): `id`, `agent`, `cwd`, `title`, the first prompt's first line,
 `updated`, the last turn's end, and `turns`) and a transcript `sessions/<id>.jsonl`, beside the state file (0600

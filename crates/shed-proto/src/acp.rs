@@ -48,6 +48,36 @@ pub struct AcpSession {
     /// Milliseconds from the first prompt to the first chunk of its reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_token_ms: Option<u64>,
+    /// The turns shed counted and timed from the session's stream, once a turn has ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<AcpStats>,
+}
+
+/// An ACP session's completed turns and where their time went, measured by shed from the agent's stream.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct AcpStats {
+    /// Prompt turns completed this session.
+    pub turns: u64,
+    /// The last turn's time.
+    pub turn: TurnTime,
+    /// The time over the session's turns.
+    pub total: TurnTime,
+}
+
+/// Where a turn's time went, in milliseconds, and how fast the agent wrote.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct TurnTime {
+    /// The agent generating: streaming its reply and thoughts, with no tool call running and nothing waiting.
+    pub generating_ms: u64,
+    /// A tool call running, from its start to its end.
+    pub tools_ms: u64,
+    /// A permission request or a usage limit holding the turn.
+    pub waiting_ms: u64,
+    /// Output tokens per generating second, when the turns carry token counts and generating time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_rate: Option<u64>,
 }
 
 impl AcpSession {

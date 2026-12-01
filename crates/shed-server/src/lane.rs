@@ -19,7 +19,7 @@ use shed_core::proctree::{self, ProcessInfo, ProcessTable as _};
 pub use shed_proto::Policy;
 use shed_proto::{
     Account, AccountsParams, AcpSession, AcpUsage, ApprovalOption, ErrorCode, EventKind, Input,
-    Method, Provider, Reported, RpcError, StateParams, Tokens, Usage,
+    Method, Provider, Reported, RpcError, StateParams, Tokens, TurnTime, Usage,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWriteExt as _, BufReader};
 use tokio::process::Child;
@@ -216,6 +216,8 @@ pub(crate) struct Lane {
     last: (String, Option<String>),
     shown: AcpSession,
     tokens: Option<(Tokens, Tokens)>,
+    timing: Option<(tokio::time::Instant, TurnTime)>,
+    rated: (u64, u64),
     pid: Option<i32>,
     own: BTreeSet<i32>,
     seen: BTreeSet<i32>,
@@ -252,6 +254,8 @@ impl Lane {
             last: ("idle".to_owned(), None),
             shown: AcpSession::default(),
             tokens: None,
+            timing: None,
+            rated: (0, 0),
             pid: None,
             own: BTreeSet::new(),
             seen: BTreeSet::new(),
@@ -446,6 +450,7 @@ impl Lane {
     }
 
     fn input(&mut self, input: Input, driver: &mut impl Driver) -> Result<(), String> {
+        self.clock(false);
         self.heard = shed_core::clock::tokio_now();
         if matches!(input, Input::Prompt(_))
             && self.last.0 == "rate-limited"
@@ -473,6 +478,7 @@ impl Lane {
                 self.prompted = true;
                 driver.prompt(&text)?;
                 self.turns += 1;
+                self.clock(false);
             }
             Input::Approve {
                 option: choice,
@@ -547,6 +553,7 @@ impl Lane {
     }
 
     async fn hear(&mut self, heard: Heard, driver: &mut impl Driver) -> Result<(), String> {
+        self.clock(false);
         match heard {
             Heard::Text(chunk) => {
                 self.reply.push_str(&chunk);
@@ -590,11 +597,13 @@ impl Lane {
         let text = std::mem::take(&mut self.reply);
         let limited = self.rules.limit_hit(&text).map(|(_, at)| at);
         let stop = stop_reason.clone();
-        if let Some(turn) = meta.and_then(|m| self.rules.tokens(m)) {
+        let tokens = meta.and_then(|m| self.rules.tokens(m));
+        if let Some(turn) = tokens {
             let total = self.tokens.map_or(turn, |(_, t)| t.plus(turn));
             self.tokens = Some((turn, total));
             self.show_usage();
         }
+        self.count_turn(tokens.map(|t| t.output));
         self.emit(EventKind::Reply { text, stop_reason });
         if let Some(resets) = limited {
             self.limited(resets);
@@ -602,6 +611,45 @@ impl Lane {
             (self.ended, self.child) = (Some(stop), self.spawned());
             self.settle();
         }
+    }
+
+    fn clock(&mut self, waiting: bool) {
+        if self.turns == 0 {
+            self.timing = None;
+            return;
+        }
+        let now = shed_core::clock::tokio_now();
+        let (since, time) = self.timing.get_or_insert((now, TurnTime::default()));
+        let ms = u64::try_from(now.saturating_duration_since(*since).as_millis());
+        *since = now;
+        let spent = if waiting || !self.asks.is_empty() || self.last.0 == "rate-limited" {
+            &mut time.waiting_ms
+        } else if self.open.is_empty() {
+            &mut time.generating_ms
+        } else {
+            &mut time.tools_ms
+        };
+        *spent = spent.saturating_add(ms.unwrap_or(u64::MAX));
+    }
+
+    fn count_turn(&mut self, output: Option<u64>) {
+        let Some((_, mut turn)) = self.timing.take() else {
+            return;
+        };
+        let rate = |(out, ms): (u64, u64)| out.saturating_mul(1000).checked_div(ms);
+        turn.output_rate = output.and_then(|out| rate((out, turn.generating_ms)));
+        if let Some(out) = output.filter(|_| turn.generating_ms > 0) {
+            let (o, ms) = self.rated;
+            self.rated = (o.saturating_add(out), ms.saturating_add(turn.generating_ms));
+        }
+        let stats = self.shown.stats.get_or_insert_default();
+        let total = &mut stats.total;
+        total.generating_ms = total.generating_ms.saturating_add(turn.generating_ms);
+        total.tools_ms = total.tools_ms.saturating_add(turn.tools_ms);
+        total.waiting_ms = total.waiting_ms.saturating_add(turn.waiting_ms);
+        total.output_rate = rate(self.rated);
+        (stats.turns, stats.turn) = (stats.turns.saturating_add(1), turn);
+        self.emit(EventKind::Session(Box::new(self.shown.clone())));
     }
 
     fn tool(&mut self, tool: Tool) {
@@ -685,6 +733,7 @@ impl Lane {
             Policy::Deny => (false, None),
             Policy::Judge => {
                 let verdict = self.judge.verdict(&ask).await;
+                self.clock(true);
                 (verdict.decision == Decision::Allow, Some(verdict.reason))
             }
         };
@@ -976,6 +1025,198 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use shed_proto::{AcpStats, Quota};
+
+    enum Step {
+        Wait(u64),
+        Hear(Heard),
+        Type(Input),
+        Approved,
+    }
+
+    struct Scripted {
+        typed: UnboundedSender<Input>,
+        turns: VecDeque<Vec<Step>>,
+        steps: VecDeque<Step>,
+        at: Option<Instant>,
+        approved: bool,
+    }
+
+    impl Driver for Scripted {
+        const NAME: &'static str = "scripted";
+
+        async fn open(&mut self, _: &Path, _: &Start) -> Result<Opened, String> {
+            Ok(Opened {
+                id: "s".into(),
+                resumable: false,
+                mcp: Vec::new(),
+                session: Heard::Prompted,
+                pid: None,
+                stirred: Arc::default(),
+            })
+        }
+
+        async fn heard(&mut self) -> Option<Heard> {
+            loop {
+                match self.steps.pop_front() {
+                    None if self.turns.is_empty() => return None,
+                    None => std::future::pending().await,
+                    Some(Step::Wait(secs)) => {
+                        let at = *(self.at).get_or_insert(
+                            shed_core::clock::tokio_now() + Duration::from_secs(secs),
+                        );
+                        self.steps.push_front(Step::Wait(secs));
+                        tokio::time::sleep_until(at).await;
+                        self.steps.pop_front();
+                        self.at = None;
+                    }
+                    Some(Step::Hear(heard)) => return Some(heard),
+                    Some(Step::Type(input)) => self.typed.send(input).expect("the lane reads"),
+                    Some(Step::Approved) if self.approved => {}
+                    Some(Step::Approved) => {
+                        self.steps.push_front(Step::Approved);
+                        std::future::pending::<()>().await;
+                    }
+                }
+            }
+        }
+
+        fn gone(&self) -> impl Future<Output = ()> + 'static {
+            std::future::pending()
+        }
+
+        fn prompt(&mut self, _: &str) -> Result<(), String> {
+            self.steps = self.turns.pop_front().expect("a scripted turn").into();
+            Ok(())
+        }
+
+        fn cancel(&mut self) -> Result<Stop, String> {
+            Ok(Stop::No)
+        }
+
+        fn model(&mut self, _: &str) -> Result<Stop, String> {
+            Ok(Stop::No)
+        }
+
+        fn approve(&mut self, _: &str, _: Option<&str>) -> Result<(), String> {
+            self.approved = true;
+            Ok(())
+        }
+
+        fn forget(&mut self) {}
+    }
+
+    fn end(output: u64) -> Step {
+        let meta = json!({"t": {"i": 10, "r": 0, "w": 0, "o": output}});
+        Step::Hear(Heard::TurnEnd {
+            stop: "end_turn".into(),
+            error: None,
+            meta: meta.as_object().cloned(),
+        })
+    }
+
+    fn tool(status: &str) -> Step {
+        Step::Hear(Heard::Tool(Tool {
+            id: "call-1".into(),
+            title: Some("Write notes.txt".into()),
+            kind: Some("edit".into()),
+            status: Some(status.into()),
+            locations: Vec::new(),
+            raw_input: None,
+        }))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_scripted_session_counts_its_turns_and_splits_and_rates_their_time() {
+        let text = |t: &str| Step::Hear(Heard::Text(t.into()));
+        let ask = Step::Hear(Heard::Ask(Ask {
+            id: "a".into(),
+            title: None,
+            tool_call: "call-1".into(),
+            options: vec![ApprovalOption {
+                id: "allow".into(),
+                name: "Allow".into(),
+                kind: "allow_once".into(),
+            }],
+            call: None,
+        }));
+        let approve = Input::Approve {
+            option: "allow".into(),
+            request: None,
+        };
+        let two = vec![
+            Step::Wait(1),
+            tool("pending"),
+            Step::Wait(2),
+            ask,
+            Step::Wait(3),
+            Step::Type(approve),
+            Step::Approved,
+            Step::Wait(4),
+            tool("completed"),
+            Step::Wait(1),
+            text("wrote notes.txt"),
+            end(60),
+        ];
+        let one = vec![
+            Step::Wait(1),
+            text("hi"),
+            Step::Wait(1),
+            text(" there"),
+            end(40),
+            Step::Type(Input::Prompt("two".into())),
+        ];
+        let (typed, mut inputs) = unbounded_channel();
+        typed.send(Input::Prompt("one".into())).expect("open");
+        let mut driver = Scripted {
+            typed,
+            turns: VecDeque::from([one, two]),
+            steps: VecDeque::new(),
+            at: None,
+            approved: false,
+        };
+        let quota = Quota {
+            path: vec!["t".into()],
+            input: "i".into(),
+            cache_read: "r".into(),
+            cache_write: "w".into(),
+            output: "o".into(),
+        };
+        let rules = Provider {
+            quota: Some(quota),
+            ..Provider::default()
+        };
+        let (out, mut outs) = unbounded_channel();
+        let mut lane = Lane::new(out, Policy::Ask, rules, Duration::from_hours(1));
+        let start = Start::default();
+        let ended = lane
+            .drive(&mut driver, &mut inputs, Path::new("/"), start)
+            .await;
+        assert_eq!(ended, Ok(false));
+        let mut stats = Vec::new();
+        while let Ok(out) = outs.try_recv() {
+            if let Out::Emit(EventKind::Session(s)) = out {
+                stats.extend(s.stats);
+            }
+        }
+        let time = |generating_ms, tools_ms, waiting_ms, output_rate| TurnTime {
+            generating_ms,
+            tools_ms,
+            waiting_ms,
+            output_rate: Some(output_rate),
+        };
+        let first = time(2000, 0, 0, 20);
+        let last = time(2000, 6000, 3000, 30);
+        let sheet = |turns, turn, total| AcpStats { turns, turn, total };
+        assert_eq!(
+            stats,
+            [
+                sheet(1, first, first),
+                sheet(2, last, time(4000, 6000, 3000, 25))
+            ]
+        );
+    }
 
     #[test]
     fn the_hibernate_delay_fits_a_shorter_cache_and_the_variable_overrides_it() {

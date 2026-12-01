@@ -12,7 +12,10 @@ struct Made(RefCell<Vec<PathBuf>>);
 impl Drop for Made {
     fn drop(&mut self) {
         for dir in self.0.borrow().iter() {
-            std::fs::remove_dir_all(dir).ok();
+            clock::poll(clock::PATIENCE, || {
+                std::fs::remove_dir_all(dir).ok();
+                !dir.exists()
+            });
         }
     }
 }

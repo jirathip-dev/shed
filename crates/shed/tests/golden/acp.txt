@@ -35,10 +35,12 @@ $ shed events --label run=golden --since 0
 {"seq":14,"name":"a","labels":{"run":"golden"},"event":"state","state":"working","from":"reported"}
 {"seq":15,"name":"a","labels":{"run":"golden"},"event":"text","text":"wrote "}
 {"seq":16,"name":"a","labels":{"run":"golden"},"event":"text","text":"notes.txt"}
-{"seq":17,"name":"a","labels":{"run":"golden"},"event":"reply","text":"wrote notes.txt","stop_reason":"end_turn"}
-{"seq":18,"name":"a","labels":{"run":"golden"},"event":"state","state":"done","note":"end_turn","from":"reported"}
-{"seq":19,"name":"a","labels":{"run":"golden"},"event":"state","state":"working","from":"reported"}
-{"seq":20,"name":"a","labels":{"run":"golden"},"event":"turn","prompt":"hi"}
-{"seq":21,"name":"a","labels":{"run":"golden"},"event":"text","text":"you said: hi"}
-{"seq":22,"name":"a","labels":{"run":"golden"},"event":"reply","text":"you said: hi","stop_reason":"end_turn"}
-{"seq":23,"name":"a","labels":{"run":"golden"},"event":"state","state":"done","note":"end_turn","from":"reported"}
+{"seq":17,"name":"a","labels":{"run":"golden"},"event":"session","id":"sess-1","driver":"acp","model":"fast","models":[["fast","Fast"],["smart","Smart"]],"stats":{"turns":1,"turn":{"generating_ms":0,"tools_ms":0,"waiting_ms":0},"total":{"generating_ms":0,"tools_ms":0,"waiting_ms":0}}}
+{"seq":18,"name":"a","labels":{"run":"golden"},"event":"reply","text":"wrote notes.txt","stop_reason":"end_turn"}
+{"seq":19,"name":"a","labels":{"run":"golden"},"event":"state","state":"done","note":"end_turn","from":"reported"}
+{"seq":20,"name":"a","labels":{"run":"golden"},"event":"state","state":"working","from":"reported"}
+{"seq":21,"name":"a","labels":{"run":"golden"},"event":"turn","prompt":"hi"}
+{"seq":22,"name":"a","labels":{"run":"golden"},"event":"text","text":"you said: hi"}
+{"seq":23,"name":"a","labels":{"run":"golden"},"event":"session","id":"sess-1","driver":"acp","model":"fast","models":[["fast","Fast"],["smart","Smart"]],"stats":{"turns":2,"turn":{"generating_ms":0,"tools_ms":0,"waiting_ms":0},"total":{"generating_ms":0,"tools_ms":0,"waiting_ms":0}}}
+{"seq":24,"name":"a","labels":{"run":"golden"},"event":"reply","text":"you said: hi","stop_reason":"end_turn"}
+{"seq":25,"name":"a","labels":{"run":"golden"},"event":"state","state":"done","note":"end_turn","from":"reported"}

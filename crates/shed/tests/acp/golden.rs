@@ -67,11 +67,11 @@ fn a_turn_with_an_approval_matches_the_golden_event_log() {
         dones.set(dones.get() + usize::from(is_state("done")(e)));
         dones.get() == 2
     });
-    let events = events.join("\n");
+    let events = steady(&events.join("\n"));
     writeln!(log, "$ shed events --label run=golden --since 0\n{events}").expect("write");
     let transcript = std::fs::read_to_string(dir.join("sessions/sess-1.jsonl"));
     let transcript = transcript.expect("the transcript, by session id");
-    assert_eq!(transcript.lines().count(), 14, "{transcript}");
+    assert_eq!(transcript.lines().count(), 16, "{transcript}");
     let record: Value = serde_json::from_slice(
         &std::fs::read(dir.join("sessions/sess-1.json")).expect("the record"),
     )
@@ -109,12 +109,25 @@ fn a_turn_with_an_approval_matches_the_golden_event_log() {
     );
 }
 
+fn steady(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("_ms\":") {
+        let (head, tail) = rest.split_at(at + 5);
+        out.push_str(head);
+        rest = tail.trim_start_matches(|c: char| c.is_ascii_digit());
+        out.push('0');
+    }
+    out + rest
+}
+
 fn golden(name: &str, have: &str) {
+    let have = steady(have);
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
         .join(name);
     if std::env::var_os("SHED_BLESS").is_some() {
-        std::fs::write(&path, have).expect("write golden");
+        std::fs::write(&path, &have).expect("write golden");
     }
     let want = std::fs::read_to_string(&path).unwrap_or_default();
     assert_eq!(
