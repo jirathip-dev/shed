@@ -263,15 +263,20 @@ fn each_change_of_the_slash_commands_is_one_session_event() {
     start_fake(&dir, "k", "fake");
     ok(&dir, &["send", "k", "commands"]);
     ok(&dir, &["wait", "k", "--until", "done", "--timeout", "10"]);
-    let commands: Vec<Value> = events_until(&dir, "k", is_state("done"))
+    let sessions: Vec<Value> = events_until(&dir, "k", is_state("done"))
         .iter()
         .map(|l| serde_json::from_str::<Value>(l).expect("JSON"))
         .filter(|e| e["event"] == "session")
-        .map(|e| e["commands"].clone())
         .collect();
+    let (counted, changes): (Vec<Value>, Vec<Value>) =
+        sessions.into_iter().partition(|e| e.get("stats").is_some());
+    let commands: Vec<Value> = changes.iter().map(|e| e["commands"].clone()).collect();
     let plan = json!(["plan", "Make a plan", ""]);
     let both = json!([plan, ["review", "Review the diff", "files"]]);
     assert_eq!(commands, [Value::Null, json!([plan]), both.clone()]);
+    assert_eq!(counted.len(), 1, "{counted:?}");
+    assert_eq!(counted[0]["stats"]["turns"], 1);
+    assert_eq!(counted[0]["commands"], both);
     let info: Value = serde_json::from_str(&ok(&dir, &["get", "k"])).expect("JSON");
     assert_eq!(info["session"]["commands"], both);
     assert_eq!(ok(&dir, &["read", "k"]), "> commands\ncommands sent\n");
