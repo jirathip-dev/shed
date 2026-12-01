@@ -54,7 +54,7 @@ fn two(root: &Path) -> [Server; 2] {
     let cwd = cwd.to_str().expect("utf-8 dir");
     let run = ["--on", "b2", "run", "--name", "t1", "--cwd", cwd];
     ok(root, &[&run[..], &["--", "sleep", "100"]].concat());
-    [remote, local]
+    [local, remote]
 }
 
 fn up(root: &Path, machine: &str) -> bool {
