@@ -1,4 +1,4 @@
-use unicode_width::UnicodeWidthStr as _;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr as _};
 
 const SECRET_KEYS: [&str; 4] = ["token", "secret", "password", "key"];
 
@@ -46,7 +46,8 @@ fn words(word: &str, out: &mut String) {
 pub fn redact(text: &str, cols: Option<u16>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut wrapped = false;
-    for line in text.split_inclusive('\n') {
+    let mut lines = text.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
         let row = line.strip_suffix('\n').unwrap_or(line);
         let mut in_link = false;
         for word in line.split_inclusive(char::is_whitespace) {
@@ -61,8 +62,17 @@ pub fn redact(text: &str, cols: Option<u16>) -> String {
             }
             out.push_str(word.strip_prefix(bare).unwrap_or_default());
         }
-        wrapped =
-            in_link && row.trim_end() == row && cols.is_some_and(|c| row.width() == usize::from(c));
+        let next_wide = lines
+            .peek()
+            .and_then(|next| next.chars().next())
+            .and_then(UnicodeWidthChar::width)
+            == Some(2);
+        wrapped = in_link
+            && row.trim_end() == row
+            && cols.is_some_and(|c| {
+                let (cols, width) = (usize::from(c), row.width());
+                width == cols || (next_wide && width + 1 == cols)
+            });
     }
     out
 }
@@ -134,5 +144,17 @@ mod tests {
         let row = "https://example.com/a?b=xy中文";
         let wrapped = format!("{row}\n{token}");
         assert_eq!(redact(&wrapped, Some(30)), wrapped);
+    }
+
+    #[test]
+    fn a_link_row_one_short_because_a_wide_char_wrapped_still_runs_on() {
+        let token = format!("sk-{}", "a1".repeat(12));
+        let screen = format!("https://example.com/a?b=xyzzz\n中{token}");
+        assert_eq!(redact(&screen, Some(30)), screen);
+        let narrow = format!("https://example.com/a?b=xyzzz\n!{token}");
+        assert_eq!(
+            redact(&narrow, Some(30)),
+            "https://example.com/a?b=xyzzz\n![redacted]"
+        );
     }
 }
