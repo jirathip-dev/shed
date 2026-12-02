@@ -259,10 +259,8 @@ fn dial(
     ] {
         args.extend(["-o".to_owned(), option]);
     }
-    args.extend(["--", &machine.target, "shed", "connect"].map(str::to_owned));
-    if autostart {
-        args.push("--autostart".to_owned());
-    }
+    args.extend(["--", &machine.target].map(str::to_owned));
+    args.push(remote_connect(autostart));
     let ssh = Ssh(Some(shed_core::runner::over(
         "ssh",
         args,
@@ -304,6 +302,15 @@ fn dial(
             Ok((conn, ssh, line))
         }
     }
+}
+
+fn remote_connect(autostart: bool) -> String {
+    let flag = if autostart { " --autostart" } else { "" };
+    format!(
+        "s=$(command -v shed) || s=\"$HOME/.local/bin/shed\"; [ -x \"$s\" ] || \
+         {{ echo 'shed: not on the non-login ssh PATH nor at ~/.local/bin/shed' >&2; exit 127; }}; \
+         exec \"$s\" connect{flag}"
+    )
 }
 
 pub(crate) fn facts(calls: &mut Conn) -> [Option<String>; 3] {
@@ -474,6 +481,14 @@ mod tests {
         let old = "# berth machines; edit with `berth machine add|rm`.\n[machines]\nbox = \"user@box.example\"\n";
         fs::write(&path, old).unwrap();
         assert_eq!(find(&path, "box").unwrap().target, "user@box.example");
+    }
+
+    #[test]
+    fn the_remote_command_falls_back_to_local_bin() {
+        let plain = remote_connect(false);
+        assert!(plain.starts_with("s=$(command -v shed) || s=\"$HOME/.local/bin/shed\";"));
+        assert!(plain.ends_with("exec \"$s\" connect"), "{plain}");
+        assert!(remote_connect(true).ends_with("exec \"$s\" connect --autostart"));
     }
 
     #[test]
