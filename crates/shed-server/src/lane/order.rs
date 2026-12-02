@@ -19,6 +19,7 @@ pub(crate) struct Order {
     pub(crate) driver: Driver,
     pub(crate) auto: bool,
     pub(crate) wrap: Vec<String>,
+    pub(crate) source: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

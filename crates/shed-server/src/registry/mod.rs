@@ -201,7 +201,15 @@ impl Registry {
         entry.info.labels = labels;
         let info = entry.view();
         self.events.emit(&entry.info, EventKind::Labels);
+        self.stamp_session(&info);
         Ok(self.saved(info))
+    }
+
+    fn stamp_session(&self, info: &TerminalInfo) {
+        if let Some(session) = info.session.as_ref().filter(|_| info.acp.is_some()) {
+            let source = info.source.as_deref();
+            crate::lane::sessions::stamp(&self.path, &session.id, &info.labels, source);
+        }
     }
 }
 

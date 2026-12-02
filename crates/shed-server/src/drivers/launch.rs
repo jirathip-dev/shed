@@ -14,15 +14,10 @@ pub(crate) fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<
     let id = p.acp.as_deref().unwrap_or_default();
     let policy = p.policy.unwrap_or_default();
     p.policy = Some(policy);
-    let policy = match policy {
-        Policy::Allow => "allow",
-        Policy::Deny => "deny",
-        Policy::Ask => "ask",
-        Policy::Judge if p.judge.is_empty() => {
-            return Err(bad("policy judge needs a judge command"));
-        }
-        Policy::Judge => "judge",
-    };
+    if policy == Policy::Judge && p.judge.is_empty() {
+        return Err(bad("policy judge needs a judge command"));
+    }
+    let policy = super::setting::word(policy);
     let installed = crate::agents::list(state).map_err(|e| internal(e.to_string()))?;
     let adapter = installed
         .iter()

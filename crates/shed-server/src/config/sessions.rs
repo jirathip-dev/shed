@@ -1,9 +1,28 @@
+use std::path::Path;
+
+use serde::Deserialize;
+
 use super::var;
 
+#[derive(Deserialize)]
+struct File {
+    sessions: Option<Sessions>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sessions {
+    keep_days: Option<u64>,
+}
+
+/// How long a session record is kept after its last turn, in seconds: `keep_days` of `[sessions]` in `config`, else `$SHED_SESSIONS_KEEP` days, else 30.
 #[must_use]
-pub fn sessions_keep() -> u64 {
-    let days = var("SHED_SESSIONS_KEEP").and_then(|s| s.parse().ok());
-    days.unwrap_or(30u64).saturating_mul(86_400)
+pub fn sessions_keep(config: &Path) -> u64 {
+    let text = std::fs::read_to_string(config).unwrap_or_default();
+    let file = toml::from_str::<File>(&text).ok();
+    let set = file.and_then(|f| f.sessions?.keep_days);
+    let days = set.or_else(|| var("SHED_SESSIONS_KEEP").and_then(|s| s.parse().ok()));
+    days.unwrap_or(30).saturating_mul(86_400)
 }
 
 /// How many of an agent's last sessions `agents` takes medians over: `$SHED_MEDIAN_OF`, else 20.

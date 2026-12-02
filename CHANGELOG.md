@@ -349,10 +349,19 @@ All notable changes to this project are documented here. The format follows
   machine); `ls`, `get` and a new `labels` event show the change. Each terminal now carries a `source` the server
   stamps from the running client's `hello` (its new `client` name, else its tool, else `unknown`); no client can
   set or change it, and `run` drops a `source` label.
+- A session record now keeps its terminal's `labels` (from `run`, then each `label.set`) and its `source`; records
+  written before have neither. The new `sessions.ls` method lists the records `shed agents sessions` prints,
+  filtered by `agent`, `labels` and `source`. How long records are kept is `keep_days` of `[sessions]` in the
+  config file (default 30); `$SHED_SESSIONS_KEEP` still applies when the config file does not set it.
 - Attachments in a prompt: `upload` saves a file for a terminal in chunks (in its own folder, deleted by `rm`;
   `$SHED_UPLOAD_MAX`, default `1G`), and `send`'s `attachments` names uploads by handle. An ACP agent gets each
   as an `image`, `audio` or embedded `resource` block when it declares support (image and audio up to 5 MB, text
   under 1 MB), else a `resource_link` to the saved file; a PTY terminal gets the paths after the text.
+- `acp.set` changes a running ACP session's `effort` or `policy`. A change the session can make live is made at
+  once: the policy on the ACP driver, and the effort when the agent offers a `thought_level` config option.
+  Any other change answers `restart_needed` and changes nothing. Called again with `confirm`, shed restarts the
+  agent with the new setting and loads the same session. The `session` gains `effort`, `effort_live`, `policy` and
+  `policy_live`.
 
 ### Changed
 
@@ -463,3 +472,5 @@ All notable changes to this project are documented here. The format follows
   serializes replies off the threads that keep its timers, so its events heartbeat is not held behind them.
 - Two machines that link each other no longer loop: a link is served one hop only, so its events and `ls` hold
   only the other server's own terminals, and names never grow (`a/b/a/...`) nor links flap.
+- `machine ls` says why a link is down or reconnecting: the cut's cause, the event stream's end or ssh's last
+  stderr line (e.g. `command not found: shed`); the reason stays until the link is up again.

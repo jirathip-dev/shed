@@ -8,7 +8,8 @@ A prompt runs `fake_acp/<word>.py`, named by its first word (each file's docstri
 else `fake_acp/echo.py`. The file's `run(agent, text)` is handed this module and returns the stop reason,
 the whole result, or `{"error": …}` to answer with that error.
 
-It offers the models "fast" and "smart" (a `model` config option). `--history FILE` keeps the session's
+It offers the models "fast" and "smart" (a `model` config option); `--effort-option` adds the
+efforts "low" and "high" (an `effort` config option of category thought_level, "low" at first). `--history FILE` keeps the session's
 prompts and updates in FILE (JSON lines) and advertises loadSession, which replays them; without it
 loadSession is off.
 
@@ -39,6 +40,7 @@ UNIQUE = "--unique" in sys.argv
 SESSION = f"sess-{os.getpid()}" if UNIQUE else "sess-1"
 HISTORY = sys.argv[sys.argv.index("--history") + 1] if "--history" in sys.argv else None
 MODEL = "fast"
+EFFORT = "low"
 PROMPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_acp")
 
 
@@ -58,9 +60,13 @@ LISTED = [{"sessionId": "sess-1", "cwd": "/work", "title": "First", "updatedAt":
 
 
 def options():
-    return [{"id": "model", "name": "Model", "category": "model", "type": "select",
+    model = {"id": "model", "name": "Model", "category": "model", "type": "select",
              "currentValue": MODEL, "options": [{"value": "fast", "name": "Fast"},
-                                                {"value": "smart", "name": "Smart"}]}]
+                                                {"value": "smart", "name": "Smart"}]}
+    effort = {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+              "currentValue": EFFORT, "options": [{"value": "low", "name": "Low"},
+                                                  {"value": "high", "name": "High"}]}
+    return [model, effort] if "--effort-option" in sys.argv else [model]
 
 
 def fail(why):
@@ -157,7 +163,7 @@ def prompt(text):
 
 
 def main():
-    global MODEL, SESSION, BLOCKS
+    global BLOCKS, EFFORT, MODEL, SESSION
     while True:
         msg = read()
         method, params, rid = msg.get("method"), msg.get("params", {}), msg.get("id")
@@ -208,6 +214,10 @@ def main():
             check(params.get("sessionId") == SESSION, "set_config_option: sessionId")
             if params.get("configId") == "model" and params.get("value") in ("fast", "smart"):
                 MODEL = params["value"]
+                send({"id": rid, "result": {"configOptions": options()}})
+            elif params.get("configId") == "effort" and params.get("value") in ("low", "high"):
+                check("--effort-option" in sys.argv, "set_config_option: effort not offered")
+                EFFORT = params["value"]
                 send({"id": rid, "result": {"configOptions": options()}})
             else:
                 send({"id": rid, "error": {"code": -32602, "message": f"no model {params}"}})

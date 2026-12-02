@@ -195,7 +195,7 @@ pub struct Link {
     pub state: LinkState,
     /// Since when, unix seconds.
     pub since: u64,
-    /// Why it is down: the last connect's error.
+    /// Why it is not up: the cut's cause, the event stream's end or the last dial's error; cleared once up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// When it last left `up` (or was first tried), unix seconds; a retry does not move it, `up` clears it.

@@ -77,10 +77,14 @@ pub enum Error {
         there: String,
     },
     #[error(
-        "no answer from shed on {machine}; check that `ssh {target} shed hello` works with key login \
+        "no answer from shed on {machine}: {said}; check that `ssh {target} shed hello` works with key login \
          and that a server runs there (`shed serve --detach`)"
     )]
-    Unreachable { machine: String, target: String },
+    Unreachable {
+        machine: String,
+        target: String,
+        said: String,
+    },
 }
 
 /// Where a server listens and keeps its state.

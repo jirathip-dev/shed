@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json, to_value};
 use shed_proto::{
-    AcpSession, AcpStats, AcpUsage, Agent, AgentInfo, ApprovalOption, Cache, DriverKind,
+    AcpSession, AcpStats, AcpUsage, Agent, AgentInfo, Applied, ApprovalOption, Cache, DriverKind,
     EmitParams, Event, EventKind, EventsParams, ExecuteKeys, MatchParams, Matched, Medians, Method,
     ModelParams, Provider, Quota, SessionRecord, State, Tokens, TurnTime,
 };
@@ -18,6 +18,10 @@ fn session() -> AcpSession {
             ["opus".into(), "Opus".into()],
             ["haiku".into(), "Haiku".into()],
         ],
+        effort: Some("high".into()),
+        effort_live: false,
+        policy: Some(shed_proto::Policy::Ask),
+        policy_live: true,
         mcp_servers: vec![
             serde_json::json!({"headers": [{"name": "Authorization", "value": "***"}],
             "name": "web", "type": "http", "url": "https://mcp.example/"}),
@@ -55,6 +59,8 @@ pub(crate) fn session_record() -> SessionRecord {
         title: "Fix the failing test".into(),
         updated: 1_763_337_600,
         turns: 3,
+        labels: [("issue".into(), "7".into())].into(),
+        source: Some("shed-desktop".into()),
         transcript: Some("/run/shed/sessions/sess_1.jsonl".into()),
     }
 }
@@ -191,6 +197,10 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
         Method::Events => (events_params(), json!({})),
         Method::Emit => (emit_params(), json!({})),
         Method::Agents => (json!({}), to_value(vec![agent_info()]).unwrap()),
+        Method::SessionsLs => (
+            json!({"agent": "claude-acp", "labels": {"issue": "7"}}),
+            to_value(vec![session_record()]).unwrap(),
+        ),
         Method::AgentsMatch => (
             to_value(MatchParams {
                 id: "fake-acp".into(),
@@ -211,6 +221,10 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
             })
             .unwrap(),
             json!({}),
+        ),
+        Method::Set => (
+            json!({"name": "agent", "effort": "high", "confirm": true}),
+            to_value(Applied::Restarted).unwrap(),
         ),
         _ => return None,
     })

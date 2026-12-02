@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 use std::fs;
-use std::io;
+use std::io::{self, BufRead as _};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::net::UnixStream;
@@ -22,6 +22,8 @@ use shed_core::runner::Child;
 
 const CONNECT_TIMEOUT: u32 = 10;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(20);
+
+const SAID_WAIT: Duration = Duration::from_secs(1);
 static WRITES: AtomicU64 = AtomicU64::new(0);
 
 /// A machine: a name and the `ssh` target it stands for.
@@ -62,9 +64,9 @@ pub fn load(path: &Path) -> Result<Vec<Machine>, Error> {
             continue;
         }
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            if !["machines", "script"].contains(&name.trim()) {
+            if !["machines", "script", "sessions"].contains(&name.trim()) {
                 return Err(fail(&format!(
-                    "unknown table [{name}]; shed knows [machines] and [script]"
+                    "unknown table [{name}]; shed knows [machines], [script] and [sessions]"
                 )));
             }
             table = Some(name.trim() == "machines");
@@ -100,16 +102,16 @@ pub fn save(path: &Path, machines: &[Machine]) -> Result<(), Error> {
         writeln!(text, "{} = \"{}\"", m.name, m.target).ok();
     }
     let old = fs::read_to_string(path).unwrap_or_default();
-    let mut script = false;
+    let mut kept = false;
     for line in old.lines() {
         if let Some(name) = line
             .trim()
             .strip_prefix('[')
             .and_then(|l| l.strip_suffix(']'))
         {
-            script = name.trim() == "script";
+            kept = ["script", "sessions"].contains(&name.trim());
         }
-        if script {
+        if kept {
             writeln!(text, "{line}").ok();
         }
     }
@@ -177,19 +179,46 @@ pub fn connect(machine: &Machine, control_dir: &Path, autostart: bool) -> Result
     Ok(conn)
 }
 
-pub(crate) fn line(machine: &Machine, control_dir: &Path) -> Result<(Conn, UnixStream), Error> {
+pub(crate) fn line(
+    machine: &Machine,
+    control_dir: &Path,
+) -> Result<(Conn, UnixStream, Said), Error> {
     let (conn, ssh, line) = dial(machine, control_dir, false, true)?;
-    ssh.keep();
-    Ok((conn, line))
+    Ok((conn, line, ssh.keep()))
 }
 
-struct Ssh(Option<Child>);
+#[derive(Clone, Default)]
+pub(crate) struct Said(Arc<Mutex<Option<String>>>);
+
+impl Said {
+    fn listen(stderr: io::PipeReader) -> (Self, mpsc::Receiver<()>) {
+        let (said, (done, ended)) = (Self::default(), mpsc::channel());
+        let last = said.clone();
+        std::thread::spawn(move || {
+            for line in io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                let line = line.trim();
+                if !line.is_empty() {
+                    *crate::lock(&last.0) = Some(line.to_owned());
+                }
+            }
+            done.send(()).ok();
+        });
+        (said, ended)
+    }
+
+    pub(crate) fn last(&self) -> Option<String> {
+        crate::lock(&self.0).clone()
+    }
+}
+
+struct Ssh(Option<Child>, Said);
 
 impl Ssh {
-    fn keep(mut self) {
+    fn keep(mut self) -> Said {
         if let Some(mut child) = self.0.take() {
             std::thread::spawn(move || child.wait());
         }
+        self.1.clone()
     }
 }
 
@@ -261,11 +290,10 @@ fn dial(
     }
     args.extend(["--", &machine.target].map(str::to_owned));
     args.push(remote_connect(autostart));
-    let ssh = Ssh(Some(shed_core::runner::over(
-        "ssh",
-        args,
-        OwnedFd::from(theirs),
-    )?));
+    let (stderr, said) = io::pipe()?;
+    let child = shed_core::runner::over("ssh", args, OwnedFd::from(theirs), Some(said.into()))?;
+    let (said, ended) = Said::listen(stderr);
+    let ssh = Ssh(Some(child), said.clone());
     let conn = if as_link {
         Conn::over_link(ours)
     } else {
@@ -291,9 +319,12 @@ fn dial(
             })
         }
         Err(shed_client::Error::Bad(_) | shed_client::Error::Io { .. }) => {
+            drop(ssh);
+            ended.recv_timeout(SAID_WAIT).ok();
             Err(Error::Unreachable {
                 machine: machine.name.clone(),
                 target: machine.target.clone(),
+                said: said.last().unwrap_or_else(|| "ssh said nothing".to_owned()),
             })
         }
         conn => {
@@ -417,9 +448,10 @@ mod tests {
     }
 
     #[test]
-    fn the_script_table_is_skipped_and_kept() {
+    fn the_script_and_sessions_tables_are_skipped_and_kept() {
         let path = dir("script").join("config.toml");
-        let script = "[script]\nguard = [\n  \"drover\", \"guard\",\n]\nguard_timeout = 5\n";
+        let script = "[script]\nguard = [\n  \"drover\", \"guard\",\n]\nguard_timeout = 5\n\
+                      [sessions]\nkeep_days = 7\n";
         fs::write(
             &path,
             format!("[machines]\nbox = \"box.example\"\n{script}"),
