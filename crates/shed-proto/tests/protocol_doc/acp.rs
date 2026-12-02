@@ -223,7 +223,15 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
             json!({}),
         ),
         Method::Set => (
-            json!({"name": "agent", "effort": "high", "confirm": true}),
+            to_value(SetParams {
+                name: "agent".into(),
+                to: Setting {
+                    effort: Some("high".into()),
+                    policy: None,
+                },
+                confirm: true,
+            })
+            .unwrap(),
             to_value(Applied::Restarted).unwrap(),
         ),
         _ => return None,
