@@ -1,5 +1,5 @@
 use clap::Subcommand;
-use shed_server::proto::{AgentInfo, SessionRecord};
+use shed_server::proto::{AgentInfo, SessionRecord, SessionsLsParams};
 use shed_server::runner::ExitCode;
 use shed_server::{agents, lane};
 
@@ -59,8 +59,11 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             cx.print(&agent, || format!("removed {}", line(&agent)))
         }
         Some(Action::Sessions { id }) => {
-            let mut list = lane::sessions::list(&paths.state)?;
-            list.retain(|s| s.agent == id);
+            let only = SessionsLsParams {
+                agent: Some(id),
+                ..SessionsLsParams::default()
+            };
+            let list = lane::sessions::find(&paths.state, &only)?;
             cx.print(&list, || {
                 let row = |s: &SessionRecord| {
                     let (id, updated, cwd) = (&s.id, s.updated, s.cwd.display());

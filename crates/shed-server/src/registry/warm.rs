@@ -47,6 +47,7 @@ impl Registry {
             std::thread::spawn(move || term.write(text.as_bytes()).ok());
         }
         self.events.emit(&entry.info, EventKind::Started);
+        self.stamp_session(&entry.info);
         let info = entry.info.clone();
         self.entries.insert(name, entry);
         Ok(self.saved(info))
