@@ -18,5 +18,6 @@ pub(super) fn call(cx: &mut Call<'_>) -> Reply {
     answer.exe = (crate::lock(cx.registry).control.as_ref()).map(|c| c.again.exe.clone());
     cx.session.protocol = Some(answer.protocol);
     cx.session.tool = p.tool;
+    cx.session.link = p.link;
     json(&answer)
 }

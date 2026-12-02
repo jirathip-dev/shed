@@ -453,3 +453,5 @@ All notable changes to this project are documented here. The format follows
   of reporting `serve pending`. `hello`'s answer gains the server's `exe`.
 - A large `exec` reply over a held link no longer drops the link on a loaded host: a server now builds and
   serializes replies off the threads that keep its timers, so its events heartbeat is not held behind them.
+- Two machines that link each other no longer loop: a link is served one hop only, so its events and `ls` hold
+  only the other server's own terminals, and names never grow (`a/b/a/...`) nor links flap.

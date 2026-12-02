@@ -182,19 +182,29 @@ struct Wire {
 impl Conn {
     pub fn connect(socket: &Path) -> Result<Self, Error> {
         let stream = UnixStream::connect(socket).map_err(io_at(socket))?;
-        Self::on(socket.to_owned(), stream, None)
+        Self::on(socket.to_owned(), stream, None, false)
     }
 
     pub fn connect_as(socket: &Path, tool: Tool) -> Result<Self, Error> {
         let stream = UnixStream::connect(socket).map_err(io_at(socket))?;
-        Self::on(socket.to_owned(), stream, Some(tool))
+        Self::on(socket.to_owned(), stream, Some(tool), false)
     }
 
     pub fn over(stream: UnixStream) -> Result<Self, Error> {
-        Self::on(PathBuf::new(), stream, None)
+        Self::on(PathBuf::new(), stream, None, false)
     }
 
-    fn on(socket: PathBuf, stream: UnixStream, tool: Option<Tool>) -> Result<Self, Error> {
+    /// A machine link's connection over `stream`: its hello says so, and the server answers it one hop only.
+    pub fn over_link(stream: UnixStream) -> Result<Self, Error> {
+        Self::on(PathBuf::new(), stream, None, true)
+    }
+
+    fn on(
+        socket: PathBuf,
+        stream: UnixStream,
+        tool: Option<Tool>,
+        link: bool,
+    ) -> Result<Self, Error> {
         let reader = BufReader::new(stream.try_clone().map_err(io_at(&socket))?);
         let writer = BufWriter::new(stream);
         let wire = RefCell::new(Wire {
@@ -207,7 +217,11 @@ impl Conn {
             wire,
             server: ours(),
         };
-        let hello = encode(&Hello { tool, ..ours() })?;
+        let hello = encode(&Hello {
+            tool,
+            link,
+            ..ours()
+        })?;
         conn.server = shaken(conn.exchange(Method::Hello, hello))?;
         Ok(conn)
     }
