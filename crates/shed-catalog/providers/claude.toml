@@ -1,7 +1,7 @@
 # Claude Code, and its ACP adapter. A file of the same name in <config>/providers/ overrides keys of this one.
 id = "claude-acp"
 agent = "claude"
-auth_failures = ["Failed to authenticate", "OAuth session expired"]
+auth_failures = ["Failed to authenticate", "OAuth session expired", "Authentication required"]
 limit = ["hit your limit", "usage limit reached"]
 resets = ["resets "]
 login = "claude auth login"

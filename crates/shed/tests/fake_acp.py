@@ -6,7 +6,7 @@ reason on stderr) on the first that does not fit.
 
 A prompt runs `fake_acp/<word>.py`, named by its first word (each file's docstring says what it does),
 else `fake_acp/echo.py`. The file's `run(agent, text)` is handed this module and returns the stop reason,
-or the whole result.
+the whole result, or `{"error": …}` to answer with that error.
 
 It offers the models "fast" and "smart" (a `model` config option). `--history FILE` keeps the session's
 prompts and updates in FILE (JSON lines) and advertises loadSession, which replays them; without it
@@ -215,7 +215,10 @@ def main():
                          "content": {"type": "text", "text": text}})
             result = prompt(text)(sys.modules[__name__], text)
             keep()
-            send({"id": rid, "result": result if isinstance(result, dict) else {"stopReason": result}})
+            if isinstance(result, dict) and "error" in result:
+                send({"id": rid, "error": result["error"]})
+            else:
+                send({"id": rid, "result": result if isinstance(result, dict) else {"stopReason": result}})
         elif method == "session/cancel":
             pass
         else:
