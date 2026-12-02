@@ -4,7 +4,7 @@ use serde_json::{Value, json, to_value};
 use shed_proto::{
     AcpSession, AcpStats, AcpUsage, Agent, AgentInfo, Applied, ApprovalOption, Cache, DriverKind,
     EmitParams, Event, EventKind, EventsParams, ExecuteKeys, MatchParams, Matched, Medians, Method,
-    ModelParams, Provider, Quota, SessionRecord, SetParams, Setting, State, Tokens, TurnTime,
+    ModelParams, Provider, Quota, SessionRecord, State, Tokens, TurnTime,
 };
 
 use crate::terminal::{RESOURCES, done, info};
@@ -223,15 +223,7 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
             json!({}),
         ),
         Method::Set => (
-            to_value(SetParams {
-                name: "agent".into(),
-                to: Setting {
-                    effort: Some("high".into()),
-                    policy: None,
-                },
-                confirm: true,
-            })
-            .unwrap(),
+            json!({"name": "agent", "effort": "high", "confirm": true}),
             to_value(Applied::Restarted).unwrap(),
         ),
         _ => return None,
