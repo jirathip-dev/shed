@@ -470,3 +470,4 @@ All notable changes to this project are documented here. The format follows
   only the other server's own terminals, and names never grow (`a/b/a/...`) nor links flap.
 - `machine ls` says why a link is down or reconnecting: the cut's cause, the event stream's end or ssh's last
   stderr line (e.g. `command not found: shed`); the reason stays until the link is up again.
+- Two machines linked to each other no longer lock up both servers when their links come up at the same moment.

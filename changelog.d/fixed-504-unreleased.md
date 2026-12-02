@@ -1,0 +1,1 @@
+- Two machines linked to each other no longer lock up both servers when their links come up at the same moment.

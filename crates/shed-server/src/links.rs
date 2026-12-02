@@ -236,7 +236,8 @@ fn hold(registry: &Shared, machine: &Machine, control: &Path, held: &Arc<Held>) 
                 if beating.is_ok() && events.call::<_, Value>(Method::Events, &params).is_ok() {
                     failures = 0;
                     held.learn(&mut calls);
-                    crate::proxy::sweep(&lock(registry).path.clone(), &machine.name, &mut calls);
+                    let state = lock(registry).path.clone();
+                    crate::proxy::sweep(&state, &machine.name, &mut calls);
                     let relay = calls.call(Method::ProxyRelay, &serde_json::json!({})).ok();
                     *lock(&held.calls) = Some(calls);
                     held.set(LinkState::Up, None);
