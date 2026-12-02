@@ -456,4 +456,20 @@ pub struct TerminalInfo {
     /// It runs inside `srt` (`run`'s `sandbox`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sandboxed: bool,
+    /// The client that ran it, as the server stamped it from that connection's `hello`; no client sets or changes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// The label key no client may set: a terminal's `source` is the server's stamp.
+pub const SOURCE: &str = "source";
+
+/// `label.set` params.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct LabelSetParams {
+    /// The terminal's name, `<machine>/<name>` for one on a linked machine.
+    pub name: String,
+    /// The changes, in order: `k=v` sets `k` to `v`, a bare `k` removes it.
+    pub labels: Vec<String>,
 }

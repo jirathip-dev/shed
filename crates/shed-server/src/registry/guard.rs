@@ -210,7 +210,7 @@ mod tests {
         };
         let mut terms = Vec::new();
         for (name, limit) in [("free", None), ("capped", Some(100))] {
-            registry.run(run(name, limit)).unwrap();
+            registry.run(run(name, limit), "test").unwrap();
             terms.push(Arc::clone(registry.live(name).unwrap()));
         }
         let pid = |n: usize| terms[n].pid();
