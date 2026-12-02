@@ -45,16 +45,6 @@ impl Held {
         (link.state, link.error) = (state, error);
     }
 
-    fn cut_for(&self, why: String) {
-        lock(&self.link).error = Some(why);
-        self.cut();
-    }
-
-    fn dropped(&self, why: String) {
-        let cut = lock(&self.link).error.take();
-        self.set(LinkState::Reconnecting, Some(cut.unwrap_or(why)));
-    }
-
     fn cut(&self) {
         for line in lock(&self.lines).drain(..) {
             line.shutdown(Shutdown::Both).ok();
@@ -219,8 +209,10 @@ impl Links {
         };
         let Ok(answer) = tokio::time::timeout(bound, answer).await else {
             let why = format!("no answer in {} s; the link is cut", bound.as_secs());
-            cut.cut_for(why.clone());
-            return Err(RpcError::new(ErrorCode::NoLink, format!("{machine}: {why}")));
+            lock(&cut.link).error = Some(why.clone());
+            cut.cut();
+            let why = format!("{machine}: {why}");
+            return Err(RpcError::new(ErrorCode::NoLink, why));
         };
         let mut value = answer??;
         prefix(&mut value, machine);
@@ -278,20 +270,16 @@ fn hold(registry: &Shared, machine: &Machine, control: &Path, held: &Arc<Held>) 
                     }
                     held.cut();
                     *lock(&held.calls) = None;
-                    let ended = "the event stream ended".to_owned();
-                    held.dropped(said.last().unwrap_or(ended));
+                    let cut = lock(&held.link).error.take().or_else(|| said.last());
+                    let why = cut.unwrap_or_else(|| "the event stream ended".to_owned());
+                    held.set(LinkState::Reconnecting, Some(why));
                 }
                 held.cut();
             }
             Err(e) => {
-                let reconnecting = lock(&held.link).state == LinkState::Reconnecting;
-                let version = matches!(e, Error::MachineVersion { .. });
-                let state = if reconnecting && !version {
-                    LinkState::Reconnecting
-                } else {
-                    LinkState::Down
-                };
-                held.set(state, Some(e.to_string()));
+                let was = Some(lock(&held.link).state).filter(|s| *s == LinkState::Reconnecting);
+                let state = was.filter(|_| !matches!(e, Error::MachineVersion { .. }));
+                held.set(state.unwrap_or(LinkState::Down), Some(e.to_string()));
             }
         }
         shed_core::clock::sleep(machines::backoff(failures));

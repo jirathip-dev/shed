@@ -179,7 +179,8 @@ fn a_dial_that_fails_shows_ssh_last_stderr_line_while_reconnecting() {
     });
     fault(&root, "");
     until("ssh's line as the error", Duration::from_secs(12), || {
-        link(&root, "box")["error"] == "no answer from shed on box: zsh:1: command not found: shed; \
+        link(&root, "box")["error"]
+            == "no answer from shed on box: zsh:1: command not found: shed; \
              check that `ssh user@box.example shed hello` works with key login and that a server \
              runs there (`shed serve --detach`)"
     });
