@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::net::Shutdown;
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::symlink;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -74,18 +74,7 @@ pub struct Server {
     hub: Arc<Hub>,
 }
 
-const CLI: &str = r#"#!/bin/sh
-d="$(dirname "$0")/cli"
-printf '%s\n' "$*" >>"$d/log"
-key="$*"
-while true; do
-  f="$d/$(printf '%s' "$key" | od -An -tx1 | tr -d ' \n')"
-  if [ -e "$f.out" ]; then cat "$f.out"; exit "$(cat "$f.code")"; fi
-  case "$key" in *" "*) key="${key% *}" ;; *) break ;; esac
-done
-echo "fake shed: no answer for: $*" >&2
-exit 2
-"#;
+const CLI: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/fake-cli.sh");
 
 impl Server {
     pub fn start() -> io::Result<Self> {
@@ -541,10 +530,8 @@ fn folder() -> io::Result<PathBuf> {
 }
 
 fn write_cli(dir: &Path) -> io::Result<()> {
-    let cli = dir.join("shed");
     fs::create_dir(dir.join("cli"))?;
-    fs::write(&cli, CLI)?;
-    fs::set_permissions(&cli, fs::Permissions::from_mode(0o755))
+    symlink(CLI, dir.join("shed"))
 }
 
 fn lock(hub: &Hub) -> MutexGuard<'_, Book> {
