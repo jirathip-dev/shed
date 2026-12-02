@@ -182,6 +182,7 @@ impl Registry {
             driver,
             auto,
             wrap,
+            source: Some(source.to_owned()),
         });
         let mem_max_mb = p.mem_max_mb.or_else(crate::config::mem_max);
         let cmd = command(&p.cmd, &unset, mem_max_mb);

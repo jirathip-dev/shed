@@ -2555,7 +2555,7 @@
     },
     {
       "name": "script",
-      "description": "Run a program in shed's JavaScript subset (the body of an async function, at most 256 KiB) beside the terminals: `shed.<method>(params)` calls a method by its wire name through the same path a request takes, and what the program returns is `result`. A read (`ls`, `get`, `read`, `wait`, `machine.stats`, `machine.links`, `agents`, `agents.match`, `rpc.discover`, `terminal.procs`) is called as it is; any other method that acts is first shown to the guard of `[script]` in the server's config file (one process for the run, one JSON line each way per call, or with `guard_per = \"call\"` a process per call), and with none configured it is refused; streams, a person's input and the connection's own methods are refused (`NOT_IN_SCRIPT`). `caller` goes to the guard unchanged. Steps, live memory, calls, logs and the deadline (`timeout`, 60 s, at most 600) bound a run. The reply is `{result, logs, calls, acting, ms}` or, when the program failed, `{error, …}`; `acting` lists every guarded call with its params and its result or error. With `check` it is parsed and compiled only. Closing the connection cancels the calls in flight; `machine` runs it there, over the held link.",
+      "description": "Run a program in shed's JavaScript subset (the body of an async function, at most 256 KiB) beside the terminals: `shed.<method>(params)` calls a method by its wire name through the same path a request takes, and what the program returns is `result`. A read (`ls`, `get`, `read`, `wait`, `machine.stats`, `machine.links`, `agents`, `agents.match`, `rpc.discover`, `sessions.ls`, `terminal.procs`) is called as it is; any other method that acts is first shown to the guard of `[script]` in the server's config file (one process for the run, one JSON line each way per call, or with `guard_per = \"call\"` a process per call), and with none configured it is refused; streams, a person's input and the connection's own methods are refused (`NOT_IN_SCRIPT`). `caller` goes to the guard unchanged. Steps, live memory, calls, logs and the deadline (`timeout`, 60 s, at most 600) bound a run. The reply is `{result, logs, calls, acting, ms}` or, when the program failed, `{error, …}`; `acting` lists every guarded call with its params and its result or error. With `check` it is parsed and compiled only. Closing the connection cancels the calls in flight; `machine` runs it there, over the held link.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2740,6 +2740,55 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "name": "sessions.ls",
+      "description": "The sessions shed ran and still keeps (see Session records), newest first, as `shed agents sessions --json` prints them; `agent`, `labels` (every one) and `source` filter them. A record written before labels and source were kept has neither.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only sessions of this agent id."
+          }
+        },
+        {
+          "name": "labels",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Only sessions carrying every one of these labels."
+          }
+        },
+        {
+          "name": "source",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only sessions of this `source`."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SessionRecord"
+          }
         }
       }
     },
@@ -8345,6 +8394,69 @@
         ],
         "description": "One of shed's own secrets in `secret.ls`: its name, never its value."
       },
+      "SessionRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The agent's session id."
+          },
+          "agent": {
+            "type": "string",
+            "description": "The agent id of `run --acp`."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "The folder it ran in."
+          },
+          "title": {
+            "type": "string",
+            "description": "The first prompt's first line, at most 80 characters."
+          },
+          "updated": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When its last turn ended, else when it started, unix seconds."
+          },
+          "turns": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "How many turns it has had."
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Its terminal's labels: those of `run`, then each `label.set`."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its terminal's `source`, the server's stamp at `run`."
+          },
+          "transcript": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The transcript's path; filled in by `agents sessions`, not stored."
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "cwd",
+          "title",
+          "updated",
+          "turns"
+        ],
+        "description": "A session shed ran, `sessions/<id>.json` beside the state file: `agents sessions` lists these, `run\n--resume <id>` continues one. Its transcript is `sessions/<id>.jsonl`; in a file name each byte of `id`\noutside `[A-Za-z0-9._-]` is `%XX`. Kept `keep_days` of `[sessions]` in the config file days (else\n`$SHED_SESSIONS_KEEP`, else 30) after its last turn; `rm` of its terminal deletes both at once."
+      },
       "Children": {
         "oneOf": [
           {
@@ -8397,55 +8509,6 @@
           }
         ],
         "description": "How a `wait` ended."
-      },
-      "SessionRecord": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "The agent's session id."
-          },
-          "agent": {
-            "type": "string",
-            "description": "The agent id of `run --acp`."
-          },
-          "cwd": {
-            "type": "string",
-            "description": "The folder it ran in."
-          },
-          "title": {
-            "type": "string",
-            "description": "The first prompt's first line, at most 80 characters."
-          },
-          "updated": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "When its last turn ended, else when it started, unix seconds."
-          },
-          "turns": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "How many turns it has had."
-          },
-          "transcript": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The transcript's path; filled in by `agents sessions`, not stored."
-          }
-        },
-        "required": [
-          "id",
-          "agent",
-          "cwd",
-          "title",
-          "updated",
-          "turns"
-        ],
-        "description": "A session shed ran, `sessions/<id>.json` beside the state file: `agents sessions` lists these, `run\n--resume <id>` continues one. Its transcript is `sessions/<id>.jsonl`; in a file name each byte of `id`\noutside `[A-Za-z0-9._-]` is `%XX`. Kept `$SHED_SESSIONS_KEEP` days (default 30) after its last turn; `rm`\nof its terminal deletes both at once."
       }
     },
     "errors": {
