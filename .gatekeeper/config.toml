@@ -16,13 +16,12 @@ platform = "linux"
 platform = "linux"
 
 [off]
-"core/cap" = "drover has no line cap (#1812)"
 "rust/complexity" = "gatekeeper 1.7 reports functions reached through a build script's OUT_DIR (the generated methods.rs and the wait.rs it includes) by absolute path, so no baseline matches on two hosts"
 
 [pin]
-version = "1.7.0"
-aarch64-apple-darwin = "7f8810a7e5c1b73d0168ce7af2c45fb402279e98e13d05d273eeae4f396b7365"
-x86_64-unknown-linux-gnu = "fb3c10d02c3a1270fddc9c3984126cccb0779b9f2d15e31d74e204555a238cbb"
+version = "1.10.1"
+aarch64-apple-darwin = "64726e38cf1a352a356dfb903704a12804114355d027ccc1fee7345b91f250a1"
+x86_64-unknown-linux-gnu = "7113cda6fa7a3943b11d80997b19a567a878abb96f8bfaf2263e9f8f7b91d408"
 
 [docs]
 watch = ["crates/shed/src/cmd/**", "crates/shed-server/src/config/**", "crates/shed-proto/methods/**", "crates/shed-proto/src/**"]
