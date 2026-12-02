@@ -1,3 +1,4 @@
+.gatekeeper/gates/fake-link.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
 .gatekeeper/gates/test-macos.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
 .gatekeeper/gates/test-stable.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
 .gatekeeper/gates/timing.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
