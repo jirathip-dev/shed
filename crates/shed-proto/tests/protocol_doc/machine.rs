@@ -118,6 +118,31 @@ fn report_example() -> (Value, Value) {
     (to_value(params).unwrap(), to_value(report).unwrap())
 }
 
+fn doctor_example() -> (Value, Value) {
+    let check = |check: &str, status, detail: &str| DoctorCheck {
+        check: check.into(),
+        status,
+        detail: detail.into(),
+    };
+    let checks = vec![
+        check("socket", CheckStatus::Ok, "/run/user/1000/shed/shed.sock"),
+        check(
+            "account",
+            CheckStatus::Fail,
+            "claude/work signed out; fix: shed account login claude work",
+        ),
+        check(
+            "flows",
+            CheckStatus::Warn,
+            "2 shadow disagreements in 24 h; see shed flow report",
+        ),
+    ];
+    let params = DoctorParams {
+        machine: Some("box".into()),
+    };
+    (to_value(params).unwrap(), to_value(checks).unwrap())
+}
+
 pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
     Some(match method {
         Method::FlowReport => report_example(),
@@ -176,30 +201,7 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
             json!({}),
         ),
         Method::MachineRm => (json!({"name": "box"}), json!({})),
-        Method::Doctor => {
-            let check = |check: &str, status, detail: &str| DoctorCheck {
-                check: check.into(),
-                status,
-                detail: detail.into(),
-            };
-            let checks = vec![
-                check("socket", CheckStatus::Ok, "/run/user/1000/shed/shed.sock"),
-                check(
-                    "account",
-                    CheckStatus::Fail,
-                    "claude/work signed out; fix: shed account login claude work",
-                ),
-                check(
-                    "flows",
-                    CheckStatus::Warn,
-                    "2 shadow disagreements in 24 h; see shed flow report",
-                ),
-            ];
-            let params = DoctorParams {
-                machine: Some("box".into()),
-            };
-            (to_value(params).unwrap(), to_value(checks).unwrap())
-        }
+        Method::Doctor => doctor_example(),
         Method::TerminalProcs => {
             let agent = Proc {
                 depth: 0,

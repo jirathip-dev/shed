@@ -358,6 +358,9 @@ All notable changes to this project are documented here. The format follows
   Any other change answers `restart_needed` and changes nothing. Called again with `confirm`, shed restarts the
   agent with the new setting and loads the same session. The `session` gains `effort`, `effort_live`, `policy` and
   `policy_live`.
+- The new read-only `doctor` method returns the checks `shed doctor` prints, from the same code, as
+  `{check, status, detail}` with `status` `ok`, `warn` or `fail`; `machine` asks a linked machine. It names
+  files and accounts, never a secret's or token's value. `shed --json doctor` prints the same list.
 
 ### Changed
 
