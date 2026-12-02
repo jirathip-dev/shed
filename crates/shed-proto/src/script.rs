@@ -151,6 +151,7 @@ impl Method {
             | Self::Agents
             | Self::AgentsMatch
             | Self::Discover
+            | Self::SessionsLs
             | Self::TerminalProcs => Access::Read,
             Self::Run
             | Self::Send
@@ -159,6 +160,7 @@ impl Method {
             | Self::Rm
             | Self::Resize
             | Self::State
+            | Self::LabelSet
             | Self::Model
             | Self::Exec
             | Self::FileWrite

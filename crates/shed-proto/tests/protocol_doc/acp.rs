@@ -55,6 +55,8 @@ pub(crate) fn session_record() -> SessionRecord {
         title: "Fix the failing test".into(),
         updated: 1_763_337_600,
         turns: 3,
+        labels: [("issue".into(), "7".into())].into(),
+        source: Some("shed-desktop".into()),
         transcript: Some("/run/shed/sessions/sess_1.jsonl".into()),
     }
 }
@@ -191,6 +193,10 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
         Method::Events => (events_params(), json!({})),
         Method::Emit => (emit_params(), json!({})),
         Method::Agents => (json!({}), to_value(vec![agent_info()]).unwrap()),
+        Method::SessionsLs => (
+            json!({"agent": "claude-acp", "labels": {"issue": "7"}}),
+            to_value(vec![session_record()]).unwrap(),
+        ),
         Method::AgentsMatch => (
             to_value(MatchParams {
                 id: "fake-acp".into(),

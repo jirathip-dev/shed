@@ -942,6 +942,8 @@ fn run(
         record: shed_proto::SessionRecord {
             agent: order.run.acp.clone().unwrap_or_default(),
             cwd: cwd.to_owned(),
+            labels: order.run.labels.clone(),
+            source: order.source.clone(),
             ..shed_proto::SessionRecord::default()
         },
         tty,

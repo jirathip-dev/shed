@@ -7,7 +7,7 @@ use shed_accounts::choice::{self, Choice};
 use shed_accounts::env::Injected;
 use shed_core::{History, Size, Terminal};
 use shed_proto::Sandbox;
-use shed_proto::{ErrorCode, EventKind, RpcError, RunParams, State, TerminalInfo};
+use shed_proto::{ErrorCode, EventKind, RpcError, RunParams, SOURCE, State, TerminalInfo};
 use std::fs;
 use std::os::fd::AsFd as _;
 use std::os::unix::net::UnixStream;
@@ -121,7 +121,7 @@ impl Registry {
         Ok((Some(injected), auto))
     }
 
-    pub(crate) fn run(&mut self, mut p: RunParams) -> Result<TerminalInfo, RpcError> {
+    pub(crate) fn run(&mut self, mut p: RunParams, source: &str) -> Result<TerminalInfo, RpcError> {
         let bad = |what: &str| RpcError::new(ErrorCode::InvalidParams, what);
         if p.warm
             && (p.acp.is_none() || p.resume.is_some() || !p.env.is_empty() || p.sandbox.is_some())
@@ -136,6 +136,7 @@ impl Registry {
         let lane = |p: &mut RunParams| launch::lane(p, &self.path, &self.providers);
         let driver = p.acp.is_some().then(|| lane(&mut p)).transpose()?;
         checked(&p)?;
+        p.labels.remove(SOURCE);
         if let Some(parent) = &mut p.parent {
             parent.name = self.named(&parent.name);
         }
@@ -161,7 +162,7 @@ impl Registry {
         };
         if let Some(spare) = recipe.and_then(|r| self.spares().find(|e| e.ready(&r))) {
             let spare = spare.info.name.clone();
-            return self.take(&spare, name, p.labels, p.parent);
+            return self.take(&spare, name, p.labels, p.parent, source);
         }
         let history = history(&self.path, &name);
         if let Some(log) = &history.log {
@@ -181,6 +182,7 @@ impl Registry {
             driver,
             auto,
             wrap,
+            source: Some(source.to_owned()),
         });
         let mem_max_mb = p.mem_max_mb.or_else(crate::config::mem_max);
         let cmd = command(&p.cmd, &unset, mem_max_mb);
@@ -215,6 +217,7 @@ impl Registry {
             auto,
             account: p.account,
             sandboxed,
+            source: Some(source.to_owned()),
         };
         self.started(info.clone(), term);
         if let Some(cleared) = cleared {

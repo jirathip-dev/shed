@@ -76,7 +76,7 @@ async fn sample(registry: Shared, every: Duration) {
     }
 }
 
-async fn record_stats(registry: &Mutex<Registry>) -> Duration {
+async fn record_stats(registry: &Mutex<Registry>, config: &Path) -> Duration {
     let (wait, dir) = {
         let reg = lock(registry);
         (reg.stats.until_due(shed_core::clock::unix_now()), reg.dir())
@@ -87,7 +87,7 @@ async fn record_stats(registry: &Mutex<Registry>) -> Duration {
     let Ok(sample) = blocking(move || stats::system(&dir)).await else {
         return Duration::from_secs(1);
     };
-    let save = lock(registry).record(sample);
+    let save = lock(registry).record(sample, config.to_owned());
     blocking(save).await.ok();
     let wait = lock(registry).stats.until_due(shed_core::clock::unix_now());
     Duration::from_secs(wait.max(1))
@@ -175,13 +175,13 @@ async fn listen(
     tokio::spawn(registry::keep_saved(Arc::clone(&registry)));
     tokio::spawn(sample(Arc::clone(&registry), sample_every));
     tokio::spawn(crate::accounts::beat(Arc::clone(&registry)));
-    let first = record_stats(&registry).await;
-    let recorder = Arc::clone(&registry);
+    let first = record_stats(&registry, &paths.config).await;
+    let (recorder, config) = (Arc::clone(&registry), paths.config.clone());
     tokio::spawn(async move {
         let mut wait = first;
         loop {
             tokio::time::sleep(wait).await;
-            wait = record_stats(&recorder).await;
+            wait = record_stats(&recorder, &config).await;
         }
     });
     let control = paths.socket.parent().unwrap_or(Path::new("."));

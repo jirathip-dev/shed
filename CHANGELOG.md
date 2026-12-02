@@ -345,6 +345,14 @@ All notable changes to this project are documented here. The format follows
 - Account end dates: `shed account set <provider> <name> --ends YYYY-MM-DD` (`account.set`; `--clear-ends`
   drops it). From the day before, `auto` skips the account for new runs, `shed account ls` shows `ending`, then
   `ended`, and the server warns once on its log. A sign-in from then on, or a later date, clears it.
+- `label.set` changes a live terminal's labels (`k=v` sets, a bare `k` removes; `<machine>/<name>` on a linked
+  machine); `ls`, `get` and a new `labels` event show the change. Each terminal now carries a `source` the server
+  stamps from the running client's `hello` (its new `client` name, else its tool, else `unknown`); no client can
+  set or change it, and `run` drops a `source` label.
+- A session record now keeps its terminal's `labels` (from `run`, then each `label.set`) and its `source`; records
+  written before have neither. The new `sessions.ls` method lists the records `shed agents sessions` prints,
+  filtered by `agent`, `labels` and `source`. How long records are kept is `keep_days` of `[sessions]` in the
+  config file (default 30); `$SHED_SESSIONS_KEEP` still applies when the config file does not set it.
 
 ### Changed
 

@@ -13,7 +13,7 @@ $ shed ls
 NAME   STATE   EXIT  PID  RSS  CPU  TOK/S  LABELS             CMD
 shell  exited  0     -    -    -    -      issue=7,role=impl  sh
 $ shed --json run --name rev --label role=rev --cwd $DIR -- sleep 100
-{"name":"rev","labels":{"role":"rev"},"cwd":"$DIR","cmd":["sleep","100"],"keep":false,"state":"running","exit":null,"pid":0}
+{"name":"rev","labels":{"role":"rev"},"cwd":"$DIR","cmd":["sleep","100"],"keep":false,"state":"running","exit":null,"pid":0,"source":"unknown"}
 $ shed kill rev
 rev exited 143
 $ shed ls --label role=impl
@@ -22,7 +22,7 @@ shell  exited  0     -    -    -    -      issue=7,role=impl  sh
 $ shed ls --label role=impl --label issue=8
 NAME  STATE  EXIT  PID  RSS  CPU  TOK/S  LABELS  CMD
 $ shed --json ls --label role=rev
-[{"name":"rev","labels":{"role":"rev"},"cwd":"$DIR","cmd":["sleep","100"],"keep":false,"state":"exited","exit":143,"pid":null}]
+[{"name":"rev","labels":{"role":"rev"},"cwd":"$DIR","cmd":["sleep","100"],"keep":false,"state":"exited","exit":143,"pid":null,"source":"unknown"}]
 $ shed get shell
 {
   "name": "shell",
@@ -37,10 +37,11 @@ $ shed get shell
   "keep": false,
   "state": "exited",
   "exit": 0,
-  "pid": null
+  "pid": null,
+  "source": "unknown"
 }
 $ shed --json get shell
-{"name":"shell","labels":{"issue":"7","role":"impl"},"cwd":"$DIR","cmd":["sh"],"keep":false,"state":"exited","exit":0,"pid":null}
+{"name":"shell","labels":{"issue":"7","role":"impl"},"cwd":"$DIR","cmd":["sh"],"keep":false,"state":"exited","exit":0,"pid":null,"source":"unknown"}
 $ shed top
 NAME   STATE   EXIT  PID  AGENT  WORK  CPU  TOKENS  CACHE  CACHE-LIKELY  LIMIT  LABELS             CMD
 rev    exited  143   -    -      -     -    -       -      -             -      role=rev           sleep 100
@@ -49,7 +50,7 @@ shell  exited  0     -    -      -     -    -       -      -             -      
 $ shed rm shell
 shell removed
 $ shed --json rm rev
-{"name":"rev","labels":{"role":"rev"},"cwd":"$DIR","cmd":["sleep","100"],"keep":false,"state":"exited","exit":143,"pid":null}
+{"name":"rev","labels":{"role":"rev"},"cwd":"$DIR","cmd":["sleep","100"],"keep":false,"state":"exited","exit":143,"pid":null,"source":"unknown"}
 $ shed ls
 NAME  STATE  EXIT  PID  RSS  CPU  TOK/S  LABELS  CMD
 $ shed keys rev enter
