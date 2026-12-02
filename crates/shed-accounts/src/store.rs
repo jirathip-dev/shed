@@ -296,8 +296,7 @@ impl Store {
         self.account_at(provider, name, shed_core::clock::unix_now())
     }
 
-    /// The account as it stands at `now`.
-    pub fn account_at(
+    pub(crate) fn account_at(
         &self,
         provider: &Provider,
         name: &str,
@@ -359,9 +358,8 @@ impl Store {
         self.ls_at(provider, shed_core::clock::unix_now())
     }
 
-    /// [`Store::ls`] at `now`.
     #[must_use]
-    pub fn ls_at(&self, provider: &Provider, now: u64) -> Vec<Account> {
+    pub(crate) fn ls_at(&self, provider: &Provider, now: u64) -> Vec<Account> {
         let dir = self.root.join(&provider.agent);
         let mut names: Vec<String> = (fs::read_dir(dir).into_iter().flatten().flatten())
             .filter_map(|e| e.file_name().into_string().ok())
