@@ -1,0 +1,5 @@
+.gatekeeper/gates/test-macos.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
+.gatekeeper/gates/test-stable.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
+.gatekeeper/gates/timing.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
+.gatekeeper/gates/timing.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
+the workspace has tests and no gate runs cargo nextest run: drop the repo's own test gate for the pack's rust/test, or run {tool:cargo-nextest} nextest run in it
