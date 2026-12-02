@@ -196,6 +196,46 @@
       }
     },
     {
+      "name": "account.set",
+      "description": "Set a named account's end date (`ends`, `YYYY-MM-DD` in UTC; without it the date is cleared). From the day before it, `auto` picks the account no more (lanes already on it stay), `account.ls` shows it `ending`, then `ended`, and the server warns once per account and date on its log. A sign-in from then on (a login, or a newly saved token) clears the date; a later date moves it and warns again when that one nears.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "provider",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The record's `agent` name."
+          }
+        },
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The account."
+          }
+        },
+        {
+          "name": "ends",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its end date, `YYYY-MM-DD` in UTC; none clears it."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Account"
+        }
+      }
+    },
+    {
       "name": "account.status",
       "description": "Run the record's status command and usage probe for the account now, and keep what they say.",
       "paramStructure": "by-name",
@@ -3178,6 +3218,17 @@
           "preferred": {
             "type": "boolean",
             "description": "`auto` picks it first while it is ready (`account.use`)."
+          },
+          "ends": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountEnd"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its end date (`account.set`); `auto` skips it from the day before."
           }
         },
         "required": [
@@ -3466,6 +3517,44 @@
           "saved_at"
         ],
         "description": "A setup token's dates."
+      },
+      "AccountEnd": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "string",
+            "description": "`YYYY-MM-DD`, in UTC."
+          },
+          "phase": {
+            "$ref": "#/components/schemas/EndPhase",
+            "description": "`ends` before the day before it, `ending` on that last day, `ended` from the date on."
+          }
+        },
+        "required": [
+          "on",
+          "phase"
+        ],
+        "description": "An account's end date and where now stands against it."
+      },
+      "EndPhase": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "ends",
+            "description": "More than a day before it."
+          },
+          {
+            "type": "string",
+            "const": "ending",
+            "description": "Within a day of it: `auto` skips the account."
+          },
+          {
+            "type": "string",
+            "const": "ended",
+            "description": "It has passed."
+          }
+        ],
+        "description": "Where now stands against an account's end date."
       },
       "Empty": {
         "type": "object",

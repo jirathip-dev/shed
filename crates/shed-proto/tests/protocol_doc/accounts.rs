@@ -1,8 +1,8 @@
 use serde_json::{Value, json, to_value};
 use shed_proto::{
-    Account, AccountAdd, AccountAnswer, AccountLogin, AccountMoves, AccountName, AccountState,
-    AccountUse, AccountsParams, KeyId, KeyState, Login, LoginAnswer, Method, ProxyKey, Relay,
-    Stayed, TokenInfo, Usage, Window,
+    Account, AccountAdd, AccountAnswer, AccountEnd, AccountLogin, AccountMoves, AccountName,
+    AccountSet, AccountState, AccountUse, AccountsParams, EndPhase, KeyId, KeyState, Login,
+    LoginAnswer, Method, ProxyKey, Relay, Stayed, TokenInfo, Usage, Window,
 };
 
 fn work() -> Account {
@@ -37,6 +37,10 @@ fn work() -> Account {
         runs: 1,
         login: None,
         preferred: true,
+        ends: Some(AccountEnd {
+            on: "2027-01-01".into(),
+            phase: EndPhase::Ends,
+        }),
     }
 }
 
@@ -120,6 +124,15 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
                 socket: "/run/user/1000/up-5e0c9a1f.sock".into(),
             })
             .unwrap(),
+        ),
+        Method::AccountSet => (
+            to_value(AccountSet {
+                provider: "claude".into(),
+                name: "work".into(),
+                ends: Some("2027-01-01".into()),
+            })
+            .unwrap(),
+            to_value(work()).unwrap(),
         ),
         Method::AccountUse => (
             to_value(AccountUse {

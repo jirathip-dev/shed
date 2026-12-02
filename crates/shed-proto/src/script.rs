@@ -173,6 +173,7 @@ impl Method {
             | Self::AccountLs
             | Self::AccountStatus
             | Self::AccountUse
+            | Self::AccountSet
             | Self::ProxyKeys
             | Self::ProxyRevoke
             | Self::SecretLs
