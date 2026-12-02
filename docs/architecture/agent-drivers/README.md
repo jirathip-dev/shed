@@ -307,7 +307,8 @@ pub struct SessionRecord {
 - **A session shed never ran** has no files: it resumes, with no earlier history shown, gets its record
   at that moment and is listed from then on. `agents sessions` lists shed's own sessions only.
 - `shed rm` of a lane's terminal deletes its session's files (and, on ACP, still sends `session/close`).
-  The server's prune pass deletes sessions idle longer than `$SHED_SESSIONS_KEEP` days (default 30). A
+  The server's prune pass deletes sessions idle longer than `keep_days` of `[sessions]` in the config file (else
+  `$SHED_SESSIONS_KEEP`, else 30) days. A
   terminal's own prune no longer takes the transcript with it.
 - `AcpSession` gains `driver` (`acp` or `stream`); `read` finds a terminal's transcript by `session.id`.
   Both new protocol shapes are additions, and the two protocol docs regenerate (`just generate`).

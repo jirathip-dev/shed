@@ -119,6 +119,7 @@ pub(crate) struct Launch {
     mcp: Vec<McpServer>,
     meta: Option<Meta>,
     model: Option<String>,
+    effort: Option<String>,
     wrap: Vec<String>,
     pub(crate) account: shed_accounts::env::Injected,
 }
@@ -168,7 +169,7 @@ impl Acp {
             },
             FromAgent::Prompt(..) => return None,
             FromAgent::Config(Ok(options)) => self.models(&options),
-            FromAgent::Config(Err(e)) => Heard::Note(format!("shed: model: {e}")),
+            FromAgent::Config(Err(e)) => Heard::Note(format!("shed: config: {e}")),
         })
     }
 
@@ -223,10 +224,18 @@ impl Acp {
     }
 
     fn models(&mut self, options: &[SessionConfigOption]) -> Heard {
-        let model = options.iter().find_map(|o| match (&o.category, &o.kind) {
-            (Some(Category::Model), Kind::Select(s)) => Some((o, s)),
-            _ => None,
-        });
+        let select = |of: &Category| {
+            options.iter().find_map(|o| match (&o.category, &o.kind) {
+                (Some(c), Kind::Select(s)) if c == of => Some((o, s)),
+                _ => None,
+            })
+        };
+        if let Some((option, effort)) = select(&Category::ThoughtLevel) {
+            self.launch.effort = Some(option.id.to_string());
+            let effort = Heard::Effort(effort.current_value.to_string());
+            self.notes.push_back(effort);
+        }
+        let model = select(&Category::Model);
         let (model, models) = model
             .map(|(option, select)| {
                 let choices: Vec<_> = match &select.options {
@@ -268,6 +277,22 @@ impl Acp {
             options,
             call,
         })
+    }
+}
+
+impl Acp {
+    fn config(&mut self, option: String, value: &str) -> Result<(), String> {
+        let value = SessionConfigOptionValue::value_id(value.to_owned());
+        let set = SetSessionConfigOptionRequest::new(self.id.clone(), option, value);
+        let back = self.back.clone();
+        self.cx
+            .send_request(set)
+            .on_receiving_result(async move |r| {
+                back.send(FromAgent::Config(r.map(|r| r.config_options)))
+                    .ok();
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -386,18 +411,14 @@ impl Driver for Acp {
             self.notes.push_back(Heard::Note(none));
             return Ok(Stop::No);
         };
-        let model = SessionConfigOptionValue::value_id(model.to_owned());
-        let set = SetSessionConfigOptionRequest::new(self.id.clone(), option, model);
-        let back = self.back.clone();
-        self.cx
-            .send_request(set)
-            .on_receiving_result(async move |r| {
-                back.send(FromAgent::Config(r.map(|r| r.config_options)))
-                    .ok();
-                Ok(())
-            })
-            .map(|()| Stop::No)
-            .map_err(|e| e.to_string())
+        self.config(option, model).map(|()| Stop::No)
+    }
+
+    fn effort(&mut self, effort: &str) -> Result<(), String> {
+        match self.launch.effort.clone() {
+            Some(option) => self.config(option, effort),
+            None => Ok(()),
+        }
     }
 
     fn approve(&mut self, request: &str, option: Option<&str>) -> Result<(), String> {

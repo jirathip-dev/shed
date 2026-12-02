@@ -62,9 +62,9 @@ pub fn load(path: &Path) -> Result<Vec<Machine>, Error> {
             continue;
         }
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            if !["machines", "script"].contains(&name.trim()) {
+            if !["machines", "script", "sessions"].contains(&name.trim()) {
                 return Err(fail(&format!(
-                    "unknown table [{name}]; shed knows [machines] and [script]"
+                    "unknown table [{name}]; shed knows [machines], [script] and [sessions]"
                 )));
             }
             table = Some(name.trim() == "machines");
@@ -100,16 +100,16 @@ pub fn save(path: &Path, machines: &[Machine]) -> Result<(), Error> {
         writeln!(text, "{} = \"{}\"", m.name, m.target).ok();
     }
     let old = fs::read_to_string(path).unwrap_or_default();
-    let mut script = false;
+    let mut kept = false;
     for line in old.lines() {
         if let Some(name) = line
             .trim()
             .strip_prefix('[')
             .and_then(|l| l.strip_suffix(']'))
         {
-            script = name.trim() == "script";
+            kept = ["script", "sessions"].contains(&name.trim());
         }
-        if script {
+        if kept {
             writeln!(text, "{line}").ok();
         }
     }
@@ -259,10 +259,8 @@ fn dial(
     ] {
         args.extend(["-o".to_owned(), option]);
     }
-    args.extend(["--", &machine.target, "shed", "connect"].map(str::to_owned));
-    if autostart {
-        args.push("--autostart".to_owned());
-    }
+    args.extend(["--", &machine.target].map(str::to_owned));
+    args.push(remote_connect(autostart));
     let ssh = Ssh(Some(shed_core::runner::over(
         "ssh",
         args,
@@ -304,6 +302,15 @@ fn dial(
             Ok((conn, ssh, line))
         }
     }
+}
+
+fn remote_connect(autostart: bool) -> String {
+    let flag = if autostart { " --autostart" } else { "" };
+    format!(
+        "s=$(command -v shed) || s=\"$HOME/.local/bin/shed\"; [ -x \"$s\" ] || \
+         {{ echo 'shed: not on the non-login ssh PATH nor at ~/.local/bin/shed' >&2; exit 127; }}; \
+         exec \"$s\" connect{flag}"
+    )
 }
 
 pub(crate) fn facts(calls: &mut Conn) -> [Option<String>; 3] {
@@ -410,9 +417,10 @@ mod tests {
     }
 
     #[test]
-    fn the_script_table_is_skipped_and_kept() {
+    fn the_script_and_sessions_tables_are_skipped_and_kept() {
         let path = dir("script").join("config.toml");
-        let script = "[script]\nguard = [\n  \"drover\", \"guard\",\n]\nguard_timeout = 5\n";
+        let script = "[script]\nguard = [\n  \"drover\", \"guard\",\n]\nguard_timeout = 5\n\
+                      [sessions]\nkeep_days = 7\n";
         fs::write(
             &path,
             format!("[machines]\nbox = \"box.example\"\n{script}"),
@@ -474,6 +482,14 @@ mod tests {
         let old = "# berth machines; edit with `berth machine add|rm`.\n[machines]\nbox = \"user@box.example\"\n";
         fs::write(&path, old).unwrap();
         assert_eq!(find(&path, "box").unwrap().target, "user@box.example");
+    }
+
+    #[test]
+    fn the_remote_command_falls_back_to_local_bin() {
+        let plain = remote_connect(false);
+        assert!(plain.starts_with("s=$(command -v shed) || s=\"$HOME/.local/bin/shed\";"));
+        assert!(plain.ends_with("exec \"$s\" connect"), "{plain}");
+        assert!(remote_connect(true).ends_with("exec \"$s\" connect --autostart"));
     }
 
     #[test]

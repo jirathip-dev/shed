@@ -319,7 +319,7 @@ mod tests {
             sessions::write(&path, &record).unwrap();
             fs::write(sessions::transcript(&path, id), "{}\n").unwrap();
         }
-        registry.record(Sample::default())();
+        registry.record(Sample::default(), root.join("config.toml"))();
         let left: Vec<String> = sessions::list(&path)
             .unwrap()
             .into_iter()

@@ -2,7 +2,8 @@ use super::{Registry, not_found};
 use crate::input::Input;
 use shed_accounts::store::DEFAULT;
 use shed_proto::{
-    AcpSession, EmitParams, ErrorCode, EventKind, ModelParams, Provider, RpcError, State,
+    AcpSession, Applied, EmitParams, ErrorCode, EventKind, ModelParams, Provider, RpcError,
+    SetParams, Setting, State,
 };
 use std::sync::Arc;
 use std::time::Instant;
@@ -118,6 +119,43 @@ impl Registry {
             Arc::clone(self.live(&p.name)?),
             text.into_bytes(),
         ))
+    }
+
+    pub(crate) fn set(&self, p: SetParams) -> Result<(Applied, Option<Input>), RpcError> {
+        let bad = |what: String| RpcError::new(ErrorCode::InvalidParams, what);
+        let info = &self.entry(&p.name)?.info;
+        let not = || bad(format!("{} is not an ACP terminal", p.name));
+        let id = info.acp.as_deref().ok_or_else(not)?;
+        let unready = || bad(format!("{}'s ACP session is not ready", p.name));
+        let session = info.session.as_ref().ok_or_else(unready)?;
+        if p.to == Setting::default() {
+            return Err(bad("acp.set needs an effort or a policy".to_owned()));
+        }
+        let effort = (p.to.effort.as_ref()).is_some_and(|e| session.effort.as_ref() != Some(e));
+        let policy = p.to.policy.is_some_and(|p| session.policy != Some(p));
+        let restart = (effort && !session.effort_live) || (policy && !session.policy_live);
+        if restart {
+            let catalog = crate::providers::Catalog::load(&self.providers).0;
+            let record = catalog.by_id(id).cloned().unwrap_or_default();
+            let was = Setting {
+                effort: session.effort.clone(),
+                policy: session.policy,
+            };
+            let stream = session.driver == "stream";
+            crate::drivers::setting::relaunch(&info.cmd, &record, stream, (&was, &p.to))
+                .map_err(bad)?;
+            if !p.confirm {
+                return Ok((Applied::RestartNeeded, None));
+            }
+        }
+        let text = shed_proto::frame(&shed_proto::Input::Set { to: p.to, restart });
+        let input = Input::Now(Arc::clone(self.live(&p.name)?), text.into_bytes());
+        let applied = if restart {
+            Applied::Restarted
+        } else {
+            Applied::Live
+        };
+        Ok((applied, Some(input)))
     }
 
     pub(crate) fn use_account(

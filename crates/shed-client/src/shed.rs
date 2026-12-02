@@ -18,6 +18,7 @@ pub struct Shed {
     idle: Arc<Mutex<Vec<Conn>>>,
     timeout: Option<Duration>,
     tool: Option<Tool>,
+    client: Option<String>,
 }
 
 impl Shed {
@@ -28,6 +29,7 @@ impl Shed {
             idle: Arc::default(),
             timeout: Some(Duration::from_secs(10)),
             tool: None,
+            client: None,
         }
     }
 
@@ -47,6 +49,13 @@ impl Shed {
         Self { tool, ..self }
     }
 
+    /// Each connection names the caller as `client` at hello: the `source` of each terminal it runs.
+    #[must_use]
+    pub fn client(self, name: impl Into<String>) -> Self {
+        let client = Some(name.into());
+        Self { client, ..self }
+    }
+
     pub fn hello(&self) -> Result<Hello, Error> {
         let conn = self.take()?;
         let hello = conn.server().clone();
@@ -55,10 +64,7 @@ impl Shed {
     }
 
     pub fn connect(&self) -> Result<Conn, Error> {
-        match self.tool.clone() {
-            Some(tool) => Conn::connect_as(&self.socket, tool),
-            None => Conn::connect(&self.socket),
-        }
+        Conn::introduced(&self.socket, self.tool.clone(), self.client.clone())
     }
 
     pub fn events(&self, params: &EventsParams) -> Result<Stream<Event>, Error> {

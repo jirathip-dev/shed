@@ -181,30 +181,39 @@ struct Wire {
 
 impl Conn {
     pub fn connect(socket: &Path) -> Result<Self, Error> {
-        let stream = UnixStream::connect(socket).map_err(io_at(socket))?;
-        Self::on(socket.to_owned(), stream, None, false)
+        Self::introduced(socket, None, None)
     }
 
     pub fn connect_as(socket: &Path, tool: Tool) -> Result<Self, Error> {
+        Self::introduced(socket, Some(tool), None)
+    }
+
+    /// A connection whose hello names the caller's own `tool` and `client` (the `source` its terminals get).
+    pub fn introduced(
+        socket: &Path,
+        tool: Option<Tool>,
+        client: Option<String>,
+    ) -> Result<Self, Error> {
         let stream = UnixStream::connect(socket).map_err(io_at(socket))?;
-        Self::on(socket.to_owned(), stream, Some(tool), false)
+        let hello = Hello {
+            tool,
+            client,
+            ..ours()
+        };
+        Self::on(socket.to_owned(), stream, &hello)
     }
 
     pub fn over(stream: UnixStream) -> Result<Self, Error> {
-        Self::on(PathBuf::new(), stream, None, false)
+        Self::on(PathBuf::new(), stream, &ours())
     }
 
     /// A machine link's connection over `stream`: its hello says so, and the server answers it one hop only.
     pub fn over_link(stream: UnixStream) -> Result<Self, Error> {
-        Self::on(PathBuf::new(), stream, None, true)
+        let link = true;
+        Self::on(PathBuf::new(), stream, &Hello { link, ..ours() })
     }
 
-    fn on(
-        socket: PathBuf,
-        stream: UnixStream,
-        tool: Option<Tool>,
-        link: bool,
-    ) -> Result<Self, Error> {
+    fn on(socket: PathBuf, stream: UnixStream, hello: &Hello) -> Result<Self, Error> {
         let reader = BufReader::new(stream.try_clone().map_err(io_at(&socket))?);
         let writer = BufWriter::new(stream);
         let wire = RefCell::new(Wire {
@@ -217,11 +226,7 @@ impl Conn {
             wire,
             server: ours(),
         };
-        let hello = encode(&Hello {
-            tool,
-            link,
-            ..ours()
-        })?;
+        let hello = encode(hello)?;
         conn.server = shaken(conn.exchange(Method::Hello, hello))?;
         Ok(conn)
     }

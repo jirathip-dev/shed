@@ -239,6 +239,7 @@ mod tests {
             ),
             Heard::Plan(p) => format!("plan {p:?}"),
             Heard::Mode(m) => format!("mode {m}"),
+            Heard::Effort(e) => format!("effort {e}"),
             Heard::Usage(u) => format!("usage {}", serde_json::to_string(u).unwrap_or_default()),
             Heard::Limit(at) => format!("limit {at:?}"),
             Heard::Quota(u) => format!("quota {:?} {:?}", u.windows, u.extra),

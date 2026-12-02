@@ -28,6 +28,7 @@ impl Registry {
         name: String,
         labels: BTreeMap<String, String>,
         parent: Option<Parent>,
+        source: &str,
     ) -> Result<TerminalInfo, RpcError> {
         let mut entry = self.entries.remove(spare).ok_or_else(|| not_found(spare))?;
         for (from, to) in self.files(spare).into_iter().zip(self.files(&name)) {
@@ -37,6 +38,7 @@ impl Registry {
         }
         (entry.info.name, entry.info.labels, entry.info.parent) = (name.clone(), labels, parent);
         (entry.recipe, entry.was) = (None, Some(spare.to_owned()));
+        entry.info.source = Some(source.to_owned());
         if let Some(session) = &mut entry.info.session {
             session.ready_ms = Some(0);
         }
@@ -45,6 +47,7 @@ impl Registry {
             std::thread::spawn(move || term.write(text.as_bytes()).ok());
         }
         self.events.emit(&entry.info, EventKind::Started);
+        self.stamp_session(&entry.info);
         let info = entry.info.clone();
         self.entries.insert(name, entry);
         Ok(self.saved(info))
@@ -58,7 +61,7 @@ impl Registry {
             .filter(running)
     }
 
-    pub(crate) fn warm_up(&mut self, p: RunParams) -> Option<String> {
+    pub(crate) fn warm_up(&mut self, p: RunParams, source: &str) -> Option<String> {
         let recipe = recipe(&p);
         let same = self.spares().any(|e| e.recipe.as_ref() == Some(&recipe));
         if same || self.spares().count() >= crate::config::warm_max() {
@@ -76,7 +79,7 @@ impl Registry {
             warm,
             ..p
         };
-        self.run(p).ok()?;
+        self.run(p, source).ok()?;
         self.entries.get_mut(&name)?.recipe = Some(recipe);
         Some(name)
     }
