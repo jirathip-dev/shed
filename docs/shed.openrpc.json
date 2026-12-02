@@ -326,6 +326,61 @@
       }
     },
     {
+      "name": "acp.set",
+      "description": "Change an ACP terminal's `effort` or `policy`, each one given. A change the session can make live (its `effort_live`, `policy_live`) is made at once: `live`. Otherwise nothing changes and the answer is `restart_needed`; called again with `confirm`, the bridge stops the agent once its turn ends, starts it with the new setting and loads the same session (its id and history kept): `restarted`. An effort outside the provider record's `efforts` or a policy the stream driver has no flags for is refused with `INVALID_PARAMS`. The bridge emits `session` with the new values.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The terminal's name."
+          }
+        },
+        {
+          "name": "effort",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The effort, one of the provider record's `efforts` (or the agent's `thought_level` values when live)."
+          }
+        },
+        {
+          "name": "policy",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Policy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The policy."
+          }
+        },
+        {
+          "name": "confirm",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Restart the agent on the same session when a change cannot be made live."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Applied"
+        }
+      }
+    },
+    {
       "name": "agents",
       "description": "Each agent shed has a provider record for or has installed, by id, as `shed agents --json` prints it: the record (its limit and login-expired lines, hooks and program facts), its `source` (`built-in` or the user file in `<config>/providers/` that adds or overrides it) and the installed adapter. A bad user file is skipped (`shed doctor` names it).",
       "paramStructure": "by-name",
@@ -3773,6 +3828,51 @@
         ],
         "description": "A terminal `account.use` leaves where it is."
       },
+      "Policy": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "allow",
+            "description": "Pick the first `allow_once` (else `allow_always`) option."
+          },
+          {
+            "type": "string",
+            "const": "deny",
+            "description": "Pick the first `reject_once` (else `reject_always`) option."
+          },
+          {
+            "type": "string",
+            "const": "ask",
+            "description": "Report `blocked` and wait for `shed approve`."
+          },
+          {
+            "type": "string",
+            "const": "judge",
+            "description": "Run `judge` for each request and pick by its `allow` or `deny`; it fails closed."
+          }
+        ],
+        "description": "How an ACP bridge answers the agent's permission requests."
+      },
+      "Applied": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "live",
+            "description": "Changed on the running agent."
+          },
+          {
+            "type": "string",
+            "const": "restart_needed",
+            "description": "Nothing changed: a change needs a restart; call again with `confirm`."
+          },
+          {
+            "type": "string",
+            "const": "restarted",
+            "description": "The agent restarts with the change and loads the same session."
+          }
+        ],
+        "description": "How `acp.set` made its change."
+      },
       "AgentInfo": {
         "type": "object",
         "properties": {
@@ -5348,6 +5448,32 @@
               "maxItems": 2
             },
             "description": "The models `acp.model` switches to: id and name."
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The current effort: the agent's `thought_level` option, else `run`'s `effort`."
+          },
+          "effort_live": {
+            "type": "boolean",
+            "description": "Whether `acp.set` changes the effort live (the agent offers a `thought_level` option), not by a restart."
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Policy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The current policy, how the lane answers permission requests."
+          },
+          "policy_live": {
+            "type": "boolean",
+            "description": "Whether `acp.set` changes the policy live (the ACP driver: the bridge answers), not by a restart."
           },
           "mcp_servers": {
             "type": "array",
@@ -8006,31 +8132,6 @@
           }
         ],
         "description": "One event of an ACP terminal's transcript."
-      },
-      "Policy": {
-        "oneOf": [
-          {
-            "type": "string",
-            "const": "allow",
-            "description": "Pick the first `allow_once` (else `allow_always`) option."
-          },
-          {
-            "type": "string",
-            "const": "deny",
-            "description": "Pick the first `reject_once` (else `reject_always`) option."
-          },
-          {
-            "type": "string",
-            "const": "ask",
-            "description": "Report `blocked` and wait for `shed approve`."
-          },
-          {
-            "type": "string",
-            "const": "judge",
-            "description": "Run `judge` for each request and pick by its `allow` or `deny`; it fails closed."
-          }
-        ],
-        "description": "How an ACP bridge answers the agent's permission requests."
       },
       "ScreenUpdate": {
         "type": "object",

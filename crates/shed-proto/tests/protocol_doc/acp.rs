@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json, to_value};
 use shed_proto::{
-    AcpSession, AcpStats, AcpUsage, Agent, AgentInfo, ApprovalOption, Cache, DriverKind,
+    AcpSession, AcpStats, AcpUsage, Agent, AgentInfo, Applied, ApprovalOption, Cache, DriverKind,
     EmitParams, Event, EventKind, EventsParams, ExecuteKeys, MatchParams, Matched, Medians, Method,
-    ModelParams, Provider, Quota, SessionRecord, State, Tokens, TurnTime,
+    ModelParams, Provider, Quota, SessionRecord, SetParams, Setting, State, Tokens, TurnTime,
 };
 
 use crate::terminal::{RESOURCES, done, info};
@@ -18,6 +18,10 @@ fn session() -> AcpSession {
             ["opus".into(), "Opus".into()],
             ["haiku".into(), "Haiku".into()],
         ],
+        effort: Some("high".into()),
+        effort_live: false,
+        policy: Some(shed_proto::Policy::Ask),
+        policy_live: true,
         mcp_servers: vec![
             serde_json::json!({"headers": [{"name": "Authorization", "value": "***"}],
             "name": "web", "type": "http", "url": "https://mcp.example/"}),
@@ -217,6 +221,10 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
             })
             .unwrap(),
             json!({}),
+        ),
+        Method::Set => (
+            json!({"name": "agent", "effort": "high", "confirm": true}),
+            to_value(Applied::Restarted).unwrap(),
         ),
         _ => return None,
     })

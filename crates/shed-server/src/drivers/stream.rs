@@ -99,7 +99,7 @@ pub(crate) struct Launch {
     shown: Vec<Value>,
     model: Option<String>,
     ended: bool,
-    cmd: Vec<String>,
+    pub(crate) cmd: Vec<String>,
     cwd: PathBuf,
     session: String,
     resumed: bool,
@@ -283,6 +283,10 @@ impl Driver for Agent {
     fn model(&mut self, model: &str) -> Result<Stop, String> {
         self.launch.model = Some(model.to_owned());
         Ok(Stop::Yes)
+    }
+
+    fn effort(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
     }
 
     fn approve(&mut self, _: &str, _: Option<&str>) -> Result<(), String> {

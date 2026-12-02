@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::Setting;
+
 /// One framed input to the bridge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -14,6 +16,15 @@ pub enum Input {
     Model(String),
     /// Report under this terminal name from now on: a spare session taken by `run --warm`.
     Name(String),
+    /// Change the effort or the policy: live, else (`restart`) by restarting the agent on the same session.
+    Set {
+        /// What to change.
+        #[serde(flatten)]
+        to: Setting,
+        /// Restart the agent to make the change.
+        #[serde(default)]
+        restart: bool,
+    },
     /// Move to this named account now, then follow `auto`: the owner's `account.use`.
     Account(String),
     /// Answer permission request `request` (else the oldest) with this option id or kind.

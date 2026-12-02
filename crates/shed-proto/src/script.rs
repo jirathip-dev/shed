@@ -162,6 +162,7 @@ impl Method {
             | Self::State
             | Self::LabelSet
             | Self::Model
+            | Self::Set
             | Self::Exec
             | Self::FileWrite
             | Self::FileRead
