@@ -274,7 +274,7 @@ pub(crate) fn forward(
         let Ok((ours, theirs)) = UnixStream::pair() else {
             return;
         };
-        let Ok(mut ssh) = shed_core::runner::over("ssh", args, OwnedFd::from(theirs)) else {
+        let Ok(mut ssh) = shed_core::runner::over("ssh", args, OwnedFd::from(theirs), None) else {
             return;
         };
         lock(&held.link).proxy = Some(r.port);

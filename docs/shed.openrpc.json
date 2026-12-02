@@ -7121,7 +7121,7 @@
               "string",
               "null"
             ],
-            "description": "Why it is down: the last connect's error."
+            "description": "Why it is not up: the cut's cause, the event stream's end or the last dial's error; cleared once up."
           },
           "down_since": {
             "type": [

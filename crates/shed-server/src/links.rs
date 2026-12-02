@@ -208,11 +208,10 @@ impl Links {
             return Ok(value);
         };
         let Ok(answer) = tokio::time::timeout(bound, answer).await else {
+            let why = format!("no answer in {} s; the link is cut", bound.as_secs());
+            lock(&cut.link).error = Some(why.clone());
             cut.cut();
-            let why = format!(
-                "{machine}: no answer in {} s; the link is cut",
-                bound.as_secs()
-            );
+            let why = format!("{machine}: {why}");
             return Err(RpcError::new(ErrorCode::NoLink, why));
         };
         let mut value = answer??;
@@ -227,7 +226,7 @@ fn hold(registry: &Shared, machine: &Machine, control: &Path, held: &Arc<Held>) 
         let pair = machines::line(machine, control)
             .and_then(|calls| Ok((calls, machines::line(machine, control)?)));
         match pair {
-            Ok(((mut calls, calls_line), (mut events, events_line))) => {
+            Ok(((mut calls, calls_line, _), (mut events, events_line, said))) => {
                 *lock(&held.lines) = vec![calls_line, events_line];
                 let params = EventsParams {
                     labels: BTreeMap::new(),
@@ -271,16 +270,16 @@ fn hold(registry: &Shared, machine: &Machine, control: &Path, held: &Arc<Held>) 
                     }
                     held.cut();
                     *lock(&held.calls) = None;
-                    held.set(LinkState::Reconnecting, None);
+                    let cut = lock(&held.link).error.take().or_else(|| said.last());
+                    let why = cut.unwrap_or_else(|| "the event stream ended".to_owned());
+                    held.set(LinkState::Reconnecting, Some(why));
                 }
                 held.cut();
             }
             Err(e) => {
-                let reconnecting = lock(&held.link).state == LinkState::Reconnecting;
-                let version = matches!(e, Error::MachineVersion { .. });
-                if version || !reconnecting {
-                    held.set(LinkState::Down, Some(e.to_string()));
-                }
+                let was = Some(lock(&held.link).state).filter(|s| *s == LinkState::Reconnecting);
+                let state = was.filter(|_| !matches!(e, Error::MachineVersion { .. }));
+                held.set(state.unwrap_or(LinkState::Down), Some(e.to_string()));
             }
         }
         shed_core::clock::sleep(machines::backoff(failures));
