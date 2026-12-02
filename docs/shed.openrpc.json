@@ -2742,7 +2742,7 @@
     },
     {
       "name": "send",
-      "description": "Paste text into the terminal, then press enter: bracketed when the program has turned bracketed paste on, unless `no_paste`; no enter with `no_enter`. While a person has an unsent line (typed through `terminal.input`), the send waits until they press enter or clear it (`ctrl+u`, `ctrl+c`), or `DRAFT_HELD` once `draft_wait` seconds (default 60, 0 off) pass after their last key, writing nothing. Sends go in one at a time, each whole. ACP: the text goes to the bridge as it is.",
+      "description": "Paste text into the terminal, then press enter: bracketed when the program has turned bracketed paste on, unless `no_paste`; no enter with `no_enter`. While a person has an unsent line (typed through `terminal.input`), the send waits until they press enter or clear it (`ctrl+u`, `ctrl+c`), or `DRAFT_HELD` once `draft_wait` seconds (default 60, 0 off) pass after their last key, writing nothing. Sends go in one at a time, each whole. ACP: the text goes to the bridge as it is. `attachments` (`upload` handles) go with the text: a PTY terminal gets each file's path after the text, space-separated; an ACP bridge sends each with the next prompt as a block the agent declared (`promptCapabilities`): an image or audio file up to 5 MB as an `image` or `audio` block, a UTF-8 text file under 1 MB as an embedded `resource`, anything else as a `resource_link` to the saved file. An unknown handle is `INVALID_PARAMS`.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2788,6 +2788,17 @@
             "format": "uint64",
             "minimum": 0,
             "description": "`send`: seconds after a person's last key that their unsent line holds the send (default 60, 0 off)."
+          }
+        },
+        {
+          "name": "attachments",
+          "required": false,
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Files `upload` saved for this terminal, by `handle`, sent with the text."
           }
         }
       ],
@@ -2980,20 +2991,18 @@
     },
     {
       "name": "terminal.input",
-      "description": "Type text into the terminal as a person: written as it is, and a line left unsent holds `send`s until enter, `ctrl+u` or `ctrl+c`.",
+      "description": "Type text into the terminal as a person: written as it is, and a line left unsent holds `send`s until enter, `ctrl+u` or `ctrl+c`. `attachments` go with the text as in `send`.",
       "paramStructure": "by-name",
       "params": [
         {
-          "name": "draft_wait",
+          "name": "attachments",
           "required": false,
           "schema": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint64",
-            "minimum": 0,
-            "description": "`send`: seconds after a person's last key that their unsent line holds the send (default 60, 0 off)."
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Files `upload` saved for this terminal, by `handle`, sent with the text."
           }
         },
         {
@@ -3018,6 +3027,19 @@
           "schema": {
             "type": "boolean",
             "description": "`send`: the text as typed keys even when the program has turned bracketed paste on."
+          }
+        },
+        {
+          "name": "draft_wait",
+          "required": false,
+          "schema": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "`send`: seconds after a person's last key that their unsent line holds the send (default 60, 0 off)."
           }
         },
         {
@@ -3156,6 +3178,74 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "name": "upload",
+      "description": "Save a file for a terminal's prompts, one chunk a call: a `file` starts a new upload in the terminal's own folder, named `<n>-<file>`; a `handle` continues it at `offset`, which must be the bytes saved so far. A file past the server's `$SHED_UPLOAD_MAX` (`200M`, `4G`; default `1G`) is `LIMIT` and deleted. `send`'s `attachments` names it by `handle`; `rm` deletes the folder.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The terminal's name."
+          }
+        },
+        {
+          "name": "file",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new upload: the file's name, which its `handle` ends with."
+          }
+        },
+        {
+          "name": "handle",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The upload this chunk continues: an earlier chunk's `handle`."
+          }
+        },
+        {
+          "name": "offset",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Where the chunk starts: the bytes saved so far (0 for a new upload).",
+            "default": 0
+          }
+        },
+        {
+          "name": "data",
+          "required": true,
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "description": "The chunk's bytes."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Upload"
         }
       }
     },
@@ -8557,6 +8647,26 @@
           "turns"
         ],
         "description": "A session shed ran, `sessions/<id>.json` beside the state file: `agents sessions` lists these, `run\n--resume <id>` continues one. Its transcript is `sessions/<id>.jsonl`; in a file name each byte of `id`\noutside `[A-Za-z0-9._-]` is `%XX`. Kept `keep_days` of `[sessions]` in the config file days (else\n`$SHED_SESSIONS_KEEP`, else 30) after its last turn; `rm` of its terminal deletes both at once."
+      },
+      "Upload": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "description": "The upload's handle: the next chunk's `handle` and an entry of `send`'s `attachments`."
+          },
+          "size": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "The bytes saved so far."
+          }
+        },
+        "required": [
+          "handle",
+          "size"
+        ],
+        "description": "`upload` result."
       },
       "Children": {
         "oneOf": [
