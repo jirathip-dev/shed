@@ -151,6 +151,9 @@ pub struct Hello {
     /// A server's binary, the one it was started from and hands over to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exe: Option<std::path::PathBuf>,
+    /// Set by a machine link's own connection: the server serves it only its own terminals and events, one hop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub link: bool,
 }
 
 impl Hello {
@@ -165,6 +168,7 @@ impl Hello {
             oldest: Some(OLDEST_PROTOCOL),
             tool: None,
             exe: None,
+            link: false,
         }
     }
 

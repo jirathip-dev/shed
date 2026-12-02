@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 
-use shed_proto::{Account, AccountState, ErrorCode, RpcError, Usage};
+use shed_proto::{Account, AccountState, EndPhase, ErrorCode, RpcError, Usage};
 
 use crate::store::DEFAULT;
 
@@ -41,7 +41,8 @@ fn headroom(a: &Account, now: u64) -> u32 {
 }
 
 fn candidate(a: &Account) -> bool {
-    a.name != DEFAULT && a.state == AccountState::Ready && a.setup.is_empty()
+    let ending = a.ends.as_ref().is_some_and(|e| e.phase != EndPhase::Ends);
+    a.name != DEFAULT && a.state == AccountState::Ready && a.setup.is_empty() && !ending
 }
 
 fn key(a: &Account, now: u64) -> (bool, bool, bool, Reverse<u32>, u32, &str) {
@@ -136,6 +137,7 @@ mod tests {
             runs,
             login: None,
             preferred: false,
+            ends: None,
         }
     }
 

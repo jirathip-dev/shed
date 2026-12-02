@@ -39,8 +39,10 @@ impl Registry {
         }
     }
 
-    pub(crate) fn subscribe(&mut self, p: EventsParams) -> Stream {
-        Stream::Events(self.events.subscribe(p))
+    pub(crate) fn subscribe(&mut self, p: EventsParams, own: bool) -> Stream {
+        let mut events = self.events.subscribe(p);
+        events.own = own;
+        Stream::Events(events)
     }
 
     pub(crate) fn attach(&self, name: &str) -> Result<(TerminalInfo, Stream), RpcError> {

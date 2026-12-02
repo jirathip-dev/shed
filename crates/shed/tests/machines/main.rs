@@ -9,6 +9,7 @@ mod faults;
 mod flow;
 mod golden;
 mod link;
+mod mutual;
 mod proxy;
 mod script;
 mod split;

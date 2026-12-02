@@ -440,6 +440,52 @@ pub struct Account {
     /// `auto` picks it first while it is ready (`account.use`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub preferred: bool,
+    /// Its end date (`account.set`); `auto` skips it from the day before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<AccountEnd>,
+}
+
+/// An account's end date and where now stands against it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct AccountEnd {
+    /// `YYYY-MM-DD`, in UTC.
+    pub on: String,
+    /// `ends` before the day before it, `ending` on that last day, `ended` from the date on.
+    pub phase: EndPhase,
+}
+
+/// Where now stands against an account's end date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum EndPhase {
+    /// More than a day before it.
+    Ends,
+    /// Within a day of it: `auto` skips the account.
+    Ending,
+    /// It has passed.
+    Ended,
+}
+
+impl EndPhase {
+    /// The phase at `now` of an end date that starts at `day` (unix seconds).
+    #[must_use]
+    pub fn of(day: u64, now: u64) -> Self {
+        match now {
+            _ if now >= day => Self::Ended,
+            _ if now.saturating_add(DAY) >= day => Self::Ending,
+            _ => Self::Ends,
+        }
+    }
+}
+
+/// 00:00 UTC on `date` (`YYYY-MM-DD`) in unix seconds; none for any other text.
+#[must_use]
+pub fn day_start(date: &str) -> Option<u64> {
+    let shaped = date.len() == 10 && date.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+    shaped.then_some(())?;
+    iso(&format!("{date}t00:00:00z"))
 }
 
 /// An account's state.
@@ -509,6 +555,19 @@ pub struct AccountName {
     pub provider: String,
     /// The account.
     pub name: String,
+}
+
+/// `account.set` params.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct AccountSet {
+    /// The record's `agent` name.
+    pub provider: String,
+    /// The account.
+    pub name: String,
+    /// Its end date, `YYYY-MM-DD` in UTC; none clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<String>,
 }
 
 /// `account.use` params.
@@ -820,7 +879,7 @@ fn civil_days(y: u64, m: u64, d: u64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DAY, civil_days, when};
+    use super::{DAY, EndPhase, civil_days, day_start, when};
 
     fn day(y: u64, m: u64, d: u64) -> u64 {
         civil_days(y, m, d).unwrap_or(u64::MAX) * DAY
@@ -857,5 +916,24 @@ mod tests {
         assert_eq!(when("13:00pm", now), None);
         assert_eq!(when("in 2 weeks", now), None);
         assert_eq!(when("soon", now), None);
+    }
+
+    #[test]
+    fn an_end_date_is_ending_from_the_day_before_and_ended_from_the_date() {
+        let end = day(2027, 1, 1);
+        assert_eq!(day_start("2027-01-01"), Some(end));
+        for bad in [
+            "2027-1-1",
+            "2027-13-01",
+            "01-01-2027",
+            "2027-01-01T00:00:00Z",
+            "soon",
+        ] {
+            assert_eq!(day_start(bad), None, "{bad}");
+        }
+        assert_eq!(EndPhase::of(end, end - DAY - 1), EndPhase::Ends);
+        assert_eq!(EndPhase::of(end, end - DAY), EndPhase::Ending);
+        assert_eq!(EndPhase::of(end, end - 1), EndPhase::Ending);
+        assert_eq!(EndPhase::of(end, end), EndPhase::Ended);
     }
 }

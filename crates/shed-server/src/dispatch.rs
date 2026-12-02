@@ -189,6 +189,10 @@ pub(crate) async fn dispatch(registry: &Shared, session: &mut Session, request: 
         undocumented(method, &request.params)?;
     }
     if let Some((machine, params)) = links::remote(method, request) {
+        if session.link {
+            let why = format!("{machine}: a link's call goes one hop, never on to another machine");
+            return Err(RpcError::new(ErrorCode::NoLink, why));
+        }
         if method == Method::Run && params.get("account").is_some() {
             return crate::proxy::run_on(registry, &session.links, &machine, params).await;
         }

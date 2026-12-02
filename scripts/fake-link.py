@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A fake `ssh` that joins a target to a shed in a temp folder and applies the faults a file names (#308).
 
-Put it first on PATH as `ssh`. `ssh [-o K=V]... [-R remote:local] [--] TARGET CMD...` runs CMD with
-HOSTS/TARGET first on PATH (HOSTS is $FAKE_LINK_HOSTS, else the parent of this file's folder), relaying stdin
+Put it first on PATH as `ssh`. `ssh [-o K=V]... [-R remote:local] [--] TARGET CMD...` runs CMD joined by spaces in `sh -c`, as a
+remote shell does, with HOSTS/TARGET first on PATH (HOSTS is $FAKE_LINK_HOSTS, else the parent of this file's folder), relaying stdin
 and stdout through the faults. With `-R remote:local` it relays the unix socket `remote` to `local` until
 stdin ends. Each call's arguments but a forward's are appended to `ssh.log` and each byte sent toward a target to
 `sent.bytes`, both beside this file.
@@ -163,7 +163,7 @@ def main():
     if spec:
         forward(spec, target, reached)
     path = os.path.join(HOSTS, reached) + os.pathsep + os.environ.get("PATH", "")
-    child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**os.environ, "PATH": path})
+    child = subprocess.Popen(["sh", "-c", " ".join(command)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**os.environ, "PATH": path})
 
     def up():
         pump(lambda: os.read(0, 65536), write_all(child.stdin.fileno()), target, reached, True)

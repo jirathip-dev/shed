@@ -41,6 +41,7 @@ pub(crate) struct Session {
     pub(crate) busy: Option<handover::Busy>,
     pub(crate) tool: Option<crate::proto::Tool>,
     pub(crate) inside: bool,
+    pub(crate) link: bool,
 }
 
 pub(crate) async fn blocking<T: Send + 'static>(

@@ -172,15 +172,13 @@ pub fn find(path: &Path, name: &str) -> Result<Machine, Error> {
 }
 
 pub fn connect(machine: &Machine, control_dir: &Path, autostart: bool) -> Result<Conn, Error> {
-    Ok(line(machine, control_dir, autostart)?.0)
+    let (conn, ssh, _) = dial(machine, control_dir, autostart, false)?;
+    ssh.keep();
+    Ok(conn)
 }
 
-pub(crate) fn line(
-    machine: &Machine,
-    control_dir: &Path,
-    autostart: bool,
-) -> Result<(Conn, UnixStream), Error> {
-    let (conn, ssh, line) = dial(machine, control_dir, autostart)?;
+pub(crate) fn line(machine: &Machine, control_dir: &Path) -> Result<(Conn, UnixStream), Error> {
+    let (conn, ssh, line) = dial(machine, control_dir, false, true)?;
     ssh.keep();
     Ok((conn, line))
 }
@@ -225,7 +223,7 @@ pub(crate) fn alone(
     let ending = Arc::new(Mutex::new((false, None)));
     let ends = Ends(Arc::clone(&ending));
     let call = move |method, params: &Value| {
-        let (mut conn, ssh, _) = dial(&machine, &control_dir, false)?;
+        let (mut conn, ssh, _) = dial(&machine, &control_dir, false, true)?;
         let mut slot = crate::lock(&ending);
         if slot.0 {
             return Err(io::Error::from(io::ErrorKind::Interrupted).into());
@@ -241,6 +239,7 @@ fn dial(
     machine: &Machine,
     control_dir: &Path,
     autostart: bool,
+    as_link: bool,
 ) -> Result<(Conn, Ssh, UnixStream), Error> {
     let (ours, theirs) = UnixStream::pair()?;
     let line = ours.try_clone()?;
@@ -260,16 +259,19 @@ fn dial(
     ] {
         args.extend(["-o".to_owned(), option]);
     }
-    args.extend(["--", &machine.target, "shed", "connect"].map(str::to_owned));
-    if autostart {
-        args.push("--autostart".to_owned());
-    }
+    args.extend(["--", &machine.target].map(str::to_owned));
+    args.push(remote_connect(autostart));
     let ssh = Ssh(Some(shed_core::runner::over(
         "ssh",
         args,
         OwnedFd::from(theirs),
     )?));
-    match Conn::over(ours) {
+    let conn = if as_link {
+        Conn::over_link(ours)
+    } else {
+        Conn::over(ours)
+    };
+    match conn {
         Err(shed_client::Error::Version {
             theirs, refusal, ..
         }) => {
@@ -300,6 +302,15 @@ fn dial(
             Ok((conn, ssh, line))
         }
     }
+}
+
+fn remote_connect(autostart: bool) -> String {
+    let flag = if autostart { " --autostart" } else { "" };
+    format!(
+        "s=$(command -v shed) || s=\"$HOME/.local/bin/shed\"; [ -x \"$s\" ] || \
+         {{ echo 'shed: not on the non-login ssh PATH nor at ~/.local/bin/shed' >&2; exit 127; }}; \
+         exec \"$s\" connect{flag}"
+    )
 }
 
 pub(crate) fn facts(calls: &mut Conn) -> [Option<String>; 3] {
@@ -470,6 +481,14 @@ mod tests {
         let old = "# berth machines; edit with `berth machine add|rm`.\n[machines]\nbox = \"user@box.example\"\n";
         fs::write(&path, old).unwrap();
         assert_eq!(find(&path, "box").unwrap().target, "user@box.example");
+    }
+
+    #[test]
+    fn the_remote_command_falls_back_to_local_bin() {
+        let plain = remote_connect(false);
+        assert!(plain.starts_with("s=$(command -v shed) || s=\"$HOME/.local/bin/shed\";"));
+        assert!(plain.ends_with("exec \"$s\" connect"), "{plain}");
+        assert!(remote_connect(true).ends_with("exec \"$s\" connect --autostart"));
     }
 
     #[test]

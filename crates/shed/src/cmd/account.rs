@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use clap::Subcommand;
 use shed_client::Calls as _;
 use shed_server::proto::{
-    Account, AccountAdd, AccountAnswer, AccountLogin, Drift, Login, LoginAnswer, SendParams, State,
+    Account, AccountAdd, AccountAnswer, AccountLogin, AccountSet, Drift, Login, LoginAnswer,
+    SendParams, State,
 };
 use shed_server::runner::ExitCode;
 
@@ -54,6 +55,14 @@ enum Action {
         provider: String,
         name: String,
     },
+    Set {
+        provider: String,
+        name: String,
+        #[arg(long, value_name = "YYYY-MM-DD", required_unless_present = "clear_ends")]
+        ends: Option<String>,
+        #[arg(long, conflicts_with = "ends")]
+        clear_ends: bool,
+    },
     Use {
         provider: String,
         #[arg(required_unless_present = "clear", conflicts_with = "clear")]
@@ -74,7 +83,8 @@ fn table(list: &[Account]) -> String {
             Some(at) => format!("until {at}"),
             None => "saved".to_owned(),
         });
-        let state = format!("{:?}", a.state).to_lowercase();
+        let ends = (a.ends.as_ref()).map_or(String::new(), |e| format!(" ({:?} {})", e.phase, e.on));
+        let state = format!("{:?}{ends}", a.state).to_lowercase();
         let who = a.who.as_deref().unwrap_or("-");
         let preferred = if a.preferred { " (preferred)" } else { "" };
         let account = format!("{}/{}{preferred}", a.provider, a.name);
@@ -140,6 +150,16 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             shed.account_add(&add)?
         }
         Action::Status { provider, name } => shed.account_status(&provider, &name)?,
+        Action::Set {
+            provider,
+            name,
+            ends,
+            ..
+        } => shed.account_set(&AccountSet {
+            provider,
+            name,
+            ends,
+        })?,
         Action::Login {
             provider,
             name,
@@ -238,4 +258,27 @@ fn login(cx: &Cx<'_>, terminal: &str) -> anyhow::Result<()> {
             };
         }
     }
+}
+
+#[cfg(test)]
+fn listed(ends: serde_json::Value) -> String {
+    let mut a = serde_json::json!({"provider": "fake", "name": "work", "state": "ready", "line": "in"});
+    a["ends"] = ends;
+    table(&[serde_json::from_value(a).expect("an account")])
+}
+
+#[test]
+fn ls_shows_the_end_date_and_ending_then_ended() {
+    let row = |phase| listed(serde_json::json!({"on": "2027-01-01", "phase": phase}));
+    let rows = ["ends", "ending", "ended"].map(row);
+    let rows = rows.iter().map(|t| t.lines().nth(1).unwrap_or_default());
+    assert_eq!(
+        rows.collect::<Vec<_>>(),
+        [
+            "fake/work  ready (ends 2027-01-01)  -    -  in",
+            "fake/work  ready (ending 2027-01-01)  -    -  in",
+            "fake/work  ready (ended 2027-01-01)  -    -  in",
+        ]
+    );
+    assert!(listed(serde_json::Value::Null).contains("fake/work  ready  -"));
 }
