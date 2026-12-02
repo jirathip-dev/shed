@@ -7,6 +7,7 @@ use farrier_service::{
 };
 use shed_client::{Conn, Error};
 use shed_server::Paths;
+use shed_server::proto::{CheckStatus, DoctorCheck};
 
 include!(concat!(env!("OUT_DIR"), "/doctor.rs"));
 
@@ -14,14 +15,8 @@ pub const LABEL: &str = "dev.shed.serve";
 pub const UPDATE: &str = "dev.shed.update";
 const OLD_UPDATE: &str = "shed-update";
 
-pub enum Mark {
-    Ok,
-    Fail,
-    Note,
-}
-
 pub struct Row {
-    pub mark: Mark,
+    pub mark: CheckStatus,
     pub what: &'static str,
     pub text: String,
 }
@@ -29,8 +24,8 @@ pub struct Row {
 impl Row {
     pub fn of(what: &'static str, result: Result<String, String>) -> Self {
         let (mark, text) = match result {
-            Ok(text) => (Mark::Ok, text),
-            Err(text) => (Mark::Fail, text),
+            Ok(text) => (CheckStatus::Ok, text),
+            Err(text) => (CheckStatus::Fail, text),
         };
         Self { mark, what, text }
     }
@@ -46,7 +41,7 @@ pub struct Checks<'a> {
     pub fix: String,
 }
 
-pub fn doctor(paths: &Paths) -> anyhow::Result<Vec<Row>> {
+pub fn doctor(paths: &Paths) -> anyhow::Result<Vec<DoctorCheck>> {
     let [job, update] = services(true)?;
     let (status, commands) = (job.status(), job.commands());
     let fix = format!("fix: {}", commands.load);
@@ -60,7 +55,13 @@ pub fn doctor(paths: &Paths) -> anyhow::Result<Vec<Row>> {
         server,
         fix,
     };
-    Ok(ROWS.iter().flat_map(|rows| rows(&cx)).collect())
+    let rows = ROWS.iter().flat_map(|rows| rows(&cx));
+    let check = |r: Row| DoctorCheck {
+        check: r.what.to_owned(),
+        status: r.mark,
+        detail: r.text,
+    };
+    Ok(rows.map(check).collect())
 }
 
 fn services(drop_old: bool) -> anyhow::Result<[Service; 2]> {

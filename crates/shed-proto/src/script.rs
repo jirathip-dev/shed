@@ -152,6 +152,7 @@ impl Method {
             | Self::AgentsMatch
             | Self::Discover
             | Self::SessionsLs
+            | Self::Doctor
             | Self::TerminalProcs => Access::Read,
             Self::Run
             | Self::Send

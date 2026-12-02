@@ -181,6 +181,7 @@ impl Registry {
             stats: Stats::load(&path.with_file_name("stats.json")),
             handed: None,
             control: None,
+            doctor: None,
         };
         write_state(path, &registry.state_file())?;
         Ok(registry)

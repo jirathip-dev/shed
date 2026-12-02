@@ -4,6 +4,7 @@ mod acp;
 #[path = "../common/mod.rs"]
 mod common;
 mod connect;
+mod doctor;
 mod exec;
 mod faults;
 mod flow;

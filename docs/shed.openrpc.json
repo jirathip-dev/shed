@@ -647,6 +647,33 @@
       }
     },
     {
+      "name": "doctor",
+      "description": "The checks `shed doctor` prints, from the same code, each `check` (`job`, `loaded`, `socket`, `version`, `update`, `log`, `memory`, `provider`, `account`, `token`, `secrets`, `flows`), its `status` (`ok`, `warn` or `fail`) and its `detail`, with the fix when it is not `ok`. Read only; it names files and accounts, never a secret's or token's value. `machine` asks that machine, over its held link.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask this machine, over its held link."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/DoctorCheck"
+          }
+        }
+      }
+    },
+    {
       "name": "emit",
       "description": "Emit one of an ACP terminal's structured events (`turn`, `text`, `tool_call`, `plan`, `mode`, `approval_request`, `approved`, `reply`); its bridge (`shed run --acp`) calls this. Other events are refused.",
       "paramStructure": "by-name",
@@ -2610,7 +2637,7 @@
     },
     {
       "name": "script",
-      "description": "Run a program in shed's JavaScript subset (the body of an async function, at most 256 KiB) beside the terminals: `shed.<method>(params)` calls a method by its wire name through the same path a request takes, and what the program returns is `result`. A read (`ls`, `get`, `read`, `wait`, `machine.stats`, `machine.links`, `agents`, `agents.match`, `rpc.discover`, `sessions.ls`, `terminal.procs`) is called as it is; any other method that acts is first shown to the guard of `[script]` in the server's config file (one process for the run, one JSON line each way per call, or with `guard_per = \"call\"` a process per call), and with none configured it is refused; streams, a person's input and the connection's own methods are refused (`NOT_IN_SCRIPT`). `caller` goes to the guard unchanged. Steps, live memory, calls, logs and the deadline (`timeout`, 60 s, at most 600) bound a run. The reply is `{result, logs, calls, acting, ms}` or, when the program failed, `{error, …}`; `acting` lists every guarded call with its params and its result or error. With `check` it is parsed and compiled only. Closing the connection cancels the calls in flight; `machine` runs it there, over the held link.",
+      "description": "Run a program in shed's JavaScript subset (the body of an async function, at most 256 KiB) beside the terminals: `shed.<method>(params)` calls a method by its wire name through the same path a request takes, and what the program returns is `result`. A read (`ls`, `get`, `read`, `wait`, `machine.stats`, `machine.links`, `agents`, `agents.match`, `rpc.discover`, `sessions.ls`, `doctor`, `terminal.procs`) is called as it is; any other method that acts is first shown to the guard of `[script]` in the server's config file (one process for the run, one JSON line each way per call, or with `guard_per = \"call\"` a process per call), and with none configured it is refused; streams, a person's input and the connection's own methods are refused (`NOT_IN_SCRIPT`). `caller` goes to the guard unchanged. Steps, live memory, calls, logs and the deadline (`timeout`, 60 s, at most 600) bound a run. The reply is `{result, logs, calls, acting, ms}` or, when the program failed, `{error, …}`; `acting` lists every guarded call with its params and its result or error. With `check` it is parsed and compiled only. Closing the connection cancels the calls in flight; `machine` runs it there, over the held link.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -6073,6 +6100,49 @@
           "symbols"
         ],
         "description": "`code.outline` result."
+      },
+      "DoctorCheck": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "type": "string",
+            "description": "What it checks: `job`, `socket`, `version`, `provider`, …."
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckStatus",
+            "description": "How it came out."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What it found, with the fix when it is not `ok`."
+          }
+        },
+        "required": [
+          "check",
+          "status",
+          "detail"
+        ],
+        "description": "One `doctor` check, as `shed doctor` prints it."
+      },
+      "CheckStatus": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "ok",
+            "description": "It passed."
+          },
+          {
+            "type": "string",
+            "const": "warn",
+            "description": "Worth a look; `shed doctor` still exits 0."
+          },
+          {
+            "type": "string",
+            "const": "fail",
+            "description": "It failed; `shed doctor` exits 1."
+          }
+        ],
+        "description": "How one `doctor` check came out."
       },
       "ApprovalOption": {
         "type": "object",

@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use serde_json::{Value, json, to_value};
 use shed_proto::flow::{Class, Differs, FlowName, FlowReport, Mode};
 use shed_proto::{
-    ExecParams, ExecResult, FileParams, Handover, HandoverCheckParams, HandoverParams, Hello, Link,
-    LinkState, MachineParams, MachineStats, MemLevel, Method, Proc, Report, ReportParams, Sample,
-    Sandbox, Span, StatsParams,
+    CheckStatus, DoctorCheck, DoctorParams, ExecParams, ExecResult, FileParams, Handover,
+    HandoverCheckParams, HandoverParams, Hello, Link, LinkState, MachineParams, MachineStats,
+    MemLevel, Method, Proc, Report, ReportParams, Sample, Sandbox, Span, StatsParams,
 };
 
 fn links_example() -> (Value, Value) {
@@ -176,6 +176,30 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
             json!({}),
         ),
         Method::MachineRm => (json!({"name": "box"}), json!({})),
+        Method::Doctor => {
+            let check = |check: &str, status, detail: &str| DoctorCheck {
+                check: check.into(),
+                status,
+                detail: detail.into(),
+            };
+            let checks = vec![
+                check("socket", CheckStatus::Ok, "/run/user/1000/shed/shed.sock"),
+                check(
+                    "account",
+                    CheckStatus::Fail,
+                    "claude/work signed out; fix: shed account login claude work",
+                ),
+                check(
+                    "flows",
+                    CheckStatus::Warn,
+                    "2 shadow disagreements in 24 h; see shed flow report",
+                ),
+            ];
+            let params = DoctorParams {
+                machine: Some("box".into()),
+            };
+            (to_value(params).unwrap(), to_value(checks).unwrap())
+        }
         Method::TerminalProcs => {
             let agent = Proc {
                 depth: 0,
