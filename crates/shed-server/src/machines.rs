@@ -172,15 +172,13 @@ pub fn find(path: &Path, name: &str) -> Result<Machine, Error> {
 }
 
 pub fn connect(machine: &Machine, control_dir: &Path, autostart: bool) -> Result<Conn, Error> {
-    Ok(line(machine, control_dir, autostart)?.0)
+    let (conn, ssh, _) = dial(machine, control_dir, autostart, false)?;
+    ssh.keep();
+    Ok(conn)
 }
 
-pub(crate) fn line(
-    machine: &Machine,
-    control_dir: &Path,
-    autostart: bool,
-) -> Result<(Conn, UnixStream), Error> {
-    let (conn, ssh, line) = dial(machine, control_dir, autostart)?;
+pub(crate) fn line(machine: &Machine, control_dir: &Path) -> Result<(Conn, UnixStream), Error> {
+    let (conn, ssh, line) = dial(machine, control_dir, false, true)?;
     ssh.keep();
     Ok((conn, line))
 }
@@ -225,7 +223,7 @@ pub(crate) fn alone(
     let ending = Arc::new(Mutex::new((false, None)));
     let ends = Ends(Arc::clone(&ending));
     let call = move |method, params: &Value| {
-        let (mut conn, ssh, _) = dial(&machine, &control_dir, false)?;
+        let (mut conn, ssh, _) = dial(&machine, &control_dir, false, true)?;
         let mut slot = crate::lock(&ending);
         if slot.0 {
             return Err(io::Error::from(io::ErrorKind::Interrupted).into());
@@ -241,6 +239,7 @@ fn dial(
     machine: &Machine,
     control_dir: &Path,
     autostart: bool,
+    as_link: bool,
 ) -> Result<(Conn, Ssh, UnixStream), Error> {
     let (ours, theirs) = UnixStream::pair()?;
     let line = ours.try_clone()?;
@@ -269,7 +268,12 @@ fn dial(
         args,
         OwnedFd::from(theirs),
     )?));
-    match Conn::over(ours) {
+    let conn = if as_link {
+        Conn::over_link(ours)
+    } else {
+        Conn::over(ours)
+    };
+    match conn {
         Err(shed_client::Error::Version {
             theirs, refusal, ..
         }) => {

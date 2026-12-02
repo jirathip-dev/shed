@@ -224,8 +224,8 @@ impl Links {
 fn hold(registry: &Shared, machine: &Machine, control: &Path, held: &Arc<Held>) {
     let (mut since, mut failures) = (None, 0);
     while Arc::strong_count(held) > 1 {
-        let pair = machines::line(machine, control, false)
-            .and_then(|calls| Ok((calls, machines::line(machine, control, false)?)));
+        let pair = machines::line(machine, control)
+            .and_then(|calls| Ok((calls, machines::line(machine, control)?)));
         match pair {
             Ok(((mut calls, calls_line), (mut events, events_line))) => {
                 *lock(&held.lines) = vec![calls_line, events_line];
@@ -267,7 +267,7 @@ fn hold(registry: &Shared, machine: &Machine, control: &Path, held: &Arc<Held>) 
                         ) {
                             held.watched.send(e.clone()).ok();
                         }
-                        lock(registry).events.push(e);
+                        lock(registry).events.push_linked(e);
                     }
                     held.cut();
                     *lock(&held.calls) = None;

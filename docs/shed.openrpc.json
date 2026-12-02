@@ -1536,6 +1536,14 @@
             ],
             "description": "A server's binary, the one it was started from and hands over to."
           }
+        },
+        {
+          "name": "link",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Set by a machine link's own connection: the server serves it only its own terminals and events, one hop."
+          }
         }
       ],
       "result": {
@@ -6666,6 +6674,10 @@
               "null"
             ],
             "description": "A server's binary, the one it was started from and hands over to."
+          },
+          "link": {
+            "type": "boolean",
+            "description": "Set by a machine link's own connection: the server serves it only its own terminals and events, one hop."
           }
         },
         "required": [
