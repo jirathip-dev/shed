@@ -16,10 +16,11 @@ use shed_proto::{
     Account, AccountAdd, AccountAnswer, AccountLogin, AccountMoves, AccountName, AccountSet,
     AccountUse, AccountsParams, AcpSession, AgentInfo, Dest, EmitParams, ErrorCode, ExecParams,
     ExecResult, FileParams, Handover, HandoverCheckParams, HandoverParams, Input, Install, KeyId,
-    KeysParams, Link, Login, LsParams, MachineParams, MachineStats, MatchParams, Matched, Method,
-    ModelParams, Proc, ProxyKey, ReadParams, ReadResult, Release, Report, ReportParams, Reported,
-    ResizeParams, RunParams, SavedSecret, SecretName, SecretSet, SendParams, Source, Stage,
-    StateParams, StatsParams, Swap, Target, TerminalInfo, WaitParams, WaitResult, frame,
+    KeysParams, LabelSetParams, Link, Login, LsParams, MachineParams, MachineStats, MatchParams,
+    Matched, Method, ModelParams, Proc, ProxyKey, ReadParams, ReadResult, Release, Report,
+    ReportParams, Reported, ResizeParams, RunParams, SavedSecret, SecretName, SecretSet,
+    SendParams, Source, Stage, StateParams, StatsParams, Swap, Target, TerminalInfo, WaitParams,
+    WaitResult, frame,
 };
 
 pub use conn::{Conn, Error, notification, once};
@@ -110,6 +111,11 @@ pub trait Calls {
 
     fn kill(&self, name: &str) -> Result<TerminalInfo, Error> {
         typed(self, Method::Kill, &target(name))
+    }
+
+    fn label_set(&self, name: &str, labels: &[&str]) -> Result<TerminalInfo, Error> {
+        let (name, labels) = (name.to_owned(), names(labels));
+        typed(self, Method::LabelSet, &LabelSetParams { name, labels })
     }
 
     fn rm(&self, name: &str) -> Result<TerminalInfo, Error> {

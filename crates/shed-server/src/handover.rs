@@ -297,7 +297,7 @@ mod tests {
         let registry = Arc::new(Mutex::new(reg.expect("a registry")));
         let run_sh = serde_json::json!({"name": "sh", "cwd": "/", "cmd": ["sh"]});
         lock(&registry)
-            .run(serde_json::from_value(run_sh).expect("params"))
+            .run(serde_json::from_value(run_sh).expect("params"), "test")
             .expect("run");
         let pid = lock(&registry).live("sh").expect("running").pid();
         let listener = tokio::net::UnixListener::bind(&socket).expect("bind");

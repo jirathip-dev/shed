@@ -399,7 +399,8 @@ mod tests {
         let mut reg = Registry::load(&state, Path::new("shed.sock"), Vec::new()).unwrap();
         let cmd = ["sh", "-c", "trap '' HUP; sleep 60 & exit 3"];
         let run = json!({"name": "left", "cwd": "/", "cmd": cmd});
-        reg.run(serde_json::from_value(run).unwrap()).unwrap();
+        reg.run(serde_json::from_value(run).unwrap(), "test")
+            .unwrap();
         let mut runner = Runner::new(&state);
         let observe = |reg: &Registry, runner: &mut Runner, out: &mut Out| {
             let procs = proctree::system().list().unwrap();

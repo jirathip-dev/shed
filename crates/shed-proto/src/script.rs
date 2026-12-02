@@ -159,6 +159,7 @@ impl Method {
             | Self::Rm
             | Self::Resize
             | Self::State
+            | Self::LabelSet
             | Self::Model
             | Self::Exec
             | Self::FileWrite

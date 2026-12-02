@@ -297,7 +297,7 @@ mod tests {
             tail,
         ];
         let run = serde_json::json!({"name": "login", "cwd": "/", "cmd": cmd});
-        reg.run(serde_json::from_value(run).expect("run"))
+        reg.run(serde_json::from_value(run).expect("run"), "test")
             .expect("run");
         reg.mark_redacted("login");
         let reg = Arc::new(Mutex::new(reg));

@@ -188,6 +188,8 @@ pub enum EventKind {
         /// Seconds since its last change.
         age_secs: u64,
     },
+    /// `label.set` changed the labels; the event's `labels` are the new ones.
+    Labels,
 }
 
 impl EventKind {
@@ -204,6 +206,7 @@ impl EventKind {
                 | Self::MemLimit { .. }
                 | Self::Account { .. }
                 | Self::LockCleared { .. }
+                | Self::Labels
         )
     }
 }

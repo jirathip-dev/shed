@@ -141,7 +141,8 @@ mod tests {
         let run = json!({"name": "t", "cwd": dir, "cmd": cmd});
         let term = {
             let mut reg = crate::lock(&registry);
-            reg.run(serde_json::from_value(run).unwrap()).unwrap();
+            reg.run(serde_json::from_value(run).unwrap(), "test")
+                .unwrap();
             Arc::clone(reg.live("t").unwrap())
         };
         shows(&term, "ready").await;
