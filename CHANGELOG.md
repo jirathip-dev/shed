@@ -455,3 +455,5 @@ All notable changes to this project are documented here. The format follows
   serializes replies off the threads that keep its timers, so its events heartbeat is not held behind them.
 - Two machines that link each other no longer loop: a link is served one hop only, so its events and `ls` hold
   only the other server's own terminals, and names never grow (`a/b/a/...`) nor links flap.
+- `machine ls` says why a link is down or reconnecting: the cut's cause, the event stream's end or ssh's last
+  stderr line (e.g. `command not found: shed`); the reason stays until the link is up again.

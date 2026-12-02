@@ -41,12 +41,17 @@ pub fn over<A: AsRef<OsStr>>(
     program: &str,
     args: impl IntoIterator<Item = A>,
     fd: OwnedFd,
+    stderr: Option<OwnedFd>,
 ) -> io::Result<Child> {
-    Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .stdin(Stdio::from(fd.try_clone()?))
-        .stdout(Stdio::from(fd))
-        .spawn()
+        .stdout(Stdio::from(fd));
+    if let Some(stderr) = stderr {
+        command.stderr(stderr);
+    }
+    command.spawn()
 }
 
 pub fn piped<A: AsRef<OsStr>>(
