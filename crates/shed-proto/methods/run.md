@@ -4,6 +4,7 @@ result: TerminalInfo
 on: machine
 
 Start a terminal.
+The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped.
 `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200.
 ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown.
 `meta` (an object) goes unchanged as the session's `_meta`.

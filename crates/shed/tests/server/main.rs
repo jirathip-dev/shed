@@ -5,6 +5,7 @@ mod common;
 mod events;
 mod golden;
 mod input;
+mod labels;
 mod protocol;
 mod screen;
 

@@ -30,6 +30,7 @@ pub(crate) fn info(state: State) -> TerminalInfo {
         account: None,
         auto: false,
         sandboxed: false,
+        source: Some("drover".into()),
     }
 }
 
@@ -186,6 +187,14 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
             json!({}),
         ),
         Method::Kill | Method::Rm => (target(), exited()),
+        Method::LabelSet => {
+            let mut set = running();
+            set["labels"] = json!({"issue": "7", "title": "Fix the flaky test"});
+            (
+                json!({"name": "build", "labels": ["title=Fix the flaky test", "role"]}),
+                set,
+            )
+        }
         Method::State => (
             to_value(StateParams {
                 name: "build".into(),

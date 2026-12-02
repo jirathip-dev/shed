@@ -345,6 +345,10 @@ All notable changes to this project are documented here. The format follows
 - Account end dates: `shed account set <provider> <name> --ends YYYY-MM-DD` (`account.set`; `--clear-ends`
   drops it). From the day before, `auto` skips the account for new runs, `shed account ls` shows `ending`, then
   `ended`, and the server warns once on its log. A sign-in from then on, or a later date, clears it.
+- `label.set` changes a live terminal's labels (`k=v` sets, a bare `k` removes; `<machine>/<name>` on a linked
+  machine); `ls`, `get` and a new `labels` event show the change. Each terminal now carries a `source` the server
+  stamps from the running client's `hello` (its new `client` name, else its tool, else `unknown`); no client can
+  set or change it, and `run` drops a `source` label.
 - Attachments in a prompt: `upload` saves a file for a terminal in chunks (in its own folder, deleted by `rm`;
   `$SHED_UPLOAD_MAX`, default `1G`), and `send`'s `attachments` names uploads by handle. An ACP agent gets each
   as an `image`, `audio` or embedded `resource` block when it declares support (image and audio up to 5 MB, text
