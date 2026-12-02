@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::EventKind;
+use crate::{EventKind, Policy};
 
 /// An ACP terminal's agent session, as its bridge last reported it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +25,18 @@ pub struct AcpSession {
     /// The models `acp.model` switches to: id and name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<[String; 2]>,
+    /// The current effort: the agent's `thought_level` option, else `run`'s `effort`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Whether `acp.set` changes the effort live (the agent offers a `thought_level` option), not by a restart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub effort_live: bool,
+    /// The current policy, how the lane answers permission requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<Policy>,
+    /// Whether `acp.set` changes the policy live (the ACP driver: the bridge answers), not by a restart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub policy_live: bool,
     /// The `run`'s `mcp_servers`, each env and header value as `***`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_servers: Vec<Value>,
@@ -219,4 +231,43 @@ pub struct ModelParams {
     pub name: String,
     /// The model id, one of the session's `models`.
     pub model: String,
+}
+
+/// An effort and a policy to change to; each left out stays.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct Setting {
+    /// The effort, one of the provider record's `efforts` (or the agent's `thought_level` values when live).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<Policy>,
+}
+
+/// `acp.set` params.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct SetParams {
+    /// The terminal's name.
+    pub name: String,
+    /// What to change.
+    #[serde(flatten)]
+    pub to: Setting,
+    /// Restart the agent on the same session when a change cannot be made live.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm: bool,
+}
+
+/// How `acp.set` made its change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Applied {
+    /// Changed on the running agent.
+    Live,
+    /// Nothing changed: a change needs a restart; call again with `confirm`.
+    RestartNeeded,
+    /// The agent restarts with the change and loads the same session.
+    Restarted,
 }

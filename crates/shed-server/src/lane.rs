@@ -19,7 +19,7 @@ use shed_core::proctree::{self, ProcessInfo, ProcessTable as _};
 pub use shed_proto::Policy;
 use shed_proto::{
     Account, AccountsParams, AcpSession, AcpUsage, ApprovalOption, ErrorCode, EventKind, Input,
-    Method, Provider, Reported, RpcError, StateParams, Tokens, TurnTime, Usage,
+    Method, Provider, Reported, RpcError, Setting, StateParams, Tokens, TurnTime, Usage,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWriteExt as _, BufReader};
 use tokio::process::Child;
@@ -62,6 +62,7 @@ pub(crate) enum Heard {
     Tool(Tool),
     Plan(Vec<Value>),
     Mode(String),
+    Effort(String),
     Usage(Option<AcpUsage>),
     Quota(Usage),
     Limit(Option<String>),
@@ -130,6 +131,7 @@ pub(crate) trait Driver {
     fn prompt(&mut self, text: &str) -> Result<(), String>;
     fn cancel(&mut self) -> Result<Stop, String>;
     fn model(&mut self, model: &str) -> Result<Stop, String>;
+    fn effort(&mut self, effort: &str) -> Result<(), String>;
     fn approve(&mut self, request: &str, option: Option<&str>) -> Result<(), String>;
     fn forget(&mut self);
 }
@@ -226,6 +228,8 @@ pub(crate) struct Lane {
     ended: Option<String>,
     child: Option<String>,
     restart: bool,
+    relaunch: Option<Setting>,
+    resumable: bool,
     sleep_after: Option<Duration>,
     hibernate_set: Option<String>,
     auto: Option<(String, PathBuf)>,
@@ -264,6 +268,8 @@ impl Lane {
             ended: None,
             child: None,
             restart: false,
+            relaunch: None,
+            resumable: false,
             sleep_after: None,
             hibernate_set: None,
             auto: None,
@@ -285,6 +291,7 @@ impl Lane {
             crate::config::hibernate_after()
         };
         lane.judge = Judge::of(&order.run, name, cwd);
+        (lane.shown.effort, lane.shown.policy) = (order.run.effort.clone(), Some(policy));
         let account = order.run.account.clone().unwrap_or_default();
         lane.auto = order.auto.then(|| (account, order.socket.clone()));
         lane
@@ -543,6 +550,7 @@ impl Lane {
             }
             Input::Name(name) => return self.send(Out::Name(name)),
             Input::Account(to) => self.moving(to),
+            Input::Set { to, restart } => return self.set(to, restart, driver),
             Input::Model(model) => {
                 if let Stop::Yes = driver.model(&model)? {
                     self.restart = true;
@@ -566,6 +574,10 @@ impl Lane {
             Heard::Tool(tool) => self.tool(tool),
             Heard::Plan(entries) => self.emit(EventKind::Plan { entries }),
             Heard::Mode(mode) => self.emit(EventKind::Mode { mode }),
+            Heard::Effort(effort) => {
+                (self.shown.effort, self.shown.effort_live) = (Some(effort), true);
+                self.emit(EventKind::Session(Box::new(self.shown.clone())));
+            }
             Heard::Session {
                 model,
                 models,
@@ -706,6 +718,50 @@ impl Lane {
         self.session(Some(model), models, None)
     }
 
+    fn set(&mut self, to: Setting, restart: bool, driver: &mut impl Driver) -> Result<(), String> {
+        if to.policy == Some(Policy::Judge) && self.judge.cmd.is_empty() {
+            return self.say("shed: policy judge needs a judge command".to_owned());
+        }
+        if restart && !self.resumable {
+            return self.say(
+                "shed: the agent cannot load a session, so shed does not restart it".to_owned(),
+            );
+        }
+        if restart {
+            (self.relaunch, self.restart) = (Some(to), true);
+            return Ok(());
+        }
+        if let Some(policy) = to.policy {
+            (self.policy, self.shown.policy) = (policy, Some(policy));
+        }
+        let changed = |e: &String| self.shown.effort_live && self.shown.effort.as_ref() != Some(e);
+        if let Some(effort) = to.effort.filter(changed) {
+            driver.effort(&effort)?;
+        }
+        self.emit(EventKind::Session(Box::new(self.shown.clone())));
+        Ok(())
+    }
+
+    fn relaunched(&mut self, to: Setting, cmd: &mut Vec<String>) {
+        let was = Setting {
+            effort: self.shown.effort.clone(),
+            policy: self.shown.policy,
+        };
+        let stream = self.shown.driver == stream::Agent::NAME;
+        match crate::drivers::setting::relaunch(cmd, &self.rules, stream, (&was, &to)) {
+            Ok(new) => *cmd = new,
+            Err(why) => {
+                self.say(format!("shed: no restart: {why}")).ok();
+                return;
+            }
+        }
+        self.shown.effort = to.effort.or(was.effort);
+        if let Some(policy) = to.policy {
+            (self.policy, self.shown.policy) = (policy, Some(policy));
+        }
+        self.emit(EventKind::Session(Box::new(self.shown.clone())));
+    }
+
     fn show_usage(&mut self) {
         if let Some(usage) = &mut self.shown.usage {
             (usage.turn, usage.total) = (self.tokens.map(|t| t.0), self.tokens.map(|t| t.1));
@@ -780,6 +836,7 @@ impl Lane {
     ) -> Result<bool, String> {
         let opened = driver.open(cwd, &start).await?;
         (self.pid, self.stirred) = (opened.pid, opened.stirred);
+        (self.resumable, self.shown.policy_live) = (opened.resumable, D::NAME == acp::Acp::NAME);
         self.send(Out::Session(opened.id.clone(), start.resumed))?;
         let api = |v: &str| crate::config::var(v).is_some_and(|v| !v.is_empty());
         self.shown.cache_lifetime = self.rules.cache_lifetime(api);
@@ -873,7 +930,7 @@ pub fn bridge(cmd: &[String], cwd: &Path) -> Result<i32, Error> {
         order::Driver::Stream => {
             Launch::Stream(Box::new(stream::Launch::new(cmd, rules.clone(), &order)?))
         }
-        order::Driver::Acp { .. } => Launch::Acp(acp::Launch::new(&order)?),
+        order::Driver::Acp { .. } => Launch::Acp(Box::new(acp::Launch::new(&order)?)),
     };
     let result = run(cmd, cwd, (pty, &order), (&name, launch, rules));
     if let (Err(e), Ok(mut server)) = (&result, Conn::connect(&order.socket)) {
@@ -910,11 +967,18 @@ pub(crate) fn echo(stderr: impl AsyncRead + Send + Unpin + 'static, stirred: Arc
 }
 
 enum Launch {
-    Acp(acp::Launch),
+    Acp(Box<acp::Launch>),
     Stream(Box<stream::Launch>),
 }
 
 impl Launch {
+    fn cmd<'a>(&'a mut self, acp: &'a mut Vec<String>) -> &'a mut Vec<String> {
+        match self {
+            Self::Acp(_) => acp,
+            Self::Stream(launch) => &mut launch.cmd,
+        }
+    }
+
     fn set_account(&mut self, account: Injected) {
         match self {
             Self::Acp(launch) => launch.account = account,
@@ -965,6 +1029,7 @@ fn run(
     if let order::Driver::Acp { why: Some(why) } = &order.driver {
         lane.say(format!("shed: on ACP: {why}")).ok();
     }
+    let mut cmd = cmd.to_vec();
     let result = runtime.block_on(async move {
         let resumed = resume.is_some();
         let session = resume.unwrap_or_default();
@@ -978,7 +1043,7 @@ fn run(
                 Launch::Acp(launch) => {
                     let drive =
                         async |d: &mut acp::Acp| lane.drive(d, &mut inputs, cwd, start).await;
-                    acp::run(cmd, cwd, launch, drive).await?
+                    acp::run(&cmd, cwd, launch, drive).await?
                 }
                 Launch::Stream(launch) => {
                     let drive =
@@ -991,7 +1056,10 @@ fn run(
             }
             stop(child);
             let mut deliver = None;
-            if lane.switch.is_none() {
+            if let Some(to) = lane.relaunch.take() {
+                lane.restart = false;
+                lane.relaunched(to, launch.cmd(&mut cmd));
+            } else if lane.switch.is_none() {
                 match lane.asleep(&mut inputs).await {
                     Some(Input::Account(to)) => lane.moving(to),
                     Some(input) => deliver = Some(input),
@@ -1100,6 +1168,10 @@ mod tests {
 
         fn model(&mut self, _: &str) -> Result<Stop, String> {
             Ok(Stop::No)
+        }
+
+        fn effort(&mut self, _: &str) -> Result<(), String> {
+            Ok(())
         }
 
         fn approve(&mut self, _: &str, _: Option<&str>) -> Result<(), String> {

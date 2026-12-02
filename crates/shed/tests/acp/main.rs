@@ -11,6 +11,7 @@ mod memory;
 mod model;
 mod restart;
 mod resume;
+mod set;
 mod turn;
 mod usage;
 mod warm;
