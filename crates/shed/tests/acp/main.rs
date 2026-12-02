@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+mod attach;
 #[path = "../common/mod.rs"]
 mod common;
 mod golden;

@@ -22,6 +22,9 @@ of sess-1 (lanes sharing a folder then have their own transcripts), and session/
 each entry is checked against ACP's stdio, http and sse shapes. `--mcp-caps http,sse` advertises
 those `mcpCapabilities`.
 
+`--prompt-caps image,audio,embeddedContext` advertises those `promptCapabilities`; session/prompt must
+start with a text block and carry no block of a kind not advertised. The prompt's blocks are in `BLOCKS`.
+
 `--meta FILE` is the JSON object session/new and session/load must get as `_meta`; without it they
 must carry no `_meta` and no key shed did not send before.
 """
@@ -42,6 +45,9 @@ PROMPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_acp")
 MCP = json.load(open(sys.argv[sys.argv.index("--mcp") + 1])) if "--mcp" in sys.argv else []
 META = json.load(open(sys.argv[sys.argv.index("--meta") + 1])) if "--meta" in sys.argv else None
 CAPS = sys.argv[sys.argv.index("--mcp-caps") + 1].split(",") if "--mcp-caps" in sys.argv else []
+PROMPT_CAPS = sys.argv[sys.argv.index("--prompt-caps") + 1].split(",") if "--prompt-caps" in sys.argv else []
+NEEDS = {"image": "image", "audio": "audio", "resource": "embeddedContext", "resource_link": None, "text": None}
+BLOCKS = []
 KEPT = []
 CANNED = "--canned" in sys.argv
 REPLAY = sys.argv[sys.argv.index("--replay") + 1] if "--replay" in sys.argv else None
@@ -151,7 +157,7 @@ def prompt(text):
 
 
 def main():
-    global MODEL, SESSION
+    global MODEL, SESSION, BLOCKS
     while True:
         msg = read()
         method, params, rid = msg.get("method"), msg.get("params", {}), msg.get("id")
@@ -160,7 +166,8 @@ def main():
             check(params.get("protocolVersion") == 1, "initialize: protocolVersion 1")
             check(isinstance(params.get("clientCapabilities"), dict), "initialize: clientCapabilities")
             caps = {"loadSession": HISTORY is not None or SESSIONS,
-                    "mcpCapabilities": {k: k in CAPS for k in ("http", "sse")}}
+                    "mcpCapabilities": {k: k in CAPS for k in ("http", "sse")},
+                    "promptCapabilities": {k: k in PROMPT_CAPS for k in ("image", "audio", "embeddedContext")}}
             if SESSIONS:
                 caps["sessionCapabilities"] = {"list": {}, "close": {}}
             version = 2 if "--v2" in sys.argv else 1
@@ -208,8 +215,13 @@ def main():
             check(params.get("sessionId") == SESSION, "session/prompt: sessionId")
             blocks = params.get("prompt")
             check(isinstance(blocks, list) and blocks, "session/prompt: prompt blocks")
-            check(all(b.get("type") == "text" and isinstance(b.get("text"), str) for b in blocks),
-                  "session/prompt: text blocks")
+            check(blocks[0].get("type") == "text" and isinstance(blocks[0].get("text"), str),
+                  "session/prompt: a text block first")
+            for b in blocks:
+                check(b.get("type") in NEEDS, f"session/prompt: block {b}")
+                need = NEEDS[b["type"]]
+                check(need is None or need in PROMPT_CAPS, f"session/prompt: {b['type']} not advertised")
+            BLOCKS = blocks
             text = blocks[0]["text"]
             KEPT.append({"sessionUpdate": "user_message_chunk",
                          "content": {"type": "text", "text": text}})

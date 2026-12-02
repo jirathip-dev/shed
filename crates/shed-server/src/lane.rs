@@ -127,7 +127,7 @@ pub(crate) trait Driver {
     async fn open(&mut self, cwd: &Path, start: &Start) -> Result<Opened, String>;
     async fn heard(&mut self) -> Option<Heard>;
     fn gone(&self) -> impl Future<Output = ()> + 'static;
-    fn prompt(&mut self, text: &str) -> Result<(), String>;
+    fn prompt(&mut self, text: &str, files: &[PathBuf]) -> Result<(), String>;
     fn cancel(&mut self) -> Result<Stop, String>;
     fn model(&mut self, model: &str) -> Result<Stop, String>;
     fn approve(&mut self, request: &str, option: Option<&str>) -> Result<(), String>;
@@ -230,6 +230,7 @@ pub(crate) struct Lane {
     hibernate_set: Option<String>,
     auto: Option<(String, PathBuf)>,
     switch: Option<Switch>,
+    attached: Vec<PathBuf>,
 }
 
 impl Lane {
@@ -268,6 +269,7 @@ impl Lane {
             hibernate_set: None,
             auto: None,
             switch: None,
+            attached: Vec::new(),
         }
     }
 
@@ -477,7 +479,7 @@ impl Lane {
                 });
                 self.state("working", None);
                 self.prompted = true;
-                driver.prompt(&text)?;
+                driver.prompt(&text, &std::mem::take(&mut self.attached))?;
                 self.turns += 1;
                 self.clock(false);
             }
@@ -541,6 +543,7 @@ impl Lane {
                 }
                 self.asks.clear();
             }
+            Input::Attach(files) => self.attached = files,
             Input::Name(name) => return self.send(Out::Name(name)),
             Input::Account(to) => self.moving(to),
             Input::Model(model) => {
@@ -1087,7 +1090,7 @@ mod tests {
             std::future::pending()
         }
 
-        fn prompt(&mut self, _: &str) -> Result<(), String> {
+        fn prompt(&mut self, _: &str, _: &[PathBuf]) -> Result<(), String> {
             self.steps = self.turns.pop_front().expect("a scripted turn").into();
             Ok(())
         }

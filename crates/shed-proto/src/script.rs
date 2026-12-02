@@ -162,6 +162,7 @@ impl Method {
             | Self::Model
             | Self::Exec
             | Self::FileWrite
+            | Self::Upload
             | Self::FileRead
             | Self::CodeOutline
             | Self::CodeGrep

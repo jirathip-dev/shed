@@ -494,10 +494,10 @@ Saves one of shed's own secrets (a VM provider's key) on the main host: a Keycha
 
 ### `send`
 
-Paste text into the terminal, then press enter: bracketed when the program has turned bracketed paste on, unless `no_paste`; no enter with `no_enter`. While a person has an unsent line (typed through `terminal.input`), the send waits until they press enter or clear it (`ctrl+u`, `ctrl+c`), or `DRAFT_HELD` once `draft_wait` seconds (default 60, 0 off) pass after their last key, writing nothing. Sends go in one at a time, each whole. ACP: the text goes to the bridge as it is.
+Paste text into the terminal, then press enter: bracketed when the program has turned bracketed paste on, unless `no_paste`; no enter with `no_enter`. While a person has an unsent line (typed through `terminal.input`), the send waits until they press enter or clear it (`ctrl+u`, `ctrl+c`), or `DRAFT_HELD` once `draft_wait` seconds (default 60, 0 off) pass after their last key, writing nothing. Sends go in one at a time, each whole. ACP: the text goes to the bridge as it is. `attachments` (`upload` handles) go with the text: a PTY terminal gets each file's path after the text, space-separated; an ACP bridge sends each with the next prompt as a block the agent declared (`promptCapabilities`): an image or audio file up to 5 MB as an `image` or `audio` block, a UTF-8 text file under 1 MB as an embedded `resource`, anything else as a `resource_link` to the saved file. An unknown handle is `INVALID_PARAMS`.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"send","params":{"name":"build","text":"make lint"}}
+{"jsonrpc":"2.0","id":1,"method":"send","params":{"attachments":["1-lint.log"],"name":"build","text":"make lint"}}
 {"jsonrpc":"2.0","id":1,"result":{}}
 ```
 
@@ -512,7 +512,7 @@ Report the terminal's state (`working`, `blocked`, `done` or `error`) with an op
 
 ### `terminal.input`
 
-Type text into the terminal as a person: written as it is, and a line left unsent holds `send`s until enter, `ctrl+u` or `ctrl+c`.
+Type text into the terminal as a person: written as it is, and a line left unsent holds `send`s until enter, `ctrl+u` or `ctrl+c`. `attachments` go with the text as in `send`.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"terminal.input","params":{"terminal":"build","text":"make lint"}}
@@ -553,6 +553,15 @@ Resize the terminal, as `resize`; without `terminal`, the one this connection wa
 ```json
 {"jsonrpc":"2.0","id":1,"method":"terminal.resize","params":{"cols":60,"rows":30}}
 {"jsonrpc":"2.0","id":1,"result":{}}
+```
+
+### `upload`
+
+Save a file for a terminal's prompts, one chunk a call: a `file` starts a new upload in the terminal's own folder, named `<n>-<file>`; a `handle` continues it at `offset`, which must be the bytes saved so far. A file past the server's `$SHED_UPLOAD_MAX` (`200M`, `4G`; default `1G`) is `LIMIT` and deleted. `send`'s `attachments` names it by `handle`; `rm` deletes the folder.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"upload","params":{"data":[111,107,10],"handle":"1-lint.log","name":"build","offset":4}}
+{"jsonrpc":"2.0","id":1,"result":{"handle":"1-lint.log","size":7}}
 ```
 
 ### `wait`

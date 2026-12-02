@@ -1,5 +1,7 @@
 //! The prompt framing: what `send` types into an ACP bridge's terminal.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 /// One framed input to the bridge.
@@ -8,6 +10,8 @@ use serde::{Deserialize, Serialize};
 pub enum Input {
     /// Start a turn (`session/prompt`).
     Prompt(String),
+    /// Send these saved files with the next prompt.
+    Attach(Vec<PathBuf>),
     /// Cancel the turn (`session/cancel`).
     Cancel,
     /// Switch to this model (`session/set_config_option`, the `model` option).

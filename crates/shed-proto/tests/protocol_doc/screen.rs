@@ -1,6 +1,7 @@
 use serde_json::{Value, json, to_value};
 use shed_proto::{
-    Color, Line, Method, Run, ScreenUpdate, TerminalParams, TerminalResizeParams, WatchParams,
+    Color, Line, Method, Run, ScreenUpdate, TerminalParams, TerminalResizeParams, Upload,
+    UploadParams, WatchParams,
 };
 
 pub(crate) fn screen_updates() -> [ScreenUpdate; 2] {
@@ -53,8 +54,25 @@ pub(crate) fn screen_updates() -> [ScreenUpdate; 2] {
     [first, next]
 }
 
+fn upload_example() -> (Value, Value) {
+    let (name, handle) = ("build".into(), "1-lint.log".to_owned());
+    let (offset, data) = (4, b"ok\n".to_vec());
+    let params = UploadParams {
+        name,
+        handle: Some(handle.clone()),
+        offset,
+        data,
+        file: None,
+    };
+    (
+        to_value(params).unwrap(),
+        to_value(Upload { handle, size: 7 }).unwrap(),
+    )
+}
+
 pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
     let params = match method {
+        Method::Upload => return Some(upload_example()),
         Method::ScreenWatch => to_value(WatchParams {
             terminal: "build".into(),
             since: Some(41),

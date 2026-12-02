@@ -91,8 +91,31 @@ impl Registry {
         Ok(read)
     }
 
-    pub(crate) fn send(&self, p: SendParams) -> Result<Input, RpcError> {
+    fn with_attachments(&self, p: &mut SendParams) -> Result<(), RpcError> {
+        let files = (p.attachments.iter())
+            .map(|handle| crate::uploads::file(&self.path, &p.name, handle))
+            .collect::<Result<Vec<_>, _>>()?;
+        if files.is_empty() {
+            return Ok(());
+        }
+        if self.entry(&p.name)?.info.acp.is_some() {
+            let attach = shed_proto::frame(&shed_proto::Input::Attach(files));
+            p.text.insert_str(0, &attach);
+            return Ok(());
+        }
+        let paths = files.iter().map(|f| f.display().to_string());
+        let words: Vec<String> = Some(std::mem::take(&mut p.text))
+            .filter(|t| !t.is_empty())
+            .into_iter()
+            .chain(paths)
+            .collect();
+        p.text = words.join(" ");
+        Ok(())
+    }
+
+    pub(crate) fn send(&self, mut p: SendParams) -> Result<Input, RpcError> {
         let term = Arc::clone(self.live(&p.name)?);
+        self.with_attachments(&mut p)?;
         let entry = self.entry(&p.name)?;
         if entry.info.acp.is_some() {
             return Ok(Input::Now(term, p.text.into_bytes()));
@@ -113,8 +136,9 @@ impl Registry {
         })
     }
 
-    pub(crate) fn typed(&self, p: SendParams) -> Result<Input, RpcError> {
+    pub(crate) fn typed(&self, mut p: SendParams) -> Result<Input, RpcError> {
         let term = Arc::clone(self.live(&p.name)?);
+        self.with_attachments(&mut p)?;
         let draft = Arc::clone(&self.entry(&p.name)?.draft);
         Ok(Input::Typed(term, p.text.into_bytes(), draft))
     }

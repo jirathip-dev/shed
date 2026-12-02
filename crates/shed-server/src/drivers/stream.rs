@@ -265,8 +265,11 @@ impl Driver for Agent {
         std::future::pending()
     }
 
-    fn prompt(&mut self, text: &str) -> Result<(), String> {
-        let line = self.wire.prompt(text);
+    fn prompt(&mut self, text: &str, files: &[PathBuf]) -> Result<(), String> {
+        let paths = files.iter().map(|f| format!(" {}", f.display()));
+        let line = self
+            .wire
+            .prompt(&paths.fold(text.to_owned(), |t, p| t + &p));
         if !self.said {
             self.sent.push(line.clone());
         }
