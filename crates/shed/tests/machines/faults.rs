@@ -97,10 +97,13 @@ fn up_or_down_is_one_fact_a_call_that_meets_a_hung_link_fails_in_bound_and_the_l
     fault(&root, "user@box.example hang\n");
     let bound = CALL_BOUND + Duration::from_secs(3);
     let (out, _) = within(bound, &root, &["get", "box/t1"]);
-    refused(&out, "NO_LINK: box");
+    refused(&out, "NO_LINK: box: no answer in 10 s; the link is cut");
     until("box marked not up", Duration::from_secs(2), || {
         !up(&root, "box")
     });
+    let cut = link(&root, "box");
+    assert_eq!(cut["state"], "reconnecting", "{cut}");
+    assert_eq!(cut["error"], "no answer in 10 s; the link is cut", "{cut}");
     let (out, _) = within(Duration::from_secs(2), &root, &["get", "box/t1"]);
     refused(&out, "NO_LINK: box");
     fault(&root, "");
@@ -160,6 +163,28 @@ fn a_cut_link_fails_calls_at_once_and_reconnects_when_the_host_answers() {
     refused(&out, "NO_LINK: box");
     fault(&root, "");
     until("box back up", Duration::from_secs(12), || up(&root, "box"));
+}
+
+#[test]
+fn a_dial_that_fails_shows_ssh_last_stderr_line_while_reconnecting() {
+    let root = temp_dir("fault-said");
+    let _servers = linked(&root);
+    script(
+        &root.join("user@box.example/shed"),
+        "echo 'zsh:1: command not found: shed' >&2\nexit 127\n",
+    );
+    fault(&root, "user@box.example cut\n");
+    until("box marked not up", Duration::from_secs(3), || {
+        !up(&root, "box")
+    });
+    fault(&root, "");
+    until("ssh's line as the error", Duration::from_secs(12), || {
+        link(&root, "box")["error"]
+            == "no answer from shed on box: zsh:1: command not found: shed; \
+             check that `ssh user@box.example shed hello` works with key login and that a server \
+             runs there (`shed serve --detach`)"
+    });
+    assert_eq!(link(&root, "box")["state"], "reconnecting");
 }
 
 #[test]
