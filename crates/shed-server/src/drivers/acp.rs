@@ -1,20 +1,22 @@
 use std::collections::{BTreeSet, VecDeque};
+use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
-    AgentCapabilities, AvailableCommandInput, CancelNotification, CloseSessionRequest,
-    ContentBlock, ContentChunk, Implementation, InitializeRequest, LoadSessionRequest, McpServer,
-    McpServerHttp, McpServerSse, Meta, NewSessionRequest, PromptRequest, PromptResponse,
-    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    AgentCapabilities, AudioContent, AvailableCommandInput, CancelNotification,
+    CloseSessionRequest, ContentBlock, ContentChunk, EmbeddedResource, EmbeddedResourceResource,
+    ImageContent, Implementation, InitializeRequest, LoadSessionRequest, McpServer, McpServerHttp,
+    McpServerSse, Meta, NewSessionRequest, PromptCapabilities, PromptRequest, PromptResponse,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, ResourceLink,
     SelectedPermissionOutcome, SessionConfigKind as Kind, SessionConfigOption,
     SessionConfigOptionCategory as Category, SessionConfigOptionValue, SessionConfigSelectOption,
     SessionConfigSelectOptions as Choices, SessionId, SessionNotification, SessionUpdate,
-    SetSessionConfigOptionRequest, TextContent,
+    SetSessionConfigOptionRequest, TextContent, TextResourceContents,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{Agent, ErrorCode, JsonRpcMessage as _, Lines, UntypedMessage};
@@ -93,6 +95,87 @@ fn wire<T: Serialize>(value: &T) -> String {
         .to_owned()
 }
 
+const BLOCK_MAX: u64 = 5 << 20;
+const TEXT_MAX: u64 = 1 << 20;
+
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let [a, b, c] = [0, 1, 2].map(|i| chunk.get(i).copied().map_or(0, u32::from));
+        let n = (a << 16) | (b << 8) | c;
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            let sextet = usize::try_from((n >> shift) & 63).unwrap_or(0);
+            let digit = ABC.get(sextet).copied().map_or('=', char::from);
+            out.push(if i <= chunk.len() { digit } else { '=' });
+        }
+    }
+    out
+}
+
+fn file_uri(path: &Path) -> String {
+    let encoded: String = (path.to_string_lossy().bytes())
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-' | b'~' | b'/' => {
+                char::from(b).into()
+            }
+            b => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("file://{encoded}")
+}
+
+fn mime(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "wav" => "audio/wav",
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "json" => "application/json",
+        "csv" => "text/csv",
+        "md" => "text/markdown",
+        "html" => "text/html",
+        _ => return None,
+    })
+}
+
+fn attachment(path: &Path, can: &PromptCapabilities) -> ContentBlock {
+    let (uri, mime) = (file_uri(path), mime(path));
+    let size = fs::metadata(path).map_or(u64::MAX, |m| m.len());
+    let read = || fs::read(path).ok();
+    let kind = mime.and_then(|m| m.split('/').next());
+    let block = match (kind, mime) {
+        (Some("image"), Some(m)) if can.image && size <= BLOCK_MAX => {
+            read().map(|b| ContentBlock::Image(ImageContent::new(base64(&b), m)))
+        }
+        (Some("audio"), Some(m)) if can.audio && size <= BLOCK_MAX => {
+            read().map(|b| ContentBlock::Audio(AudioContent::new(base64(&b), m)))
+        }
+        (Some("image" | "audio"), _) => None,
+        _ if can.embedded_context && size < TEXT_MAX => {
+            let text = read().and_then(|b| String::from_utf8(b).ok());
+            text.filter(|t| !t.contains('\0')).map(|t| {
+                let text = TextResourceContents::new(t, uri.clone());
+                let text = text.mime_type(mime.unwrap_or("text/plain").to_owned());
+                let embedded = EmbeddedResourceResource::TextResourceContents(text);
+                ContentBlock::Resource(EmbeddedResource::new(embedded))
+            })
+        }
+        _ => None,
+    };
+    block.unwrap_or_else(|| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let link = ResourceLink::new(name, uri).mime_type(mime.map(str::to_owned));
+        ContentBlock::ResourceLink(link.size(i64::try_from(size).ok()))
+    })
+}
+
 fn acp_error(why: impl Into<String>) -> agent_client_protocol::Error {
     agent_client_protocol::Error::new(ErrorCode::INTERNAL_ERROR, why)
 }
@@ -143,6 +226,7 @@ pub(crate) struct Acp {
     pid: Option<i32>,
     id: SessionId,
     launch: Launch,
+    can: PromptCapabilities,
     prompts: BTreeSet<u64>,
     next: u64,
     asks: VecDeque<(String, Asked)>,
@@ -309,6 +393,7 @@ impl Driver for Acp {
             }
         };
         let agent = handshake(&cx).await.map_err(refused)?;
+        self.can = agent.prompt_capabilities.clone();
         let can = &agent.mcp_capabilities;
         for server in &self.launch.mcp {
             let (kind, name) = match server {
@@ -377,8 +462,9 @@ impl Driver for Acp {
         async move { cx.incoming_closed().await }
     }
 
-    fn prompt(&mut self, text: &str) -> Result<(), String> {
-        let blocks = vec![ContentBlock::Text(TextContent::new(text))];
+    fn prompt(&mut self, text: &str, files: &[PathBuf]) -> Result<(), String> {
+        let mut blocks = vec![ContentBlock::Text(TextContent::new(text))];
+        blocks.extend(files.iter().map(|f| attachment(f, &self.can)));
         let (n, back) = (self.next, self.back.clone());
         self.next += 1;
         self.cx
@@ -451,6 +537,7 @@ pub(crate) async fn talk<T>(
             pid,
             id: SessionId::new(""),
             launch: std::mem::take(launch),
+            can: PromptCapabilities::default(),
             prompts: BTreeSet::new(),
             next: 0,
             asks: VecDeque::new(),

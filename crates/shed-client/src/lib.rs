@@ -19,8 +19,8 @@ use shed_proto::{
     KeysParams, LabelSetParams, Link, Login, LsParams, MachineParams, MachineStats, MatchParams,
     Matched, Method, ModelParams, Proc, ProxyKey, ReadParams, ReadResult, Release, Report,
     ReportParams, Reported, ResizeParams, RunParams, SavedSecret, SecretName, SecretSet,
-    SendParams, Source, Stage, StateParams, StatsParams, Swap, Target, TerminalInfo, WaitParams,
-    WaitResult, frame,
+    SendParams, Source, Stage, StateParams, StatsParams, Swap, Target, TerminalInfo, Upload,
+    UploadParams, WaitParams, WaitResult, frame,
 };
 
 pub use conn::{Conn, Error, notification, once};
@@ -92,6 +92,10 @@ pub trait Calls {
 
     fn send(&self, params: &SendParams) -> Result<(), Error> {
         unit(self, Method::Send, params)
+    }
+
+    fn upload(&self, params: &UploadParams) -> Result<Upload, Error> {
+        typed(self, Method::Upload, params)
     }
 
     fn keys(&self, name: &str, keys: &[&str]) -> Result<(), Error> {

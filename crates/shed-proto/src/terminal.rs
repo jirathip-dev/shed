@@ -228,6 +228,38 @@ pub struct SendParams {
     /// `send`: seconds after a person's last key that their unsent line holds the send (default 60, 0 off).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_wait: Option<u64>,
+    /// Files `upload` saved for this terminal, by `handle`, sent with the text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
+}
+
+/// `upload` params: one chunk of a file for a terminal's prompts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct UploadParams {
+    /// The terminal's name.
+    pub name: String,
+    /// A new upload: the file's name, which its `handle` ends with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The upload this chunk continues: an earlier chunk's `handle`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+    /// Where the chunk starts: the bytes saved so far (0 for a new upload).
+    #[serde(default)]
+    pub offset: u64,
+    /// The chunk's bytes.
+    pub data: Vec<u8>,
+}
+
+/// `upload` result.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct Upload {
+    /// The upload's handle: the next chunk's `handle` and an entry of `send`'s `attachments`.
+    pub handle: String,
+    /// The bytes saved so far.
+    pub size: u64,
 }
 
 /// `keys` and `terminal.keys` params.

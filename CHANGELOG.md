@@ -353,6 +353,10 @@ All notable changes to this project are documented here. The format follows
   written before have neither. The new `sessions.ls` method lists the records `shed agents sessions` prints,
   filtered by `agent`, `labels` and `source`. How long records are kept is `keep_days` of `[sessions]` in the
   config file (default 30); `$SHED_SESSIONS_KEEP` still applies when the config file does not set it.
+- Attachments in a prompt: `upload` saves a file for a terminal in chunks (in its own folder, deleted by `rm`;
+  `$SHED_UPLOAD_MAX`, default `1G`), and `send`'s `attachments` names uploads by handle. An ACP agent gets each
+  as an `image`, `audio` or embedded `resource` block when it declares support (image and audio up to 5 MB, text
+  under 1 MB), else a `resource_link` to the saved file; a PTY terminal gets the paths after the text.
 - `acp.set` changes a running ACP session's `effort` or `policy`. A change the session can make live is made at
   once: the policy on the ACP driver, and the effort when the agent offers a `thought_level` config option.
   Any other change answers `restart_needed` and changes nothing. Called again with `confirm`, shed restarts the

@@ -147,6 +147,7 @@ fn send_example() -> (Value, Value) {
     let params = SendParams {
         name: "build".into(),
         text: "make lint".into(),
+        attachments: vec!["1-lint.log".into()],
         ..SendParams::default()
     };
     (to_value(params).unwrap(), json!({}))
