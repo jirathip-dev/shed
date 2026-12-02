@@ -342,6 +342,9 @@ All notable changes to this project are documented here. The format follows
   carries `turns` (prompt turns completed) and, for the last turn and the session, the time spent
   `generating_ms`, in `tools_ms` and `waiting_ms` (asks, usage limits), and `output_rate` (output tokens per
   generating second, with token counts). `shed ls` shows the session's rate as `TOK/S`.
+- Account end dates: `shed account set <provider> <name> --ends YYYY-MM-DD` (`account.set`; `--clear-ends`
+  drops it). From the day before, `auto` skips the account for new runs, `shed account ls` shows `ending`, then
+  `ended`, and the server warns once on its log. A sign-in from then on, or a later date, clears it.
 
 ### Changed
 

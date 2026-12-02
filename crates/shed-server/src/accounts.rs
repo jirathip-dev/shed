@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -159,8 +160,11 @@ pub(crate) async fn beat(registry: Shared) {
         let store = Store::beside(&path);
         let read = move || {
             let store = Store::beside(&path);
-            let all = records_in(&dir).into_iter().map(|r| (store.ls(&r), r));
-            all.collect::<Vec<_>>()
+            let all: Vec<_> = (records_in(&dir).into_iter())
+                .map(|r| (store.ls(&r), r))
+                .collect();
+            warn_ending(&store, &all, clock::unix_now());
+            all
         };
         let Ok(all) = blocking(read).await else {
             continue;
@@ -175,6 +179,16 @@ pub(crate) async fn beat(registry: Shared) {
         for (accounts, record) in all {
             let run = |a: &Account| reg.runs(&record.id, &a.name) > 0;
             listed(&reg, &record, accounts.into_iter().filter(run).collect());
+        }
+    }
+}
+
+fn warn_ending(store: &Store, all: &[(Vec<Account>, Provider)], now: u64) {
+    for (accounts, record) in all {
+        for a in accounts {
+            if let Ok(Some(why)) = store.ending(record, &a.name, now) {
+                writeln!(std::io::stderr(), "shed serve: {why}").ok();
+            }
         }
     }
 }
@@ -419,5 +433,8 @@ async fn checked(
     if let Some(token) = token {
         store.save_token(&provider, &name, &token).ok();
     }
-    check::status(&store, &provider, &name, &home()).await.ok();
+    let read = check::status(&store, &provider, &name, &home()).await;
+    if read.is_ok_and(|a| a.state == crate::proto::AccountState::Ready) {
+        store.signed_in(&provider, &name, clock::unix_now()).ok();
+    }
 }

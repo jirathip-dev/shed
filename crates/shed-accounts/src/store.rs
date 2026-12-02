@@ -7,8 +7,8 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use shed_proto::{
-    Account, AccountAdd, AccountState, Balance, Drift, ErrorCode, Money, Provider, RpcError, Spend,
-    SpendSource, TokenInfo, Tokens, Usage,
+    Account, AccountAdd, AccountEnd, AccountState, Balance, Drift, EndPhase, ErrorCode, Money,
+    Provider, RpcError, Spend, SpendSource, TokenInfo, Tokens, Usage, day_start,
 };
 
 use crate::token::{self, Token};
@@ -17,6 +17,8 @@ use crate::token::{self, Token};
 pub const DEFAULT: &str = "default";
 
 static KEEPING: Mutex<()> = Mutex::new(());
+
+const DAY: u64 = 86_400;
 
 /// What shed last read of one account.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -55,6 +57,30 @@ pub struct Reading {
     /// A session's auth failure; only `unauthed` writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unauthed: Option<Unauthed>,
+    /// Its end date; only `set_ends`, `signed_in` and `ending` write it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<Ends>,
+}
+
+/// The owner's end date for an account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ends {
+    /// `YYYY-MM-DD`, in UTC.
+    pub on: String,
+    /// The owner was warned it is ending.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub warned: bool,
+}
+
+impl Ends {
+    fn shown(&self, token: Option<&TokenInfo>, now: u64) -> Option<AccountEnd> {
+        let day = day_start(&self.on)?;
+        let fresh_token = token.is_some_and(|t| t.saved_at.saturating_add(DAY) >= day);
+        (!fresh_token).then(|| AccountEnd {
+            on: self.on.clone(),
+            phase: EndPhase::of(day, now),
+        })
+    }
 }
 
 /// A live session on the account said its login is gone.
@@ -267,6 +293,16 @@ impl Store {
     }
 
     pub fn account(&self, provider: &Provider, name: &str) -> Result<Account, RpcError> {
+        self.account_at(provider, name, shed_core::clock::unix_now())
+    }
+
+    /// The account as it stands at `now`.
+    pub fn account_at(
+        &self,
+        provider: &Provider,
+        name: &str,
+        now: u64,
+    ) -> Result<Account, RpcError> {
         let folder = self.folder(provider, name)?;
         let key = format!("{}/{name}", provider.agent);
         let reading = self.readings().remove(&key).unwrap_or_default();
@@ -275,7 +311,8 @@ impl Store {
             rejected: reading.rejected == Some(t.saved_at),
             ..t
         });
-        let limited_until = (reading.limited_until).filter(|t| *t > shed_core::clock::unix_now());
+        let limited_until = (reading.limited_until).filter(|t| *t > now);
+        let ends = (reading.ends.as_ref()).and_then(|e| e.shown(token.as_ref(), now));
         let drifted = reading.drift == Some(Drift::Drifted);
         let unauthed = (reading.unauthed.as_ref()).filter(|u| !u.cleared(&reading, token.as_ref()));
         let state = match reading.state {
@@ -312,12 +349,19 @@ impl Store {
             runs: 0,
             login: None,
             preferred: reading.preferred,
+            ends,
         })
     }
 
     /// The provider's accounts, `default` first, then by name.
     #[must_use]
     pub fn ls(&self, provider: &Provider) -> Vec<Account> {
+        self.ls_at(provider, shed_core::clock::unix_now())
+    }
+
+    /// [`Store::ls`] at `now`.
+    #[must_use]
+    pub fn ls_at(&self, provider: &Provider, now: u64) -> Vec<Account> {
         let dir = self.root.join(&provider.agent);
         let mut names: Vec<String> = (fs::read_dir(dir).into_iter().flatten().flatten())
             .filter_map(|e| e.file_name().into_string().ok())
@@ -332,7 +376,7 @@ impl Store {
         let default = (provider.config_dir_var.is_some()).then(|| DEFAULT.to_owned());
         let names = default.into_iter().chain(names);
         names
-            .filter_map(|n| self.account(provider, &n).ok())
+            .filter_map(|n| self.account_at(provider, &n, now).ok())
             .collect()
     }
 
@@ -343,12 +387,14 @@ impl Store {
             let spend = was.and_then(|r| r.spend.clone());
             let fell = was.and_then(|r| r.fell.clone());
             let unauthed = was.and_then(|r| r.unauthed.clone());
+            let ends = was.and_then(|r| r.ends.clone());
             all.insert(
                 key,
                 Reading {
                     spend,
                     fell,
                     unauthed,
+                    ends,
                     ..reading
                 },
             );
@@ -413,6 +459,72 @@ impl Store {
         let key = format!("{}/{name}", provider.agent);
         let session = session.to_owned();
         self.update(|all| all.entry(key).or_default().unauthed = Some(Unauthed { session, at }))
+    }
+
+    /// Sets the account's end date (`YYYY-MM-DD`, UTC), or clears it.
+    pub fn set_ends(
+        &self,
+        provider: &Provider,
+        name: &str,
+        on: Option<&str>,
+    ) -> Result<(), RpcError> {
+        self.folder(provider, name)?;
+        if on.is_some_and(|d| day_start(d).is_none()) {
+            return Err(bad("an end date is YYYY-MM-DD"));
+        }
+        let key = format!("{}/{name}", provider.agent);
+        self.update(|all| {
+            let reading = all.entry(key).or_default();
+            let same = |e: &&Ends| Some(e.on.as_str()) == on;
+            let warned = reading.ends.as_ref().filter(same).is_some_and(|e| e.warned);
+            reading.ends = on.map(|on| Ends {
+                on: on.to_owned(),
+                warned,
+            });
+        })
+    }
+
+    /// A sign-in at `at`: it clears an end date whose last day has begun.
+    pub fn signed_in(&self, provider: &Provider, name: &str, at: u64) -> Result<(), RpcError> {
+        let key = format!("{}/{name}", provider.agent);
+        self.update(|all| {
+            let Some(reading) = all.get_mut(&key) else {
+                return;
+            };
+            let day = reading.ends.as_ref().and_then(|e| day_start(&e.on));
+            if day.is_some_and(|d| EndPhase::of(d, at) != EndPhase::Ends) {
+                reading.ends = None;
+            }
+        })
+    }
+
+    /// The warning for an account whose end date's last day has begun at `now`, once per date.
+    pub fn ending(
+        &self,
+        provider: &Provider,
+        name: &str,
+        now: u64,
+    ) -> Result<Option<String>, RpcError> {
+        if (self.reading(provider, name).ends).is_none_or(|e| e.warned) {
+            return Ok(None);
+        }
+        let account = self.account_at(provider, name, now)?;
+        let Some(end) = account.ends.filter(|e| e.phase != EndPhase::Ends) else {
+            return Ok(None);
+        };
+        let key = format!("{}/{name}", provider.agent);
+        let mut fresh = false;
+        self.update(|all| {
+            let held = all.get_mut(&key).and_then(|r| r.ends.as_mut());
+            if let Some(ends) = held.filter(|e| e.on == end.on && !e.warned) {
+                (ends.warned, fresh) = (true, true);
+            }
+        })?;
+        let why = format!(
+            "account {}/{name} ends {}: auto no longer picks it; sign in again or set a later date",
+            provider.agent, end.on
+        );
+        Ok(fresh.then_some(why))
     }
 
     pub fn reject(&self, provider: &Provider, name: &str) -> Result<bool, RpcError> {
@@ -480,7 +592,7 @@ pub(crate) mod tests {
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::{Path, PathBuf};
 
-    use shed_proto::{AccountAdd, AccountState, ErrorCode, Provider};
+    use shed_proto::{AccountAdd, AccountState, EndPhase, ErrorCode, Provider};
 
     use super::Store;
 
@@ -591,6 +703,76 @@ pub(crate) mod tests {
             (AccountState::Ready, "in".to_owned())
         );
         assert_eq!(pick(), "a");
+    }
+
+    #[test]
+    fn auto_skips_an_account_from_the_day_before_its_end_and_warns_once() {
+        let dir = temp("store-ends");
+        let store = Store::beside(&dir.path().join("state.json"));
+        let p = provider();
+        let ready = super::Reading {
+            state: AccountState::Ready,
+            checked_at: Some(100),
+            ..super::Reading::default()
+        };
+        for name in ["a", "b"] {
+            store.add(&p, &add(name, None)).expect("added");
+            store.keep(&p, name, ready.clone()).expect("kept");
+        }
+        store.prefer(&p, Some("a")).expect("preferred");
+        let end = shed_proto::day_start("2027-01-01").expect("a date");
+        let (before, inside) = (end - super::DAY - 1, end - super::DAY);
+        let pick = |now| crate::choice::pick(&store.ls_at(&p, now), None, now).expect("picked");
+        let phase = |now| {
+            store
+                .account_at(&p, "a", now)
+                .expect("a")
+                .ends
+                .map(|e| e.phase)
+        };
+        assert!(store.set_ends(&p, "a", Some("2027-1-1")).is_err());
+        store.set_ends(&p, "a", Some("2027-01-01")).expect("set");
+        store
+            .keep(&p, "a", ready.clone())
+            .expect("a reading keeps it");
+        assert_eq!(phase(before), Some(EndPhase::Ends));
+        assert_eq!(pick(before), "a");
+        assert_eq!(store.ending(&p, "a", before).expect("read"), None);
+        assert_eq!(phase(inside), Some(EndPhase::Ending));
+        assert_eq!(phase(end), Some(EndPhase::Ended));
+        assert_eq!(pick(inside), "b");
+        let warned = store.ending(&p, "a", inside).expect("read");
+        assert!(warned.is_some_and(|w| w.starts_with("account fake/a ends 2027-01-01")));
+        assert_eq!(store.ending(&p, "a", inside + 60).expect("read"), None);
+        store
+            .set_ends(&p, "a", Some("2027-01-01"))
+            .expect("the same date");
+        assert_eq!(store.ending(&p, "a", inside + 120).expect("read"), None);
+        store
+            .signed_in(&p, "a", before)
+            .expect("an earlier sign-in");
+        assert_eq!(phase(inside), Some(EndPhase::Ending));
+        store.signed_in(&p, "a", inside + 180).expect("a sign-in");
+        assert_eq!(phase(inside), None);
+        assert_eq!(pick(inside), "a");
+        store
+            .set_ends(&p, "a", Some("2027-01-01"))
+            .expect("set again");
+        assert_eq!(pick(inside), "b");
+        store
+            .set_ends(&p, "a", Some("2027-02-01"))
+            .expect("a later date");
+        assert_eq!(pick(inside), "a");
+        let later = shed_proto::day_start("2027-02-01").expect("a date") - super::DAY;
+        assert!(store.ending(&p, "a", later).expect("read").is_some());
+        let token = store.token_file(&p, "a");
+        fs::write(&token, "t").expect("token");
+        let file = fs::File::options().write(true).open(&token).expect("open");
+        let saved = std::time::UNIX_EPOCH + std::time::Duration::from_secs(later + 1);
+        file.set_modified(saved).expect("mtime");
+        assert_eq!(phase(later + 2), None, "a new token");
+        store.set_ends(&p, "b", None).expect("cleared");
+        assert_eq!(store.account_at(&p, "b", inside).expect("b").ends, None);
     }
 
     #[test]

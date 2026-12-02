@@ -13,13 +13,13 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{Map, Value};
 pub use shed_proto as proto;
 use shed_proto::{
-    Account, AccountAdd, AccountAnswer, AccountLogin, AccountMoves, AccountName, AccountUse,
-    AccountsParams, AcpSession, AgentInfo, Dest, EmitParams, ErrorCode, ExecParams, ExecResult,
-    FileParams, Handover, HandoverCheckParams, HandoverParams, Input, Install, KeyId, KeysParams,
-    Link, Login, LsParams, MachineParams, MachineStats, MatchParams, Matched, Method, ModelParams,
-    Proc, ProxyKey, ReadParams, ReadResult, Release, Report, ReportParams, Reported, ResizeParams,
-    RunParams, SavedSecret, SecretName, SecretSet, SendParams, Source, Stage, StateParams,
-    StatsParams, Swap, Target, TerminalInfo, WaitParams, WaitResult, frame,
+    Account, AccountAdd, AccountAnswer, AccountLogin, AccountMoves, AccountName, AccountSet,
+    AccountUse, AccountsParams, AcpSession, AgentInfo, Dest, EmitParams, ErrorCode, ExecParams,
+    ExecResult, FileParams, Handover, HandoverCheckParams, HandoverParams, Input, Install, KeyId,
+    KeysParams, Link, Login, LsParams, MachineParams, MachineStats, MatchParams, Matched, Method,
+    ModelParams, Proc, ProxyKey, ReadParams, ReadResult, Release, Report, ReportParams, Reported,
+    ResizeParams, RunParams, SavedSecret, SecretName, SecretSet, SendParams, Source, Stage,
+    StateParams, StatsParams, Swap, Target, TerminalInfo, WaitParams, WaitResult, frame,
 };
 
 pub use conn::{Conn, Error, notification, once};
@@ -287,6 +287,10 @@ pub trait Calls {
 
     fn account_rm(&self, provider: &str, name: &str) -> Result<(), Error> {
         unit(self, Method::AccountRm, &account(provider, name))
+    }
+
+    fn account_set(&self, params: &AccountSet) -> Result<Account, Error> {
+        typed(self, Method::AccountSet, params)
     }
 
     fn account_use(&self, provider: &str, name: Option<&str>) -> Result<AccountMoves, Error> {
