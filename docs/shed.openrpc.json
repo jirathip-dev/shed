@@ -396,6 +396,38 @@
       }
     },
     {
+      "name": "agents.install",
+      "description": "Install agent `id` from the registry, or update it to the registry's version, as `shed agents add <id> --update` does, in a terminal `agents-install-<id>`: its output is the progress, its exit code the outcome, and `agents` lists the result. A second call while it runs returns the same terminal. Only a local-socket client may call it, as it runs installers on the host: a machine link's connection (a paired or linked client) is `LOCAL_ONLY` and nothing runs.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The ACP agent id."
+          }
+        },
+        {
+          "name": "registry",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The registry to read, a URL or a file (default the ACP registry)."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TerminalInfo"
+        }
+      }
+    },
+    {
       "name": "agents.match",
       "description": "Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, as an ACP lane would read them. An agent with no record matches nothing.",
       "paramStructure": "by-name",
@@ -5186,33 +5218,6 @@
         ],
         "description": "An agent's medians over its last `$SHED_MEDIAN_OF` (default 20) ACP sessions that got a first token."
       },
-      "Matched": {
-        "type": "object",
-        "properties": {
-          "limit": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The first line that says a usage limit was hit (the state `rate-limited`)."
-          },
-          "resets": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The reset time that line gives."
-          },
-          "auth": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The first line that says the login expired."
-          }
-        },
-        "description": "`agents.match` result: the lines the agent's rules find."
-      },
       "TerminalInfo": {
         "type": "object",
         "properties": {
@@ -5783,6 +5788,33 @@
           "name"
         ],
         "description": "A child's link to the terminal that started it."
+      },
+      "Matched": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first line that says a usage limit was hit (the state `rate-limited`)."
+          },
+          "resets": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reset time that line gives."
+          },
+          "auth": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first line that says the login expired."
+          }
+        },
+        "description": "`agents.match` result: the lines the agent's rules find."
       },
       "FindResult": {
         "type": "object",
@@ -8814,6 +8846,10 @@
       "SANDBOX_MISSING": {
         "code": -32023,
         "message": "SANDBOX_MISSING"
+      },
+      "LOCAL_ONLY": {
+        "code": -32024,
+        "message": "LOCAL_ONLY"
       },
       "INVALID_REQUEST": {
         "code": -32600,

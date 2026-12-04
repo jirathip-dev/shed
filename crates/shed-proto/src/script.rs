@@ -201,6 +201,7 @@ impl Method {
             | Self::InstallStage
             | Self::InstallSwap
             | Self::InstallBack
+            | Self::AgentsInstall
             | Self::ProxyRelay
             | Self::SecretSet
             | Self::Script => Access::Refused,

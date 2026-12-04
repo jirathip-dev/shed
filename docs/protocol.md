@@ -132,6 +132,15 @@ Each agent shed has a provider record for or has installed, by id, as `shed agen
 {"jsonrpc":"2.0","id":1,"result":[{"icon":"https://example.com/fake.svg","id":"fake-acp","installed":{"cmd":["npx","-y","fake-acp@0.1.0"],"distribution":"npx","icon":"https://example.com/fake.svg","id":"fake-acp","name":"Fake Agent","version":"0.1.0"},"medians":{"first_token_ms":1900,"ready_ms":2500,"sessions":20},"name":"Fake","provider":{"agent":"fake","auth_failures":["fake: login gone"],"balance":null,"cache":{"api":300,"api_vars":["FAKE_API_KEY"],"plan":3600},"caller":false,"caller_var":null,"config_dir_var":"FAKE_HOME","credentials":null,"default_folder":null,"driver":"acp","effort_args":["--effort","{effort}"],"efforts":["low","high"],"env":{},"execute":{"command_keys":["command"],"cwd_keys":["cwd"]},"icon":null,"id":"fake-acp","install":"npm install -g fake-agent","limit":["fake: limit hit"],"login":"fake login","login_share":null,"logout":"fake logout","model_args":["--model","{model}"],"model_env":null,"models":[["fast","Fast"]],"name":"Fake","price":null,"proxy":null,"quota":{"cache_read":"cachedInputTokens","cache_write":"cachedWriteTokens","input":"inputTokens","output":"outputTokens","path":["quota","token_count"]},"remote_login":null,"resets":["back at "],"sandbox":null,"scrub":[],"session_files":[],"settings_var":null,"setup_files":[],"setup_ignore":[],"stale_lock":null,"status":"fake login status","status_read":null,"stream":null,"token":null,"token_var":"FAKE_TOKEN","usage":null},"source":"/home/me/.config/shed/providers/fake.toml"}]}
 ```
 
+### `agents.install`
+
+Install agent `id` from the registry, or update it to the registry's version, as `shed agents add <id> --update` does, in a terminal `agents-install-<id>`: its output is the progress, its exit code the outcome, and `agents` lists the result. A second call while it runs returns the same terminal. Only a local-socket client may call it, as it runs installers on the host: a machine link's connection (a paired or linked client) is `LOCAL_ONLY` and nothing runs.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"agents.install","params":{"id":"claude-acp"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["/usr/local/bin/shed","agents","add","claude-acp","--update"],"cwd":"/home/user/project","exit":null,"keep":false,"labels":{},"name":"agents-install-claude-acp","pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"shed-desktop","state":"running"}}
+```
+
 ### `agents.match`
 
 Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, as an ACP lane would read them. An agent with no record matches nothing.
@@ -688,6 +697,7 @@ An error's `message` starts with its name: `NAME: detail`.
 | -32021 | `UNSTAGED` |
 | -32022 | `SECRET_STORE` |
 | -32023 | `SANDBOX_MISSING` |
+| -32024 | `LOCAL_ONLY` |
 | -32600 | `INVALID_REQUEST` |
 | -32601 | `NO_SUCH_METHOD` |
 | -32602 | `INVALID_PARAMS` |

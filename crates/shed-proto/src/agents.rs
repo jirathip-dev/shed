@@ -392,3 +392,15 @@ pub struct Matched {
     /// The first line that says the login expired.
     pub auth: Option<String>,
 }
+
+/// `agents.install` params: the agent to install, or to update to the registry's version.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AgentsInstall {
+    /// The ACP agent id.
+    pub id: String,
+    /// The registry to read, a URL or a file (default the ACP registry).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<String>,
+}

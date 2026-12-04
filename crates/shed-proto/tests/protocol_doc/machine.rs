@@ -6,8 +6,10 @@ use shed_proto::flow::{Class, Differs, FlowName, FlowReport, Mode};
 use shed_proto::{
     ExecParams, ExecResult, FileParams, Handover, HandoverCheckParams, HandoverParams, Hello, Link,
     LinkState, MachineParams, MachineStats, MemLevel, Method, Proc, Report, ReportParams, Sample,
-    Sandbox, Span, StatsParams,
+    Sandbox, Span, State, StatsParams, TerminalInfo,
 };
+
+use crate::terminal::info;
 
 fn links_example() -> (Value, Value) {
     let link = |state, error: Option<&str>| Link {
@@ -216,6 +218,7 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
             install(Some("drover 0.4.0 (1a2b3c4)")),
         ),
         Method::InstallSwap => (json!({"dest": DROVER, "build": "1a2b3c4"}), install(None)),
+        Method::AgentsInstall => (json!({"id": "claude-acp"}), agents_install()),
         _ => return None,
     })
 }
@@ -228,6 +231,26 @@ fn source() -> Value {
 
 fn install(staged: Option<&str>) -> Value {
     json!({"live": "drover 0.4.0 (4254d78)", "staged": staged, "prev": null})
+}
+
+fn agents_install() -> Value {
+    let cmd = [
+        "/usr/local/bin/shed",
+        "agents",
+        "add",
+        "claude-acp",
+        "--update",
+    ];
+    to_value(TerminalInfo {
+        name: "agents-install-claude-acp".into(),
+        labels: BTreeMap::new(),
+        cmd: cmd.map(Into::into).into(),
+        keep: false,
+        parent: None,
+        source: Some("shed-desktop".into()),
+        ..info(State::Running)
+    })
+    .unwrap()
 }
 
 fn handover() -> Value {

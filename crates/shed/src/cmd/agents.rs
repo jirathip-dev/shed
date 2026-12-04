@@ -4,6 +4,7 @@ use shed_server::runner::ExitCode;
 use shed_server::{agents, lane};
 
 use crate::cx::{Cx, On};
+use crate::out;
 
 pub const ON: On = On::No;
 
@@ -19,6 +20,8 @@ enum Action {
         id: String,
         #[arg(long, value_name = "SRC", default_value = agents::REGISTRY)]
         registry: String,
+        #[arg(long)]
+        update: bool,
     },
     Rm {
         id: String,
@@ -50,8 +53,12 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
                     .collect()
             })
         }
-        Some(Action::Add { id, registry }) => {
-            let agent = agents::add(&paths.state, &id, &registry)?;
+        Some(Action::Add {
+            id,
+            registry,
+            update,
+        }) => {
+            let agent = agents::add(&paths.state, &id, &registry, update, &|s| out::err(s))?;
             cx.print(&agent, || format!("installed {}", line(&agent)))
         }
         Some(Action::Rm { id }) => {

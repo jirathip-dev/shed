@@ -1,8 +1,12 @@
+use std::os::unix::net::UnixStream;
 use std::process::Command;
 
 use serde_json::{Value, json};
+use shed_client::Conn;
+use shed_server::Paths;
+use shed_server::proto::{ErrorCode, Method};
 
-use crate::common::temp_dir;
+use crate::common::{Server, eventually, temp_dir};
 use crate::{ok, registry, shed};
 
 #[test]
@@ -171,4 +175,64 @@ fn agents_json_carries_each_records_execute_keys_and_an_override_replaces_them()
         Some(json!({"command_keys": ["CommandLine"], "cwd_keys": ["Cwd"]}))
     );
     assert_eq!(execute("deepseek"), None);
+}
+
+#[test]
+fn agents_install_runs_add_for_a_local_client_and_refuses_a_link() {
+    let dir = temp_dir("acp-agents-install");
+    let reg = registry(&dir);
+    let _server = Server::start(&dir);
+    let socket = Paths::in_dir(&dir).socket;
+    let params = json!({"id": "fake", "registry": reg});
+    let stream = UnixStream::connect(&socket).expect("connect");
+    let mut linked = Conn::over_link(stream).expect("a link's hello");
+    let refused = linked.call::<_, Value>(Method::AgentsInstall, &params);
+    assert_eq!(
+        refused.expect_err("refused").code(),
+        Some(ErrorCode::LocalOnly)
+    );
+    let mut local = Conn::connect(&socket).expect("connect");
+    let none = local.call::<_, Value>(Method::Get, &json!({"name": "agents-install-fake"}));
+    assert_eq!(
+        none.expect_err("no terminal").code(),
+        Some(ErrorCode::NoSuchTerminal)
+    );
+    assert!(!dir.join("agents").exists() && !ok(&dir, &["agents"]).contains("fake"));
+
+    let started: Value = local
+        .call(Method::AgentsInstall, &params)
+        .expect("installs");
+    assert_eq!(started["name"], "agents-install-fake", "{started}");
+    let done = |version: &str| {
+        let exited = || {
+            let info: Value =
+                serde_json::from_str(&ok(&dir, &["--json", "get", "agents-install-fake"]))
+                    .expect("JSON");
+            (info["state"] == "exited").then(|| info["exit"].clone())
+        };
+        eventually("the install's exit", || exited().is_some());
+        assert_eq!(exited(), Some(json!(0)));
+        let shown = ok(&dir, &["read", "agents-install-fake"]);
+        assert!(
+            shown.contains(&format!("installed fake {version} (binary)")),
+            "{shown}"
+        );
+        shown
+    };
+    let shown = done("0.1.0");
+    assert!(
+        shown.contains("reading ") && shown.contains("downloading file://"),
+        "{shown}"
+    );
+    assert!(dir.join("agents/fake/0.1.0/fake-acp").is_file());
+
+    let mut listed: Value =
+        serde_json::from_slice(&std::fs::read(&reg).expect("registry")).expect("JSON");
+    listed["agents"][0]["version"] = "0.2.0".into();
+    std::fs::write(&reg, listed.to_string()).expect("write the registry");
+    let _: Value = local.call(Method::AgentsInstall, &params).expect("updates");
+    done("0.2.0");
+    assert!(dir.join("agents/fake/0.2.0/fake-acp").is_file());
+    assert!(!dir.join("agents/fake/0.1.0").exists());
+    assert!(ok(&dir, &["agents"]).starts_with("fake 0.2.0 (binary)"));
 }

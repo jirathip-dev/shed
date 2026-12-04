@@ -20,7 +20,7 @@ fn fail(e: impl std::fmt::Display) -> Error {
     Error::Agents(e.to_string())
 }
 
-fn safe(s: &str) -> bool {
+pub(crate) fn safe(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with('.')
         && s.chars()
@@ -105,10 +105,11 @@ fn with_env(entry: &Value, cmd: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-fn install_binary(entry: &Value, dir: &Path) -> Result<Vec<String>, Error> {
+fn install_binary(entry: &Value, dir: &Path, say: &dyn Fn(&str)) -> Result<Vec<String>, Error> {
     let url = entry["archive"]
         .as_str()
         .ok_or_else(|| fail("no archive"))?;
+    say(&format!("downloading {url}"));
     let archive = dir.join(url.rsplit('/').next().unwrap_or("archive"));
     fs::create_dir_all(dir)?;
     run(
@@ -124,6 +125,7 @@ fn install_binary(entry: &Value, dir: &Path) -> Result<Vec<String>, Error> {
             return Err(fail(format!("{url}: sha256 mismatch")));
         }
     }
+    say(&format!("unpacking into {}", dir.display()));
     if Path::new(url)
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
@@ -141,7 +143,8 @@ fn install_binary(entry: &Value, dir: &Path) -> Result<Vec<String>, Error> {
         .collect())
 }
 
-fn install_npx(package: &str, dir: &Path) -> Result<String, Error> {
+fn install_npx(package: &str, dir: &Path, say: &dyn Fn(&str)) -> Result<String, Error> {
+    say(&format!("npm install {package}"));
     let prefix = format!("--prefix={}", dir.display());
     let args = ["install", "--no-audit", "--no-fund", &prefix, package];
     run("npm", &args.map(Path::new))?;
@@ -188,18 +191,27 @@ fn fill(agents: &mut [Agent], registry: &Value) -> bool {
     changed
 }
 
-pub fn add(state: &Path, id: &str, source: &str) -> Result<Agent, Error> {
+/// Install agent `id` from the registry at `source`; `update` moves an installed one to the registry's version.
+pub fn add(
+    state: &Path,
+    id: &str,
+    source: &str,
+    update: bool,
+    say: &dyn Fn(&str),
+) -> Result<Agent, Error> {
     if !safe(id) {
         return Err(fail(format!("bad agent id {id:?}")));
     }
     let mut agents = list(state)?;
+    say(&format!("reading {source}"));
     let registry = fetch(source).and_then(|b| Ok(serde_json::from_slice::<Value>(&b)?));
     if let Ok(registry) = &registry
         && fill(&mut agents, registry)
     {
         save(state, agents.clone())?;
     }
-    if let Some(a) = agents.iter().find(|a| a.id == id) {
+    let installed = agents.iter().find(|a| a.id == id).cloned();
+    if let Some(a) = installed.as_ref().filter(|_| !update) {
         return Err(fail(format!(
             "{id} is installed at {}; rm it first to change versions",
             a.version
@@ -212,14 +224,23 @@ pub fn add(state: &Path, id: &str, source: &str) -> Result<Agent, Error> {
     if !safe(&version) {
         return Err(fail(format!("{id}: bad version {version:?}")));
     }
+    if let Some(a) = installed.as_ref().filter(|a| a.version == version) {
+        return Ok(a.clone());
+    }
     let dist = &entry["distribution"];
     let binary = dist.get("binary").and_then(|b| b.get(platform()));
     let dir = state.with_file_name("agents").join(id).join(&version);
     let (distribution, cmd) = if let Some(binary) = binary.filter(|b| b.is_object()) {
-        ("binary", with_env(binary, install_binary(binary, &dir)?))
+        (
+            "binary",
+            with_env(binary, install_binary(binary, &dir, say)?),
+        )
     } else if let Some(package) = dist.pointer("/npx/package").and_then(Value::as_str) {
         let args = strings(dist.pointer("/npx/args").unwrap_or(&Value::Null));
-        let cmd = [vec!["node".to_owned(), install_npx(package, &dir)?], args];
+        let cmd = [
+            vec!["node".to_owned(), install_npx(package, &dir, say)?],
+            args,
+        ];
         ("npx", with_env(&dist["npx"], cmd.concat()))
     } else if let Some(package) = dist.pointer("/uvx/package").and_then(Value::as_str) {
         let cmd = [
@@ -241,8 +262,15 @@ pub fn add(state: &Path, id: &str, source: &str) -> Result<Agent, Error> {
         name: text(entry, "name"),
         icon: text(entry, "icon"),
     };
+    agents.retain(|a| a.id != id);
     agents.push(agent.clone());
     save(state, agents)?;
+    if let Some(old) = installed.filter(|a| safe(&a.version)) {
+        let old = state.with_file_name("agents").join(id).join(old.version);
+        if old.is_dir() {
+            fs::remove_dir_all(&old)?;
+        }
+    }
     Ok(agent)
 }
 
