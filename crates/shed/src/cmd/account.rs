@@ -3,17 +3,17 @@ use std::io::BufRead as _;
 use std::path::PathBuf;
 
 use clap::Subcommand;
-use shed_client::Calls as _;
+use shed_client::{Calls as _, Conn};
 use shed_server::proto::{
-    Account, AccountAdd, AccountAnswer, AccountLogin, AccountSet, Drift, Login, LoginAnswer,
-    SendParams, State,
+    Account, AccountAdd, AccountAnswer, AccountLogin, AccountMoves, AccountName, AccountSet,
+    AccountUse, AccountsParams, Drift, Login, LoginAnswer, Method, SendParams, State,
 };
 use shed_server::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 use crate::out;
 
-pub const ON: On = On::No;
+pub const ON: On = On::Link;
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -95,10 +95,20 @@ fn table(list: &[Account]) -> String {
 }
 
 pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
-    let shed = cx.server.connect(None)?;
+    let mut shed = cx.server.connect(None)?;
+    let machine = cx.server.machine();
+    let named = |provider, name| AccountName {
+        provider,
+        name,
+        machine: machine.clone(),
+    };
     let account = match args.action {
         Action::Ls { provider } => {
-            let list = shed.accounts(provider.as_deref())?;
+            let params = AccountsParams {
+                provider,
+                machine: machine.clone(),
+            };
+            let list: Vec<Account> = shed.call(Method::AccountLs, &params)?;
             cx.print(&list, || table(&list))?;
             return Ok(ExitCode::SUCCESS);
         }
@@ -111,16 +121,22 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
                 provider,
                 name,
                 answer,
+                machine,
             })?;
             return Ok(ExitCode::SUCCESS);
         }
         Action::Rm { provider, name } => {
-            shed.account_rm(&provider, &name)?;
+            let _: serde_json::Value = shed.call(Method::AccountRm, &named(provider.clone(), name.clone()))?;
             out::line(format_args!("{provider}/{name} removed"));
             return Ok(ExitCode::SUCCESS);
         }
         Action::Use { provider, name, .. } => {
-            let moves = shed.account_use(&provider, name.as_deref())?;
+            let params = AccountUse {
+                provider,
+                name,
+                machine,
+            };
+            let moves: AccountMoves = shed.call(Method::AccountUse, &params)?;
             cx.print(&moves, || {
                 let mut out = String::new();
                 for t in &moves.moved {
@@ -146,10 +162,13 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
                 name,
                 folder,
                 token_file,
+                machine,
             };
             shed.account_add(&add)?
         }
-        Action::Status { provider, name } => shed.account_status(&provider, &name)?,
+        Action::Status { provider, name } => {
+            shed.call(Method::AccountStatus, &named(provider, name))?
+        }
         Action::Set {
             provider,
             name,
@@ -159,6 +178,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             provider,
             name,
             ends,
+            machine,
         })?,
         Action::Login {
             provider,
@@ -171,28 +191,39 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
                 name,
                 token,
                 remote,
+                machine: machine.clone(),
             };
-            let started = shed.account_login(&params)?;
-            match &started.link {
-                Some(link) => remote_login(cx, &params, &started, link)?,
-                None => login(cx, &started.terminal)?,
-            }
-            let account = shed.account_status(&params.provider, &params.name)?;
-            if account.drift == Some(Drift::Drifted) && !params.token {
-                let file = (account.line.strip_prefix("keychain and "))
-                    .and_then(|l| l.split_once(" disagree"))
-                    .map_or("the credentials file", |(f, _)| f);
-                anyhow::bail!(
-                    "login failed: login wrote {file} but the keychain item still differs: the keychain \
-                     is not writable from shed serve's session; {}",
-                    account.line
-                );
-            }
-            account
+            signed_in(cx, &mut shed, &params)?
         }
     };
     cx.print(&account, || table(std::slice::from_ref(&account)))?;
     Ok(ExitCode::SUCCESS)
+}
+
+
+fn signed_in(cx: &Cx<'_>, shed: &mut Conn, params: &AccountLogin) -> anyhow::Result<Account> {
+    let started = shed.account_login(params)?;
+    match &started.link {
+        Some(link) => remote_login(cx, params, &started, link)?,
+        None => login(cx, &started.terminal)?,
+    }
+    let status = AccountName {
+        provider: params.provider.clone(),
+        name: params.name.clone(),
+        machine: params.machine.clone(),
+    };
+    let account: Account = shed.call(Method::AccountStatus, &status)?;
+    if account.drift == Some(Drift::Drifted) && !params.token {
+        let file = (account.line.strip_prefix("keychain and "))
+            .and_then(|l| l.split_once(" disagree"))
+            .map_or("the credentials file", |(f, _)| f);
+        anyhow::bail!(
+            "login failed: login wrote {file} but the keychain item still differs: the keychain \
+             is not writable from shed serve's session; {}",
+            account.line
+        );
+    }
+    Ok(account)
 }
 
 fn remote_login(
@@ -219,6 +250,7 @@ fn remote_login(
             provider: params.provider.clone(),
             name: params.name.clone(),
             answer,
+            machine: params.machine.clone(),
         };
         shed.account_answer(&answer)?;
     }

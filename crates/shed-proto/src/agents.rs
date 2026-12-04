@@ -374,6 +374,15 @@ pub struct Medians {
     pub first_token_ms: u64,
 }
 
+/// `agents` params.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct AgentsParams {
+    /// Run it on this machine, over its held link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+}
+
 /// `agents.match` params: an agent's id and text to apply its rules to.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -382,6 +391,9 @@ pub struct MatchParams {
     pub id: String,
     /// The text, e.g. a pane's screen.
     pub text: String,
+    /// Run it on this machine, over its held link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// `agents.match` result: the lines the agent's rules find.

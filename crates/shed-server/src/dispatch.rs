@@ -297,9 +297,8 @@ mod tests {
             tail,
         ];
         let run = serde_json::json!({"name": "login", "cwd": "/", "cmd": cmd});
-        reg.run(serde_json::from_value(run).expect("run"), "test")
+        reg.run_redacted(serde_json::from_value(run).expect("run"), "test")
             .expect("run");
-        reg.mark_redacted("login");
         let reg = Arc::new(Mutex::new(reg));
         let open = || async {
             let (_, lines, write) = served(Arc::clone(&reg), false).await;

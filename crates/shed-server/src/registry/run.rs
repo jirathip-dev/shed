@@ -121,7 +121,41 @@ impl Registry {
         Ok((Some(injected), auto))
     }
 
-    pub(crate) fn run(&mut self, mut p: RunParams, source: &str) -> Result<TerminalInfo, RpcError> {
+    pub(crate) fn run(&mut self, p: RunParams, source: &str) -> Result<TerminalInfo, RpcError> {
+        self.start(p, source, false)
+    }
+
+    pub(crate) fn run_redacted(
+        &mut self,
+        p: RunParams,
+        source: &str,
+    ) -> Result<TerminalInfo, RpcError> {
+        self.start(p, source, true)
+    }
+
+    fn new_name(&self, name: Option<String>) -> Result<String, RpcError> {
+        match name {
+            Some(name) if !valid_name(&name) => Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "name must match [A-Za-z0-9._-]+",
+            )),
+            Some(name) if self.entries.contains_key(&name) => {
+                Err(RpcError::new(ErrorCode::NameTaken, name))
+            }
+            Some(name) => Ok(name),
+            None => Ok((1..=self.entries.len() + 1)
+                .map(|n| format!("t{n}"))
+                .find(|n| !self.entries.contains_key(n))
+                .unwrap_or_default()),
+        }
+    }
+
+    fn start(
+        &mut self,
+        mut p: RunParams,
+        source: &str,
+        redacted: bool,
+    ) -> Result<TerminalInfo, RpcError> {
         let bad = |what: &str| RpcError::new(ErrorCode::InvalidParams, what);
         if p.warm
             && (p.acp.is_none() || p.resume.is_some() || !p.env.is_empty() || p.sandbox.is_some())
@@ -149,24 +183,17 @@ impl Registry {
             };
             self.live(parent).map_err(gone)?;
         }
-        let name = match p.name.take() {
-            Some(name) if !valid_name(&name) => return Err(bad("name must match [A-Za-z0-9._-]+")),
-            Some(name) if self.entries.contains_key(&name) => {
-                return Err(RpcError::new(ErrorCode::NameTaken, name));
-            }
-            Some(name) => name,
-            None => (1..=self.entries.len() + 1)
-                .map(|n| format!("t{n}"))
-                .find(|n| !self.entries.contains_key(n))
-                .unwrap_or_default(),
-        };
+        let name = self.new_name(p.name.take())?;
         if let Some(spare) = recipe.and_then(|r| self.spares().find(|e| e.ready(&r))) {
             let spare = spare.info.name.clone();
             return self.take(&spare, name, p.labels, p.parent, source);
         }
-        let history = history(&self.path, &name);
+        let mut history = history(&self.path, &name);
         if let Some(log) = &history.log {
             fs::remove_file(log).ok();
+        }
+        if redacted {
+            history.log = None;
         }
         let mut vars: Vec<_> = p.env.clone().into_iter().collect();
         vars.push(("SHED".to_owned(), name.clone()));
@@ -213,7 +240,7 @@ impl Registry {
             session: None,
             parent: p.parent,
             mem_max_mb,
-            redacted: false,
+            redacted,
             auto,
             account: p.account,
             sandboxed,

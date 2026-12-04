@@ -83,6 +83,7 @@ fn add(name: &str, token_file: Option<PathBuf>, folder: Option<PathBuf>) -> Acco
         name: name.into(),
         folder,
         token_file,
+        machine: None,
     }
 }
 

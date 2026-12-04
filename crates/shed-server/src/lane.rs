@@ -370,6 +370,7 @@ impl Lane {
         let io = |e: shed_client::Error| RpcError::new(ErrorCode::Io, e.to_string());
         let params = AccountsParams {
             provider: Some(self.rules.agent.clone()),
+            machine: None,
         };
         let all: Vec<Account> = (Conn::connect(socket).map_err(io)?)
             .call(Method::AccountLs, &params)

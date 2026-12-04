@@ -596,6 +596,9 @@ pub struct AccountAdd {
     /// A setup token file on this host (0600), copied in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_file: Option<PathBuf>,
+    /// Run it on this machine, over its held link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// `account.status`, `account.login` and `account.rm` params.
@@ -606,6 +609,9 @@ pub struct AccountName {
     pub provider: String,
     /// The account.
     pub name: String,
+    /// Run it on this machine, over its held link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// `account.set` params.
@@ -619,6 +625,9 @@ pub struct AccountSet {
     /// Its end date, `YYYY-MM-DD` in UTC; none clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends: Option<String>,
+    /// Run it on this machine, over its held link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// `account.use` params.
@@ -630,6 +639,9 @@ pub struct AccountUse {
     /// The named account to prefer and move the lanes to; none drops the preference.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Run it on this machine, over its held link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// `account.use`'s result.
@@ -659,6 +671,9 @@ pub struct AccountsParams {
     /// Only this provider's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
+    /// Run it on this machine, over its held link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// `account.login`'s result.
@@ -692,6 +707,9 @@ pub struct AccountLogin {
     /// Run the record's `remote_login`: no browser on the host, the link handed back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remote: bool,
+    /// Run it on this machine, over its held link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// `account.answer` params.
@@ -704,6 +722,9 @@ pub struct AccountAnswer {
     pub name: String,
     /// The code, or the callback address, one line.
     pub answer: String,
+    /// Run it on this machine, over its held link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// A per-run key of the token proxy; never the key itself.

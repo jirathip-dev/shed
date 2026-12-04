@@ -6,6 +6,7 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
         provider,
         name,
         ends,
+        ..
     } = cx.params()?;
     let (store, record) = crate::accounts::open(cx, &provider).await?;
     let id = record.id.clone();

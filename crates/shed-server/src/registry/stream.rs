@@ -33,12 +33,6 @@ async fn pump(out: &mut OwnedWriteHalf, mut bytes: Vec<u8>, mut rx: Receiver<Arc
 }
 
 impl Registry {
-    pub(crate) fn mark_redacted(&mut self, name: &str) {
-        if let Some(e) = self.entries.get_mut(name) {
-            e.info.redacted = true;
-        }
-    }
-
     pub(crate) fn subscribe(&mut self, p: EventsParams, own: bool) -> Stream {
         let mut events = self.events.subscribe(p);
         events.own = own;

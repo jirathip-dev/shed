@@ -24,7 +24,22 @@ which account a terminal started on. The token stays in memory, like `run`'s `en
 `get`, state file or hibernated session. The bridge keeps the variables, so a wake and a server restart run the
 agent on the same account again.
 
-A run on another machine takes no `account` yet (`INVALID_PARAMS`): that comes with the token proxy.
+A run on another machine (`run`'s `machine`) takes `account` too: the token stays on this host and the
+[token proxy](token-proxy.md) signs the agent's calls for it.
+
+## Accounts on a linked machine: `machine`
+
+`account.ls`, `account.status`, `account.add`, `account.login`, `account.answer`, `account.use`, `account.rm`,
+`account.set`, `agents` and `agents.match` take `machine` (`shed account … --on <machine>`, `shed agents --on
+<machine>`), routed like `run`'s: the call runs on that machine, over its held link, against its own accounts,
+records and keychain, and the result is that machine's. Without `machine`: this host. An
+unknown or unreachable machine is the same `NO_LINK` error `run` gives for it.
+
+Nothing about an account crosses to the calling machine. A `--token` login runs the record's token command on
+that machine and saves the token there; the token is in no log, event or error on either side. A `--remote`
+login runs there too: its sign-in link comes back to open on the caller, and the code pasted there goes back
+by `account.answer` with the same `machine`; the credential is stored on that machine only. The login
+terminal is named `<machine>/login-<provider>-<name>` on the caller, like any terminal on a linked machine.
 
 ## The owner's switch: `shed account use`
 

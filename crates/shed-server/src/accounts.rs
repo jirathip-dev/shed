@@ -285,8 +285,7 @@ pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcEr
                 cols: (prefix.is_some() || remote.is_some()).then_some(1000),
                 ..RunParams::default()
             };
-            reg.run(run, &cx.session.source)?;
-            reg.mark_redacted(&terminal);
+            reg.run_redacted(run, &cx.session.source)?;
             let term = reg.fresh(&terminal);
             (terminal, term, true)
         }

@@ -17,6 +17,10 @@ use crate::proto::{ErrorCode, Event, Link, LinkState, Method, Request, Route, Rp
 use crate::{Error, Shared, lock};
 use shed_client::Conn;
 
+mod names;
+
+use names::named;
+
 pub(crate) struct Links {
     pub(crate) config: PathBuf,
     control: PathBuf,
@@ -126,29 +130,6 @@ pub(crate) fn remote(method: Method, request: &Request) -> Option<(String, Value
         None => _ = params.as_object_mut()?.remove(field),
     }
     Some((machine.to_owned(), params))
-}
-
-fn prefix(value: &mut Value, machine: &str) {
-    match value {
-        Value::Array(list) => list.iter_mut().for_each(|v| prefix(v, machine)),
-        Value::Object(o) => {
-            if let Some(Value::String(name)) = o.get_mut("name") {
-                *name = format!("{machine}/{name}");
-            }
-            if let Some(terminal) = o.get_mut("terminal") {
-                prefix(terminal, machine);
-            }
-            for key in ["top_cpu", "top_mem"] {
-                let procs = o.get_mut(key).and_then(Value::as_array_mut);
-                for p in procs.into_iter().flatten() {
-                    if let Some(Value::String(name)) = p.get_mut("terminal") {
-                        *name = format!("{machine}/{name}");
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
 }
 
 impl Default for Links {
@@ -291,7 +272,7 @@ impl Links {
                 }),
         };
         let mut value = answer??;
-        prefix(&mut value, machine);
+        named(method, &mut value, machine);
         Ok(value)
     }
 }

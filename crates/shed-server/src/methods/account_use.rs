@@ -2,7 +2,7 @@ use crate::call::{Call, Reply, blocking, json};
 use crate::proto::{AccountMoves, AccountUse};
 
 pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
-    let AccountUse { provider, name } = cx.params()?;
+    let AccountUse { provider, name, .. } = cx.params()?;
     let (store, record) = crate::accounts::open(cx, &provider).await?;
     let Some(name) = name else {
         blocking(move || store.prefer(&record, None)).await??;

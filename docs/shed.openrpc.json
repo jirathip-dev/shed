@@ -8,7 +8,7 @@
   "methods": [
     {
       "name": "account.add",
-      "description": "Make an account: an empty config folder of mode 0700 under `accounts/<provider>/<name>`, or with `folder` a link to that existing folder, adopted in place; a folder holding one of the record's `setup_files` is refused (`ACCOUNT_SETUP`). `token_file`, a file of mode 0600 on this host, is copied in as the account's setup token. The same call twice is one account.",
+      "description": "Make an account: an empty config folder of mode 0700 under `accounts/<provider>/<name>`, or with `folder` a link to that existing folder, adopted in place; a folder holding one of the record's `setup_files` is refused (`ACCOUNT_SETUP`). `token_file`, a file of mode 0600 on this host, is copied in as the account's setup token. The same call twice is one account. `machine` runs it on that machine against its own accounts and records, over its held link; `folder` and `token_file` are paths there and the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -48,6 +48,17 @@
             ],
             "description": "A setup token file on this host (0600), copied in."
           }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
+          }
         }
       ],
       "result": {
@@ -59,7 +70,7 @@
     },
     {
       "name": "account.answer",
-      "description": "The answer to the account's running remote login (`account.login` with `remote`), delivered the way its record's `remote_login.answer` says: `paste` types it into the login, `callback` fetches it on the host (only a `http://localhost:` or `http://127.0.0.1:` address); `none` takes no answer and is refused.",
+      "description": "The answer to the account's running remote login (`account.login` with `remote`), delivered the way its record's `remote_login.answer` says: `paste` types it into the login, `callback` fetches it on the host (only a `http://localhost:` or `http://127.0.0.1:` address); `none` takes no answer and is refused. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -85,6 +96,17 @@
             "type": "string",
             "description": "The code, or the callback address, one line."
           }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
+          }
         }
       ],
       "result": {
@@ -96,7 +118,7 @@
     },
     {
       "name": "account.login",
-      "description": "The record's `login` in a redacted terminal `login-<provider>-<name>` with the account's folder set; a second call while it runs returns the same terminal. shed kills it after 600 s; when it ends shed runs `account.status`. With `token`, the record's `token.command` runs instead, and shed saves the setup token it prints, read off the unredacted screen, to the account's 0600 token file. With `remote`, the record's `remote_login.command` (else `login`) runs with `open`, `xdg-open` and `BROWSER` shadowed so no browser opens on the host, and the call waits up to 30 s for the sign-in link: the result carries it and the one-time code unredacted, and `answer` says how `account.answer` finishes it; the terminal stays redacted.",
+      "description": "The record's `login` in a redacted terminal `login-<provider>-<name>` with the account's folder set; a second call while it runs returns the same terminal. shed kills it after 600 s; when it ends shed runs `account.status`. With `token`, the record's `token.command` runs instead, and shed saves the setup token it prints, read off the unredacted screen, to the account's 0600 token file. With `remote`, the record's `remote_login.command` (else `login`) runs with `open`, `xdg-open` and `BROWSER` shadowed so no browser opens on the host, and the call waits up to 30 s for the sign-in link: the result carries it and the one-time code unredacted, and `answer` says how `account.answer` finishes it; the terminal stays redacted. `machine` runs the login on that machine, over its held link: its terminal comes back as `<machine>/login-<provider>-<name>`, a `remote` link comes back to the caller, `account.answer` with the same `machine` finishes it there, and a saved token or credential stays on that machine.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -130,6 +152,17 @@
             "type": "boolean",
             "description": "Run the record's `remote_login`: no browser on the host, the link handed back."
           }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
+          }
         }
       ],
       "result": {
@@ -141,7 +174,7 @@
     },
     {
       "name": "account.ls",
-      "description": "The accounts, per provider `default` first, then in the order `auto` picks: what shed last read of each, its token's dates (never the token), the setup files its folder holds and the terminals on it. A reading older than the record's `usage.fresh` is read again in the background.",
+      "description": "The accounts, per provider `default` first, then in the order `auto` picks: what shed last read of each, its token's dates (never the token), the setup files its folder holds and the terminals on it. A reading older than the record's `usage.fresh` is read again in the background. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -153,6 +186,17 @@
               "null"
             ],
             "description": "Only this provider's."
+          }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
           }
         }
       ],
@@ -168,7 +212,7 @@
     },
     {
       "name": "account.rm",
-      "description": "The record's `logout`, then the account's folder (an adopted one: only its link), its token and its readings; refused for `default` and while its login runs.",
+      "description": "The record's `logout`, then the account's folder (an adopted one: only its link), its token and its readings; refused for `default` and while its login runs. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -186,6 +230,17 @@
             "type": "string",
             "description": "The account."
           }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
+          }
         }
       ],
       "result": {
@@ -197,7 +252,7 @@
     },
     {
       "name": "account.set",
-      "description": "Set a named account's end date (`ends`, `YYYY-MM-DD` in UTC; without it the date is cleared). From the day before it, `auto` picks the account no more (lanes already on it stay), `account.ls` shows it `ending`, then `ended`, and the server warns once per account and date on its log. A sign-in from then on (a login, or a newly saved token) clears the date; a later date moves it and warns again when that one nears.",
+      "description": "Set a named account's end date (`ends`, `YYYY-MM-DD` in UTC; without it the date is cleared). From the day before it, `auto` picks the account no more (lanes already on it stay), `account.ls` shows it `ending`, then `ended`, and the server warns once per account and date on its log. A sign-in from then on (a login, or a newly saved token) clears the date; a later date moves it and warns again when that one nears. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -226,6 +281,17 @@
             ],
             "description": "Its end date, `YYYY-MM-DD` in UTC; none clears it."
           }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
+          }
         }
       ],
       "result": {
@@ -237,7 +303,7 @@
     },
     {
       "name": "account.status",
-      "description": "Run the record's status command and usage probe for the account now, and keep what they say.",
+      "description": "Run the record's status command and usage probe for the account now, and keep what they say. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -254,6 +320,17 @@
           "schema": {
             "type": "string",
             "description": "The account."
+          }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
           }
         }
       ],
@@ -320,7 +397,7 @@
     },
     {
       "name": "account.use",
-      "description": "Make a named, ready account the provider's preferred one, which `auto` picks first while it is ready and not limited, and move every live ACP or stream lane of the provider on `auto` or `default` to it: the lane stops its agent (a busy one once its tool call ends), copies the session's `session_files` and loads the session on the account, now on `auto`; a lane that was mid-turn or rate-limited gets one prompt to go on. Refused for `default`, an unknown, signed-out, limited or set-up account. Without `name` it only drops the preference.",
+      "description": "Make a named, ready account the provider's preferred one, which `auto` picks first while it is ready and not limited, and move every live ACP or stream lane of the provider on `auto` or `default` to it: the lane stops its agent (a busy one once its tool call ends), copies the session's `session_files` and loads the session on the account, now on `auto`; a lane that was mid-turn or rate-limited gets one prompt to go on. Refused for `default`, an unknown, signed-out, limited or set-up account. Without `name` it only drops the preference. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -340,6 +417,17 @@
               "null"
             ],
             "description": "The named account to prefer and move the lanes to; none drops the preference."
+          }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
           }
         }
       ],
@@ -436,9 +524,21 @@
     },
     {
       "name": "agents",
-      "description": "Each agent shed has a provider record for or has installed, by id, as `shed agents --json` prints it: the record (its limit and login-expired lines, hooks and program facts), its `source` (`built-in` or the user file in `<config>/providers/` that adds or overrides it) and the installed adapter. A bad user file is skipped (`shed doctor` names it).",
+      "description": "Each agent shed has a provider record for or has installed, by id, as `shed agents --json` prints it: the record (its limit and login-expired lines, hooks and program facts), its `source` (`built-in` or the user file in `<config>/providers/` that adds or overrides it) and the installed adapter. A bad user file is skipped (`shed doctor` names it). `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
-      "params": [],
+      "params": [
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
+          }
+        }
+      ],
       "result": {
         "name": "result",
         "schema": {
@@ -483,7 +583,7 @@
     },
     {
       "name": "agents.match",
-      "description": "Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, as an ACP lane would read them. An agent with no record matches nothing.",
+      "description": "Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, as an ACP lane would read them. An agent with no record matches nothing. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -500,6 +600,17 @@
           "schema": {
             "type": "string",
             "description": "The text, e.g. a pane's screen."
+          }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
           }
         }
       ],

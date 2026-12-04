@@ -371,6 +371,10 @@ pub(crate) fn bound(method: Method, params: &Value) -> Option<Duration> {
     let timeout = timeout.and_then(|t| Duration::try_from_secs_f64(t).ok());
     match method {
         Method::Wait | Method::Script | Method::Exec => timeout.map(|t| t + CALL_BOUND),
+        Method::AccountLogin
+        | Method::AccountAnswer
+        | Method::AccountStatus
+        | Method::AccountRm => None,
         _ => Some(CALL_BOUND),
     }
 }

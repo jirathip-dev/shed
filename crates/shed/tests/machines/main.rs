@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+mod accounts;
 mod acp;
 #[path = "../common/mod.rs"]
 mod common;

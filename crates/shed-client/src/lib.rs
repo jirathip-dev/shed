@@ -54,7 +54,11 @@ fn target(name: &str) -> Target {
 
 fn account(provider: &str, name: &str) -> AccountName {
     let (provider, name) = (provider.to_owned(), name.to_owned());
-    AccountName { provider, name }
+    AccountName {
+        provider,
+        name,
+        machine: None,
+    }
 }
 
 fn names(list: &[&str]) -> Vec<String> {
@@ -201,7 +205,15 @@ pub trait Calls {
 
     fn matched(&self, id: &str, text: &str) -> Result<Matched, Error> {
         let (id, text) = (id.to_owned(), text.to_owned());
-        typed(self, Method::AgentsMatch, &MatchParams { id, text })
+        typed(
+            self,
+            Method::AgentsMatch,
+            &MatchParams {
+                id,
+                text,
+                machine: None,
+            },
+        )
     }
 
     fn links(&self) -> Result<BTreeMap<String, Link>, Error> {
@@ -243,7 +255,14 @@ pub trait Calls {
 
     fn accounts(&self, provider: Option<&str>) -> Result<Vec<Account>, Error> {
         let provider = provider.map(str::to_owned);
-        typed(self, Method::AccountLs, &AccountsParams { provider })
+        typed(
+            self,
+            Method::AccountLs,
+            &AccountsParams {
+                provider,
+                machine: None,
+            },
+        )
     }
 
     fn account_add(&self, params: &AccountAdd) -> Result<Account, Error> {
@@ -305,7 +324,15 @@ pub trait Calls {
 
     fn account_use(&self, provider: &str, name: Option<&str>) -> Result<AccountMoves, Error> {
         let (provider, name) = (provider.to_owned(), name.map(str::to_owned));
-        typed(self, Method::AccountUse, &AccountUse { provider, name })
+        typed(
+            self,
+            Method::AccountUse,
+            &AccountUse {
+                provider,
+                name,
+                machine: None,
+            },
+        )
     }
 
     fn emit(&self, params: &EmitParams) -> Result<(), Error> {

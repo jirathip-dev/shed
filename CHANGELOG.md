@@ -377,6 +377,9 @@ All notable changes to this project are documented here. The format follows
 - A Claude stream session's subagent work now reaches clients: its text, tool calls and plan come through as
   ordinary events with `parent_call` set to the id of the tool call that started the subagent; it never ends
   the turn, counts toward the session's usage or changes its model.
+- `account.*`, `agents` and `agents.match` take `machine`: the call runs on that linked machine against its
+  own accounts and records (`shed account … --on <machine>`, `shed agents --on <machine>`). A token or browser
+  login there keeps the credential on that machine; nothing about the account is copied to the caller.
 
 ### Changed
 

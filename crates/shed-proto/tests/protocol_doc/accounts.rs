@@ -1,8 +1,8 @@
 use serde_json::{Value, json, to_value};
 use shed_proto::{
     Account, AccountAdd, AccountAnswer, AccountEnd, AccountLogin, AccountMoves, AccountName,
-    AccountSet, AccountState, AccountUse, AccountsParams, EndPhase, KeyId, KeyState, Login,
-    LoginAnswer, Method, ProxyKey, Relay, Stayed, TokenInfo, Usage, Window,
+    AccountSet, AccountState, AccountUse, EndPhase, KeyId, KeyState, Login, LoginAnswer, Method,
+    ProxyKey, Relay, Stayed, TokenInfo, Usage, Window,
 };
 
 fn work() -> Account {
@@ -48,6 +48,7 @@ fn named() -> Value {
     to_value(AccountName {
         provider: "claude".into(),
         name: "work".into(),
+        machine: None,
     })
     .unwrap()
 }
@@ -69,15 +70,13 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
                 name: "work".into(),
                 folder: None,
                 token_file: Some("/home/user/claude-work.token".into()),
+                machine: None,
             })
             .unwrap(),
             to_value(work()).unwrap(),
         ),
         Method::AccountLs => (
-            to_value(AccountsParams {
-                provider: Some("claude".into()),
-            })
-            .unwrap(),
+            json!({"provider": "claude", "machine": "box"}),
             to_value(vec![work()]).unwrap(),
         ),
         Method::AccountUsage => usage(),
@@ -85,8 +84,8 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
             to_value(AccountLogin {
                 provider: "claude".into(),
                 name: "work".into(),
-                token: false,
                 remote: true,
+                ..AccountLogin::default()
             })
             .unwrap(),
             to_value(Login {
@@ -102,6 +101,7 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
                 provider: "claude".into(),
                 name: "work".into(),
                 answer: "the-code-the-page-shows".into(),
+                machine: None,
             })
             .unwrap(),
             json!({}),
@@ -140,6 +140,7 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
                 provider: "claude".into(),
                 name: "work".into(),
                 ends: Some("2027-01-01".into()),
+                machine: None,
             })
             .unwrap(),
             to_value(work()).unwrap(),
@@ -148,6 +149,7 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
             to_value(AccountUse {
                 provider: "claude".into(),
                 name: Some("work".into()),
+                machine: None,
             })
             .unwrap(),
             to_value(AccountMoves {

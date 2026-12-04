@@ -718,6 +718,7 @@ pub(crate) mod tests {
             name: name.into(),
             folder: folder.map(Path::to_path_buf),
             token_file: None,
+            machine: None,
         }
     }
 

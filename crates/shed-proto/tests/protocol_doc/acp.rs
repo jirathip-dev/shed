@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json, to_value};
 use shed_proto::{
     AcpSession, AcpStats, AcpUsage, Agent, AgentInfo, Applied, ApprovalOption, Cache, EmitParams,
-    Event, EventKind, EventsParams, ExecuteKeys, MatchParams, Matched, Medians, Method,
-    ModelParams, Provider, Quota, SessionRecord, State, Tokens, TurnTime,
+    Event, EventKind, EventsParams, ExecuteKeys, Matched, Medians, Method, ModelParams, Provider,
+    Quota, SessionRecord, State, Tokens, TurnTime,
 };
 
 use crate::terminal::{RESOURCES, done, info};
@@ -212,11 +212,7 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
             to_value(vec![session_record()]).unwrap(),
         ),
         Method::AgentsMatch => (
-            to_value(MatchParams {
-                id: "fake-acp".into(),
-                text: "working…\nfake: limit hit, back at 3pm.".into(),
-            })
-            .unwrap(),
+            json!({"id": "fake-acp", "text": "working…\nfake: limit hit, back at 3pm."}),
             to_value(Matched {
                 limit: Some("fake: limit hit, back at 3pm.".into()),
                 resets: Some("3pm".into()),

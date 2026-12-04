@@ -232,6 +232,7 @@ mod tests {
             name: name.into(),
             folder: None,
             token_file: Some(key),
+            machine: None,
         };
         store.add(catalog.by_id("key").unwrap(), &add).unwrap();
         let lane = format!("lane-{name}");

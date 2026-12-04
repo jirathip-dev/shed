@@ -67,7 +67,7 @@ impl Server<'_> {
     ) -> anyhow::Result<Server<'a>> {
         if matches!(reach, On::No) && on.is_some() {
             bail!(
-                "--on takes the terminal commands (run, ls, read, …), not hello, serve, connect, machine, agents, install or doctor"
+                "--on takes the terminal commands (run, ls, read, …), not hello, serve, connect, machine, install or doctor"
             );
         }
         let on = on
