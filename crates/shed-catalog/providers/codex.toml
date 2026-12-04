@@ -75,3 +75,8 @@ link = ["auth.json"]
 [execute]
 command_keys = ["command", "cmd", "script"]
 cwd_keys = ["cwd", "workdir"]
+
+# What a session can do beyond what its ACP handshake states.
+[capabilities]
+effort = true
+compact = true

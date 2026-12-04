@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    BalanceProbe, CredentialsRecord, Price, ProxyRecord, RemoteLogin, StatusRead, TokenSetup,
-    Tokens, UsageProbe,
+    BalanceProbe, Capabilities, CredentialsRecord, Price, ProxyRecord, RemoteLogin, StatusRead,
+    TokenSetup, Tokens, UsageProbe,
 };
 
 /// What shed knows about one agent, as data: a built-in file, overridden key by key, or added, by a file of
@@ -70,6 +70,9 @@ pub struct Provider {
     pub driver: DriverKind,
     /// The stream driver's data: the agent's own JSON-lines mode.
     pub stream: Option<Stream>,
+    /// What a session of it can do where its driver does not say: the stream driver's flags, an ACP
+    /// session's beneath its handshake's.
+    pub capabilities: Capabilities,
     /// The files and folders that make a config folder a setup: an account's folder holds none of them.
     pub setup_files: Vec<String>,
     /// Paths under `setup_files` the agent writes itself: a setup folder holding only these is no setup.

@@ -12,3 +12,8 @@ model_env = "GEMINI_MODEL"
 [execute]
 command_keys = ["command", "cmd", "script"]
 cwd_keys = ["cwd", "workdir"]
+
+# What a session can do beyond what its ACP handshake states.
+[capabilities]
+effort = false
+compact = false

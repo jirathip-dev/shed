@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Map, Value};
-use shed_proto::{DriverKind, Provider, Stream};
+use shed_proto::{Capabilities, DriverKind, Provider, Stream};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::process::{Child, ChildStdout};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -229,6 +229,7 @@ impl Driver for Agent {
                 models,
                 commands: None,
             },
+            capabilities: Capabilities::default(),
             pid,
             stirred: Arc::clone(&self.stirred),
         })

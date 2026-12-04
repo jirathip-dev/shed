@@ -371,6 +371,9 @@ All notable changes to this project are documented here. The format follows
 - Each usage reading of a lane on an account now also adds its tokens and cost to a daily row per account and
   ACP agent, kept beside the month's spend. The new `account.usage` method returns the rows for a date range,
   filtered by `account` and `agent`. Rows are kept `keep_days` of `[usage]` in the config file (default 90).
+- A session's `capabilities` says what its agent can do (images, audio, embedded context, resume, fork, close,
+  steer, mode, effort, model, compact): an ACP session's from its handshake, a stream session's from the provider
+  record's new `[capabilities]` table; a flag nothing states is left out.
 
 ### Changed
 

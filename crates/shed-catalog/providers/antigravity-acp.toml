@@ -53,3 +53,7 @@ link = ["antigravity-acp/acp_token.json"]
 [execute]
 command_keys = ["CommandLine"]
 cwd_keys = ["Cwd"]
+
+# What a session can do beyond what its ACP handshake states.
+[capabilities]
+effort = false

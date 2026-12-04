@@ -4398,6 +4398,11 @@
             "description": "The stream driver's data: the agent's own JSON-lines mode.",
             "default": null
           },
+          "capabilities": {
+            "$ref": "#/components/schemas/Capabilities",
+            "description": "What a session of it can do where its driver does not say: the stream driver's flags, an ACP\nsession's beneath its handshake's.",
+            "default": {}
+          },
           "setup_files": {
             "type": "array",
             "items": {
@@ -4787,6 +4792,89 @@
           }
         },
         "description": "How the stream driver starts an agent in its own JSON-lines mode."
+      },
+      "Capabilities": {
+        "type": "object",
+        "properties": {
+          "images": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A prompt takes images (ACP `promptCapabilities.image`)."
+          },
+          "audio": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A prompt takes audio (ACP `promptCapabilities.audio`)."
+          },
+          "embedded_context": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A prompt takes embedded resources (ACP `promptCapabilities.embeddedContext`)."
+          },
+          "resume": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`run`'s `resume` and a restart load the session (ACP `agentCapabilities.loadSession`)."
+          },
+          "fork": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The session can be forked."
+          },
+          "close": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`rm` closes the session at the agent (ACP `sessionCapabilities.close`)."
+          },
+          "steer": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A message sent during a turn joins the running turn."
+          },
+          "mode": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The session has modes to switch between (ACP `modes` in the session's answer)."
+          },
+          "effort": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`acp.set` changes the effort."
+          },
+          "model": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`acp.model` switches the model."
+          },
+          "compact": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The agent compacts its context on `/compact`."
+          }
+        },
+        "description": "What a session's agent can do. Each flag is `true` or `false` where the ACP handshake, the session or the\nprovider record's `[capabilities]` states it, and absent where none does: absent is unknown, never `false`."
       },
       "StatusRead": {
         "type": "object",
@@ -5770,6 +5858,10 @@
               }
             ],
             "description": "The turns shed counted and timed from the session's stream, once a turn has ended."
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/Capabilities",
+            "description": "What the session's agent can do; a flag neither the agent nor its provider record states is absent."
           }
         },
         "required": [
@@ -6871,7 +6963,7 @@
             "description": "`label.set` changed the labels; the event's `labels` are the new ones."
           }
         ],
-        "description": "An event names its terminal, carries its labels and its `parent` (absent without one) and counts up in\n`seq`; `event` is `started`, `state` (the reported state changed), `exited` (by itself, with its `code`),\n`killed` (by `kill`), `resources` (memory or CPU moved by more than 10 % since the last one) or `mem-limit`\n(the tree passed `mem_max_mb`; `ended_by` is `kernel`, `shed` or `none`).\n\nAn ACP terminal (`shed run --acp`) adds its agent's events, emitted by its bridge: `turn` (a prompt), `text`\n(a reply chunk), `tool_call` (started or changed), `plan`, `mode`, `approval_request` (answer with\n`shed approve`), `approved`, `reply` (the turn's whole reply and its `stop_reason`), `session` (the session\nis ready, its model or slash commands changed, or a turn ended and its `stats` with it) and `usage` (the agent's `usage_update`: tokens `used` of\nthe context window's `size`, and its `cost`). A resumed session's history (`run` with `resume`) comes first, from\nshed's own transcript, its events marked `\"replay\": true` so a client does not count them as new; what the\nagent replays is dropped. An idle agent hibernates (state `hibernated`, its processes stopped); the next\nsend wakes it on the same session."
+        "description": "An event names its terminal, carries its labels and its `parent` (absent without one) and counts up in\n`seq`; `event` is `started`, `state` (the reported state changed), `exited` (by itself, with its `code`),\n`killed` (by `kill`), `resources` (memory or CPU moved by more than 10 % since the last one) or `mem-limit`\n(the tree passed `mem_max_mb`; `ended_by` is `kernel`, `shed` or `none`).\n\nAn ACP terminal (`shed run --acp`) adds its agent's events, emitted by its bridge: `turn` (a prompt), `text`\n(a reply chunk), `tool_call` (started or changed), `plan`, `mode`, `approval_request` (answer with\n`shed approve`), `approved`, `reply` (the turn's whole reply and its `stop_reason`), `session` (the session\nis ready, its model or slash commands changed, or a turn ended and its `stats` with it) and `usage` (the agent's `usage_update`: tokens `used` of\nthe context window's `size`, and its `cost`). A resumed session's history (`run` with `resume`) comes first, from\nshed's own transcript, its events marked `\"replay\": true` so a client does not count them as new; what the\nagent replays is dropped. An idle agent hibernates (state `hibernated`, its processes stopped); the next\nsend wakes it on the same session.\n\nA `session`'s `capabilities` says what its agent can do, each flag `true` or `false` where something states\nit and absent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (the record); `close`: `rm` closes the session at\nthe agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the\nrecord); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`: `acp.model`\nswitches the model (a `model` option); `compact`: `/compact` compacts the context (the slash commands\nonce the agent sends them, else the record). A method refused for a missing capability names its flag."
       },
       "Sandbox": {
         "type": "object",

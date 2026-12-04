@@ -23,7 +23,7 @@ use agent_client_protocol::{Agent, ErrorCode, JsonRpcMessage as _, Lines, Untype
 use futures::{sink, stream};
 use serde::Serialize;
 use serde_json::Value;
-use shed_proto::{ApprovalOption, TerminalInfo};
+use shed_proto::{ApprovalOption, Capabilities, TerminalInfo};
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -408,7 +408,10 @@ impl Driver for Acp {
         let (mcp, meta) = (self.launch.mcp.clone(), self.launch.meta.clone());
         let options = match start {
             Start { resumed: true, .. } if !agent.load_session => {
-                return Err("the agent cannot resume a session (no loadSession)".to_owned());
+                return Err(
+                    "the agent cannot resume a session (capability resume: no loadSession)"
+                        .to_owned(),
+                );
             }
             Start {
                 resumed: true,
@@ -426,20 +429,35 @@ impl Driver for Acp {
                         |h: &Heard| matches!(h, Heard::Text(_) | Heard::Tool(_) | Heard::Plan(_));
                     self.notes.extend(held.filter(|h| !history(h)));
                 }
-                loaded.config_options
+                (loaded.config_options, loaded.modes.is_some())
             }
             Start { .. } => {
                 let new = NewSessionRequest::new(cwd).mcp_servers(mcp).meta(meta);
                 let new = cx.send_request(new).block_task().await.map_err(refused)?;
                 self.id = new.session_id;
-                new.config_options
+                (new.config_options, new.modes.is_some())
             }
+        };
+        let (options, modes) = options;
+        let session = self.models(&options.unwrap_or_default());
+        let prompts = &agent.prompt_capabilities;
+        let capabilities = Capabilities {
+            images: Some(prompts.image),
+            audio: Some(prompts.audio),
+            embedded_context: Some(prompts.embedded_context),
+            resume: Some(agent.load_session),
+            close: Some(agent.session_capabilities.close.is_some()),
+            mode: Some(modes),
+            model: Some(self.launch.model.is_some()),
+            effort: self.launch.effort.is_some().then_some(true),
+            ..Capabilities::default()
         };
         Ok(Opened {
             id: self.id.to_string(),
             resumable: agent.load_session,
             mcp: redacted(&self.launch.mcp),
-            session: self.models(&options.unwrap_or_default()),
+            session,
+            capabilities,
             pid: self.pid,
             stirred: Arc::clone(&self.stirred),
         })
@@ -493,7 +511,7 @@ impl Driver for Acp {
 
     fn model(&mut self, model: &str) -> Result<Stop, String> {
         let Some(option) = self.launch.model.clone() else {
-            let none = "shed: the agent offers no models".to_owned();
+            let none = "shed: the agent offers no models (capability model)".to_owned();
             self.notes.push_back(Heard::Note(none));
             return Ok(Stop::No);
         };

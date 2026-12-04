@@ -35,6 +35,18 @@ pub struct EventsParams {
 /// shed's own transcript, its events marked `"replay": true` so a client does not count them as new; what the
 /// agent replays is dropped. An idle agent hibernates (state `hibernated`, its processes stopped); the next
 /// send wakes it on the same session.
+///
+/// A `session`'s `capabilities` says what its agent can do, each flag `true` or `false` where something states
+/// it and absent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its
+/// `initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come
+/// from the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block
+/// (`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the
+/// session (`loadSession`); `fork`: the session can be forked (the record); `close`: `rm` closes the session at
+/// the agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the
+/// record); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:
+/// `acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`: `acp.model`
+/// switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash commands
+/// once the agent sends them, else the record). A method refused for a missing capability names its flag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Event {

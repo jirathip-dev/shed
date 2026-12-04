@@ -48,6 +48,12 @@ fn session() -> AcpSession {
                 output_rate: Some(25),
             },
         }),
+        capabilities: shed_proto::Capabilities {
+            images: Some(true),
+            resume: Some(true),
+            model: Some(true),
+            ..shed_proto::Capabilities::default()
+        },
     }
 }
 

@@ -6,3 +6,7 @@ agent = "copilot-365"
 login = "copilot-chat login"
 status = "copilot-chat status"
 logout = "copilot-chat logout"
+
+# What a session can do beyond what its ACP handshake states.
+[capabilities]
+effort = false

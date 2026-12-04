@@ -18,8 +18,9 @@ use shed_accounts::{Store, choice, env::Injected, session};
 use shed_core::proctree::{self, ProcessInfo, ProcessTable as _};
 pub use shed_proto::Policy;
 use shed_proto::{
-    Account, AccountsParams, AcpSession, AcpUsage, ApprovalOption, ErrorCode, EventKind, Input,
-    Method, Provider, Reported, RpcError, Setting, StateParams, Tokens, TurnTime, Usage,
+    Account, AccountsParams, AcpSession, AcpUsage, ApprovalOption, Capabilities, ErrorCode,
+    EventKind, Input, Method, Provider, Reported, RpcError, Setting, StateParams, Tokens, TurnTime,
+    Usage,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWriteExt as _, BufReader};
 use tokio::process::Child;
@@ -119,6 +120,7 @@ pub(crate) struct Opened {
     pub resumable: bool,
     pub mcp: Vec<Value>,
     pub session: Heard,
+    pub capabilities: Capabilities,
     pub pid: Option<i32>,
     pub stirred: Arc<AtomicBool>,
 }
@@ -707,6 +709,8 @@ impl Lane {
             if commands == self.shown.commands {
                 return Ok(());
             }
+            let compact = commands.iter().any(|[name, ..]| name == "compact");
+            self.shown.capabilities.compact = Some(compact);
             self.shown.commands = commands;
         }
         if let Some(models) = models {
@@ -727,7 +731,7 @@ impl Lane {
         }
         if restart && !self.resumable {
             return self.say(
-                "shed: the agent cannot load a session, so shed does not restart it".to_owned(),
+                "shed: the agent cannot load a session (capability resume), so shed does not restart it".to_owned(),
             );
         }
         if restart {
@@ -845,6 +849,7 @@ impl Lane {
         self.shown.cache_lifetime = self.rules.cache_lifetime(api);
         (self.shown.id, self.shown.mcp_servers) = (opened.id, opened.mcp);
         D::NAME.clone_into(&mut self.shown.driver);
+        self.shown.capabilities = opened.capabilities.over(self.rules.capabilities);
         self.hear(opened.session, driver).await?;
         (self.ended, self.child) = (None, None);
         self.tree();
@@ -1126,6 +1131,7 @@ mod tests {
                 resumable: false,
                 mcp: Vec::new(),
                 session: Heard::Prompted,
+                capabilities: Capabilities::default(),
                 pid: None,
                 stirred: Arc::default(),
             })

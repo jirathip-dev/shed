@@ -188,3 +188,14 @@ hosts = ["*.anthropic.com", "claude.ai", "*.claude.ai"]
 [execute]
 command_keys = ["command", "cmd", "script"]
 cwd_keys = ["cwd", "workdir"]
+
+# What a session can do where its driver does not say: the stream driver's flags; an ACP handshake states its own.
+[capabilities]
+images = false
+audio = false
+embedded_context = false
+resume = true
+close = false
+model = true
+effort = true
+compact = true

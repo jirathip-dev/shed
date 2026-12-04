@@ -100,7 +100,7 @@ fn resume_is_refused_without_load_session() {
     ok(&dir, &["wait", "n", "--until", "error", "--timeout", "10"]);
     assert_eq!(
         reported(&dir, "n"),
-        json!({"state": "error", "note": "acp: the agent cannot resume a session (no loadSession)", "from": "reported"})
+        json!({"state": "error", "note": "acp: the agent cannot resume a session (capability resume: no loadSession)", "from": "reported"})
     );
 }
 

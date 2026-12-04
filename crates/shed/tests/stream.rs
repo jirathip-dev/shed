@@ -62,7 +62,8 @@ impl Lab {
              new = [\"--session-id\", \"{{session}}\"]\nresume = [\"--resume\", \"{{session}}\"]\n\
              model = [\"--model\", \"{{model}}\"]\nmcp = [\"--mcp-config\", \"{{file}}\"]\n\
              [stream.policy]\nallow = [\"--allow\"]\ndeny = [\"--deny\"]\n\
-             [stream.meta]\n\"opts.strict\" = \"--strict\"\n"
+             [stream.meta]\n\"opts.strict\" = \"--strict\"\n\
+             [capabilities]\nimages = false\nresume = true\nsteer = false\ncompact = true\n"
         );
         std::fs::write(providers.join("fake.toml"), record).expect("write the record");
         let server = if env.is_empty() {
@@ -271,6 +272,12 @@ fn policy_ask_and_an_unmapped_meta_option_stay_on_acp_and_say_why() {
             &["wait", name, "--output", &why, "--timeout", "10"],
         );
         assert_eq!(lab.session(name).0, "acp");
+        assert_eq!(
+            get(&lab.dir, name)["session"]["capabilities"],
+            json!({"images": false, "audio": false, "embedded_context": false, "resume": false,
+                "close": false, "steer": false, "mode": false, "model": true, "compact": true}),
+            "the handshake's flags over the record's"
+        );
         lab.turn(name, "hi");
         assert_eq!(ok(&lab.dir, &["read", name]), "> hi\nyou said: hi\n");
     }
@@ -285,6 +292,11 @@ fn policy_ask_and_an_unmapped_meta_option_stay_on_acp_and_say_why() {
         ],
     );
     assert_eq!(lab.session("c").0, "stream");
+    assert_eq!(
+        get(&lab.dir, "c")["session"]["capabilities"],
+        json!({"images": false, "resume": true, "steer": false, "compact": true}),
+        "the record's flags"
+    );
     eventually("the start", || lab.starts().len() == 1);
     let flags = lab.starts().pop().map(|a| a[..2].to_vec());
     assert_eq!(flags, Some(strings(&["--allow", "--strict"])));

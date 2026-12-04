@@ -111,9 +111,15 @@ impl Registry {
     }
 
     pub(crate) fn model(&self, p: ModelParams) -> Result<Input, RpcError> {
-        let why = format!("{} is not an ACP terminal", p.name);
-        let acp = self.entry(&p.name)?.info.acp.as_ref();
-        acp.ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, why))?;
+        let bad = |why: String| RpcError::new(ErrorCode::InvalidParams, why);
+        let info = &self.entry(&p.name)?.info;
+        let not = || bad(format!("{} is not an ACP terminal", p.name));
+        info.acp.as_ref().ok_or_else(not)?;
+        let can = info.session.as_ref().and_then(|s| s.capabilities.model);
+        if can == Some(false) {
+            let why = format!("{}'s agent cannot switch models (capability model)", p.name);
+            return Err(bad(why));
+        }
         let text = shed_proto::frame(&shed_proto::Input::Model(p.model));
         Ok(Input::Now(
             Arc::clone(self.live(&p.name)?),
