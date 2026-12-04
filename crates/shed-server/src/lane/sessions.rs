@@ -129,6 +129,13 @@ mod tests {
         let root = crate::temp_dir("sessions-keep");
         let (state, config) = (root.join("state.json"), root.join("config.toml"));
         fs::write(&config, "[sessions]\nkeep_days = 7\n").unwrap();
+        assert_eq!(crate::config::usage_keep_days(&config), 90);
+        fs::write(
+            &config,
+            "[sessions]\nkeep_days = 7\n[usage]\nkeep_days = 400\n",
+        )
+        .unwrap();
+        assert_eq!(crate::config::usage_keep_days(&config), 400);
         let keep = crate::config::sessions_keep(&config);
         assert_eq!(keep, 7 * 86_400);
         let now = 1_800_000_000;

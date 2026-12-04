@@ -52,6 +52,15 @@ fn named() -> Value {
     .unwrap()
 }
 
+fn usage() -> (Value, Value) {
+    (
+        json!({"from": "2026-12-01", "to": "2026-12-07", "account": "work"}),
+        json!([{"day": "2026-12-01", "provider": "claude", "account": "work", "agent": "claude-acp",
+                "tokens": {"input": 120_000, "cache_read": 900_000, "cache_write": 40_000, "output": 18_000},
+                "cost": {"amount": 1.42, "currency": "USD"}}]),
+    )
+}
+
 pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
     Some(match method {
         Method::AccountAdd => (
@@ -71,6 +80,7 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
             .unwrap(),
             to_value(vec![work()]).unwrap(),
         ),
+        Method::AccountUsage => usage(),
         Method::AccountLogin => (
             to_value(AccountLogin {
                 provider: "claude".into(),

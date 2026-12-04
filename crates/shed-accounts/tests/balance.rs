@@ -188,7 +188,7 @@ async fn with_no_tokens_reported_the_months_cost_is_the_balances_drops() {
         format!("{:.2}", spend["cost"]["amount"].as_f64().unwrap_or(-1.0))
     };
     let source = |a: &shed_proto::Account| a.spend.as_ref().map(|s| s.source);
-    let month = check::month();
+    let today = check::today();
     assert_eq!(status().await.expect("status").spend, None);
     let own = Money {
         amount: 0.15,
@@ -196,7 +196,7 @@ async fn with_no_tokens_reported_the_months_cost_is_the_balances_drops() {
     };
     let none = Tokens::default();
     store
-        .spent(&provider, "work", &month, none, Some(own))
+        .spent(&provider, "work", ("key-acp", &today), none, Some(own))
         .expect("spent");
     for (now, want) in [
         ("5.37", "0.20"),
@@ -214,7 +214,7 @@ async fn with_no_tokens_reported_the_months_cost_is_the_balances_drops() {
         ..Tokens::default()
     };
     store
-        .spent(&provider, "work", &month, used, None)
+        .spent(&provider, "work", ("key-acp", &today), used, None)
         .expect("spent");
     let read = store.account(&provider, "work").expect("account");
     assert_eq!(read.spend.as_ref().map(|s| s.tokens), Some(used));

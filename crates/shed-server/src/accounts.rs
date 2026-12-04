@@ -66,10 +66,10 @@ pub(crate) fn spent(
     (acp, name): (&str, &str),
     was: Option<&AcpUsage>,
     now: &AcpUsage,
-    month: &str,
+    day: &str,
 ) -> Result<(), RpcError> {
     let catalog = providers::Catalog::load(&reg.providers).0;
-    let Some(provider) = catalog.by_id(acp).filter(|p| p.config_dir_var.is_none()) else {
+    let Some(provider) = catalog.by_id(acp) else {
         return Ok(());
     };
     let total = |u: Option<&AcpUsage>| u.and_then(|u| u.total).unwrap_or_default();
@@ -80,7 +80,7 @@ pub(crate) fn spent(
     if tokens == Tokens::default() && cost.as_ref().is_none_or(|c| c.amount <= 0.0) {
         return Ok(());
     }
-    Store::beside(&reg.path).spent(provider, name, month, tokens, cost)
+    Store::beside(&reg.path).spent(provider, name, (acp, day), tokens, cost)
 }
 
 pub(crate) fn quota(

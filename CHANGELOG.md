@@ -368,6 +368,9 @@ All notable changes to this project are documented here. The format follows
 - `agents.install` installs or updates an agent for a local client, as `shed agents add <id> --update` does, in a
   terminal whose output is the progress; a machine link's connection is refused `LOCAL_ONLY`. `shed agents add
   --update` moves an installed agent to the registry's version, and `add` prints each step on stderr.
+- Each usage reading of a lane on an account now also adds its tokens and cost to a daily row per account and
+  ACP agent, kept beside the month's spend. The new `account.usage` method returns the rows for a date range,
+  filtered by `account` and `agent`. Rows are kept `keep_days` of `[usage]` in the config file (default 90).
 
 ### Changed
 

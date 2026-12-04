@@ -7,6 +7,7 @@ use super::var;
 #[derive(Deserialize)]
 struct File {
     sessions: Option<Sessions>,
+    usage: Option<Sessions>,
 }
 
 #[derive(Deserialize)]
@@ -23,6 +24,13 @@ pub fn sessions_keep(config: &Path) -> u64 {
     let set = file.and_then(|f| f.sessions?.keep_days);
     let days = set.or_else(|| var("SHED_SESSIONS_KEEP").and_then(|s| s.parse().ok()));
     days.unwrap_or(30).saturating_mul(86_400)
+}
+
+#[must_use]
+pub(crate) fn usage_keep_days(config: &Path) -> u64 {
+    let text = std::fs::read_to_string(config).unwrap_or_default();
+    let file = toml::from_str::<File>(&text).ok();
+    file.and_then(|f| f.usage?.keep_days).unwrap_or(90)
 }
 
 /// How many of an agent's last sessions `agents` takes medians over: `$SHED_MEDIAN_OF`, else 20.

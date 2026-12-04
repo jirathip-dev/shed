@@ -74,3 +74,11 @@ reading. `spend.source` says which it is: `usage` (the lanes' own cost or `[pric
 The totals are the account's `spend` (`month` as `YYYY-MM`, `tokens`, `cost`, `source`) in `account.ls` and
 `account.status`, kept in `accounts.json` across restarts and upgrades. They are this machine's only, and start
 again at the first usage of a new month in the machine's local time; a past month's are not shown.
+
+## Daily usage
+
+Each usage reading of a lane on an account, API-key or not, also adds its tokens and cost to that account's row
+for the day (the machine's local date) and the lane's ACP agent, in `accounts.json` beside the month. No reading
+is taken for it; a client that was closed still sees the days it missed. `account.usage` returns the rows from
+`from` to `to` (`YYYY-MM-DD`, both included), optionally only one `account` or `agent`. Rows older than
+`keep_days` of `[usage]` in the config file (default 90) are dropped.

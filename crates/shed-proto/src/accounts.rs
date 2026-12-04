@@ -310,8 +310,66 @@ pub enum Unknown {
 }
 
 impl Cost {
-    fn of(cost: Option<Money>) -> Self {
+    /// `cost`, or `"unknown"` without one.
+    #[must_use]
+    pub fn of(cost: Option<Money>) -> Self {
         cost.map_or(Self::Unknown(Unknown::Unknown), Self::Known)
+    }
+
+    /// `self` and `cost` added: `"unknown"` once either is unknown or the currencies differ.
+    #[must_use]
+    pub fn plus(self, cost: Option<Money>) -> Self {
+        match (self, cost) {
+            (Self::Known(a), Some(b)) if a.currency == b.currency => Self::Known(Money {
+                amount: a.amount + b.amount,
+                currency: a.currency,
+            }),
+            _ => Self::of(None),
+        }
+    }
+}
+
+/// One account's tokens and cost on one day from one agent's lanes on this machine (`account.usage`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct UsageDay {
+    /// `YYYY-MM-DD`, in the machine's local time.
+    pub day: String,
+    /// The account's provider: the record's `agent` name.
+    pub provider: String,
+    /// The account's name.
+    pub account: String,
+    /// The ACP agent id whose lanes used it.
+    pub agent: String,
+    /// The tokens they used.
+    pub tokens: Tokens,
+    /// What they cost.
+    pub cost: Cost,
+}
+
+/// `account.usage` params: the days `from` to `to` (both `YYYY-MM-DD`, both included); every filter given must match.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct UsageParams {
+    /// The first day.
+    pub from: String,
+    /// The last day.
+    pub to: String,
+    /// Only this account's (by name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// Only this ACP agent id's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+impl UsageParams {
+    /// Whether `row` passes every filter and falls in the range.
+    #[must_use]
+    pub fn keeps(&self, row: &UsageDay) -> bool {
+        (self.from.as_str()..=self.to.as_str()).contains(&row.day.as_str())
+            && self.account.as_ref().is_none_or(|a| *a == row.account)
+            && self.agent.as_ref().is_none_or(|a| *a == row.agent)
     }
 }
 
@@ -349,16 +407,9 @@ impl Spend {
         if self.month != month {
             return Self::new(month, tokens, cost, self.source);
         }
-        let cost = match (self.cost, cost) {
-            (Cost::Known(a), Some(b)) if a.currency == b.currency => Cost::Known(Money {
-                amount: a.amount + b.amount,
-                currency: a.currency,
-            }),
-            _ => Cost::of(None),
-        };
         Self {
             tokens: self.tokens.plus(tokens),
-            cost,
+            cost: self.cost.plus(cost),
             ..self
         }
     }

@@ -98,7 +98,7 @@ impl Registry {
         }
         if let Some(((acp, name), was, now)) = spend {
             let on = (acp.as_str(), name.as_str());
-            crate::accounts::spent(self, on, was.as_ref(), &now, &shed_accounts::check::month())
+            crate::accounts::spent(self, on, was.as_ref(), &now, &shed_accounts::check::today())
                 .ok();
         }
         if let Some(((acp, name), usage)) = quota {
@@ -276,7 +276,9 @@ mod tests {
             ..Tokens::default()
         };
         for name in ["a", "c"] {
-            store.spent(key, name, "1999-12", last, None).unwrap();
+            store
+                .spent(key, name, ("key", "1999-12-31"), last, None)
+                .unwrap();
         }
         used(&mut reg, "a", 100_000, 10_000, None);
         used(&mut reg, "a", 250_000, 30_000, None);
@@ -289,6 +291,17 @@ mod tests {
         assert_eq!(spend(&reg, &store, "a"), a);
         assert_eq!(spend(&reg, &store, "b"), b);
         assert_eq!(spend(&reg, &store, "c"), Value::Null);
+        let today = shed_accounts::check::today();
+        let days = store.days(&shed_proto::UsageParams {
+            from: today.clone(),
+            to: today.clone(),
+            ..shed_proto::UsageParams::default()
+        });
+        let day = |account: &str, spend: &Value| json!({"day": today, "provider": "key", "account": account, "agent": "key", "tokens": spend["tokens"], "cost": spend["cost"]});
+        assert_eq!(
+            serde_json::to_value(days).unwrap(),
+            json!([day("a", &a), day("b", &b)])
+        );
         let path = reg.path.clone();
         drop(reg);
         let reg = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();

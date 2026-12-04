@@ -96,6 +96,15 @@ Run the record's status command and usage probe for the account now, and keep wh
 {"jsonrpc":"2.0","id":1,"result":{"adopted":false,"checked_at":1762416000,"ends":{"on":"2027-01-01","phase":"ends"},"folder":"/home/user/.local/state/shed/accounts/claude/work","line":"signed in · claude.ai (dev@example.com)","name":"work","preferred":true,"provider":"claude","runs":1,"setup":[],"state":"ready","token":{"expires_at":1793536000,"rejected":false,"saved_at":1762000000},"usage":{"extra":false,"read_at":1762416000,"windows":[{"id":"5h","resets_at":1762430400,"used_pct":12}]},"who":"dev@example.com"}}
 ```
 
+### `account.usage`
+
+Each account's tokens and cost per day and per ACP agent on this machine, from `from` to `to` (`YYYY-MM-DD`, both included), by day, then provider, account and agent; `account` and `agent` filter them. Each usage reading of a lane on an account adds to its day's row (its own cost, else its tokens by the record's `[price]`; `"unknown"` without either); a day is the machine's local date. Rows are kept `keep_days` of `[usage]` in the config file days (default 90); an invalid date is `INVALID_PARAMS`.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"account.usage","params":{"account":"work","from":"2026-12-01","to":"2026-12-07"}}
+{"jsonrpc":"2.0","id":1,"result":[{"account":"work","agent":"claude-acp","cost":{"amount":1.42,"currency":"USD"},"day":"2026-12-01","provider":"claude","tokens":{"cache_read":900000,"cache_write":40000,"input":120000,"output":18000}}]}
+```
+
 ### `account.use`
 
 Make a named, ready account the provider's preferred one, which `auto` picks first while it is ready and not limited, and move every live ACP or stream lane of the provider on `auto` or `default` to it: the lane stops its agent (a busy one once its tool call ends), copies the session's `session_files` and loads the session on the account, now on `auto`; a lane that was mid-turn or rate-limited gets one prompt to go on. Refused for `default`, an unknown, signed-out, limited or set-up account. Without `name` it only drops the preference.

@@ -265,6 +265,60 @@
       }
     },
     {
+      "name": "account.usage",
+      "description": "Each account's tokens and cost per day and per ACP agent on this machine, from `from` to `to` (`YYYY-MM-DD`, both included), by day, then provider, account and agent; `account` and `agent` filter them. Each usage reading of a lane on an account adds to its day's row (its own cost, else its tokens by the record's `[price]`; `\"unknown\"` without either); a day is the machine's local date. Rows are kept `keep_days` of `[usage]` in the config file days (default 90); an invalid date is `INVALID_PARAMS`.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "from",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The first day."
+          }
+        },
+        {
+          "name": "to",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The last day."
+          }
+        },
+        {
+          "name": "account",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only this account's (by name)."
+          }
+        },
+        {
+          "name": "agent",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only this ACP agent id's."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/UsageDay"
+          }
+        }
+      }
+    },
+    {
       "name": "account.use",
       "description": "Make a named, ready account the provider's preferred one, which `auto` picks first while it is ready and not limited, and move every live ACP or stream lane of the provider on `auto` or `default` to it: the lane stops its agent (a busy one once its tool call ends), copies the session's `session_files` and loads the session on the account, now on `auto`; a lane that was mid-turn or rate-limited gets one prompt to go on. Refused for `default`, an unknown, signed-out, limited or set-up account. Without `name` it only drops the preference.",
       "paramStructure": "by-name",
@@ -3934,6 +3988,44 @@
           }
         ],
         "description": "How the answer to a remote login comes back."
+      },
+      "UsageDay": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string",
+            "description": "`YYYY-MM-DD`, in the machine's local time."
+          },
+          "provider": {
+            "type": "string",
+            "description": "The account's provider: the record's `agent` name."
+          },
+          "account": {
+            "type": "string",
+            "description": "The account's name."
+          },
+          "agent": {
+            "type": "string",
+            "description": "The ACP agent id whose lanes used it."
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/Tokens",
+            "description": "The tokens they used."
+          },
+          "cost": {
+            "$ref": "#/components/schemas/Cost",
+            "description": "What they cost."
+          }
+        },
+        "required": [
+          "day",
+          "provider",
+          "account",
+          "agent",
+          "tokens",
+          "cost"
+        ],
+        "description": "One account's tokens and cost on one day from one agent's lanes on this machine (`account.usage`)."
       },
       "AccountMoves": {
         "type": "object",

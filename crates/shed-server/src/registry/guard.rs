@@ -170,6 +170,9 @@ impl Registry {
         move || {
             saving();
             sessions::prune(&state, now, crate::config::sessions_keep(&config), &live);
+            let keep = crate::config::usage_keep_days(&config);
+            let today = shed_accounts::check::today();
+            shed_accounts::Store::beside(&state).age(&today, keep).ok();
         }
     }
 

@@ -176,6 +176,7 @@ impl Method {
             | Self::AccountAdd
             | Self::AccountRm
             | Self::AccountLs
+            | Self::AccountUsage
             | Self::AccountStatus
             | Self::AccountUse
             | Self::AccountSet
