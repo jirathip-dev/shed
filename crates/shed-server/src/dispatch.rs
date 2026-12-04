@@ -208,8 +208,22 @@ pub(crate) async fn dispatch(registry: &Shared, session: &mut Session, request: 
         registry,
         session,
     };
-    methods::call(&mut cx).await
+    let reply = methods::call(&mut cx).await;
+    if ACCOUNTS.contains(&method) {
+        crate::accounts::noted(registry, &session.links.changes).await;
+    }
+    reply
 }
+
+const ACCOUNTS: [Method; 7] = [
+    Method::AccountAdd,
+    Method::AccountAnswer,
+    Method::AccountLogin,
+    Method::AccountRm,
+    Method::AccountSet,
+    Method::AccountStatus,
+    Method::AccountUse,
+];
 
 include!(concat!(env!("OUT_DIR"), "/methods.rs"));
 

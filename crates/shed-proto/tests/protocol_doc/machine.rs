@@ -4,13 +4,45 @@ use std::path::PathBuf;
 use serde_json::{Value, json, to_value};
 use shed_proto::flow::{Class, Differs, Flow, FlowName, FlowReport, Mode};
 use shed_proto::{
-    CheckStatus, DoctorCheck, DoctorParams, ExecParams, ExecResult, FileParams, Handover,
-    HandoverCheckParams, HandoverParams, Hello, Link, LinkState, MachineParams, MachineStats,
-    MemLevel, Method, Proc, Report, ReportParams, Sample, Sandbox, Span, State, StatsParams,
-    TerminalInfo,
+    AccountState, Change, CheckStatus, DoctorCheck, DoctorParams, ExecParams, ExecResult,
+    FileParams, Handover, HandoverCheckParams, HandoverParams, Hello, Link, LinkState,
+    MachineParams, MachineStats, MemLevel, Method, Proc, Report, ReportParams, Sample, Sandbox,
+    Span, State, StatsParams, TerminalInfo,
 };
 
 use crate::terminal::info;
+
+pub(crate) fn changes() -> Vec<Change> {
+    let (provider, name, machine) = ("claude".to_owned(), "work".to_owned(), "box".to_owned());
+    vec![
+        Change::AccountAdded {
+            provider: provider.clone(),
+            name: name.clone(),
+            state: AccountState::SignedOut,
+        },
+        Change::AccountState {
+            provider: provider.clone(),
+            name: name.clone(),
+            state: AccountState::Limited,
+        },
+        Change::AccountRemoved { provider, name },
+        Change::LinkAdded {
+            machine: machine.clone(),
+            state: LinkState::Down,
+        },
+        Change::LinkState {
+            machine: machine.clone(),
+            state: LinkState::Up,
+        },
+        Change::LinkRemoved { machine },
+        Change::SecretSet {
+            name: "BOAT_API_KEY".into(),
+        },
+        Change::SecretRemoved {
+            name: "BOAT_API_KEY".into(),
+        },
+    ]
+}
 
 fn links_example() -> (Value, Value) {
     let link = |state, error: Option<&str>| Link {
@@ -160,6 +192,7 @@ pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
         Method::FlowReport => report_example(),
         Method::MachineStats => stats_example(),
         Method::MachineLinks => links_example(),
+        Method::Changes => (json!({}), json!({})),
         Method::Exec => (
             to_value(ExecParams {
                 cmd: vec!["git".into(), "status".into(), "--short".into()],

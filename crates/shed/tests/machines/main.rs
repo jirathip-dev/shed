@@ -2,6 +2,7 @@
 
 mod accounts;
 mod acp;
+mod changes;
 #[path = "../common/mod.rs"]
 mod common;
 mod connect;

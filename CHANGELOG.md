@@ -368,6 +368,10 @@ All notable changes to this project are documented here. The format follows
 - `agents.install` installs or updates an agent for a local client, as `shed agents add <id> --update` does, in a
   terminal whose output is the progress; a machine link's connection is refused `LOCAL_ONLY`. `shed agents add
   --update` moves an installed agent to the registry's version, and `add` prints each step on stderr.
+- `changes` (S8): one server-wide stream, beside the per-terminal `events`, of `account_added`,
+  `account_state` (signed out, ready, limited, drifted), `account_removed`, `link_added`, `link_state` (up,
+  reconnecting, down), `link_removed`, `secret_set` and `secret_removed`, each by name only: no token, key
+  or secret value is ever in one. A Settings view subscribes once instead of polling.
 - Each usage reading of a lane on an account now also adds its tokens and cost to a daily row per account and
   ACP agent, kept beside the month's spend. The new `account.usage` method returns the rows for a date range,
   filtered by `account` and `agent`. Rows are kept `keep_days` of `[usage]` in the config file (default 90).

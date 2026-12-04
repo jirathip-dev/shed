@@ -27,6 +27,7 @@ pub(crate) struct Links {
     held: Mutex<BTreeMap<String, Arc<Held>>>,
     watched: UnboundedSender<Event>,
     flow: Arc<Mutex<FlowReport>>,
+    pub(crate) changes: Arc<crate::changes::Changes>,
 }
 
 pub(crate) struct Held {
@@ -43,6 +44,7 @@ pub(crate) struct Held {
     pub(crate) since: Mutex<Option<u64>>,
     pub(crate) pace: Mutex<Pace>,
     gone: AtomicBool,
+    changes: Arc<crate::changes::Changes>,
 }
 
 impl Held {
@@ -64,6 +66,7 @@ impl Held {
             since: Mutex::default(),
             pace: Mutex::new(Pace::new(now)),
             gone: AtomicBool::default(),
+            changes: Arc::clone(&links.changes),
         }
     }
 
@@ -79,8 +82,13 @@ impl Held {
 
     fn moved(self: &Arc<Self>, action: Option<link::Action>, now: u64) {
         let up = self.up();
+        let state = self.state();
         let mut link = lock(&self.link);
         link.down_since = (!up).then(|| link.down_since.unwrap_or(now));
+        if link.state != state {
+            link.state = state;
+            self.changes.link(&self.machine.name, state);
+        }
         drop(link);
         if let Some(action) = action {
             crate::flows::link::act(self, action);
@@ -91,13 +99,17 @@ impl Held {
         matches!(self.flow.kept().state, link::State::Up | link::State::Slow)
     }
 
-    fn report(&self) -> Link {
-        let flow = self.flow.kept();
-        let state = match flow.state {
+    fn state(&self) -> LinkState {
+        match self.flow.kept().state {
             link::State::Up | link::State::Slow => LinkState::Up,
             link::State::Hung | link::State::Reconnecting => LinkState::Reconnecting,
             link::State::Down => LinkState::Down,
-        };
+        }
+    }
+
+    fn report(&self) -> Link {
+        let flow = self.flow.kept();
+        let state = self.state();
         let since = flow.since;
         Link {
             state,
@@ -147,6 +159,7 @@ impl Links {
             held: Mutex::default(),
             watched,
             flow: driven::<link::Link>(),
+            changes: Arc::default(),
         };
         (links, rx)
     }
@@ -156,6 +169,7 @@ impl Links {
             return;
         };
         let mut held = lock(&self.held);
+        self.changes.links(&machines);
         held.retain(|name, h| {
             let kept = machines.iter().any(|m| m.name == *name);
             if !kept {

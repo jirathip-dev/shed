@@ -186,6 +186,7 @@ impl Method {
             | Self::SecretRm => Access::Guarded,
             Self::Hello
             | Self::Events
+            | Self::Changes
             | Self::Attach
             | Self::ScreenWatch
             | Self::Input

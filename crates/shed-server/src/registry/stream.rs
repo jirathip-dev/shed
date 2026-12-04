@@ -9,6 +9,7 @@ use tokio::sync::mpsc::Receiver;
 pub(crate) enum Stream {
     Output(Vec<u8>, Receiver<Arc<[u8]>>),
     Events(Subscriber),
+    Changes(tokio::sync::broadcast::Receiver<crate::events::Line>),
     Screen(Arc<Terminal>, Option<u64>, bool),
 }
 
@@ -17,6 +18,7 @@ impl Stream {
         match self {
             Self::Output(first, rx) => pump(&mut out, first, rx).await,
             Self::Events(sub) => sub.stream(&mut out, beats).await,
+            Self::Changes(changes) => crate::changes::stream(changes, &mut out, beats).await,
             Self::Screen(term, since, redacted) => {
                 crate::screen::watch(&term, since, redacted, &mut out).await;
             }

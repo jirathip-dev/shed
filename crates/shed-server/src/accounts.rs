@@ -11,6 +11,7 @@ use shed_accounts::{Store, Token, check, choice, store};
 use shed_core::{Wake, clock, runner};
 
 use crate::call::{Call, blocking};
+use crate::changes::Changes;
 use crate::proto::{
     Account, AccountAnswer, AccountLogin, AcpUsage, ErrorCode, Login, LoginAnswer, Money, Provider,
     RemoteLogin, RpcError, RunParams, SendParams, State, TerminalInfo, Tokens, Usage,
@@ -150,7 +151,22 @@ pub(crate) fn listed(reg: &Registry, provider: &Provider, accounts: Vec<Account>
     shown
 }
 
-pub(crate) async fn beat(registry: Shared) {
+pub(crate) async fn noted(registry: &Shared, changes: &Changes) {
+    let (dir, path) = {
+        let reg = lock(registry);
+        (reg.providers.clone(), reg.path.clone())
+    };
+    let states = move || {
+        let store = Store::beside(&path);
+        let all = records_in(&dir).into_iter().flat_map(|r| store.ls(&r));
+        all.map(|a| ((a.provider, a.name), a.state)).collect()
+    };
+    if let Ok(now) = blocking(states).await {
+        changes.accounts(now);
+    }
+}
+
+pub(crate) async fn beat(registry: Shared, changes: Arc<Changes>) {
     loop {
         tokio::time::sleep(BEAT).await;
         let (dir, path) = {
@@ -175,11 +191,14 @@ pub(crate) async fn beat(registry: Shared) {
                 check::drift(&store, record, &a.name, &home).await.ok();
             }
         }
-        let reg = lock(&registry);
-        for (accounts, record) in all {
-            let run = |a: &Account| reg.runs(&record.id, &a.name) > 0;
-            listed(&reg, &record, accounts.into_iter().filter(run).collect());
+        {
+            let reg = lock(&registry);
+            for (accounts, record) in all {
+                let run = |a: &Account| reg.runs(&record.id, &a.name) > 0;
+                listed(&reg, &record, accounts.into_iter().filter(run).collect());
+            }
         }
+        noted(&registry, &changes).await;
     }
 }
 

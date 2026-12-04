@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+mod changes;
 #[path = "../common/mod.rs"]
 mod common;
 mod events;

@@ -12,6 +12,8 @@ pub mod acp;
 pub use acp::*;
 pub mod agents;
 pub use agents::*;
+pub mod change;
+pub use change::*;
 pub mod code;
 pub use code::*;
 pub mod envelope;

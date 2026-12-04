@@ -7,6 +7,7 @@ use shed_proto::{
 };
 
 use crate::acp::{events, session_record};
+use crate::machine::changes;
 use crate::screen::screen_updates;
 use crate::{example, peer};
 
@@ -71,6 +72,11 @@ fn markdown() -> String {
     write!(md, "\n## Events\n\n{}\n\n```json\n", prose(&doc, "Event")).unwrap();
     for event in events() {
         writeln!(md, "{}", line(&event)).unwrap();
+    }
+    md.push_str("```\n");
+    write!(md, "\n## Changes\n\n{}\n\n```json\n", prose(&doc, "Change")).unwrap();
+    for change in changes() {
+        writeln!(md, "{}", line(&change)).unwrap();
     }
     md.push_str("```\n");
     let record = prose(&doc, "SessionRecord");

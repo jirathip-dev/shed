@@ -168,6 +168,15 @@ Take over the terminal. After the response the server writes a redraw (clear, th
 {"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"drover","state":"running"}}
 ```
 
+### `changes`
+
+Stream server-wide changes: accounts added, removed or changing state, links added, removed, up, down or reconnecting, and secrets set or removed, each one line by name only, never a token, key or secret value. After the response the server writes one change per line as it happens, and never closes the connection; closing it unsubscribes. Nothing is replayed: read `account.ls`, `machine.links` and `secret.ls` once after subscribing. Account states are checked after each `account.*` call and once a minute. A client more than 1,024 changes behind gets `{"jsonrpc":"2.0","method":"lagged"}` and the connection is closed; it subscribes again and reads the lists again. A connection that sent `heartbeat` gets `{"jsonrpc":"2.0","method":"heartbeat"}` lines when idle.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"changes","params":{}}
+{"jsonrpc":"2.0","id":1,"result":{}}
+```
+
 ### `code.find`
 
 The files under `root` that best answer `query`'s words, best first: the top 10 (`top`, at most 50) of a stated `total`. A word earns points in a file's name, its folders, its symbols' names and its lines; the sum is multiplied by the words that earned any and halved for a test. Each file names its score, short `why` reasons and the symbols that earned them. The walk and its limits are `code.grep`'s. `machine` searches there.
@@ -683,6 +692,21 @@ once the agent sends them, else the record). A method refused for a missing capa
 {"seq":15,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"reply","text":"Fixed; all 12 tests pass.","stop_reason":"end_turn"}
 {"seq":16,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"session","id":"sess_1","driver":"acp","model":"opus","models":[["opus","Opus"],["haiku","Haiku"]],"effort":"high","policy":"ask","policy_live":true,"mcp_servers":[{"headers":[{"name":"Authorization","value":"***"}],"name":"web","type":"http","url":"https://mcp.example/"}],"commands":[["review","Review the diff","files"]],"usage":{"used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}},"turn_ended":1763337600,"cache_lifetime":3600,"cache_likely":"warm","ready_ms":2400,"first_token_ms":1800,"stats":{"turns":3,"turn":{"generating_ms":2500,"tools_ms":6000,"waiting_ms":3000,"output_rate":20},"total":{"generating_ms":9000,"tools_ms":21000,"waiting_ms":3000,"output_rate":25}},"capabilities":{"images":true,"resume":true,"model":true}}
 {"seq":17,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"usage","used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}}
+```
+
+## Changes
+
+One server-wide change; it names what changed and never carries a token, key or secret value.
+
+```json
+{"kind":"account_added","provider":"claude","name":"work","state":"signed-out"}
+{"kind":"account_state","provider":"claude","name":"work","state":"limited"}
+{"kind":"account_removed","provider":"claude","name":"work"}
+{"kind":"link_added","machine":"box","state":"down"}
+{"kind":"link_state","machine":"box","state":"up"}
+{"kind":"link_removed","machine":"box"}
+{"kind":"secret_set","name":"BOAT_API_KEY"}
+{"kind":"secret_removed","name":"BOAT_API_KEY"}
 ```
 
 ## Session records

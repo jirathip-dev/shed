@@ -222,6 +222,10 @@ fn every_golden_message_validates_against_its_schema() {
     for event in events() {
         check(&doc, stream, &to_value(&event).unwrap()).unwrap_or_else(|e| panic!("{e}"));
     }
+    let changes = &method_doc(&doc, "changes")["x-stream"];
+    for change in machine::changes() {
+        check(&doc, changes, &to_value(&change).unwrap()).unwrap_or_else(|e| panic!("{e}"));
+    }
     let record = &doc["x-files"]["sessions/<id>.json"];
     check(&doc, record, &to_value(session_record()).unwrap()).unwrap_or_else(|e| panic!("{e}"));
     let updates = &method_doc(&doc, "screen.watch")["x-stream"];

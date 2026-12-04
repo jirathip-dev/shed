@@ -180,7 +180,6 @@ async fn listen(
     }
     tokio::spawn(registry::keep_saved(Arc::clone(&registry)));
     tokio::spawn(sample(Arc::clone(&registry), sample_every));
-    tokio::spawn(crate::accounts::beat(Arc::clone(&registry)));
     let first = record_stats(&registry, &paths.config).await;
     let (recorder, config) = (Arc::clone(&registry), paths.config.clone());
     tokio::spawn(async move {
@@ -197,6 +196,9 @@ async fn listen(
         .create(control)?;
     let (links, watched) = links::Links::new(paths.config.clone(), control.to_owned());
     let links = Arc::new(links);
+    let changes = Arc::clone(&links.changes);
+    crate::accounts::noted(&registry, &changes).await;
+    tokio::spawn(crate::accounts::beat(Arc::clone(&registry), changes));
     links.sync(&registry);
     tokio::spawn(crate::flows::run(Arc::clone(&registry), Arc::clone(&links)));
     crate::proxy::start(
