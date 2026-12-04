@@ -1,5 +1,5 @@
 # The nightly soak's targets (#308): scripts/soak.py measures each on every machine it is given, and
-# .github/workflows/soak.yml files one issue a night for each target a machine missed.
+# the soak pipeline (.drover/pipelines/soak.toml) fails its run on any target a machine missed.
 terminals = 8
 
 [targets]

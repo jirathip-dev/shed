@@ -1,7 +1,7 @@
 # Secrets
 
-The owner sets these in the repo's `release` environment (branches main and staging). They are the same certificate
-and key as drover's, and only the macOS job reads them:
+The `sign-macos` step of the release pipeline gets these as step secrets; the owner enters each with
+`drover secret request`. They are the same certificate and key as drover's:
 
 | Name | What |
 |---|---|

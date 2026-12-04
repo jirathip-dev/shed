@@ -1,8 +1,8 @@
 #!/bin/sh
 # release-sign FILE (#160): sign FILE with the Developer ID Application certificate (hardened runtime, secure
 # timestamp, identifier shed), notarize it with the App Store Connect API key, and verify both. The release
-# workflow's macOS job runs it with the five secrets in its environment (docs/releases/secrets.md); any failure exits non-zero
-# and the job publishes nothing. It follows drover's scripts/release-sign.sh.
+# pipeline's sign-macos step runs it with the five secrets in its environment (docs/releases/secrets.md); any failure exits non-zero
+# and the run publishes nothing. It follows drover's scripts/release-sign.sh.
 set -eu
 f=${1:?usage: release-sign.sh FILE}
 : "${MACOS_CERT_P12:?}" "${MACOS_CERT_PASSWORD:?}" "${ASC_API_KEY_P8:?}" "${ASC_API_KEY_ID:?}" "${ASC_API_ISSUER_ID:?}"

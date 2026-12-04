@@ -1,0 +1,11 @@
+# The nightly soak (#308, docs/ci.md): scripts/soak.py times throwaway terminals on this host against ci/soak.toml,
+# with a shed built at the integration head first on PATH. A miss fails the run (drover's pipeline-failed alert
+# carries the miss lines); the numbers are its kept files.
+on = ["schedule"]
+every = "1d"
+
+[[step]]
+name = "soak"
+timeout = "30m"
+run = "cargo build --release --locked -p shed && PATH=\"${CARGO_TARGET_DIR:-$PWD/target}/release:$PATH\" scripts/soak.py --out soak-out main"
+keep = ["soak-out/soak.json", "soak-out/soak.md", "soak-out/misses.txt"]

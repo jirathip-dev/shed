@@ -1,0 +1,31 @@
+# shed's release (docs/releases/pipeline.md): each merge into staging or main builds and signs shed on the Mac, and
+# once the owner approves the run card, drover publishes what the steps kept under dist/ as build-<sha7> (main) or
+# build-staging-<sha7> (staging) and a main run tags its client release.
+on = ["merge"]
+branch = ["staging", "main"]
+
+[[step]]
+name = "build-macos"
+run = "cargo build --release --locked -p shed && mkdir -p dist && cp \"${CARGO_TARGET_DIR:-target}/release/shed\" dist/shed-aarch64-apple-darwin && dist/shed-aarch64-apple-darwin --version | grep -qF \"($(git rev-parse HEAD | cut -c1-7)\" && cp scripts/fake-link.py dist/shed-fake-link.py"
+keep = ["dist/shed-fake-link.py"]
+
+[[step]]
+name = "sign-macos"
+heavy = false
+timeout = "60m"
+secrets = ["MACOS_CERT_P12", "MACOS_CERT_PASSWORD", "ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID"]
+run = "sh scripts/release-sign.sh dist/shed-aarch64-apple-darwin"
+keep = ["dist/shed-aarch64-apple-darwin"]
+
+[[step]]
+name = "build-linux"
+needs = ["linux"]
+optional = true
+run = "cargo build --release --locked -p shed && mkdir -p dist && cp \"${CARGO_TARGET_DIR:-target}/release/shed\" dist/shed-x86_64-unknown-linux-gnu && dist/shed-x86_64-unknown-linux-gnu --version | grep -qF \"($(git rev-parse HEAD | cut -c1-7)\""
+keep = ["dist/shed-x86_64-unknown-linux-gnu"]
+
+[[step]]
+name = "publish"
+approve = true
+heavy = false
+run = "if git merge-base --is-ancestor HEAD refs/heads/main; then scripts/client-tag.sh --tag HEAD; else echo 'not on main: no client tag'; fi"

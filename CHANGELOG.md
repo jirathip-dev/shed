@@ -426,6 +426,8 @@ All notable changes to this project are documented here. The format follows
   `shed acp-bridge -- <agent command>`; the agent no longer sees `SHED_ACP_RESUME`, `_MCP`, `_META`, `_JUDGE`,
   `_AUTO` or `SHED_SANDBOX`. Lanes started by the previous release keep running and close as before; one started
   in the moment between a self-update's binary swap and serve's handover exits at once and must be run again.
+- Releases and the nightly soak run as drover pipelines on our hosts (`.drover/pipelines/release.toml`, `soak.toml`);
+  a release publishes only after the owner approves its run card, and `scripts/client-tag.sh --tag` replaces `--push`.
 
 ### Fixed
 

@@ -37,7 +37,6 @@ shared = [
     "crates/shed/src/main.rs",
     "crates/shed/src/service.rs",
     ".github/workflows/ci.yml",
-    ".github/workflows/release.yml",
     "crates/shed-server/src/dispatch.rs",
     "crates/shed-server/src/drivers/launch.rs",
     "crates/shed-server/src/machines.rs",
@@ -551,10 +550,6 @@ max_file_lines = 40
 [[size]]
 paths = ["crates/shed-server/src/drivers/launch.rs"]
 max_file_lines = 170
-
-[[size]]
-paths = [".github/workflows/release.yml"]
-max_file_lines = 230
 
 [[size]]
 paths = ["crates/shed-server/src/dispatch.rs"]

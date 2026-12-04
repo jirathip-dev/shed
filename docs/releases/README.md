@@ -1,10 +1,9 @@
 # Releases (#160)
 
-shed ships as CI's signed release builds, the way drover does (drover's releases doc), so no host has to
+shed ships as the release pipeline's signed builds, the way drover does (drover's releases doc), so no host has to
 build it from source with `cargo install`. One topic a file:
 
-- [workflow.md](workflow.md): the release workflow, its tags, signing and failures
-- [main-runs.md](main-runs.md): finding a main release run
+- [pipeline.md](pipeline.md): the release pipeline, its tags, signing and failures
 - [by-hand.md](by-hand.md): publishing a main sha by hand
 - [secrets.md](secrets.md): the signing secrets
 - [client.md](client.md): client releases, the `client-v*` tags

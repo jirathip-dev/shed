@@ -1,10 +1,8 @@
-# Publishing a main sha by hand (#356)
+# Publishing a sha by hand (#356)
 
 ```sh
-gh workflow run release.yml -R jirathip-dev/shed -f sha=<main sha> -f publish=true
+drover pipeline start shed release --sha <sha>
 ```
 
-This builds that sha, publishes its `build-<sha7>` release and pushes its client tag, exactly as a green `ci` on main
-would have done. The sha must be a commit on main, and `publish=true` needs a sha. Otherwise the run fails before
-building anything. A release that already exists is not replaced: the publish step reports an error. Without
-`publish=true` the run is a dry run ([client.md](client.md)).
+This queues a release run at that sha: it builds, signs, waits for the owner's run card and publishes, as a merge
+would have done. `drover pipeline rerun shed <run>` retries a failed run.
