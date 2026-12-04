@@ -7,7 +7,8 @@ use shed_proto::{
     Quota, SessionRecord, State, Tokens, TurnTime,
 };
 
-use crate::terminal::{RESOURCES, done, info};
+use crate::events::terminal_events;
+use crate::terminal::info;
 
 fn session() -> AcpSession {
     AcpSession {
@@ -92,87 +93,77 @@ fn usage() -> AcpUsage {
 }
 
 pub(crate) fn events() -> Vec<Event> {
-    [
-        EventKind::Started,
-        EventKind::State(Box::new(done())),
-        EventKind::Resources(RESOURCES),
-        EventKind::MemLimit {
-            limit_mb: 4096,
-            process: "cc1plus".into(),
-            rss_mb: 4301,
-            ended_by: "shed".into(),
-        },
-        EventKind::Exited { code: Some(0) },
-        EventKind::Killed,
-        EventKind::Turn {
-            prompt: "Fix the failing test".into(),
-            agent: Vec::new(),
-        },
-        EventKind::Text {
-            text: "Looking at the test".into(),
-            parent_call: None,
-        },
-        EventKind::ToolCall {
-            id: "call_1".into(),
-            title: "Edit src/lib.rs".into(),
-            status: "pending".into(),
-            kind: Some("edit".into()),
-            locations: vec!["/work/src/lib.rs".into()],
-            raw_input: Some(json!({"file_path": "/work/src/lib.rs"})),
-            parent_call: None,
-        },
-        EventKind::Plan {
-            entries: vec![
-                json!({"content": "Fix the test", "priority": "high", "status": "in_progress"}),
-            ],
-            parent_call: None,
-        },
-        EventKind::Mode {
-            mode: "default".into(),
-        },
-        EventKind::ApprovalRequest {
-            id: "7".into(),
-            tool: "Edit src/lib.rs".into(),
-            options: vec![
-                ApprovalOption {
-                    id: "allow".into(),
-                    name: "Allow".into(),
-                    kind: "allow_once".into(),
-                },
-                ApprovalOption {
-                    id: "reject".into(),
-                    name: "Reject".into(),
-                    kind: "reject_once".into(),
-                },
-            ],
-            call: Some(json!({"toolCallId": "call_1", "kind": "edit",
+    terminal_events()
+        .into_iter()
+        .chain([
+            EventKind::Turn {
+                prompt: "Fix the failing test".into(),
+                agent: Vec::new(),
+            },
+            EventKind::Text {
+                text: "Looking at the test".into(),
+                parent_call: None,
+            },
+            EventKind::ToolCall {
+                id: "call_1".into(),
+                title: "Edit src/lib.rs".into(),
+                status: "pending".into(),
+                kind: Some("edit".into()),
+                locations: vec!["/work/src/lib.rs".into()],
+                raw_input: Some(json!({"file_path": "/work/src/lib.rs"})),
+                parent_call: None,
+            },
+            EventKind::Plan {
+                entries: vec![
+                    json!({"content": "Fix the test", "priority": "high", "status": "in_progress"}),
+                ],
+                parent_call: None,
+            },
+            EventKind::Mode {
+                mode: "default".into(),
+            },
+            EventKind::ApprovalRequest {
+                id: "7".into(),
+                tool: "Edit src/lib.rs".into(),
+                options: vec![
+                    ApprovalOption {
+                        id: "allow".into(),
+                        name: "Allow".into(),
+                        kind: "allow_once".into(),
+                    },
+                    ApprovalOption {
+                        id: "reject".into(),
+                        name: "Reject".into(),
+                        kind: "reject_once".into(),
+                    },
+                ],
+                call: Some(json!({"toolCallId": "call_1", "kind": "edit",
                 "locations": [{"path": "/work/src/lib.rs"}]})),
-            parent_call: None,
-        },
-        EventKind::Approved {
-            option: "allow".into(),
-            by: Some("judge".into()),
-            decision: Some("allow".into()),
-            reason: Some("an edit inside the worktree".into()),
-        },
-        EventKind::Reply {
-            text: "Fixed; all 12 tests pass.".into(),
-            stop_reason: "end_turn".into(),
-        },
-        EventKind::Session(Box::new(session())),
-        EventKind::Usage(usage()),
-    ]
-    .into_iter()
-    .zip(1..)
-    .map(|(kind, seq)| Event {
-        seq,
-        name: "build".into(),
-        labels: info(State::Running).labels,
-        parent: Some("lead".into()),
-        kind,
-        replay: false,
-    })
-    .collect()
+                parent_call: None,
+            },
+            EventKind::Approved {
+                option: "allow".into(),
+                by: Some("judge".into()),
+                decision: Some("allow".into()),
+                reason: Some("an edit inside the worktree".into()),
+            },
+            EventKind::Reply {
+                text: "Fixed; all 12 tests pass.".into(),
+                stop_reason: "end_turn".into(),
+            },
+            EventKind::Session(Box::new(session())),
+            EventKind::Usage(usage()),
+        ])
+        .zip(1..)
+        .map(|(kind, seq)| Event {
+            seq,
+            name: "build".into(),
+            labels: info(State::Running).labels,
+            parent: Some("lead".into()),
+            kind,
+            replay: false,
+        })
+        .collect()
 }
 
 fn events_params() -> Value {

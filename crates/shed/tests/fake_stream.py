@@ -7,7 +7,8 @@ has it already), `--resume ID` one DIR has (else exit 1 at once, nothing on stdo
 model the replies name. `--mcp-config FILE` is read at the start; its mode and text are kept.
 
 Like the agents it stands for it prints nothing before the first prompt, except that a resumed start
-first prints a turn end that is nobody's (an agent tidying up what its stopped process left).
+first prints a turn end that is nobody's (an agent tidying up what its stopped process left). The first
+prompt is met by `"ready"` (its init line).
 
 Each prompt line `{"prompt": P}` is echoed (`"prompted"`), then:
 - "tool": the tool call Build, in progress, then completed, and the reply "built".
@@ -49,12 +50,16 @@ MODEL = arg("--model") or "default"
 if arg("--resume"):
     say({"turn_end": {"stop": "tidied"}})
 
+READY = False
 while True:
     line = sys.stdin.readline()
     if not line:
         break
     prompt = json.loads(line)["prompt"]
     open(saved, "a").close()
+    if not READY:
+        READY = True
+        say("ready")
     say("prompted")
     if prompt == "tool":
         say({"tool": {"id": "t1", "title": "Build", "kind": "execute", "status": "in_progress"}})

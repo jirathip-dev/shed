@@ -3,6 +3,7 @@
 mod accounts;
 mod acp;
 mod code;
+mod events;
 mod machine;
 mod render;
 mod screen;

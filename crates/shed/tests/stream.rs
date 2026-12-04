@@ -399,3 +399,39 @@ fn caller_on_names_shed_to_the_stream_agent_unless_the_record_s_env_names_anothe
     let own = format!("{on}\nenv = {{ FAKE_CALLER = \"own-caller\" }}");
     assert_eq!(said("own", &own), "FAKE_CALLER=own-caller\n");
 }
+
+#[test]
+fn a_session_sends_its_start_phases_in_order_and_each_turn_its_own() {
+    let lab = Lab::new("stream-phases", &[]);
+    lab.run("p", &["--policy", "allow"]);
+    lab.turn("p", "hi");
+    lab.turn("p", "tool");
+    let mut client = shed_client::Conn::connect(&Paths::in_dir(&lab.dir).socket).expect("connect");
+    let since = shed_server::proto::EventsParams {
+        since: Some(0),
+        ..Default::default()
+    };
+    let _: Value = client
+        .call(shed_server::proto::Method::Events, &since)
+        .expect("events");
+    let (reader, _writer) = client.split();
+    let mut phases = Vec::new();
+    let mut replies = 0;
+    for line in std::io::BufRead::lines(reader) {
+        let event: Value = serde_json::from_str(&line.expect("an event")).expect("JSON");
+        replies += usize::from(event["event"] == "reply");
+        if event["event"] == "phase" {
+            phases.push(event);
+        }
+        if replies == 2 {
+            break;
+        }
+    }
+    let names: Vec<&str> = phases.iter().filter_map(|e| e["phase"].as_str()).collect();
+    let turn = ["prompted", "first_token"];
+    let want = [&["spawned", "ready"][..], &turn, &turn].concat();
+    assert_eq!(names, want, "{phases:?}");
+    let at: Vec<u64> = phases.iter().filter_map(|e| e["at_ms"].as_u64()).collect();
+    assert_eq!(at.len(), phases.len());
+    assert!(at.is_sorted(), "{at:?}");
+}

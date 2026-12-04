@@ -69,7 +69,7 @@ impl Writer {
                 let name = self.name.clone();
                 let call = match out {
                     Out::Emit(kind) => {
-                        redraw |= self.keep(&kind);
+                        redraw |= !matches!(kind, EventKind::Phase { .. }) && self.keep(&kind);
                         let replay = false;
                         shed_client::notification(Method::Emit, &EmitParams { name, kind, replay })
                     }

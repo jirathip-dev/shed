@@ -43,6 +43,7 @@ fn a_subagents_lines_are_heard_under_its_call_and_leave_the_turn_alone() {
         })
         .collect();
     let want = [
+        "ready",
         "session Some(\"top-model\") 4 None",
         "session None 0 None",
         "tool t1 Some(\"in_progress\") None",

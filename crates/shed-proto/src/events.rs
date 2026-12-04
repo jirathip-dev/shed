@@ -27,6 +27,13 @@ pub struct EventsParams {
 /// `killed` (by `kill`), `resources` (memory or CPU moved by more than 10 % since the last one) or `mem-limit`
 /// (the tree passed `mem_max_mb`; `ended_by` is `kernel`, `shed` or `none`).
 ///
+/// `phase` events mark a session's start, each with its `phase` and `at_ms` (when shed saw it, ms since the
+/// epoch), on ACP and stream terminals: `spawned` (the agent process started), `ready` (it takes a
+/// prompt: ACP once the handshake and session are done, stream at the agent's init line), then in each turn
+/// `prompted` (ACP when the prompt is sent, stream when the agent echoes it) and `first_token` (ACP and stream:
+/// the turn's first text, tool call or plan). A phase its driver does not observe is never sent, nor guessed:
+/// a PTY terminal sends none, its spawn being its `started` event, as shed sees no prompt or turn there.
+///
 /// An ACP terminal (`shed run --acp`) adds its agent's events, emitted by its bridge: `turn` (a prompt), `text`
 /// (a reply chunk), `tool_call` (started or changed), `plan`, `mode`, `approval_request` (answer with
 /// `shed approve`), `approved`, `reply` (the turn's whole reply and its `stop_reason`), `session` (the session
@@ -217,6 +224,28 @@ pub enum EventKind {
     },
     /// `label.set` changed the labels; the event's `labels` are the new ones.
     Labels,
+    /// A start phase of the terminal's session, sent only when its driver observes it.
+    Phase {
+        /// Which phase.
+        phase: Phase,
+        /// When shed saw it, in milliseconds since the Unix epoch.
+        at_ms: u64,
+    },
+}
+
+/// A start phase of a [`EventKind::Phase`] event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    /// The agent process started.
+    Spawned,
+    /// The session takes a prompt.
+    Ready,
+    /// The prompt was delivered.
+    Prompted,
+    /// The turn's first output arrived.
+    FirstToken,
 }
 
 impl EventKind {

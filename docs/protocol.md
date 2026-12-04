@@ -634,6 +634,13 @@ An event names its terminal, carries its labels and its `parent` (absent without
 `killed` (by `kill`), `resources` (memory or CPU moved by more than 10 % since the last one) or `mem-limit`
 (the tree passed `mem_max_mb`; `ended_by` is `kernel`, `shed` or `none`).
 
+`phase` events mark a session's start, each with its `phase` and `at_ms` (when shed saw it, ms since the
+epoch), on ACP and stream terminals: `spawned` (the agent process started), `ready` (it takes a
+prompt: ACP once the handshake and session are done, stream at the agent's init line), then in each turn
+`prompted` (ACP when the prompt is sent, stream when the agent echoes it) and `first_token` (ACP and stream:
+the turn's first text, tool call or plan). A phase its driver does not observe is never sent, nor guessed:
+a PTY terminal sends none, its spawn being its `started` event, as shed sees no prompt or turn there.
+
 An ACP terminal (`shed run --acp`) adds its agent's events, emitted by its bridge: `turn` (a prompt), `text`
 (a reply chunk), `tool_call` (started or changed), `plan`, `mode`, `approval_request` (answer with
 `shed approve`), `approved`, `reply` (the turn's whole reply and its `stop_reason`), `session` (the session
@@ -665,16 +672,17 @@ once the agent sends them, else the record). A method refused for a missing capa
 {"seq":4,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"mem-limit","limit_mb":4096,"process":"cc1plus","rss_mb":4301,"ended_by":"shed"}
 {"seq":5,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"exited","code":0}
 {"seq":6,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"killed"}
-{"seq":7,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"turn","prompt":"Fix the failing test"}
-{"seq":8,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"text","text":"Looking at the test"}
-{"seq":9,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"tool_call","id":"call_1","title":"Edit src/lib.rs","status":"pending","kind":"edit","locations":["/work/src/lib.rs"],"raw_input":{"file_path":"/work/src/lib.rs"}}
-{"seq":10,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"plan","entries":[{"content":"Fix the test","priority":"high","status":"in_progress"}]}
-{"seq":11,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"mode","mode":"default"}
-{"seq":12,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approval_request","id":"7","tool":"Edit src/lib.rs","options":[{"id":"allow","name":"Allow","kind":"allow_once"},{"id":"reject","name":"Reject","kind":"reject_once"}],"call":{"toolCallId":"call_1","kind":"edit","locations":[{"path":"/work/src/lib.rs"}]}}
-{"seq":13,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approved","option":"allow","by":"judge","decision":"allow","reason":"an edit inside the worktree"}
-{"seq":14,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"reply","text":"Fixed; all 12 tests pass.","stop_reason":"end_turn"}
-{"seq":15,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"session","id":"sess_1","driver":"acp","model":"opus","models":[["opus","Opus"],["haiku","Haiku"]],"effort":"high","policy":"ask","policy_live":true,"mcp_servers":[{"headers":[{"name":"Authorization","value":"***"}],"name":"web","type":"http","url":"https://mcp.example/"}],"commands":[["review","Review the diff","files"]],"usage":{"used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}},"turn_ended":1763337600,"cache_lifetime":3600,"cache_likely":"warm","ready_ms":2400,"first_token_ms":1800,"stats":{"turns":3,"turn":{"generating_ms":2500,"tools_ms":6000,"waiting_ms":3000,"output_rate":20},"total":{"generating_ms":9000,"tools_ms":21000,"waiting_ms":3000,"output_rate":25}},"capabilities":{"images":true,"resume":true,"model":true}}
-{"seq":16,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"usage","used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}}
+{"seq":7,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"phase","phase":"first_token","at_ms":1763337601800}
+{"seq":8,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"turn","prompt":"Fix the failing test"}
+{"seq":9,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"text","text":"Looking at the test"}
+{"seq":10,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"tool_call","id":"call_1","title":"Edit src/lib.rs","status":"pending","kind":"edit","locations":["/work/src/lib.rs"],"raw_input":{"file_path":"/work/src/lib.rs"}}
+{"seq":11,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"plan","entries":[{"content":"Fix the test","priority":"high","status":"in_progress"}]}
+{"seq":12,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"mode","mode":"default"}
+{"seq":13,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approval_request","id":"7","tool":"Edit src/lib.rs","options":[{"id":"allow","name":"Allow","kind":"allow_once"},{"id":"reject","name":"Reject","kind":"reject_once"}],"call":{"toolCallId":"call_1","kind":"edit","locations":[{"path":"/work/src/lib.rs"}]}}
+{"seq":14,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approved","option":"allow","by":"judge","decision":"allow","reason":"an edit inside the worktree"}
+{"seq":15,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"reply","text":"Fixed; all 12 tests pass.","stop_reason":"end_turn"}
+{"seq":16,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"session","id":"sess_1","driver":"acp","model":"opus","models":[["opus","Opus"],["haiku","Haiku"]],"effort":"high","policy":"ask","policy_live":true,"mcp_servers":[{"headers":[{"name":"Authorization","value":"***"}],"name":"web","type":"http","url":"https://mcp.example/"}],"commands":[["review","Review the diff","files"]],"usage":{"used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}},"turn_ended":1763337600,"cache_lifetime":3600,"cache_likely":"warm","ready_ms":2400,"first_token_ms":1800,"stats":{"turns":3,"turn":{"generating_ms":2500,"tools_ms":6000,"waiting_ms":3000,"output_rate":20},"total":{"generating_ms":9000,"tools_ms":21000,"waiting_ms":3000,"output_rate":25}},"capabilities":{"images":true,"resume":true,"model":true}}
+{"seq":17,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"usage","used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}}
 ```
 
 ## Session records

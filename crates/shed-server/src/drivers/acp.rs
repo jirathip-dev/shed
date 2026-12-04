@@ -502,6 +502,7 @@ impl Driver for Acp {
             })
             .map_err(|e| e.to_string())?;
         self.prompts.insert(n);
+        self.notes.push_back(Heard::Prompted);
         Ok(())
     }
 

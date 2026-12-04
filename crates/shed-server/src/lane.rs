@@ -19,8 +19,8 @@ use shed_core::proctree::{self, ProcessInfo, ProcessTable as _};
 pub use shed_proto::Policy;
 use shed_proto::{
     Account, AccountsParams, AcpSession, AcpUsage, ApprovalOption, Capabilities, ErrorCode,
-    EventKind, Input, Method, Provider, Reported, RpcError, Setting, StateParams, Tokens, TurnTime,
-    Usage,
+    EventKind, Input, Method, Phase, Provider, Reported, RpcError, Setting, StateParams, Tokens,
+    TurnTime, Usage,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWriteExt as _, BufReader};
 use tokio::process::Child;
@@ -58,6 +58,7 @@ pub(crate) enum Heard {
         models: Option<Vec<[String; 2]>>,
         commands: Option<Vec<[String; 3]>>,
     },
+    Ready,
     Prompted,
     Text {
         text: String,
@@ -223,6 +224,7 @@ pub(crate) struct Lane {
     pub(crate) judge: Judge,
     turns: usize,
     prompted: bool,
+    awaits: Option<Phase>,
     asks: VecDeque<(String, Vec<ApprovalOption>)>,
     titles: BTreeMap<String, (String, Option<String>)>,
     reply: String,
@@ -264,6 +266,7 @@ impl Lane {
             judge: Judge::default(),
             turns: 0,
             prompted: false,
+            awaits: None,
             asks: VecDeque::new(),
             titles: BTreeMap::new(),
             reply: String::new(),
@@ -320,6 +323,16 @@ impl Lane {
 
     fn emit(&self, kind: EventKind) {
         self.send(Out::Emit(kind)).ok();
+    }
+
+    fn phase(&self, phase: Phase) {
+        let at_ms = shed_core::clock::unix_ms();
+        self.emit(EventKind::Phase { phase, at_ms });
+    }
+
+    fn prompting(&mut self) {
+        let awaits = self.awaits.filter(|p| *p == Phase::Ready);
+        (self.prompted, self.awaits) = (true, awaits.or(Some(Phase::FirstToken)));
     }
 
     fn state(&mut self, state: &str, note: Option<String>) {
@@ -500,7 +513,7 @@ impl Lane {
                     agent: self.own.iter().copied().collect(),
                 });
                 self.state("working", None);
-                self.prompted = true;
+                self.prompting();
                 driver.prompt(&text, &std::mem::take(&mut self.attached))?;
                 self.turns += 1;
                 self.clock(false);
@@ -582,6 +595,14 @@ impl Lane {
 
     async fn hear(&mut self, heard: Heard, driver: &mut impl Driver) -> Result<(), String> {
         self.clock(false);
+        if matches!(
+            heard,
+            Heard::Text { .. } | Heard::Tool(_) | Heard::Plan { .. }
+        ) && self.awaits == Some(Phase::FirstToken)
+        {
+            self.awaits = None;
+            self.phase(Phase::FirstToken);
+        }
         match heard {
             Heard::Text { text, parent: None } => {
                 self.reply.push_str(&text);
@@ -621,6 +642,7 @@ impl Lane {
             Heard::Ask(ask) => return self.ask(ask, driver).await,
             Heard::TurnEnd { stop, error, meta } => {
                 self.turns = self.turns.saturating_sub(1);
+                self.awaits = self.awaits.filter(|p| *p == Phase::Ready);
                 match error {
                     Some(why) => return self.fail(why, driver),
                     None => self.turn_end(stop, meta.as_ref()),
@@ -630,7 +652,12 @@ impl Lane {
                 return self.say(clean(&format!("shed: skipped a session/update: {why}")));
             }
             Heard::Note(line) => return self.say(line),
-            Heard::Prompted => {}
+            Heard::Ready if self.awaits == Some(Phase::Ready) => {
+                self.awaits = (self.turns > 0).then_some(Phase::FirstToken);
+                self.phase(Phase::Ready);
+            }
+            Heard::Prompted => self.phase(Phase::Prompted),
+            Heard::Ready => {}
         }
         Ok(())
     }
@@ -867,9 +894,15 @@ impl Lane {
         cwd: &Path,
         start: Start,
     ) -> Result<bool, String> {
+        let acp = D::NAME == acp::Acp::NAME;
+        if acp {
+            self.phase(Phase::Spawned);
+        }
         let opened = driver.open(cwd, &start).await?;
+        self.phase(if acp { Phase::Ready } else { Phase::Spawned });
+        self.awaits = (!acp).then_some(Phase::Ready);
         (self.pid, self.stirred) = (opened.pid, opened.stirred);
-        (self.resumable, self.shown.policy_live) = (opened.resumable, D::NAME == acp::Acp::NAME);
+        (self.resumable, self.shown.policy_live) = (opened.resumable, acp);
         self.send(Out::Session(opened.id.clone(), start.resumed))?;
         let api = |v: &str| crate::config::var(v).is_some_and(|v| !v.is_empty());
         self.shown.cache_lifetime = self.rules.cache_lifetime(api);

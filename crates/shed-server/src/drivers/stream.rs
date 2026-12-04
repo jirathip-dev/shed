@@ -195,7 +195,10 @@ impl Agent {
         };
         for heard in heard {
             match heard {
-                Heard::Prompted => self.taken += 1,
+                Heard::Prompted => {
+                    self.taken += 1;
+                    self.held.push_back(Heard::Prompted);
+                }
                 Heard::TurnEnd { .. } if self.taken == 0 => {}
                 end @ Heard::TurnEnd { .. } => {
                     (self.taken, self.launch.ended) = (self.taken - 1, true);

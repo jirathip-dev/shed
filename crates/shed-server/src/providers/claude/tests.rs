@@ -19,6 +19,7 @@ pub(super) fn show(heard: &Heard, provider: &Provider) -> String {
             models.as_ref().map_or(0, Vec::len),
             commands.as_ref().and_then(|c| c.iter().find(|c| c[0] == "compact"))
         ),
+        Heard::Ready => "ready".to_owned(),
         Heard::Prompted => "prompted".to_owned(),
         Heard::Text { .. } => "text".to_owned(),
         Heard::Tool(t) => format!(
@@ -60,6 +61,7 @@ fn a_recorded_session_reads_as_shed_hears_it() {
     }
     let p = "/home/user/project/missing.txt";
     let want = [
+        "ready".to_owned(),
         "session Some(\"claude-haiku-5-5\") 4 None".to_owned(),
         "session None 0 Some([\"compact\", \"\", \"\"])".to_owned(),
         "mode bypassPermissions".to_owned(),

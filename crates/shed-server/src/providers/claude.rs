@@ -73,7 +73,7 @@ impl Wire for Claude {
 
 impl Claude {
     fn init(&mut self, line: &Value, record: &Provider) -> Vec<Heard> {
-        let mut heard = Vec::new();
+        let mut heard = vec![Heard::Ready];
         let model = line["model"].as_str().map(str::to_owned);
         if model.is_some() && model != self.model {
             self.model.clone_from(&model);
