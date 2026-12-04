@@ -2,8 +2,8 @@
 
 shed reads an account's usage with the record's `[usage]` probe (its command in the account's folder, read by
 the windows' markers) whenever it runs the status command: `account.status`, after a login, and on a beat.
-Claude's probe sends Claude Code's `get_usage` control request (no model call) and names its windows `5h` and
-`7d`; Codex's asks `codex app-server` for `account/rateLimits/read` and names
+Claude's probe sends Claude Code's `get_usage` control request (no model call, and no settings, hooks, MCP servers,
+plugins or saved session) and names its windows `5h` and `7d`; Codex's asks `codex app-server` for `account/rateLimits/read` and names
 each window by its length (`5h`, `7d`, `30d`). Antigravity has none: its ACP server has no quota call, and
 `agy -p /usage` reads agy's own login, not the account's folder.
 

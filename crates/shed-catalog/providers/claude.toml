@@ -48,10 +48,12 @@ who = ["email", "orgName"]
 how = "authMethod"
 
 # The usage: Claude Code's `get_usage` control request (no model call), each window named by its length.
+# Passive: no settings files, hooks or MCP servers load (plugins come from settings) and no session is saved.
 [usage]
 command = '''
 printf '%s\n' '{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage"}}' |
-  claude -p --input-format stream-json --output-format stream-json --verbose 2>/dev/null |
+  claude -p --setting-sources "" --settings '{"disableAllHooks":true}' --strict-mcp-config --no-session-persistence \
+    --input-format stream-json --output-format stream-json --verbose 2>/dev/null |
   awk '
 function win(s, k, id,  w, u, r) {
   if (!match(s, "\"" k "\":[{][^}]*[}]")) return

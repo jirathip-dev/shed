@@ -25,3 +25,4 @@
 - Don't file a bug issue without `Root cause: #N` or `Root cause: new`: a bug issue names its root cause (enforced by: the `Root cause:` line in .github/ISSUE_TEMPLATE/bug.md, kept by local/root-cause)
 - Don't fail an active lesson check in this file (a shadow one only reports) (enforced by: core/rules (drover lesson-check))
 - Don't leave the code a slice replaces for a later PR: delete it in the same one, and its removed lines lower the size baseline (enforced by: local/shrink (scripts/shrink.py))
+- Don't let a health or usage probe open an agent session or run user hooks, MCP servers or plugins (enforced by: local/test (the probe test in crates/shed-catalog/tests/catalog.rs))
