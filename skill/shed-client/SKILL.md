@@ -95,7 +95,7 @@ unknown key is an error naming the file or the row. Look a record up with `by_id
 
 `fake::Server::start()?` serves a real socket in a temp folder of its own, removed when it drops. It
 answers `hello` as shed does; `run`, `get`, `ls`, `kill`, `rm`, `send`, `state`, `exec`, `file.read`,
-`file.write` and `events` from its `World` (its terminals, files, cued replies and event log); any other
+`file.write`, `read`, `terminal.input`, `wait`, `screen.watch` and `events` from its `World` (its terminals, files, cued replies and event log); any other
 method `MethodNotFound` (so the client reports `Version`, naming the method). Over the built-in answers,
 `answer(method, json)` sets a result, `fail(method, RpcError)` an error and `handle(method, |world, params| …)`
 a handler with the `World`; for `screen.watch`, `attach` and an answered `events` a JSON array is the
@@ -105,8 +105,17 @@ stream's items, one line each, after which the stream ends. `seen()` is every ca
 floor) and stays open for every event emitted after, until the test closes it. `with(|world| …)` drives the
 `World`: `run`, `report`, `exit(name, code)`, `cue(name, &["reply", …])` (each prompt gets `turn`, `text`,
 `reply` and the state `done`, the last reply repeated), `emit(name, kind)`, `forget(lost)`, `on_exec(cmd,
-result)`, `files`, `close_streams()`. `restart()` closes every connection as a shed restart does; the
-terminals and the event log live on.
+result)`, `files`, `close_streams()`, `write(name, text)` (the terminal's screen, which `read`, `terminal.input`'s
+echo, `wait` and `screen.watch` use) and `churn()` (each `reset` sent loses one more seq). `shared()` is a
+handle on the same `World` for a thread of the test's own, e.g. one reading a real child its `run` handler
+started. `restart()` closes every connection as a shed restart does; the terminals and the event log live on.
+
+A call never stalls another: `wait` (no `output` or `until` match yet) is answered once the terminal exits,
+`screen.watch` streams the screen live until it does, and `hold(method, name)` keeps that method's calls
+(only terminal `name`'s, given one) unanswered until `release(method, name)`. `hang_up(method)` records
+each call, then closes its connection unanswered. `stop()` removes the socket and closes every connection;
+`connections()` counts the open ones. `cli()` is a fake `shed` CLI script: `on_cli(&["machine", "ls"], out,
+code)` answers a run with those words first, `cli_runs()` lists each run's arguments.
 
 ## Examples
 
