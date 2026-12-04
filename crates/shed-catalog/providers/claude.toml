@@ -40,7 +40,7 @@ api_vars = [
   "CLAUDE_CODE_USE_FOUNDRY"
 ]
 
-# The accounts (docs/accounts/login.md): how the status and the usage read, the setup token, the token proxy.
+# The accounts (docs/acp/record-keys.md): how the status and the usage read, the setup token, the token proxy.
 [status_read]
 format = "json"
 signed_in = "loggedIn"

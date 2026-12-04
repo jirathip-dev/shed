@@ -22,7 +22,7 @@ on.
 
 When a lane on `auto` hits a limit (the record's limit line, or the stream driver's limit event):
 
-1. it reports `rate-limited`, and shed marks its account limited ([usage.md](usage.md));
+1. it reports `rate-limited`, and shed marks its account limited ([limits.md](limits.md));
 2. shed picks again among the other accounts; with none left the lane stays `rate-limited`, its note the first
    reset when every account is limited;
 3. otherwise, once the turn has ended, the bridge stops the agent, copies the session's files (the record's
