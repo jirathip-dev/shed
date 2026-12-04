@@ -11,6 +11,7 @@ mod login;
 mod mcp;
 mod memory;
 mod model;
+mod replay;
 mod restart;
 mod resume;
 mod set;

@@ -121,7 +121,7 @@ fn steady(text: &str) -> String {
     out + rest
 }
 
-fn golden(name: &str, have: &str) {
+pub(super) fn golden(name: &str, have: &str) {
     let have = steady(have);
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
