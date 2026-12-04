@@ -61,6 +61,7 @@ pub(crate) struct Registry {
     pub(crate) stats: Stats,
     handed: Option<Handed>,
     pub(crate) control: Option<Arc<crate::handover::Control>>,
+    pub(crate) doctor: Option<(crate::serve::Doctor, crate::Paths)>,
 }
 
 fn not_found(name: &str) -> RpcError {

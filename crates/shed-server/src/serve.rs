@@ -12,7 +12,7 @@ use shed_core::{Terminal, Wake};
 
 use crate::call::blocking;
 use crate::dispatch::connection;
-use crate::proto::{ErrorCode, LONG_VERSION, RpcError, TerminalInfo};
+use crate::proto::{DoctorCheck, ErrorCode, LONG_VERSION, RpcError, TerminalInfo};
 use crate::registry::{self, Registry};
 use crate::{Error, Paths, Shared, handover, links, lock, proctree, runner, stats};
 
@@ -93,11 +93,15 @@ async fn record_stats(registry: &Mutex<Registry>, config: &Path) -> Duration {
     Duration::from_secs(wait.max(1))
 }
 
+/// The checks `shed doctor` prints, for the `doctor` method: the CLI's own code.
+pub type Doctor = fn(&Paths) -> Result<Vec<DoctorCheck>, String>;
+
 pub fn serve(
     paths: &Paths,
     sample_every: Duration,
     inherit: bool,
     again: handover::Restart,
+    doctor: Doctor,
 ) -> Result<(), Error> {
     let inherited = inherit.then(|| handover::take(io::stdin())).flatten();
     if inherited.is_none() && UnixStream::connect(&paths.socket).is_ok() {
@@ -122,7 +126,7 @@ pub fn serve(
         .worker_threads(workers)
         .enable_all()
         .build()?;
-    let served = runtime.block_on(listen(paths, sample_every, inherited, again));
+    let served = runtime.block_on(listen(paths, sample_every, inherited, again, doctor));
     runtime.shutdown_background();
     served
 }
@@ -158,6 +162,7 @@ async fn listen(
     sample_every: Duration,
     inherited: Option<handover::Inherited>,
     again: handover::Restart,
+    doctor: Doctor,
 ) -> Result<(), Error> {
     let stop = stop_signals()?;
     let (listener, masters, early) = match inherited {
@@ -166,6 +171,7 @@ async fn listen(
     };
     let mut loaded = Registry::load(&paths.state, &paths.socket, masters)?;
     loaded.providers = paths.providers();
+    loaded.doctor = Some((doctor, paths.clone()));
     let (asked, mut handovers) = tokio::sync::mpsc::unbounded_channel();
     loaded.control = Some(Arc::new(handover::Control { again, asked }));
     let registry = Arc::new(Mutex::new(loaded));

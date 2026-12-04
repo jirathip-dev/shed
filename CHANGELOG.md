@@ -362,6 +362,9 @@ All notable changes to this project are documented here. The format follows
   Any other change answers `restart_needed` and changes nothing. Called again with `confirm`, shed restarts the
   agent with the new setting and loads the same session. The `session` gains `effort`, `effort_live`, `policy` and
   `policy_live`.
+- The new read-only `doctor` method returns the checks `shed doctor` prints, from the same code, as
+  `{check, status, detail}` with `status` `ok`, `warn` or `fail`; `machine` asks a linked machine. It names
+  files and accounts, never a secret's or token's value. `shed --json doctor` prints the same list.
 - `agents.install` installs or updates an agent for a local client, as `shed agents add <id> --update` does, in a
   terminal whose output is the progress; a machine link's connection is refused `LOCAL_ONLY`. `shed agents add
   --update` moves an installed agent to the registry's version, and `add` prints each step on stderr.

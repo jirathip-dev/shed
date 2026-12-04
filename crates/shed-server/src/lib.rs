@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use registry::Registry;
-pub use serve::serve;
+pub use serve::{Doctor, serve};
 pub use shed_core::{clock, proctree, runner};
 pub use shed_proto as proto;
 pub use shed_search as search;

@@ -1,7 +1,9 @@
 use shed_client::Calls as _;
 use shed_server::proto::{Report, ReportParams};
 
-use crate::service::{Checks, Mark, Row};
+use shed_server::proto::CheckStatus;
+
+use crate::service::{Checks, Row};
 
 pub(super) fn rows(cx: &Checks<'_>) -> Vec<Row> {
     let since = Some(shed_server::clock::unix_now().saturating_sub(86_400));
@@ -13,10 +15,10 @@ pub(super) fn rows(cx: &Checks<'_>) -> Vec<Row> {
     };
     let lines = report.map(|r| r.map(count));
     let (mark, text) = match lines {
-        Ok(Ok(0)) => (Mark::Ok, "no shadow disagreements in 24 h".to_owned()),
-        Ok(Ok(n)) => (Mark::Note, format!("{n} shadow disagreements in 24 h; see shed flow report")),
-        Ok(Err(e)) => (Mark::Note, e.to_string()),
-        Err(_) => (Mark::Note, "no server to ask".to_owned()),
+        Ok(Ok(0)) => (CheckStatus::Ok, "no shadow disagreements in 24 h".to_owned()),
+        Ok(Ok(n)) => (CheckStatus::Warn, format!("{n} shadow disagreements in 24 h; see shed flow report")),
+        Ok(Err(e)) => (CheckStatus::Warn, e.to_string()),
+        Err(_) => (CheckStatus::Warn, "no server to ask".to_owned()),
     };
     vec![Row { mark, what: "flows", text }]
 }
