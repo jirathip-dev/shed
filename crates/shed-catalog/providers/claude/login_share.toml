@@ -1,0 +1,5 @@
+# The sign-in a persona's own config folder shares from default_folder: the credentials file where it is one
+# (Linux), the setup token in token_var where the keychain item's name hashes the folder (macOS).
+[login_share]
+link = [".credentials.json"]
+keychain_token = true

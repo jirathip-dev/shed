@@ -1,4 +1,4 @@
-# Gemini CLI, which speaks ACP itself (`gemini --acp`). A file of the same name in <config>/providers/ overrides keys of this one.
+# Gemini CLI, which speaks ACP itself (`gemini --acp`). A file <config>/providers/<this folder>.toml overrides keys of this record.
 id = "gemini"
 agent = "gemini"
 login = "gemini"

@@ -1,13 +1,3 @@
-# Antigravity's ACP server. It has no login command: the login line, given the installed agent's command as
-# its arguments, sends it ACP `initialize` and `authenticate` (Google sign-in in the browser, the link on
-# screen). Its server outlives its stdin, so the line stops it once `authenticate` answers.
-# With file storage forced the token is <GEMINI_HOME>/antigravity-acp/acp_token.json, one per account.
-# It has no [usage]: its ACP server has no quota call, and `agy -p /usage` reads agy's own login, not the account's.
-# A file of the same name in <config>/providers/ overrides keys of this one.
-id = "antigravity-acp"
-agent = "antigravity-acp"
-limit = ["You have reached your current quota for this period."]
-resets = ["Your limit will reset in ", "Your limit will reset on "]
 login = '''
 [ $# -gt 0 ] || { echo 'antigravity-acp is not installed; fix: shed agents add antigravity-acp' >&2; exit 1; }
 d=$(mktemp -d) || exit 1
@@ -31,13 +21,6 @@ case $r in
 esac
 '''
 status = 'test -s "${GEMINI_HOME:-$HOME/.gemini}/antigravity-acp/acp_token.json" && echo signed in with Google'
-config_dir_var = "GEMINI_HOME"
-default_folder = "~/.gemini"
-install = "shed agents add antigravity-acp"
-model_env = "AGY_ACP_DEFAULT_MODEL"
-
-[env]
-AGY_ACP_FORCE_FILE_STORAGE = "1"
 
 # The login finished on another device (`shed account login --remote`): Google redirects to the host's localhost,
 # so the owner pastes the address the browser could not open and shed fetches it on the host.
@@ -48,12 +31,3 @@ answer = "callback"
 # The sign-in a persona's own GEMINI_HOME shares from default_folder: the forced file storage's token.
 [login_share]
 link = ["antigravity-acp/acp_token.json"]
-
-# The rawInput keys of its execute tool calls that carry the command and the folder.
-[execute]
-command_keys = ["CommandLine"]
-cwd_keys = ["Cwd"]
-
-# What a session can do beyond what its ACP handshake states.
-[capabilities]
-effort = false

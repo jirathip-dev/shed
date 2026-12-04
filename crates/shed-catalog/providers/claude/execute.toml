@@ -1,0 +1,4 @@
+# The rawInput keys of its execute tool calls that carry the command and the folder.
+[execute]
+command_keys = ["command", "cmd", "script"]
+cwd_keys = ["cwd", "workdir"]

@@ -1,0 +1,76 @@
+login = "claude auth login"
+status = "claude auth status"
+logout = "claude auth logout"
+config_dir_var = "CLAUDE_CONFIG_DIR"
+token_var = "CLAUDE_CODE_OAUTH_TOKEN"
+setup_files = ["CLAUDE.md", "settings.json", "rules", "agents", "commands", "skills", "plugins"]
+setup_ignore = ["skills/synced", "plugins/store", "plugins/synced", "plugins/.last_inuse_sweep"]
+session_files = ["projects/*/{session}.jsonl"]
+default_folder = "~/.claude"
+scrub = ["CLAUDE_CODE_OAUTH_TOKEN"]
+
+# The accounts (docs/acp/record-keys.md): how the status and the usage read, the setup token, the token proxy.
+[status_read]
+format = "json"
+signed_in = "loggedIn"
+who = ["email", "orgName"]
+how = "authMethod"
+
+# The usage: Claude Code's `get_usage` control request (no model call), each window named by its length.
+# Passive: no settings files, hooks or MCP servers load (plugins come from settings) and no session is saved.
+[usage]
+command = '''
+printf '%s\n' '{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage"}}' |
+  claude -p --setting-sources "" --settings '{"disableAllHooks":true}' --strict-mcp-config --no-session-persistence \
+    --input-format stream-json --output-format stream-json --verbose 2>/dev/null |
+  awk '
+function win(s, k, id,  w, u, r) {
+  if (!match(s, "\"" k "\":[{][^}]*[}]")) return
+  w = substr(s, RSTART, RLENGTH)
+  if (!match(w, /"utilization":[0-9.]+/)) return
+  u = substr(w, RSTART + 14, RLENGTH - 14) + 0
+  if (u >= 100) full = 1
+  r = ""
+  if (match(w, /"resets_at":"[^"]*"/)) r = substr(w, RSTART + 13, RLENGTH - 14)
+  printf "%s window: %d%% used, resets %s\n", id, u, r
+}
+/^[{]"type":"control_response"/ {
+  win($0, "five_hour", "5h"); win($0, "seven_day", "7d")
+  if (full && $0 ~ /"extra_usage":[{]"is_enabled":true/) print "extra usage: in use"
+}'
+'''
+unset = ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]
+fresh = 300
+hold = 3600
+extra = "extra usage: in use"
+
+[[usage.windows]]
+id = "5h"
+line = "5h window:"
+used = "% used"
+resets = "resets "
+
+[[usage.windows]]
+id = "7d"
+line = "7d window:"
+used = "% used"
+resets = "resets "
+
+[token]
+command = "claude setup-token"
+prefix = "sk-ant-oat"
+days = 365
+
+# The login finished on another device (`shed account login --remote`): the printed link's page shows a code to paste.
+[remote_login]
+link = "https://claude.ai/oauth/authorize"
+answer = "paste"
+
+# Where the login lives: the keychain item, which Claude Code reads first, and the file beside it (drift check).
+[credentials]
+file = ".credentials.json"
+default_dir = ".claude"
+service = "Claude Code-credentials"
+folder_hash = 8
+keychain = ["security", "find-generic-password", "-s", "{service}", "-w"]
+missing = 44

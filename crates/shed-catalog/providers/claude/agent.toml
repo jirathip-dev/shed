@@ -1,0 +1,24 @@
+# Claude Code, and its ACP adapter. A file <config>/providers/<this folder>.toml overrides keys of this record.
+id = "claude-acp"
+agent = "claude"
+auth_failures = ["Failed to authenticate", "OAuth session expired", "Authentication required"]
+limit = ["hit your limit", "usage limit reached"]
+resets = ["resets "]
+install = "curl -fsSL https://claude.ai/install.sh | bash"
+models = [["opus", "Opus"], ["fable", "Fable"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]]
+model_env = "ANTHROPIC_MODEL"
+effort_args = ["--effort", "{effort}"]
+efforts = ["low", "medium", "high", "xhigh", "max"]
+caller_var = "CLAUDE_CODE_ENTRYPOINT"
+caller = false
+
+# What a session can do where its driver does not say: the stream driver's flags; an ACP handshake states its own.
+[capabilities]
+images = false
+audio = false
+embedded_context = false
+resume = true
+close = false
+model = true
+effort = true
+compact = true

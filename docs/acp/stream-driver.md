@@ -2,7 +2,7 @@
 
 A lane can skip the ACP adapter and run the agent's own JSON-lines mode instead: shed's bridge and `claude`,
 no Node process (#180; design in [the agent drivers ADR](../architecture/agent-drivers/README.md)). The built-in
-`claude-acp` record carries the `[stream]` table (`crates/shed-catalog/providers/claude.toml`) and no
+`claude-acp` record carries the `[stream]` table (`crates/shed-catalog/providers/claude/stream.toml`) and no
 `driver` key, so it is off. A host turns it on with one line in its own record, read at each `run`:
 
 ```sh

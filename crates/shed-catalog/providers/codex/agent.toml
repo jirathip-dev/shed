@@ -1,4 +1,4 @@
-# Codex, and its ACP adapter. A file of the same name in <config>/providers/ overrides keys of this one.
+# Codex, and its ACP adapter. A file <config>/providers/<this folder>.toml overrides keys of this record.
 id = "codex-acp"
 agent = "codex"
 limit = ["hit your usage limit"]
