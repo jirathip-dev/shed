@@ -415,7 +415,13 @@ impl World {
         let agent = Vec::new();
         self.emit(name, EventKind::Turn { prompt, agent });
         let chunk = text.clone();
-        self.emit(name, EventKind::Text { text: chunk });
+        self.emit(
+            name,
+            EventKind::Text {
+                text: chunk,
+                parent_call: None,
+            },
+        );
         let stop_reason = "end_turn".to_owned();
         self.emit(name, EventKind::Reply { text, stop_reason });
         let state = "done".to_owned();

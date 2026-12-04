@@ -59,9 +59,17 @@ pub(crate) enum Heard {
         commands: Option<Vec<[String; 3]>>,
     },
     Prompted,
-    Text(String),
+    Text {
+        text: String,
+        #[serde(default)]
+        parent: Option<String>,
+    },
     Tool(Tool),
-    Plan(Vec<Value>),
+    Plan {
+        entries: Vec<Value>,
+        #[serde(default)]
+        parent: Option<String>,
+    },
     Mode(String),
     Effort(String),
     Usage(Option<AcpUsage>),
@@ -86,6 +94,8 @@ pub(crate) struct Tool {
     #[serde(default)]
     pub locations: Vec<PathBuf>,
     pub raw_input: Option<Value>,
+    #[serde(default)]
+    pub parent: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -95,6 +105,8 @@ pub(crate) struct Ask {
     pub tool_call: String,
     pub options: Vec<ApprovalOption>,
     pub call: Option<Value>,
+    #[serde(default)]
+    pub parent: Option<String>,
 }
 
 pub(crate) enum Stop {
@@ -541,6 +553,7 @@ impl Lane {
                             kind,
                             locations,
                             raw_input,
+                            parent_call: None,
                         };
                         self.emit(call);
                     }
@@ -569,15 +582,25 @@ impl Lane {
     async fn hear(&mut self, heard: Heard, driver: &mut impl Driver) -> Result<(), String> {
         self.clock(false);
         match heard {
-            Heard::Text(chunk) => {
-                self.reply.push_str(&chunk);
-                self.emit(EventKind::Text { text: chunk });
+            Heard::Text { text, parent: None } => {
+                self.reply.push_str(&text);
+                self.emit(EventKind::Text {
+                    text,
+                    parent_call: None,
+                });
                 if self.turns > 0 && self.auth(&self.reply).is_some() {
                     return self.fail(self.reply.clone(), driver);
                 }
             }
+            Heard::Text { text, parent } => self.emit(EventKind::Text {
+                text,
+                parent_call: parent,
+            }),
             Heard::Tool(tool) => self.tool(tool),
-            Heard::Plan(entries) => self.emit(EventKind::Plan { entries }),
+            Heard::Plan { entries, parent } => self.emit(EventKind::Plan {
+                entries,
+                parent_call: parent,
+            }),
             Heard::Mode(mode) => self.emit(EventKind::Mode { mode }),
             Heard::Effort(effort) => {
                 (self.shown.effort, self.shown.effort_live) = (Some(effort), true);
@@ -693,6 +716,7 @@ impl Lane {
             kind,
             locations: tool.locations,
             raw_input,
+            parent_call: tool.parent,
         });
         if given {
             self.settle();
@@ -786,6 +810,7 @@ impl Lane {
             tool: tool.clone(),
             options: ask.options.clone(),
             call: ask.call.clone(),
+            parent_call: ask.parent.clone(),
         });
         let (allow, judged) = match self.policy {
             Policy::Ask => {
@@ -1208,12 +1233,18 @@ mod tests {
             status: Some(status.into()),
             locations: Vec::new(),
             raw_input: None,
+            parent: None,
         }))
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_scripted_session_counts_its_turns_and_splits_and_rates_their_time() {
-        let text = |t: &str| Step::Hear(Heard::Text(t.into()));
+        let text = |t: &str| {
+            Step::Hear(Heard::Text {
+                text: t.into(),
+                parent: None,
+            })
+        };
         let ask = Step::Hear(Heard::Ask(Ask {
             id: "a".into(),
             title: None,
@@ -1224,6 +1255,7 @@ mod tests {
                 kind: "allow_once".into(),
             }],
             call: None,
+            parent: None,
         }));
         let approve = Input::Approve {
             option: "allow".into(),

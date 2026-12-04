@@ -148,6 +148,14 @@ fn two_requests_in_flight_are_each_answered_by_id_and_tool_calls_carry_locations
         json!([{"path": "/work/call-b.rs", "line": 3}])
     );
     assert_eq!(call.get("content"), None, "{call}");
+    let nested: Vec<&Value> = events
+        .iter()
+        .filter(|e| e.get("parent_call").is_some())
+        .collect();
+    assert!(
+        nested.is_empty(),
+        "no nesting mark, no parent_call: {nested:?}"
+    );
     ok(&dir, &["approve", "w", "reject-once", "--request", "102"]);
     ok(&dir, &["approve", "w", "allow-once", "--request", "101"]);
     ok(&dir, &["wait", "w", "--until", "done", "--timeout", "10"]);

@@ -62,7 +62,7 @@ while True:
         reply = "built"
     elif prompt == "slow":
         say({"tool": {"id": "t2", "title": "Sleep", "kind": "execute", "status": "in_progress"}})
-        say({"text": "thinking"})
+        say({"text": {"text": "thinking"}})
         time.sleep(600)
     elif prompt == "mcp":
         reply = MCP
@@ -71,5 +71,5 @@ while True:
         reply = f"{name}={os.environ.get(name)}"
     else:
         reply = f"[{MODEL}] you said: {prompt}"
-    say({"text": reply})
+    say({"text": {"text": reply}})
     say({"turn_end": {"stop": "end_turn"}})

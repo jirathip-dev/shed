@@ -107,7 +107,7 @@ impl Preview {
                     let line = format!("{glyph}{kind}{}", title.lines().next().unwrap_or(""));
                     put("2", "", "", &line.chars().take(width).collect::<String>());
                 }
-                Ok(EventKind::Plan { entries }) => {
+                Ok(EventKind::Plan { entries, .. }) => {
                     for e in entries {
                         let mark = mark(e["status"].as_str().unwrap_or("")).1;
                         put("", mark, "    ", e["content"].as_str().unwrap_or(""));
@@ -243,11 +243,15 @@ mod tests {
             kind: kind.map(Into::into),
             locations: Vec::new(),
             raw_input: None,
+            parent_call: None,
         };
         let mut preview = Preview::default();
         assert!(preview.push(call("a", "pending", Some("execute"))));
         assert!(preview.push(call("b", "teleported", Some("warp"))));
-        assert!(!preview.push(EventKind::Text { text: "x".into() }));
+        assert!(!preview.push(EventKind::Text {
+            text: "x".into(),
+            parent_call: None,
+        }));
         assert!(preview.push(call("a", "failed", None)));
         assert_eq!(preview.draw(12, false, 9), ["✗ line one", "warp line on"]);
         assert_eq!(preview.draw(40, false, 1), ["warp line one"]);

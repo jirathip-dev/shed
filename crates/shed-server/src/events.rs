@@ -253,6 +253,7 @@ mod tests {
     fn text() -> EventKind {
         EventKind::Text {
             text: "chunk".to_owned(),
+            parent_call: None,
         }
     }
 
@@ -398,7 +399,13 @@ mod tests {
         let sub = events.subscribe(EventsParams::default());
         tokio::spawn(async move { sub.stream(&mut out, false).await });
         let text = "x".repeat(1 << 20);
-        events.emit(&named("big"), EventKind::Text { text });
+        events.emit(
+            &named("big"),
+            EventKind::Text {
+                text,
+                parent_call: None,
+            },
+        );
         tokio::task::yield_now().await;
         events.emit(&named("after"), EventKind::Killed);
         let mut lines = tokio::io::BufReader::new(client).lines();

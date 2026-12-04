@@ -374,6 +374,9 @@ All notable changes to this project are documented here. The format follows
 - A session's `capabilities` says what its agent can do (images, audio, embedded context, resume, fork, close,
   steer, mode, effort, model, compact): an ACP session's from its handshake, a stream session's from the provider
   record's new `[capabilities]` table; a flag nothing states is left out.
+- A Claude stream session's subagent work now reaches clients: its text, tool calls and plan come through as
+  ordinary events with `parent_call` set to the id of the tool call that started the subagent; it never ends
+  the turn, counts toward the session's usage or changes its model.
 
 ### Changed
 

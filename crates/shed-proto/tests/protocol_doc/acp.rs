@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json, to_value};
 use shed_proto::{
-    AcpSession, AcpStats, AcpUsage, Agent, AgentInfo, Applied, ApprovalOption, Cache, DriverKind,
-    EmitParams, Event, EventKind, EventsParams, ExecuteKeys, MatchParams, Matched, Medians, Method,
+    AcpSession, AcpStats, AcpUsage, Agent, AgentInfo, Applied, ApprovalOption, Cache, EmitParams,
+    Event, EventKind, EventsParams, ExecuteKeys, MatchParams, Matched, Medians, Method,
     ModelParams, Provider, Quota, SessionRecord, State, Tokens, TurnTime,
 };
 
@@ -110,6 +110,7 @@ pub(crate) fn events() -> Vec<Event> {
         },
         EventKind::Text {
             text: "Looking at the test".into(),
+            parent_call: None,
         },
         EventKind::ToolCall {
             id: "call_1".into(),
@@ -118,11 +119,13 @@ pub(crate) fn events() -> Vec<Event> {
             kind: Some("edit".into()),
             locations: vec!["/work/src/lib.rs".into()],
             raw_input: Some(json!({"file_path": "/work/src/lib.rs"})),
+            parent_call: None,
         },
         EventKind::Plan {
             entries: vec![
                 json!({"content": "Fix the test", "priority": "high", "status": "in_progress"}),
             ],
+            parent_call: None,
         },
         EventKind::Mode {
             mode: "default".into(),
@@ -144,6 +147,7 @@ pub(crate) fn events() -> Vec<Event> {
             ],
             call: Some(json!({"toolCallId": "call_1", "kind": "edit",
                 "locations": [{"path": "/work/src/lib.rs"}]})),
+            parent_call: None,
         },
         EventKind::Approved {
             option: "allow".into(),
@@ -248,12 +252,10 @@ fn agent_info() -> AgentInfo {
         status: Some("fake login status".into()),
         logout: Some("fake logout".into()),
         config_dir_var: Some("FAKE_HOME".into()),
-        settings_var: None,
         install: Some("npm install -g fake-agent".into()),
         token_var: Some("FAKE_TOKEN".into()),
         models: vec![["fast".into(), "Fast".into()]],
         model_args: strings(&["--model", "{model}"]),
-        model_env: None,
         effort_args: strings(&["--effort", "{effort}"]),
         efforts: strings(&["low", "high"]),
         quota: Some(Quota {
@@ -269,8 +271,6 @@ fn agent_info() -> AgentInfo {
             api_vars: strings(&["FAKE_API_KEY"]),
         }),
         name: Some("Fake".into()),
-        driver: DriverKind::Acp,
-        stream: None,
         execute: Some(ExecuteKeys {
             command_keys: strings(&["command"]),
             cwd_keys: strings(&["cwd"]),

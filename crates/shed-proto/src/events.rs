@@ -31,7 +31,10 @@ pub struct EventsParams {
 /// (a reply chunk), `tool_call` (started or changed), `plan`, `mode`, `approval_request` (answer with
 /// `shed approve`), `approved`, `reply` (the turn's whole reply and its `stop_reason`), `session` (the session
 /// is ready, its model or slash commands changed, or a turn ended and its `stats` with it) and `usage` (the agent's `usage_update`: tokens `used` of
-/// the context window's `size`, and its `cost`). A resumed session's history (`run` with `resume`) comes first, from
+/// the context window's `size`, and its `cost`). `text`, `tool_call`, `plan` and `approval_request` carry
+/// `parent_call`, the id of the tool call they run under, when the agent marks them as a subagent's work; it is
+/// left out at the top level and when the agent gives no such mark. A resumed session's history (`run` with
+/// `resume`) comes first, from
 /// shed's own transcript, its events marked `"replay": true` so a client does not count them as new; what the
 /// agent replays is dropped. An idle agent hibernates (state `hibernated`, its processes stopped); the next
 /// send wakes it on the same session.
@@ -111,6 +114,9 @@ pub enum EventKind {
     Text {
         /// The chunk.
         text: String,
+        /// The id of the tool call this runs under (a subagent's work); left out at the top level.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_call: Option<String>,
     },
     /// ACP: a tool call started or changed.
     ToolCall {
@@ -129,11 +135,17 @@ pub enum EventKind {
         /// ACP's `rawInput` in this update, left out over 4 KiB.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         raw_input: Option<Value>,
+        /// The id of the tool call this runs under (a subagent's work); left out at the top level.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_call: Option<String>,
     },
     /// ACP: the agent's plan, as it sent it.
     Plan {
         /// The entries (`content`, `priority`, `status`).
         entries: Vec<Value>,
+        /// The id of the tool call this runs under (a subagent's work); left out at the top level.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_call: Option<String>,
     },
     /// ACP: the session's mode changed.
     Mode {
@@ -152,6 +164,9 @@ pub enum EventKind {
         /// ACP's `toolCall` as the agent sent it, without `content`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call: Option<Value>,
+        /// The id of the tool call this runs under (a subagent's work); left out at the top level.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_call: Option<String>,
     },
     /// ACP: a permission request was answered (by `shed approve` or the `--policy`).
     Approved {

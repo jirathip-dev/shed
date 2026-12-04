@@ -263,7 +263,10 @@ impl Acp {
             _ => None,
         };
         Some(match u {
-            SessionUpdate::AgentMessageChunk(c) => Heard::Text(text(c.content)?),
+            SessionUpdate::AgentMessageChunk(c) => Heard::Text {
+                text: text(c.content)?,
+                parent: None,
+            },
             SessionUpdate::ToolCall(call) => {
                 return self.update(SessionUpdate::ToolCallUpdate(call.into()));
             }
@@ -276,10 +279,14 @@ impl Acp {
                     .map(|l| l.path)
                     .collect(),
                 raw_input: call.fields.raw_input,
+                parent: None,
             }),
             SessionUpdate::Plan(plan) => {
                 let entries = plan.entries.iter().map(serde_json::to_value);
-                Heard::Plan(entries.collect::<Result<_, _>>().unwrap_or_default())
+                Heard::Plan {
+                    entries: entries.collect::<Result<_, _>>().unwrap_or_default(),
+                    parent: None,
+                }
             }
             SessionUpdate::CurrentModeUpdate(m) => Heard::Mode(m.current_mode_id.to_string()),
             SessionUpdate::ConfigOptionUpdate(c) => self.models(&c.config_options),
@@ -360,6 +367,7 @@ impl Acp {
             tool_call: p.tool_call.tool_call_id.to_string(),
             options,
             call,
+            parent: None,
         })
     }
 }
@@ -425,8 +433,9 @@ impl Driver for Acp {
                 let loaded = cx.send_request(load).block_task().await.map_err(refused)?;
                 while let Ok(m) = self.from.try_recv() {
                     let held = self.hear(m);
-                    let history =
-                        |h: &Heard| matches!(h, Heard::Text(_) | Heard::Tool(_) | Heard::Plan(_));
+                    let history = |h: &Heard| {
+                        matches!(h, Heard::Text { .. } | Heard::Tool(_) | Heard::Plan { .. })
+                    };
                     self.notes.extend(held.filter(|h| !history(h)));
                 }
                 (loaded.config_options, loaded.modes.is_some())

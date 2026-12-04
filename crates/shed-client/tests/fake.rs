@@ -195,7 +195,7 @@ fn a_cued_agent_replies_to_each_prompt_in_turn_repeating_its_last() {
         let kinds = turn(prompt);
         assert!(
             matches!(&kinds[..], [EventKind::State(working), EventKind::Turn { prompt: said, .. },
-                EventKind::Text { text: chunk }, whole, EventKind::State(done)]
+                EventKind::Text { text: chunk, .. }, whole, EventKind::State(done)]
                 if working.state == "working" && said == prompt && chunk == text
                     && *whole == reply(text) && done.state == "done"),
             "{kinds:?}"
@@ -217,7 +217,10 @@ fn a_live_stream_gets_what_the_test_pushes_until_the_run_ends_and_the_test_close
     let mut stream = shed.events(&wanted).unwrap();
     assert_eq!(next(&mut stream).name, "t1");
     fake.with(|world| world.emit("t2", EventKind::Killed));
-    let text = EventKind::Text { text: "hi".into() };
+    let text = EventKind::Text {
+        text: "hi".into(),
+        parent_call: None,
+    };
     let seq = fake.with(|world| world.emit("t1", text.clone()));
     let pushed = next(&mut stream);
     assert_eq!((pushed.seq, pushed.kind), (seq, text));
