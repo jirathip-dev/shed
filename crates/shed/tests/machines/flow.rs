@@ -71,7 +71,7 @@ fn keys_and_links_read_over_the_fake_link_agree_with_today_s_code_in_the_report(
         let (keys, links) = (flow(&root, "key"), flow(&root, "link"));
         ["alive", "gone", "unknown"].iter().all(|f| saw(&keys, f))
             && saw(&links, "dialed")
-            && saw(&links, "dial_failed")
+            && saw(&links, "refused")
             && ended("bbbb")
     });
     assert!(counted, "the key and link facts never reached the report");
@@ -83,10 +83,10 @@ fn keys_and_links_read_over_the_fake_link_agree_with_today_s_code_in_the_report(
     assert_eq!(keys["disagreements"], json!([]), "{keys}");
     let links = flow(&root, "link");
     assert_eq!(links["subjects"], 2, "{links}");
+    assert_eq!(links["mode"], "drive", "{links}");
     assert!(
-        saw(&links, "dialed") && saw(&links, "dial_failed"),
+        links["fired"]["L1"].is_u64() && links["fired"]["L2"].is_u64(),
         "{links}"
     );
-    assert!(links["fired"]["L1"].is_u64(), "{links}");
     assert!(!ended("aaaa") && !ended("cccc"));
 }

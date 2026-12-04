@@ -14,14 +14,12 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::Error;
-use crate::proto::{
-    BUILD, ErrorCode, ExecParams, ExecResult, MachineStats, Method, RpcError, StatsParams,
-};
+use crate::proto::{BUILD, ErrorCode, ExecParams, ExecResult, Method, RpcError};
 use shed_client::Conn;
 use shed_core::runner::Child;
 
 const CONNECT_TIMEOUT: u32 = 10;
-const HELLO_TIMEOUT: Duration = Duration::from_secs(20);
+const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
 
 const SAID_WAIT: Duration = Duration::from_secs(1);
 static WRITES: AtomicU64 = AtomicU64::new(0);
@@ -372,71 +370,9 @@ pub(crate) fn bound(method: Method, params: &Value) -> Option<Duration> {
     let timeout = params.get("timeout").and_then(Value::as_f64);
     let timeout = timeout.and_then(|t| Duration::try_from_secs_f64(t).ok());
     match method {
-        Method::Wait
-        | Method::Script
-        | Method::Run
-        | Method::Send
-        | Method::FileRead
-        | Method::FileWrite => None,
-        Method::Exec => timeout.map(|t| t + CALL_BOUND),
+        Method::Wait | Method::Script | Method::Exec => timeout.map(|t| t + CALL_BOUND),
         _ => Some(CALL_BOUND),
     }
-}
-
-/// How long a machine has to answer `machine.stats` before it counts as offline.
-pub const STATS_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// A machine that did not answer `machine.stats` within [`STATS_TIMEOUT`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Offline {
-    /// The machine.
-    pub machine: String,
-    /// Always `false`.
-    pub online: bool,
-    /// When it last answered (unix seconds); `None` if never.
-    pub last_seen: Option<u64>,
-}
-
-pub fn stats(
-    machine: &Machine,
-    control_dir: &Path,
-    seen_dir: &Path,
-    params: StatsParams,
-) -> Result<Result<MachineStats, Offline>, Error> {
-    let (tx, rx) = mpsc::channel();
-    let (m, dir) = (machine.clone(), control_dir.to_owned());
-    std::thread::spawn(move || {
-        tx.send(
-            connect(&m, &dir, false).and_then(|mut c| Ok(c.call(Method::MachineStats, &params)?)),
-        )
-        .ok();
-    });
-    let seen = seen_dir.join(&machine.name);
-    match rx.recv_timeout(STATS_TIMEOUT) {
-        Ok(Ok(stats)) => {
-            fs::create_dir_all(seen_dir).ok();
-            fs::write(&seen, shed_core::clock::unix_now().to_string()).ok();
-            Ok(Ok(stats))
-        }
-        Ok(Err(e @ Error::MachineVersion { .. })) => Err(e),
-        _ => Ok(Err(Offline {
-            machine: machine.name.clone(),
-            online: false,
-            last_seen: fs::read_to_string(&seen)
-                .ok()
-                .and_then(|t| t.trim().parse().ok()),
-        })),
-    }
-}
-
-#[must_use]
-pub fn backoff(failures: u32) -> Duration {
-    let secs = if failures < 5 {
-        5
-    } else {
-        5 << (failures - 4).min(4)
-    };
-    Duration::from_secs(secs.min(60))
 }
 
 #[cfg(test)]
@@ -521,15 +457,6 @@ mod tests {
         assert!(plain.starts_with("s=$(command -v shed) || s=\"$HOME/.local/bin/shed\";"));
         assert!(plain.ends_with("exec \"$s\" connect"), "{plain}");
         assert!(remote_connect(true).ends_with("exec \"$s\" connect --autostart"));
-    }
-
-    #[test]
-    fn reconnects_follow_the_backoff_schedule() {
-        let secs = |n| backoff(n).as_secs();
-        assert_eq!(
-            (0..10).map(secs).collect::<Vec<_>>(),
-            [5, 5, 5, 5, 5, 10, 20, 40, 60, 60]
-        );
     }
 
     #[test]

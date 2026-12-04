@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -9,8 +9,8 @@ use shed_accounts::Store;
 use shed_accounts::keys::Keys;
 use shed_core::proctree::{self, ProcessTable as _};
 use shed_proto::flow::{
-    Differs, Disagreement, FlowReport, Mode, Step, Table, Tracker, account::Account, key::Key,
-    link::Link, machine::Machine, terminal::Terminal,
+    Differs, Disagreement, Flow, FlowReport, Mode, Step, Table, Tracker, Within, account::Account,
+    key::Key, link::Link, machine::Machine, terminal::Terminal,
 };
 use shed_proto::{BUILD, LsParams, Method, State, TerminalInfo};
 
@@ -20,7 +20,7 @@ use crate::{Shared, lock, machines};
 
 mod account;
 mod key;
-mod link;
+pub(crate) mod link;
 mod machine;
 mod shadow;
 mod terminal;
@@ -101,19 +101,12 @@ fn name(debug: impl Debug, sep: char) -> String {
     out
 }
 
-fn wire(state: impl Serialize) -> String {
+pub(crate) fn wire(state: impl Serialize) -> String {
     let value = serde_json::to_value(state).unwrap_or_default();
     value.as_str().unwrap_or_default().to_owned()
 }
 
-fn record<T: Shadow>(
-    report: &mut FlowReport,
-    id: &str,
-    s: &Subject<T>,
-    step: &Step<T>,
-    tell: bool,
-    out: &mut Out,
-) {
+fn count<T: Table>(report: &mut FlowReport, step: &Step<T>, fact: &str) {
     let count = |map: &mut BTreeMap<String, u64>, key: &str| {
         *map.entry(key.to_owned()).or_default() += 1;
     };
@@ -124,7 +117,74 @@ fn record<T: Shadow>(
     if let Some(why) = step.stuck {
         count(&mut report.stuck, why);
     }
-    report.never_seen.retain(|f| *f != s.fact);
+    report.never_seen.retain(|f| f != fact);
+}
+
+fn fresh<T: Table>(kept: &[FlowReport], mode: Mode) -> FlowReport {
+    let report = kept.iter().find(|r| r.flow == T::NAME).cloned();
+    let report = report.unwrap_or_else(|| FlowReport {
+        flow: T::NAME,
+        mode,
+        subjects: 0,
+        fired: BTreeMap::new(),
+        never_seen: (T::FACTS.iter().filter(|f| **f != T::GAVE_UP))
+            .map(|f| name(f, '_'))
+            .collect(),
+        unexpected: BTreeMap::new(),
+        stuck: BTreeMap::new(),
+        disagreements: Vec::new(),
+    });
+    FlowReport { mode, ..report }
+}
+
+pub(crate) struct Driven<T: Table> {
+    tracker: Mutex<Tracker<T>>,
+    report: Arc<Mutex<FlowReport>>,
+}
+
+impl<T: Table> Driven<T> {
+    pub(crate) fn new(report: &Arc<Mutex<FlowReport>>, now: u64) -> Self {
+        let tracker = Mutex::new(Tracker::new(now));
+        let report = Arc::clone(report);
+        Self { tracker, report }
+    }
+
+    pub(crate) fn kept(&self) -> Flow<T::State> {
+        lock(&self.tracker).kept()
+    }
+
+    pub(crate) fn on(&self, fact: T::Fact, now: u64) -> Option<T::Action> {
+        let step = lock(&self.tracker).on(fact, now);
+        count(&mut lock(&self.report), &step, &name(fact, '_'));
+        let every = step
+            .row
+            .clock
+            .is_some_and(|c| matches!(c.within, Within::Every(_)));
+        step.run.filter(|_| step.to != step.from || !every)
+    }
+
+    pub(crate) fn tick(&self, now: u64) -> Option<T::Action> {
+        let step = lock(&self.tracker).tick(now)?;
+        if step.stuck.is_some() {
+            count(&mut lock(&self.report), &step, &name(T::GAVE_UP, '_'));
+        }
+        step.run
+    }
+}
+
+pub(crate) fn driven<T: Table>() -> Arc<Mutex<FlowReport>> {
+    Arc::new(Mutex::new(fresh::<T>(&[], Mode::Drive)))
+}
+
+fn record<T: Shadow>(
+    report: &mut FlowReport,
+    id: &str,
+    s: &Subject<T>,
+    step: &Step<T>,
+    tell: bool,
+    out: &mut Out,
+) {
+    count(report, step, &s.fact);
     if let Some(act) = step.run.filter(|a| tell && T::UNDONE.contains(a)) {
         let line = s.line(id, Differs::Action, step.row.id, name(act, '-'), out.now);
         out.lines.push(line);
@@ -139,27 +199,10 @@ struct Shadowed<T: Shadow> {
 
 impl<T: Shadow> Shadowed<T> {
     fn new(kept: &[FlowReport]) -> Self {
-        let fresh = || FlowReport {
-            flow: T::NAME,
-            mode: MODE,
-            subjects: 0,
-            fired: BTreeMap::new(),
-            never_seen: (T::FACTS.iter().filter(|f| **f != T::GAVE_UP))
-                .map(|f| name(f, '_'))
-                .collect(),
-            unexpected: BTreeMap::new(),
-            stuck: BTreeMap::new(),
-            disagreements: Vec::new(),
-        };
-        let report = kept.iter().find(|r| r.flow == T::NAME).cloned();
-        let report = report.unwrap_or_else(fresh);
         Self {
             subjects: BTreeMap::new(),
             seen: BTreeMap::new(),
-            report: FlowReport {
-                mode: MODE,
-                ..report
-            },
+            report: fresh::<T>(kept, MODE),
         }
     }
 
@@ -236,7 +279,6 @@ impl<T: Shadow> Shadowed<T> {
 struct Runner {
     state: PathBuf,
     terminal: Shadowed<Terminal>,
-    link: Shadowed<Link>,
     machine: Shadowed<Machine>,
     account: Shadowed<Account>,
     key: Shadowed<Key>,
@@ -248,17 +290,16 @@ impl Runner {
         Self {
             state: state.to_owned(),
             terminal: Shadowed::new(&kept),
-            link: Shadowed::new(&kept),
             machine: Shadowed::new(&kept),
             account: Shadowed::new(&kept),
             key: Shadowed::new(&kept),
         }
     }
 
-    fn reports(&self) -> Vec<FlowReport> {
+    fn reports(&self, link: &FlowReport) -> Vec<FlowReport> {
         [
             &self.terminal.report,
-            &self.link.report,
+            link,
             &self.machine.report,
             &self.account.report,
             &self.key.report,
@@ -269,13 +310,12 @@ impl Runner {
 
     fn tick(&mut self, out: &mut Out) {
         self.terminal.tick(out);
-        self.link.tick(out);
         self.machine.tick(out);
         self.account.tick(out);
         self.key.tick(out);
     }
 
-    async fn often(&mut self, registry: &Shared, links: &Links, out: &mut Out) {
+    async fn often(&mut self, registry: &Shared, out: &mut Out) {
         let (infos, leaders) = {
             let reg = lock(registry);
             (reg.ls(&LsParams::default()), reg.leaders())
@@ -287,9 +327,6 @@ impl Runner {
         let procs = procs.await.ok().flatten();
         let seen = terminal::observe(&infos, &leaders, procs.as_deref(), &self.terminal.seen);
         self.terminal.observe(seen, out);
-        let report = links.report();
-        self.link
-            .observe(link::observe(&report, &self.link.seen), out);
     }
 
     async fn seldom(&mut self, registry: &Shared, links: &Links, out: &mut Out) {
@@ -339,6 +376,7 @@ impl Runner {
 pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
     let state = lock(&registry).path.clone();
     let mut runner = Runner::new(&state);
+    links.resume(&fresh::<Link>(&shadow::counts(&state), Mode::Drive));
     let mut up = Vec::new();
     for n in 0u64.. {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -347,8 +385,9 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
             now,
             lines: Vec::new(),
         };
+        links.tick(now);
         if n % 2 == 0 {
-            runner.often(&registry, &links, &mut out).await;
+            runner.often(&registry, &mut out).await;
         }
         let was = std::mem::replace(&mut up, links.up());
         let seldom = n % 60 == 0 || was != up;
@@ -356,7 +395,7 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
             runner.seldom(&registry, &links, &mut out).await;
         }
         runner.tick(&mut out);
-        let counts = seldom.then(|| runner.reports());
+        let counts = seldom.then(|| runner.reports(&links.flow()));
         let (file, found) = (state.clone(), out.lines);
         blocking(move || shadow::write(&file, &found, counts.as_deref()).ok())
             .await
@@ -372,7 +411,7 @@ mod tests {
     use serde_json::json;
     use shed_core::proctree::{self, ProcessTable as _};
     use shed_proto::flow::{Differs, FlowReport};
-    use shed_proto::{KeyState, LinkState, LsParams, ProxyKey};
+    use shed_proto::{KeyState, LsParams, ProxyKey};
 
     use super::*;
     use crate::registry::Registry;
@@ -442,7 +481,12 @@ mod tests {
         );
         let state_now = runner.terminal.subjects["left"].tracker.state();
         assert_eq!(state_now, shed_proto::flow::Life::Gone);
-        shadow::write(&state, &o.lines, Some(&runner.reports())).unwrap();
+        shadow::write(
+            &state,
+            &o.lines,
+            Some(&runner.reports(&driven::<Link>().lock().unwrap())),
+        )
+        .unwrap();
         let report = report(&state, None, 40);
         let terminal = flow(&report.flows, shed_proto::flow::FlowName::Terminal);
         assert_eq!(terminal.stuck.get("tree-left"), Some(&1));
@@ -489,7 +533,12 @@ mod tests {
         let got = &o.lines[0];
         assert_eq!((got.kind, got.at), (Differs::State, 63));
         assert_eq!((got.table.as_str(), got.code.as_str()), ("in_use", "ended"));
-        shadow::write(&state, &o.lines, Some(&runner.reports())).unwrap();
+        shadow::write(
+            &state,
+            &o.lines,
+            Some(&runner.reports(&driven::<Link>().lock().unwrap())),
+        )
+        .unwrap();
         let shown = report(&state, Some(61), 70);
         let keys = flow(&shown.flows, shed_proto::flow::FlowName::Key);
         assert_eq!((keys.mode, keys.subjects), (Mode::Shadow, 1));
@@ -505,40 +554,56 @@ mod tests {
     }
 
     #[test]
-    fn a_link_that_reconnects_past_its_time_is_down_in_the_table_and_a_state_line() {
-        let state = crate::temp_dir("flows-link").join("state.json");
-        let mut runner = Runner::new(&state);
-        let link = |state| {
-            BTreeMap::from([(
-                "box".to_owned(),
-                shed_proto::Link {
-                    state,
-                    ..Default::default()
-                },
-            )])
-        };
-        let mut o = out(0);
-        for (now, state) in [(0, LinkState::Up), (10, LinkState::Reconnecting)] {
-            o.now = now;
-            runner
-                .link
-                .observe(link::observe(&link(state), &runner.link.seen), &mut o);
-        }
-        for now in 10..=80 {
-            o.now = now;
-            runner.tick(&mut o);
-        }
-        assert_eq!(o.lines.len(), 1, "{:?}", o.lines);
-        let got = &o.lines[0];
+    fn a_dropped_link_dials_three_times_twenty_seconds_apart_then_is_down_and_dials_each_minute() {
+        use shed_proto::flow::link::{Action, Fact, State};
+        let report = driven::<Link>();
+        let link = Driven::<Link>::new(&report, 0);
+        assert_eq!(link.on(Fact::Dialed, 0), Some(Action::Learn));
+        assert_eq!(link.on(Fact::Closed, 5), Some(Action::Dial));
+        assert_eq!(link.on(Fact::DialFailed, 6), None);
+        let ticks: Vec<_> = (6..=125)
+            .filter_map(|now| Some((now, link.tick(now)?)))
+            .collect();
         assert_eq!(
-            (got.kind, got.row.as_str(), got.at),
-            (Differs::State, "L7", 73)
+            ticks,
+            [
+                (25, Action::Dial),
+                (45, Action::Dial),
+                (65, Action::Dial),
+                (125, Action::Dial)
+            ]
         );
+        assert_eq!(link.kept().state, State::Down);
+        assert_eq!(link.on(Fact::DialFailed, 126), None, "no dial at once");
+        assert_eq!(link.tick(185), None);
+        assert_eq!(link.tick(186), Some(Action::Dial));
+        let report = report.lock().unwrap();
+        assert_eq!(report.stuck.get("link-down"), Some(&1));
         assert_eq!(
-            (got.table.as_str(), got.code.as_str()),
-            ("down", "reconnecting")
+            (report.fired.get("L7"), report.fired.get("L2")),
+            (Some(&1), Some(&1))
         );
-        assert_eq!(runner.link.report.stuck.get("link-down"), Some(&1));
+    }
+
+    #[test]
+    fn a_late_call_slows_the_link_and_each_one_gets_a_fresh_connection_until_four_beats() {
+        use shed_proto::flow::link::{Action, Fact, State};
+        let link = Driven::<Link>::new(&driven::<Link>(), 0);
+        link.on(Fact::Dialed, 0);
+        assert_eq!(link.on(Fact::CallLate, 10), Some(Action::Fresh));
+        assert_eq!(link.on(Fact::CallLate, 20), Some(Action::Fresh));
+        assert_eq!(link.kept().state, State::Slow);
+        for now in 21..24 {
+            assert_eq!(link.on(Fact::Beat, now), None);
+        }
+        assert_eq!(link.on(Fact::Steady, 24), None);
+        assert_eq!(link.kept().state, State::Up);
+        assert_eq!(link.on(Fact::Late, 50), None);
+        assert_eq!(link.on(Fact::Silent, 80), Some(Action::Cut));
+        assert_eq!(link.kept().state, State::Hung);
+        assert_eq!(link.tick(85), Some(Action::Cut), "the cut is tried again");
+        assert_eq!(link.on(Fact::Closed, 86), Some(Action::Dial));
+        assert_eq!(link.kept().state, State::Reconnecting);
     }
 
     #[test]

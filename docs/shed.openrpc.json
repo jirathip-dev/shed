@@ -7486,6 +7486,17 @@
             "$ref": "#/components/schemas/LinkState",
             "description": "Up, reconnecting or down."
           },
+          "flow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Flow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its place in the link flow: down, reconnecting, up, slow or hung, since when and by which row."
+          },
           "since": {
             "type": "integer",
             "format": "uint64",
@@ -7567,15 +7578,106 @@
           {
             "type": "string",
             "const": "reconnecting",
-            "description": "Dropped, retried with backoff."
+            "description": "Dropped or silent; dialed again."
           },
           {
             "type": "string",
             "const": "down",
-            "description": "Never connected, or refused (another version); retried with backoff."
+            "description": "Never connected, refused (another version), or three dials failed; dialed every 60 s."
           }
         ],
         "description": "A held link's state."
+      },
+      "Flow": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/State2",
+            "description": "Its state."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it entered `state`, unix seconds."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row that put it there."
+          },
+          "stuck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stuck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an escalation stands; cleared when the state moves."
+          }
+        },
+        "required": [
+          "state",
+          "since",
+          "row"
+        ],
+        "description": "A subject's place in its flow, as every listing shows it."
+      },
+      "State2": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "down",
+            "description": "`down`"
+          },
+          {
+            "type": "string",
+            "const": "reconnecting",
+            "description": "`reconnecting`"
+          },
+          {
+            "type": "string",
+            "const": "up",
+            "description": "`up`"
+          },
+          {
+            "type": "string",
+            "const": "slow",
+            "description": "`slow`"
+          },
+          {
+            "type": "string",
+            "const": "hung",
+            "description": "`hung`"
+          }
+        ],
+        "description": "A state of the link flow; the wire value is its name."
+      },
+      "Stuck": {
+        "type": "object",
+        "properties": {
+          "why": {
+            "type": "string",
+            "description": "The row's `or`."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row whose time ran out."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it gave up, unix seconds."
+          }
+        },
+        "required": [
+          "why",
+          "row",
+          "since"
+        ],
+        "description": "An escalation that stands."
       },
       "MachineStats": {
         "type": "object",

@@ -8,6 +8,8 @@ use crate::common::{Server, temp_dir};
 use crate::{SHED, fault, link, linked, ok, script, shed_on};
 
 const CALL_BOUND: Duration = Duration::from_secs(10);
+const SILENT: Duration = Duration::from_secs(35);
+const REDIAL: Duration = Duration::from_secs(30);
 
 fn within(bound: Duration, root: &Path, args: &[&str]) -> (Output, Duration) {
     let started = clock::now();
@@ -61,6 +63,14 @@ fn up(root: &Path, machine: &str) -> bool {
     link(root, machine)["state"] == "up"
 }
 
+fn flow(root: &Path, machine: &str) -> String {
+    let link = link(root, machine);
+    link["flow"]["state"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
 fn refused(out: &Output, code: &str) {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{out:?}");
@@ -76,36 +86,42 @@ fn a_hung_link_never_blocks_a_call_to_another_machine_and_comes_back_when_it_cle
     let (out, took) = within(bound, &root, &["--on", "b2", "ls"]);
     let listed = String::from_utf8_lossy(&out.stdout);
     assert!(listed.contains("t1"), "{listed} after {took:?}");
-    let (out, _) = within(Duration::from_secs(3), &root, &["ls"]);
+    let (out, _) = within(bound, &root, &["ls"]);
     let listed = String::from_utf8_lossy(&out.stdout);
     assert!(
         listed.contains("b2/t1") && !listed.contains("box/t1"),
         "{listed}"
     );
-    until("box marked not up", Duration::from_secs(2), || {
-        !up(&root, "box")
-    });
-    assert!(up(&root, "b2"), "the other link stays up");
+    until("box silent, then cut", SILENT, || !up(&root, "box"));
+    assert_eq!(flow(&root, "b2"), "up", "the other link stays up");
     fault(&root, "");
-    until("box back up", Duration::from_secs(15), || up(&root, "box"));
+    until("box back up", REDIAL, || up(&root, "box"));
 }
 
 #[test]
-fn up_or_down_is_one_fact_a_call_that_meets_a_hung_link_fails_in_bound_and_the_link_reads_down() {
+fn a_late_call_fails_alone_at_its_deadline_the_link_is_slow_and_the_next_call_never_waits_behind_it()
+ {
     let root = temp_dir("fault-one-fact");
     let _servers = two(&root);
     fault(&root, "user@box.example hang\n");
     let bound = CALL_BOUND + Duration::from_secs(3);
-    let (out, _) = within(bound, &root, &["get", "box/t1"]);
-    refused(&out, "NO_LINK: box: no answer in 10 s; the link is cut");
-    until("box marked not up", Duration::from_secs(2), || {
-        !up(&root, "box")
-    });
-    let cut = link(&root, "box");
-    assert_eq!(cut["state"], "reconnecting", "{cut}");
-    assert_eq!(cut["error"], "no answer in 10 s; the link is cut", "{cut}");
+    let (out, took) = within(bound, &root, &["get", "box/t1"]);
+    refused(&out, "NO_LINK: box: no answer in 10 s");
+    assert!(
+        took >= CALL_BOUND,
+        "failed after {took:?}, before its deadline"
+    );
+    let slow = link(&root, "box");
+    assert_eq!(
+        (&slow["flow"]["state"], &slow["flow"]["row"]),
+        (&serde_json::json!("slow"), &serde_json::json!("L11")),
+        "{slow}"
+    );
+    assert_eq!(slow["error"], "a call got no answer in 10 s", "{slow}");
     let (out, _) = within(Duration::from_secs(2), &root, &["get", "box/t1"]);
     refused(&out, "NO_LINK: box");
+    until("box hung, then cut", SILENT, || !up(&root, "box"));
+    assert_eq!(flow(&root, "b2"), "up");
     fault(&root, "");
 }
 
@@ -160,9 +176,10 @@ fn a_cut_link_fails_calls_at_once_and_reconnects_when_the_host_answers() {
         !up(&root, "box")
     });
     let (out, _) = within(Duration::from_secs(2), &root, &["get", "box/t1"]);
-    refused(&out, "NO_LINK: box");
+    refused(&out, "NO_LINK: box: link reconnecting since");
     fault(&root, "");
-    until("box back up", Duration::from_secs(12), || up(&root, "box"));
+    until("box back up", REDIAL, || up(&root, "box"));
+    assert_eq!(link(&root, "box")["flow"]["row"], "L4");
 }
 
 #[test]
@@ -178,7 +195,7 @@ fn a_dial_that_fails_shows_ssh_last_stderr_line_while_reconnecting() {
         !up(&root, "box")
     });
     fault(&root, "");
-    until("ssh's line as the error", Duration::from_secs(12), || {
+    until("ssh's line as the error", REDIAL, || {
         link(&root, "box")["error"]
             == "no answer from shed on box: zsh:1: command not found: shed; \
              check that `ssh user@box.example shed hello` works with key login and that a server \
@@ -195,13 +212,11 @@ fn a_host_gone_mid_run_is_noticed_in_bound_and_rejoins_when_back() {
     let bound = CALL_BOUND + Duration::from_secs(3);
     let (out, _) = within(bound, &root, &["ls"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains("b2/t1"));
-    until("box marked not up", Duration::from_secs(2), || {
-        !up(&root, "box")
-    });
+    until("box marked not up", SILENT, || !up(&root, "box"));
     let (out, _) = within(Duration::from_secs(2), &root, &["get", "box/t1"]);
     refused(&out, "NO_LINK: box");
     fault(&root, "");
-    until("box back up", Duration::from_secs(15), || up(&root, "box"));
+    until("box back up", REDIAL, || up(&root, "box"));
 }
 
 #[test]
@@ -232,11 +247,9 @@ fn an_address_change_moves_the_link_to_the_new_address() {
     let bound = CALL_BOUND + Duration::from_secs(3);
     let (out, _) = within(bound, &root, &["get", "box/t1"]);
     refused(&out, "NO_LINK: box");
-    until(
-        "the link at the new address",
-        Duration::from_secs(15),
-        || up(&root, "box") && ok(&root, &["--on", "box", "ls"]).contains("moved-here"),
-    );
+    until("the link at the new address", REDIAL, || {
+        up(&root, "box") && ok(&root, &["--on", "box", "ls"]).contains("moved-here")
+    });
 }
 
 #[test]
@@ -249,14 +262,14 @@ fn a_changed_host_key_keeps_the_link_down_until_it_is_fixed() {
     });
     fault(&root, "user@box.example rekey\n");
     let ssh = crate::box_ssh(&root);
-    until("a refused reconnect", Duration::from_secs(8), || {
+    until("a refused reconnect", REDIAL, || {
         crate::box_ssh(&root) > ssh
     });
     assert!(!up(&root, "box"), "{}", link(&root, "box"));
     let (out, _) = within(Duration::from_secs(2), &root, &["get", "box/t1"]);
     refused(&out, "NO_LINK: box");
     fault(&root, "");
-    until("box back up", Duration::from_secs(12), || up(&root, "box"));
+    until("box back up", REDIAL, || up(&root, "box"));
 }
 
 #[test]

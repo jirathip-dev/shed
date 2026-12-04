@@ -4,7 +4,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use shed_proto::BUILD;
-use shed_proto::flow::{Class, Disagreement, FlowReport, Report};
+use shed_proto::flow::{Class, Disagreement, FlowReport, Mode, Report, link::Link};
 
 const MAX_BYTES: u64 = 10 << 20;
 const WEEK: u64 = 7 * 86_400;
@@ -58,7 +58,8 @@ pub(super) fn write(
 
 pub(crate) fn report(state: &Path, since: Option<u64>, now: u64) -> Report {
     let since = since.unwrap_or(now.saturating_sub(WEEK));
-    let mut flows = super::Runner::new(state).reports();
+    let link = super::fresh::<Link>(&counts(state), Mode::Drive);
+    let mut flows = super::Runner::new(state).reports(&link);
     let text = fs::read_to_string(lines_file(state)).unwrap_or_default();
     let lines = text
         .lines()

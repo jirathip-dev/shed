@@ -127,7 +127,7 @@ fn local_events(root: &Path, since: u64) -> impl Iterator<Item = Value> {
     };
     let _: Value = client.call(Method::Events, &params).expect("events");
     let (reader, _writer) = client.split();
-    let timeout = Some(Duration::from_secs(20));
+    let timeout = Some(Duration::from_secs(40));
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     reader
         .lines()

@@ -180,9 +180,9 @@ pub enum MemLevel {
 pub enum LinkState {
     /// Connected.
     Up,
-    /// Dropped, retried with backoff.
+    /// Dropped or silent; dialed again.
     Reconnecting,
-    /// Never connected, or refused (another version); retried with backoff.
+    /// Never connected, refused (another version), or three dials failed; dialed every 60 s.
     #[default]
     Down,
 }
@@ -193,6 +193,9 @@ pub enum LinkState {
 pub struct Link {
     /// Up, reconnecting or down.
     pub state: LinkState,
+    /// Its place in the link flow: down, reconnecting, up, slow or hung, since when and by which row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<crate::flow::Flow<crate::flow::Link>>,
     /// Since when, unix seconds.
     pub since: u64,
     /// Why it is not up: the cut's cause, the event stream's end or the last dial's error; cleared once up.

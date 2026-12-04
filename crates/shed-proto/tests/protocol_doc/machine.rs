@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde_json::{Value, json, to_value};
-use shed_proto::flow::{Class, Differs, FlowName, FlowReport, Mode};
+use shed_proto::flow::{Class, Differs, Flow, FlowName, FlowReport, Mode};
 use shed_proto::{
     CheckStatus, DoctorCheck, DoctorParams, ExecParams, ExecResult, FileParams, Handover,
     HandoverCheckParams, HandoverParams, Hello, Link, LinkState, MachineParams, MachineStats,
@@ -16,6 +16,15 @@ fn links_example() -> (Value, Value) {
     let link = |state, error: Option<&str>| Link {
         state,
         since: 1_762_416_000,
+        flow: Some(Flow {
+            state: match state {
+                LinkState::Up => shed_proto::flow::Link::Up,
+                _ => shed_proto::flow::Link::Down,
+            },
+            since: 1_762_416_000,
+            row: if error.is_some() { "L2" } else { "L1" }.to_owned(),
+            stuck: None,
+        }),
         error: error.map(str::to_owned),
         down_since: error.map(|_| 1_762_415_000),
         hello: None,
