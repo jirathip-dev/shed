@@ -5,6 +5,7 @@ use std::fs;
 
 fn main() -> std::io::Result<()> {
     collect::write("cmd.rs", &commands()?)?;
+    collect::write("account.rs", &actions()?)?;
     collect::write("doctor.rs", &doctor()?)
 }
 
@@ -35,6 +36,23 @@ fn commands() -> std::io::Result<String> {
          pub fn on(command: &Command) -> crate::cx::On {{\nmatch command {{\n{on}}}\n}}\n\n\
          pub fn run(cx: &crate::cx::Cx<'_>, command: Command) -> anyhow::Result<shed_server::runner::ExitCode> {{\n\
          match command {{\n{run}}}\n}}\n"
+    ))
+}
+
+fn actions() -> std::io::Result<String> {
+    let rows = collect::rows("src/cmd/account", "rs")?;
+    let mods: String = rows.iter().map(collect::Row::module).collect();
+    let (mut variants, mut run) = (Vec::new(), Vec::new());
+    for row in &rows {
+        let (variant, stem) = (row.variant(), &row.stem);
+        variants.push(format!("{variant}({stem}::Args),\n"));
+        run.push(format!("Action::{variant}(a) => {stem}::run(cx, a),\n"));
+    }
+    let (variants, run) = (variants.concat(), run.concat());
+    Ok(format!(
+        "{mods}\n#[derive(clap::Subcommand)]\nenum Action {{\n{variants}}}\n\n\
+         fn act(cx: &crate::cx::Cx<'_>, action: Action) -> anyhow::Result<ExitCode> {{\n\
+         match action {{\n{run}}}\n}}\n"
     ))
 }
 
