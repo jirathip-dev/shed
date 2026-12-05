@@ -67,6 +67,7 @@ shared = [
     "crates/shed-server/src/registry/load.rs",
     "crates/shed-server/src/serve.rs",
     "crates/shed/tests/machines/faults.rs",
+    "crates/shed-client/src/lib.rs",
 ]
 
 [[layer]]
@@ -727,3 +728,17 @@ max_file_lines = 420
 [[size]]
 paths = ["crates/shed-server/src/events.rs"]
 max_file_lines = 580
+
+[[collect]]
+dir = "crates/shed-client/src/calls"
+glob = "*.rs"
+
+[[size]]
+paths = ["crates/shed-client/src/lib.rs"]
+max_file_lines = 110
+
+[[ban]]
+pattern = "conn::"
+paths = ["crates/shed-client/src/calls/**"]
+except = []
+reason = "a typed call goes through call_raw, so it works over every transport"

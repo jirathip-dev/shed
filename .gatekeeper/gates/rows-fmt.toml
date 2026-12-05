@@ -2,5 +2,5 @@ about = "the rows a build script joins are formatted: cargo fmt does not reach t
 fix = "run the gate's rustfmt without --check on the files the log names, and commit what it writes"
 budget_secs = 30
 setup = ["rust"]
-paths = ["crates/shed-proto/src/events/**"]
-run = "rustfmt --check --edition 2024 crates/shed-proto/src/events/*/*.rs"
+paths = ["crates/shed-proto/src/events/**", "crates/shed-client/src/calls/**"]
+run = "rustfmt --check --edition 2024 crates/shed-proto/src/events/*/*.rs crates/shed-client/src/calls/*.rs"
