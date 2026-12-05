@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-#[path = "../../../build/collect.rs"]
+#[path = "../build/collect.rs"]
 mod collect;
 
 use collect::{Record, check, record};

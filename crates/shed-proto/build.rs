@@ -1,6 +1,6 @@
-#[path = "../../build/collect.rs"]
+#[path = "build/collect.rs"]
 mod collect;
-#[path = "../../build/flows.rs"]
+#[path = "build/flows.rs"]
 mod flows;
 
 use std::collections::BTreeSet;
@@ -47,6 +47,26 @@ fn stamp() {
     }
     let sha = git(&["rev-parse", "--short=7", "HEAD"]).unwrap_or_else(|| "unknown".to_owned());
     println!("cargo:rustc-env=SHED_BUILD={sha}");
+    let version =
+        shed_version().unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
+    println!("cargo:rustc-env=SHED_VERSION={version}");
+}
+
+fn shed_version() -> Option<String> {
+    let crates = std::path::Path::new("..").canonicalize().ok()?;
+    if crates.file_name()? != "crates" {
+        return None;
+    }
+    let workspace = crates.parent()?.join("Cargo.toml");
+    println!("cargo:rerun-if-changed={}", workspace.display());
+    let manifest = std::fs::read_to_string(workspace).ok()?;
+    let (_, package) = manifest.split_once("\n[workspace.package]\n")?;
+    let line = package.lines().find(|l| l.starts_with("version = "))?;
+    Some(
+        line.strip_prefix("version = ")?
+            .trim_matches('"')
+            .to_owned(),
+    )
 }
 
 fn arms(records: &[Record], arm: impl Fn(&Record) -> Option<String>) -> String {

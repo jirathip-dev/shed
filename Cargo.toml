@@ -11,8 +11,8 @@ repository = "https://github.com/jirathip-dev/shed"
 publish = false
 
 [workspace.dependencies]
-shed-proto = { path = "crates/shed-proto" }
-shed-client = { path = "crates/shed-client" }
+shed-proto = { path = "crates/shed-proto", version = "0.1.0" }
+shed-client = { path = "crates/shed-client", version = "0.1.0" }
 shed-catalog = { path = "crates/shed-catalog" }
 shed-accounts = { path = "crates/shed-accounts" }
 shed-core = { path = "crates/shed-core" }

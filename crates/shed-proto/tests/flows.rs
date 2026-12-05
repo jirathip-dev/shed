@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-#[path = "../../../build/flows.rs"]
+#[path = "../build/flows.rs"]
 mod flows;
 
 use std::path::Path;

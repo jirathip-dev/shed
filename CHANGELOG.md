@@ -391,6 +391,9 @@ All notable changes to this project are documented here. The format follows
   pipeline, which signs `SHA256SUMS` into `SHA256SUMS.sig` with `ssh-keygen -Y sign` (namespace `shed-release`).
   Check a release with `ssh-keygen -Y verify -f release/allowed_signers -I shed-release -n shed-release -s
   SHA256SUMS.sig < SHA256SUMS`. A tag off the version, or a failed signing, publishes nothing.
+- shed-proto and shed-client are published to crates.io (`shed-client = "0.1"`) with their own SemVer versions,
+  apart from the wire `PROTOCOL`. `shed_client::check_protocol` is the one protocol check a client reads, and the
+  compatibility window is in shed-client's README.
 
 ### Changed
 

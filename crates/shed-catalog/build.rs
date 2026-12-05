@@ -1,4 +1,4 @@
-#[path = "../../build/collect.rs"]
+#[path = "../shed-proto/build/collect.rs"]
 mod collect;
 
 use std::fs;

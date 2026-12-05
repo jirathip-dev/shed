@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::Value;
 pub use shed_proto as proto;
-use shed_proto::{AccountName, Input, Method, SendParams, Target, frame};
+use shed_proto::{AccountName, Input, Method, PROTOCOL, SendParams, Target, frame};
 
 pub use conn::{Conn, Error, notification, once};
 pub use shed::Shed;
@@ -18,6 +18,23 @@ pub use stream::{Stream, Streamed};
 
 /// The oldest server protocol this client works against; what `hello` carries as `oldest`.
 pub const MIN_PROTOCOL: u32 = 3;
+
+/// A server protocol outside this client's [`MIN_PROTOCOL`]`..=`[`proto::PROTOCOL`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("server protocol {server}, this client speaks {MIN_PROTOCOL}-{PROTOCOL}")]
+pub struct ProtocolError {
+    /// The protocol the server answered `hello` with.
+    pub server: u32,
+}
+
+/// The one place a caller reads whether a server protocol number is in this client's range, instead of a number of its own.
+pub fn check_protocol(server: u32) -> Result<(), ProtocolError> {
+    if (MIN_PROTOCOL..=PROTOCOL).contains(&server) {
+        Ok(())
+    } else {
+        Err(ProtocolError { server })
+    }
+}
 
 fn typed<C, P, R>(calls: &C, method: Method, params: &P) -> Result<R, Error>
 where

@@ -1,0 +1,11 @@
+# The GitLab.com mirror's only job (#640, docs/releases/crates.md): on a v<semver> tag, publish shed-proto and
+# shed-client to crates.io with trusted publishing (OIDC, no stored token). Build and test stay on the local pipeline.
+publish-crates:
+  image: rust:1.97
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+  id_tokens:
+    CRATES_IO_ID_TOKEN:
+      aud: crates.io
+  script:
+    - sh scripts/crates-publish.sh
