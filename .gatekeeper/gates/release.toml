@@ -1,0 +1,5 @@
+about = "the release's checks (#637, scripts/release-test.sh): SHA256SUMS signed with a throwaway key passes ssh-keygen -Y verify, a failed signing leaves nothing, and a v tag off the Cargo.toml version or off main fails"
+fix = "fix scripts/release-sums.sh or scripts/release-version.sh so the case the log names holds again"
+budget_secs = 30
+paths = ["scripts/release-sums.sh", "scripts/release-version.sh", "scripts/release-test.sh", "release/**", ".drover/pipelines/release.toml"]
+run = "sh scripts/release-test.sh"

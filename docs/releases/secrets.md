@@ -1,7 +1,7 @@
 # Secrets
 
-The `sign-macos` step of the release pipeline gets these as step secrets; the owner enters each with
-`drover secret request`. They are the same certificate and key as drover's:
+The `sign-macos` and `sign-sums` steps of the release pipeline get these as step secrets; the owner enters each with
+`drover secret request`. The five Apple ones are the same certificate and key as drover's:
 
 | Name | What |
 |---|---|
@@ -10,3 +10,4 @@ The `sign-macos` step of the release pipeline gets these as step secrets; the ow
 | `ASC_API_KEY_P8` | the App Store Connect API key, a base64 `.p8` |
 | `ASC_API_KEY_ID` | its key id |
 | `ASC_API_ISSUER_ID` | its issuer id |
+| `SHED_RELEASE_KEY` | the `sign-sums` step's release signing key (#637): base64 of the OpenSSH ed25519 private key whose public half is in `release/allowed_signers` ([pipeline](pipeline.md#the-signing-key)) |
