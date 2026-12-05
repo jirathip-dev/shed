@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod acp;
+mod emit;
 mod exit;
 mod family;
 mod guard;

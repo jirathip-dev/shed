@@ -1,0 +1,341 @@
+use super::{Entry, Registry, not_found};
+use shed_proto::{AcpSession, AcpUsage, EmitParams, ErrorCode, EventKind, RpcError, Usage};
+use std::time::Instant;
+
+impl Registry {
+    pub(crate) fn emit(&mut self, mut p: EmitParams) -> Result<(), RpcError> {
+        accepted(&p.kind)?;
+        p.name = self.named(&p.name);
+        self.live(&p.name)?;
+        let entry = self
+            .entries
+            .get_mut(&p.name)
+            .ok_or_else(|| not_found(&p.name))?;
+        let noted = note(entry, &mut p, shed_core::clock::now());
+        self.events.emit_as(&entry.info, p.kind, p.replay);
+        if let Some(after) = noted.after {
+            self.after(after);
+        }
+        if noted.save {
+            self.save();
+        }
+        Ok(())
+    }
+
+    fn after(&self, after: After) {
+        match after {
+            After::Timed {
+                agent,
+                ready_ms,
+                first_token_ms,
+            } => {
+                crate::providers::record_timing(&self.path, &agent, ready_ms, first_token_ms).ok();
+            }
+            After::Spent {
+                on: (acp, name),
+                was,
+                now,
+            } => {
+                let on = (acp.as_str(), name.as_str());
+                crate::accounts::spent(
+                    self,
+                    on,
+                    was.as_deref(),
+                    &now,
+                    &shed_accounts::check::today(),
+                )
+                .ok();
+            }
+            After::Quota {
+                on: (acp, name),
+                usage,
+            } => {
+                crate::accounts::quota(self, (&acp, &name), usage).ok();
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Noted {
+    save: bool,
+    after: Option<After>,
+}
+
+enum After {
+    Timed {
+        agent: String,
+        ready_ms: u64,
+        first_token_ms: u64,
+    },
+    Spent {
+        on: (String, String),
+        was: Option<Box<AcpUsage>>,
+        now: Box<AcpUsage>,
+    },
+    Quota {
+        on: (String, String),
+        usage: Usage,
+    },
+}
+
+fn accepted(kind: &EventKind) -> Result<(), RpcError> {
+    if !kind.is_acp() && !matches!(kind, EventKind::Account { .. }) {
+        return Err(RpcError::new(
+            ErrorCode::InvalidParams,
+            "emit takes only ACP events",
+        ));
+    }
+    Ok(())
+}
+
+fn ms(since: Instant, now: Instant) -> u64 {
+    let took = now.saturating_duration_since(since).as_millis();
+    u64::try_from(took).unwrap_or(u64::MAX)
+}
+
+fn note(entry: &mut Entry, p: &mut EmitParams, now: Instant) -> Noted {
+    let replay = p.replay;
+    match &mut p.kind {
+        EventKind::Turn { agent, .. } => turn(entry, std::mem::take(agent), replay, now),
+        EventKind::Session(s) => session(entry, s, replay, now),
+        EventKind::Reply { .. } if !replay => reply(entry),
+        EventKind::Account { account: to, .. } if !replay => account(entry, to),
+        EventKind::Usage(u) => usage(entry, u, replay),
+        EventKind::Quota(u) => quota(entry, u, replay),
+        EventKind::Text { .. } if !replay => text(entry, now),
+        _ => Noted::default(),
+    }
+}
+
+fn turn(entry: &mut Entry, agent: Vec<i32>, replay: bool, now: Instant) -> Noted {
+    if !replay {
+        entry.agent = Some(agent.into_iter().collect());
+        entry.prompted = entry.prompted.or(Some(now));
+    }
+    Noted::default()
+}
+
+fn session(entry: &mut Entry, s: &AcpSession, replay: bool, now: Instant) -> Noted {
+    let old = entry.info.session.clone().unwrap_or_default();
+    let ready = (!replay).then_some(entry.started).flatten();
+    let new = AcpSession {
+        turn_ended: old.turn_ended,
+        ready_ms: old.ready_ms.or_else(|| ready.map(|since| ms(since, now))),
+        first_token_ms: old.first_token_ms,
+        ..s.clone()
+    };
+    let save = (entry.info.session)
+        .replace(new.clone())
+        .is_none_or(|old| old != new);
+    Noted { save, after: None }
+}
+
+fn reply(entry: &mut Entry) -> Noted {
+    entry.info.session.get_or_insert_default().turn_ended = Some(shed_core::clock::unix_now());
+    Noted {
+        save: true,
+        after: None,
+    }
+}
+
+fn account(entry: &mut Entry, account: &str) -> Noted {
+    entry.info.account = Some(account.to_owned());
+    Noted {
+        save: true,
+        after: None,
+    }
+}
+
+fn usage(entry: &mut Entry, u: &AcpUsage, replay: bool) -> Noted {
+    let info = &mut entry.info;
+    let was = info
+        .session
+        .get_or_insert_default()
+        .usage
+        .replace(u.clone());
+    let after = (info.acp.clone())
+        .zip(info.account.clone())
+        .filter(|_| !replay)
+        .map(|on| After::Spent {
+            on,
+            was: was.map(Box::new),
+            now: Box::new(u.clone()),
+        });
+    Noted {
+        save: !replay,
+        after,
+    }
+}
+
+fn quota(entry: &Entry, u: &Usage, replay: bool) -> Noted {
+    let info = &entry.info;
+    let after = (info.acp.clone())
+        .zip(info.account.clone())
+        .filter(|_| !replay)
+        .map(|on| After::Quota {
+            on,
+            usage: u.clone(),
+        });
+    Noted { save: false, after }
+}
+
+fn text(entry: &mut Entry, now: Instant) -> Noted {
+    let session = entry.info.session.get_or_insert_default();
+    if session.first_token_ms.is_some() {
+        return Noted::default();
+    }
+    let first = entry.prompted.map(|since| ms(since, now));
+    session.first_token_ms = first;
+    let after = (entry.info.acp.clone())
+        .zip(session.ready_ms.zip(first))
+        .map(|(agent, (ready_ms, first_token_ms))| After::Timed {
+            agent,
+            ready_ms,
+            first_token_ms,
+        });
+    Noted {
+        save: first.is_some(),
+        after,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+    use shed_accounts::Store;
+    use shed_core::Terminal;
+    use shed_proto::{AccountAdd, AcpUsage, EmitParams, EventKind, Tokens};
+
+    use super::Registry;
+    use crate::registry::tests::{dir, sleeper};
+
+    const PRICED: &str = "id = \"key\"\nagent = \"key\"\ntoken_var = \"KEY_API_KEY\"\n[price]\n\
+                          currency = \"USD\"\ninput = 2.0\ncache_read = 0.5\ncache_write = 1.0\noutput = 8.0\n";
+
+    fn registry(name: &str, record: &str) -> (Registry, Store) {
+        let path = dir(name).join("state.json");
+        let reg = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
+        fs::create_dir_all(&reg.providers).unwrap();
+        fs::write(reg.providers.join("key.toml"), record).unwrap();
+        (reg, Store::beside(&path))
+    }
+
+    fn account(reg: &mut Registry, store: &Store, name: &str) -> Arc<Terminal> {
+        let key = reg.path.with_file_name(format!("{name}.key"));
+        fs::write(&key, "sk-test").unwrap();
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+        let catalog = crate::providers::Catalog::load(&reg.providers).0;
+        let add = AccountAdd {
+            provider: "key".into(),
+            name: name.into(),
+            folder: None,
+            token_file: Some(key),
+            machine: None,
+        };
+        store.add(catalog.by_id("key").unwrap(), &add).unwrap();
+        let lane = format!("lane-{name}");
+        let term = sleeper(reg, &lane);
+        let entry = reg.entries.get_mut(&lane).unwrap();
+        (entry.info.acp, entry.info.account) = (Some("key".into()), Some(name.into()));
+        term
+    }
+
+    fn used(reg: &mut Registry, name: &str, input: u64, output: u64, cost: Option<f64>) {
+        let usage = AcpUsage {
+            used: 0,
+            size: 0,
+            cost: cost.map(|c| json!({"amount": c, "currency": "USD"})),
+            turn: None,
+            total: Some(Tokens {
+                input,
+                output,
+                ..Tokens::default()
+            }),
+        };
+        let kind = EventKind::Usage(usage);
+        let p = EmitParams {
+            name: format!("lane-{name}"),
+            kind,
+            replay: false,
+        };
+        reg.emit(p).unwrap();
+    }
+
+    fn spend(reg: &Registry, store: &Store, name: &str) -> Value {
+        let catalog = crate::providers::Catalog::load(&reg.providers).0;
+        let account = store.account(catalog.by_id("key").unwrap(), name).unwrap();
+        let shown = crate::accounts::shown(reg, "key", account);
+        serde_json::to_value(shown.spend).unwrap()
+    }
+
+    #[tokio::test]
+    async fn each_account_totals_its_lanes_usage_this_month_only_and_a_restart_keeps_them() {
+        let (mut reg, store) = registry("spend-month", PRICED);
+        let lanes: Vec<_> = (["a", "b", "c"].iter())
+            .map(|name| account(&mut reg, &store, name))
+            .collect();
+        let catalog = crate::providers::Catalog::load(&reg.providers).0;
+        let key = catalog.by_id("key").unwrap();
+        let last = Tokens {
+            input: 1_000_000,
+            ..Tokens::default()
+        };
+        for name in ["a", "c"] {
+            store
+                .spent(key, name, ("key", "1999-12-31"), last, None)
+                .unwrap();
+        }
+        used(&mut reg, "a", 100_000, 10_000, None);
+        used(&mut reg, "a", 250_000, 30_000, None);
+        used(&mut reg, "b", 1_000, 1_000, Some(0.5));
+        used(&mut reg, "b", 3_000, 2_000, Some(0.75));
+        let month = shed_accounts::check::month();
+        let tokens = |input, output| json!({"input": input, "cache_read": 0, "cache_write": 0, "output": output});
+        let a = json!({"month": month, "tokens": tokens(250_000, 30_000), "cost": {"amount": 0.74, "currency": "USD"}, "source": "usage"});
+        let b = json!({"month": month, "tokens": tokens(3_000, 2_000), "cost": {"amount": 0.75, "currency": "USD"}, "source": "usage"});
+        assert_eq!(spend(&reg, &store, "a"), a);
+        assert_eq!(spend(&reg, &store, "b"), b);
+        assert_eq!(spend(&reg, &store, "c"), Value::Null);
+        let today = shed_accounts::check::today();
+        let days = store.days(&shed_proto::UsageParams {
+            from: today.clone(),
+            to: today.clone(),
+            ..shed_proto::UsageParams::default()
+        });
+        let day = |account: &str, spend: &Value| json!({"day": today, "provider": "key", "account": account, "agent": "key", "tokens": spend["tokens"], "cost": spend["cost"]});
+        assert_eq!(
+            serde_json::to_value(days).unwrap(),
+            json!([day("a", &a), day("b", &b)])
+        );
+        let path = reg.path.clone();
+        drop(reg);
+        let reg = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
+        assert_eq!(spend(&reg, &store, "a"), a);
+        assert_eq!(spend(&reg, &store, "b"), b);
+        for t in lanes {
+            t.kill(Duration::ZERO).unwrap();
+        }
+        fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[tokio::test]
+    async fn usage_with_no_cost_and_no_price_gives_tokens_and_an_unknown_cost() {
+        let record = "id = \"key\"\nagent = \"key\"\ntoken_var = \"KEY_API_KEY\"\n";
+        let (mut reg, store) = registry("spend-unknown", record);
+        let lane = account(&mut reg, &store, "a");
+        used(&mut reg, "a", 400, 20, None);
+        let spent = spend(&reg, &store, "a");
+        assert_eq!(spent["tokens"]["input"], 400);
+        assert_eq!(spent["tokens"]["output"], 20);
+        assert_eq!(spent["cost"], "unknown");
+        lane.kill(Duration::ZERO).unwrap();
+        fs::remove_dir_all(reg.path.parent().unwrap()).ok();
+    }
+}

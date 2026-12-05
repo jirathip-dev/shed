@@ -1,0 +1,33 @@
+use shed_proto::{ErrorCode, RpcError, RunParams};
+
+fn bad(what: &str) -> RpcError {
+    RpcError::new(ErrorCode::InvalidParams, what)
+}
+
+pub(super) fn options(p: &RunParams) -> Result<(), RpcError> {
+    if p.warm && (p.acp.is_none() || p.resume.is_some() || !p.env.is_empty() || p.sandbox.is_some())
+    {
+        return Err(bad("warm needs acp and takes no resume, env or sandbox"));
+    }
+    if p.acp.is_none() && (p.model.is_some() || p.effort.is_some()) {
+        return Err(bad("model and effort need acp"));
+    }
+    Ok(())
+}
+
+pub(super) fn checked(p: &RunParams) -> Result<(), RpcError> {
+    if p.cmd.is_empty() {
+        return Err(bad("empty cmd"));
+    }
+    if !p.cwd.is_absolute() {
+        return Err(bad("cwd must be absolute"));
+    }
+    if p.rows == Some(0) || p.cols == Some(0) || p.mem_max_mb == Some(0) {
+        return Err(bad("rows, cols and mem_max_mb must be at least 1"));
+    }
+    if p.labels.keys().any(|k| k.is_empty() || k.contains('=')) {
+        return Err(bad("label keys must be non-empty and have no '='"));
+    }
+    crate::drivers::acp::mcp_servers(&p.mcp_servers).map_err(|e| bad(&e))?;
+    Ok(())
+}

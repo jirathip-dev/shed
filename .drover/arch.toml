@@ -59,6 +59,9 @@ shared = [
     "crates/shed-proto/src/terminal/info.rs",
     "crates/shed-proto/src/terminal/run.rs",
     "crates/shed/src/cmd/account.rs",
+    "crates/shed-server/src/lane/mod.rs",
+    "crates/shed-server/src/registry/acp.rs",
+    "crates/shed-server/src/registry/run/mod.rs",
     ".gatekeeper/config.toml",
     "crates/shed-proto/src/machine/link.rs",
     "crates/shed-proto/src/machine/stats.rs",
@@ -692,6 +695,26 @@ glob = "*.rs"
 [[size]]
 paths = ["crates/shed/src/cmd/account.rs"]
 max_file_lines = 30
+
+[[collect]]
+dir = "crates/shed-server/src/registry/run"
+glob = "*.rs"
+
+[[collect]]
+dir = "crates/shed-server/src/lane"
+glob = "*.rs"
+
+[[collect]]
+dir = "crates/shed-server/src/drivers/acp"
+glob = "**/*.rs"
+
+[[size]]
+paths = ["crates/shed-server/src/registry/acp.rs", "crates/shed-server/src/registry/run/mod.rs"]
+max_file_lines = 120
+
+[[size]]
+paths = ["crates/shed-server/src/lane/mod.rs"]
+max_file_lines = 360
 
 [[collect]]
 dir = "crates/shed-proto/src/machine"

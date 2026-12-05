@@ -1,0 +1,101 @@
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use shed_proto::{AcpUsage, ApprovalOption, Capabilities, Input, Usage};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Heard {
+    Session {
+        model: Option<String>,
+        models: Option<Vec<[String; 2]>>,
+        commands: Option<Vec<[String; 3]>>,
+    },
+    Ready,
+    Prompted,
+    Text {
+        text: String,
+        #[serde(default)]
+        parent: Option<String>,
+    },
+    Tool(Tool),
+    Plan {
+        entries: Vec<Value>,
+        #[serde(default)]
+        parent: Option<String>,
+    },
+    Mode(String),
+    Effort(String),
+    Usage(Option<AcpUsage>),
+    Quota(Usage),
+    Limit(Option<String>),
+    Ask(Ask),
+    TurnEnd {
+        stop: String,
+        error: Option<String>,
+        meta: Option<Map<String, Value>>,
+    },
+    Skipped(String),
+    Note(String),
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Tool {
+    pub id: String,
+    pub title: Option<String>,
+    pub kind: Option<String>,
+    pub status: Option<String>,
+    #[serde(default)]
+    pub locations: Vec<PathBuf>,
+    pub raw_input: Option<Value>,
+    #[serde(default)]
+    pub parent: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Ask {
+    pub id: String,
+    pub title: Option<String>,
+    pub tool_call: String,
+    pub options: Vec<ApprovalOption>,
+    pub call: Option<Value>,
+    #[serde(default)]
+    pub parent: Option<String>,
+}
+
+pub(crate) enum Stop {
+    No,
+    Yes,
+}
+
+#[derive(Default)]
+pub(crate) struct Start {
+    pub session: String,
+    pub resumed: bool,
+    pub deliver: Option<Input>,
+}
+
+pub(crate) struct Opened {
+    pub id: String,
+    pub resumable: bool,
+    pub mcp: Vec<Value>,
+    pub session: Heard,
+    pub capabilities: Capabilities,
+    pub pid: Option<i32>,
+    pub stirred: Arc<AtomicBool>,
+}
+
+pub(crate) trait Driver {
+    const NAME: &'static str;
+    async fn open(&mut self, cwd: &Path, start: &Start) -> Result<Opened, String>;
+    async fn heard(&mut self) -> Option<Heard>;
+    fn gone(&self) -> impl Future<Output = ()> + 'static;
+    fn prompt(&mut self, text: &str, files: &[PathBuf]) -> Result<(), String>;
+    fn cancel(&mut self) -> Result<Stop, String>;
+    fn model(&mut self, model: &str) -> Result<Stop, String>;
+    fn effort(&mut self, effort: &str) -> Result<(), String>;
+    fn approve(&mut self, request: &str, option: Option<&str>) -> Result<(), String>;
+    fn forget(&mut self);
+}
