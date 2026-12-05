@@ -1,5 +1,7 @@
 # Record keys
 
+<!-- Generated from crates/shed-proto/record/ by `just generate`; do not edit. -->
+
 Every key of a [provider record](provider-records.md), in name order; a table key is written `[key]`. Every key is
 optional. The accounts' design is [docs/architecture/accounts/](../architecture/accounts/README.md).
 
@@ -9,16 +11,16 @@ optional. The accounts' design is [docs/architecture/accounts/](../architecture/
 | `auth_failures` | text in a line that says the login expired |
 | `[balance]` | the balance probe: the API's `url`, the `auth` header (`{token}` stands for the key), the keys and indexes down to the answer's `currency` and `total`, and how long a reading is `fresh`. See [Balance](../accounts/balance.md) |
 | `[cache]` | `plan` and `api`, the prompt cache's lifetime in seconds on each login, and `api_vars`, the variables that mean an API key; see [Prompt cache](prompt-cache.md) |
-| `[capabilities]` | what a session of the agent can do where its driver does not say: each flag of a session's `capabilities` in [the protocol](../protocol.md#events), `true` or `false`, a flag left out unknown; a stream session takes them as they are, an ACP session's handshake overrides each it states |
 | `caller` | with `caller = true` a lane's adapter or stream driver starts with `caller_var` set to `shed`, or to the record's `env` value for it, a run's own `--env` winning over both; off, shed sets nothing and the adapter's own value stands |
 | `caller_var` | the variable that names the program calling the agent |
+| `[capabilities]` | what a session of the agent can do where its driver does not say: each flag of a session's `capabilities` in [the protocol](../protocol.md#events), `true` or `false`, a flag left out unknown; a stream session takes them as they are, an ACP session's handshake overrides each it states |
 | `config_dir_var` | the variable that points the agent at its config folder, where its login lives |
 | `[credentials]` | the drift check: the credentials `file` in the config folder, the `default_dir` under the home folder, the keychain `service` for `default` and the `folder_hash` digits of the folder path's sha256 a named folder's service ends in, the `keychain` command that prints an item (`{service}`) and the exit status it gives when the item is `missing`. Without it, no drift check; see [Drift](../accounts/drift.md) |
 | `default_folder` | the CLI's own config folder, `~/` for home: where `default`'s sessions are copied from, never to; see [Persona folders](persona-folders.md) |
 | `driver` | which driver runs its lanes: `acp` (its ACP adapter) or `stream` (its own JSON-lines mode) |
 | `effort_args` | the adapter's arguments that set the effort, `{effort}` standing for the level |
 | `efforts` | the effort levels it takes |
-| `env` | variables its logins, status checks and runs on an account get |
+| `[env]` | variables its logins, status checks and runs on an account get |
 | `[execute]` | `command_keys` and `cwd_keys`, the `rawInput` keys of an `execute` tool call that carry its shell command and its working folder, in the order a client tries them; each list needs one key or more, none empty, and a user file's `[execute]` replaces both lists |
 | `icon` | the icon a client shows for the agent, over the registry's, passed on as written: a URL, a data URI or a file path |
 | `id` | the ACP agent id; a record without one takes its file's name |

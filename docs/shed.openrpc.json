@@ -4364,54 +4364,156 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "id": {
-            "type": "string",
-            "description": "The ACP agent id (`shed agents add <id>`).",
-            "default": ""
-          },
           "agent": {
             "type": "string",
-            "description": "The agent program's own name.",
+            "description": "the agent program's own name; a record whose `agent` is another record's runs on that record's accounts",
             "default": ""
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The name a client shows, over the registry's.",
-            "default": null
-          },
-          "icon": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The icon a client shows (a URL, a data URI or a file path), over the registry's.",
-            "default": null
           },
           "auth_failures": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Text in a line that says the login expired.",
+            "description": "text in a line that says the login expired",
             "default": []
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BalanceProbe"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the balance probe: the API's `url`, the `auth` header (`{token}` stands for the key), the keys and indexes down to the answer's `currency` and `total`, and how long a reading is `fresh`. See [Balance](../accounts/balance.md)",
+            "default": null
+          },
+          "cache": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cache"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`plan` and `api`, the prompt cache's lifetime in seconds on each login, and `api_vars`, the variables that mean an API key; see [Prompt cache](prompt-cache.md)",
+            "default": null
+          },
+          "caller": {
+            "type": "boolean",
+            "description": "with `caller = true` a lane's adapter or stream driver starts with `caller_var` set to `shed`, or to the record's `env` value for it, a run's own `--env` winning over both; off, shed sets nothing and the adapter's own value stands",
+            "default": false
+          },
+          "caller_var": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the variable that names the program calling the agent",
+            "default": null
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/Capabilities",
+            "description": "what a session of the agent can do where its driver does not say: each flag of a session's `capabilities` in [the protocol](../protocol.md#events), `true` or `false`, a flag left out unknown; a stream session takes them as they are, an ACP session's handshake overrides each it states",
+            "default": {}
+          },
+          "config_dir_var": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the variable that points the agent at its config folder, where its login lives",
+            "default": null
+          },
+          "credentials": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialsRecord"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the drift check: the credentials `file` in the config folder, the `default_dir` under the home folder, the keychain `service` for `default` and the `folder_hash` digits of the folder path's sha256 a named folder's service ends in, the `keychain` command that prints an item (`{service}`) and the exit status it gives when the item is `missing`. Without it, no drift check; see [Drift](../accounts/drift.md)",
+            "default": null
+          },
+          "default_folder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the CLI's own config folder, `~/` for home: where `default`'s sessions are copied from, never to; see [Persona folders](persona-folders.md)",
+            "default": null
+          },
+          "driver": {
+            "$ref": "#/components/schemas/DriverKind",
+            "description": "which driver runs its lanes: `acp` (its ACP adapter) or `stream` (its own JSON-lines mode)",
+            "default": "acp"
+          },
+          "effort_args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the adapter's arguments that set the effort, `{effort}` standing for the level",
+            "default": []
+          },
+          "efforts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the effort levels it takes",
+            "default": []
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "variables its logins, status checks and runs on an account get",
+            "default": {}
+          },
+          "execute": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExecuteKeys"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`command_keys` and `cwd_keys`, the `rawInput` keys of an `execute` tool call that carry its shell command and its working folder, in the order a client tries them; each list needs one key or more, none empty, and a user file's `[execute]` replaces both lists"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the icon a client shows for the agent, over the registry's, passed on as written: a URL, a data URI or a file path",
+            "default": null
+          },
+          "id": {
+            "type": "string",
+            "description": "the ACP agent id; a record without one takes its file's name",
+            "default": ""
+          },
+          "install": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the command that installs the program",
+            "default": null
           },
           "limit": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Text in a line that says a usage limit was hit.",
-            "default": []
-          },
-          "resets": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Markers in a limit line that the reset time follows.",
+            "description": "text in a line that says a usage limit was hit",
             "default": []
           },
           "login": {
@@ -4419,15 +4521,19 @@
               "string",
               "null"
             ],
-            "description": "The command that logs in.",
+            "description": "the agent's own command to sign in",
             "default": null
           },
-          "status": {
-            "type": [
-              "string",
-              "null"
+          "login_share": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoginShare"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "description": "The command that shows whether it is logged in.",
+            "description": "the sign-in a persona's config folder takes from `default_folder`; see [Persona folders](persona-folders.md)",
             "default": null
           },
           "logout": {
@@ -4435,39 +4541,23 @@
               "string",
               "null"
             ],
-            "description": "The command that logs out.",
+            "description": "the agent's own command to sign out",
             "default": null
           },
-          "config_dir_var": {
+          "model_args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the adapter's arguments that set the model, `{model}` standing for the pick",
+            "default": []
+          },
+          "model_env": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The variable that moves its config folder.",
-            "default": null
-          },
-          "settings_var": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The variable that names its settings.",
-            "default": null
-          },
-          "install": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The command that installs the program.",
-            "default": null
-          },
-          "token_var": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The variable that carries a login token.",
+            "description": "the variable that sets the model, where the adapter takes one",
             "default": null
           },
           "models": {
@@ -4480,182 +4570,15 @@
               "minItems": 2,
               "maxItems": 2
             },
-            "description": "The models a start may name: id and name.",
+            "description": "the models a start may name, `[id, name]` pairs",
             "default": []
           },
-          "model_args": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The adapter's arguments that set the model, `{model}` standing for the pick.",
-            "default": []
-          },
-          "model_env": {
+          "name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The variable that sets the model, where the adapter takes one.",
-            "default": null
-          },
-          "env": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Variables its logins, status checks and runs on an account get.",
-            "default": {}
-          },
-          "caller_var": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The variable that names the program calling the agent.",
-            "default": null
-          },
-          "caller": {
-            "type": "boolean",
-            "description": "Whether lanes start with `caller_var` set to `shed`, unless `env` sets it.",
-            "default": false
-          },
-          "effort_args": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The adapter's arguments that set the effort, `{effort}` standing for one of `efforts`.",
-            "default": []
-          },
-          "efforts": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The effort levels it takes.",
-            "default": []
-          },
-          "quota": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Quota"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Where its prompt responses' `_meta` carries the turn's tokens.",
-            "default": null
-          },
-          "cache": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Cache"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How long its prompt cache lives on each login.",
-            "default": null
-          },
-          "driver": {
-            "$ref": "#/components/schemas/DriverKind",
-            "description": "Which driver runs its lanes.",
-            "default": "acp"
-          },
-          "stream": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Stream"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The stream driver's data: the agent's own JSON-lines mode.",
-            "default": null
-          },
-          "capabilities": {
-            "$ref": "#/components/schemas/Capabilities",
-            "description": "What a session of it can do where its driver does not say: the stream driver's flags, an ACP\nsession's beneath its handshake's.",
-            "default": {}
-          },
-          "setup_files": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The files and folders that make a config folder a setup: an account's folder holds none of them.",
-            "default": []
-          },
-          "setup_ignore": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Paths under `setup_files` the agent writes itself: a setup folder holding only these is no setup.",
-            "default": []
-          },
-          "session_files": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "A session's files under the config folder, `{session}` standing for its id.",
-            "default": []
-          },
-          "default_folder": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The CLI's own config folder, `~/` for home: where `default`'s sessions are copied from, never to.",
-            "default": null
-          },
-          "scrub": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Variables, besides `cache.api_vars`, a run on an account never inherits.",
-            "default": []
-          },
-          "status_read": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/StatusRead"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How the status command's output reads.",
-            "default": null
-          },
-          "usage": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/UsageProbe"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The usage probe.",
-            "default": null
-          },
-          "balance": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/BalanceProbe"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The balance probe.",
+            "description": "the name a client shows for the agent, over the registry's",
             "default": null
           },
           "price": {
@@ -4667,31 +4590,7 @@
                 "type": "null"
               }
             ],
-            "description": "The price per million tokens, for an API-key account's cost when the agent reports none.",
-            "default": null
-          },
-          "token": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TokenSetup"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The setup token.",
-            "default": null
-          },
-          "remote_login": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RemoteLogin"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The login finished on another device.",
+            "description": "the price per million tokens (`currency`, `input`, `cache_read`, `cache_write`, `output`), for an API-key account's cost when the agent reports none; see [Spend](../accounts/spend.md)",
             "default": null
           },
           "proxy": {
@@ -4703,20 +4602,40 @@
                 "type": "null"
               }
             ],
-            "description": "The token proxy.",
+            "description": "the upstream, the allowed `paths`, the variables a run gets (`base_url_var`, `key_var`), the `auth` header and headers to `append`",
             "default": null
           },
-          "credentials": {
+          "quota": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/CredentialsRecord"
+                "$ref": "#/components/schemas/Quota"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Where the login lives, for the drift check.",
+            "description": "`path`, the keys from a prompt response's `_meta` down to the turn's counters, and the `input`, `cache_read`, `cache_write` and `output` keys in it; see [Run one](run.md)",
             "default": null
+          },
+          "remote_login": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RemoteLogin"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the login finished on another device: its `command` (the record's `login` when unset), the text the sign-in `link` starts with, the `code` text on the line above a one-time code the link's page asks for, and the `answer`: `paste` (typed into the login), `callback` (a localhost address, fetched on the host) or `none` (the login finishes by itself). See [Remote login](../accounts/remote-login.md)",
+            "default": null
+          },
+          "resets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "markers in a limit line that the reset time follows",
+            "default": []
           },
           "sandbox": {
             "anyOf": [
@@ -4727,8 +4646,48 @@
                 "type": "null"
               }
             ],
-            "description": "What it needs inside a sandbox.",
+            "description": "what it needs inside a sandbox",
             "default": null
+          },
+          "scrub": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "variables, besides `[cache] api_vars`, a run on an account never inherits",
+            "default": []
+          },
+          "session_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "where a session's transcript lives in the config folder; `{session}` is its id",
+            "default": []
+          },
+          "settings_var": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the variable that names its settings",
+            "default": null
+          },
+          "setup_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the entries of the config folder that are a setup (instructions, settings, hooks, skills), not a login",
+            "default": []
+          },
+          "setup_ignore": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "paths under `setup_files` the agent writes itself (Claude: `skills/synced`, `plugins/synced`, `plugins/store`, `plugins/.last_inuse_sweep`); a `setup_files` folder holding only these is no setup",
+            "default": []
           },
           "stale_lock": {
             "anyOf": [
@@ -4739,34 +4698,423 @@
                 "type": "null"
               }
             ],
-            "description": "A lock a killed agent leaves in its config folder, cleared before a start once stale.",
+            "description": "a lock a killed agent leaves in its config folder: its `file` and the `secs` after which an empty one unchanged is stale, cleared before a start",
             "default": null
           },
-          "login_share": {
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the agent's own command to print who is signed in",
+            "default": null
+          },
+          "status_read": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/LoginShare"
+                "$ref": "#/components/schemas/StatusRead"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "How a persona's own config folder gets the owner's sign-in from `default_folder`, and nothing else.",
+            "description": "how to read `status`: its `format` (`json`), the `signed_in` key whose `true` means signed in, the `who` keys (the first one set wins) and the `how` key (how it signed in); see [Reading the status](../accounts/status-read.md)",
             "default": null
           },
-          "execute": {
+          "stream": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ExecuteKeys"
+                "$ref": "#/components/schemas/Stream"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The `rawInput` keys of an `execute` tool call that carry its command and its folder."
+            "description": "the stream driver's data, the agent's own JSON-lines mode, with its `model` and `effort` arguments (`Provider::pick` places a model and an effort for the driver that runs)",
+            "default": null
+          },
+          "token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TokenSetup"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the setup-token command, the token's `prefix` and how many `days` it is good for",
+            "default": null
+          },
+          "token_var": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the variable that carries a login token",
+            "default": null
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageProbe"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the usage probe: its `command`, `env` and `unset`, how long a reading is `fresh` and how long a limit is `hold`, and one `[[usage.windows]]` per window: its `id`, the `line` it starts with, the `used` marker after the percentage and the `resets` marker before the reset time. See [Usage limits](../accounts/limits.md)",
+            "default": null
           }
         },
         "description": "What shed knows about one agent, as data: a built-in file, overridden key by key, or added, by a file of\nthe same name in `<config>/providers/` (`docs/acp/provider-records.md`)."
+      },
+      "BalanceProbe": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The URL."
+          },
+          "auth": {
+            "type": "string",
+            "description": "The header that carries the key, `{token}` standing for it."
+          },
+          "currency": {
+            "type": "array",
+            "items": true,
+            "description": "The keys and indexes down to the currency."
+          },
+          "total": {
+            "type": "array",
+            "items": true,
+            "description": "The keys and indexes down to the total, a number or a numeric string."
+          },
+          "fresh": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds a reading stands."
+          }
+        },
+        "required": [
+          "url",
+          "auth",
+          "currency",
+          "total",
+          "fresh"
+        ],
+        "description": "The balance probe: the API that answers an account's balance for its key, and where the answer holds it."
+      },
+      "Cache": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "plan": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds on a subscription plan, the login without an API variable."
+          },
+          "api": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds on an API key."
+          },
+          "api_vars": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Variables that, set and not empty in the agent's environment, mean an API key."
+          }
+        },
+        "required": [
+          "plan",
+          "api",
+          "api_vars"
+        ],
+        "description": "The prompt cache's lifetime on a plan and on an API key, and the variables that mean an API key."
+      },
+      "Capabilities": {
+        "type": "object",
+        "properties": {
+          "images": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A prompt takes images (ACP `promptCapabilities.image`)."
+          },
+          "audio": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A prompt takes audio (ACP `promptCapabilities.audio`)."
+          },
+          "embedded_context": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A prompt takes embedded resources (ACP `promptCapabilities.embeddedContext`)."
+          },
+          "resume": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`run`'s `resume` and a restart load the session (ACP `agentCapabilities.loadSession`)."
+          },
+          "fork": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The session can be forked."
+          },
+          "close": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`rm` closes the session at the agent (ACP `sessionCapabilities.close`)."
+          },
+          "steer": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A message sent during a turn joins the running turn."
+          },
+          "mode": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The session has modes to switch between (ACP `modes` in the session's answer)."
+          },
+          "effort": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`acp.set` changes the effort."
+          },
+          "model": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`acp.model` switches the model."
+          },
+          "compact": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The agent compacts its context on `/compact`."
+          }
+        },
+        "description": "What a session's agent can do. Each flag is `true` or `false` where the ACP handshake, the session or the\nprovider record's `[capabilities]` states it, and absent where none does: absent is unknown, never `false`."
+      },
+      "CredentialsRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "The file under the config folder."
+          },
+          "default_dir": {
+            "type": "string",
+            "description": "The default config folder, under the home folder."
+          },
+          "service": {
+            "type": "string",
+            "description": "The keychain item's service for the default folder."
+          },
+          "folder_hash": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "description": "A named folder's service: `service`, `-`, then this many hex digits of the folder path's sha256."
+          },
+          "keychain": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The command that prints an item's secret, `{service}` standing for its service."
+          },
+          "missing": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The command's exit status when the item is missing."
+          }
+        },
+        "required": [
+          "file",
+          "default_dir",
+          "service",
+          "folder_hash",
+          "keychain",
+          "missing"
+        ],
+        "description": "Where a login lives besides its status command: a file in the config folder and a keychain item, whose\nsha256 are compared for drift."
+      },
+      "DriverKind": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "acp",
+            "description": "Its ACP adapter."
+          },
+          {
+            "type": "string",
+            "const": "stream",
+            "description": "Its own JSON-lines mode, by the record's `stream` table, when a lane can be served whole."
+          }
+        ],
+        "description": "The driver a provider's lanes run on."
+      },
+      "ExecuteKeys": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The keys that carry the shell command."
+          },
+          "cwd_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The keys that carry the working folder."
+          }
+        },
+        "required": [
+          "command_keys",
+          "cwd_keys"
+        ],
+        "description": "The `rawInput` keys of an agent's `execute` tool call, each list in the order a client tries them."
+      },
+      "LoginShare": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "link": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths symlinked to the owner's: the agent rewrites them in place, so a refresh reaches both.",
+            "default": []
+          },
+          "copy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths copied from the owner's: the agent replaces them whole, which would break a link.",
+            "default": []
+          },
+          "keychain_token": {
+            "type": "boolean",
+            "description": "Whether, on a host where `credentials.folder_hash` names the keychain item by folder, the login\nreaches a persona only as the owner's setup token in `token_var`, no file carrying it.",
+            "default": false
+          }
+        },
+        "description": "The sign-in a persona's config folder shares from the owner's `default_folder`: paths under the config\nfolder, sign-in only, never settings, MCP config, connectors, instructions, skills or plugins."
+      },
+      "Price": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Its currency."
+          },
+          "input": {
+            "type": "number",
+            "format": "double",
+            "description": "Input tokens neither read from nor written to the prompt cache."
+          },
+          "cache_read": {
+            "type": "number",
+            "format": "double",
+            "description": "Input tokens read from the prompt cache."
+          },
+          "cache_write": {
+            "type": "number",
+            "format": "double",
+            "description": "Input tokens written to the prompt cache."
+          },
+          "output": {
+            "type": "number",
+            "format": "double",
+            "description": "Output tokens."
+          }
+        },
+        "required": [
+          "currency",
+          "input",
+          "cache_read",
+          "cache_write",
+          "output"
+        ],
+        "description": "What a million tokens of each kind cost, for agents whose usage carries no cost."
+      },
+      "ProxyRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "upstream": {
+            "type": "string",
+            "description": "The provider's API."
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The path prefixes it signs; a request outside them is refused."
+          },
+          "base_url_var": {
+            "type": "string",
+            "description": "The variable that points the agent at the proxy."
+          },
+          "key_var": {
+            "type": "string",
+            "description": "The variable that carries the run's key."
+          },
+          "auth": {
+            "type": "string",
+            "description": "The header that carries the token, `{token}` standing for it."
+          },
+          "append": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Values added to a header's list when the request lacks them.",
+            "default": {}
+          }
+        },
+        "required": [
+          "upstream",
+          "paths",
+          "base_url_var",
+          "key_var",
+          "auth"
+        ],
+        "description": "The token proxy: where a run on another machine's calls go, and how they are signed."
       },
       "Quota": {
         "type": "object",
@@ -4805,51 +5153,145 @@
         ],
         "description": "The keys of a turn's tokens in a prompt response's `_meta`."
       },
-      "Cache": {
+      "RemoteLogin": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "plan": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "Seconds on a subscription plan, the login without an API variable."
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The command that logs in this way; the record's `login` when unset.",
+            "default": null
           },
-          "api": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "Seconds on an API key."
+          "link": {
+            "type": "string",
+            "description": "The text the sign-in link starts with."
           },
-          "api_vars": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Text on the line before the one-time code the link's page asks for.",
+            "default": null
+          },
+          "answer": {
+            "$ref": "#/components/schemas/LoginAnswer",
+            "description": "How the answer comes back."
+          }
+        },
+        "required": [
+          "link",
+          "answer"
+        ],
+        "description": "A login the owner finishes on another device: the sign-in link it prints, and how the answer comes back."
+      },
+      "SandboxNeeds": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tmp_var": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The variable `srt` takes the run's temp folder from.",
+            "default": null
+          },
+          "read": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Variables that, set and not empty in the agent's environment, mean an API key."
+            "description": "Folders and files it reads.",
+            "default": []
+          },
+          "write": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Folders and files it writes.",
+            "default": []
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Domains it reaches.",
+            "default": []
+          }
+        },
+        "description": "An agent record's `[sandbox]`: what the agent itself needs inside, `~` for home and `{config}` for the run's\nconfig folder (its account's, else the record's `default_folder`)."
+      },
+      "StaleLock": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Its name in the config folder."
+          },
+          "secs": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds since its last change after which an empty one is stale."
           }
         },
         "required": [
-          "plan",
-          "api",
-          "api_vars"
+          "file",
+          "secs"
         ],
-        "description": "The prompt cache's lifetime on a plan and on an API key, and the variables that mean an API key."
+        "description": "A lock file in the config folder that an agent killed mid-write leaves behind: an empty one unchanged for\nlonger than `secs` is stale."
       },
-      "DriverKind": {
+      "StatusRead": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "$ref": "#/components/schemas/StatusFormat",
+            "description": "The output's format."
+          },
+          "signed_in": {
+            "type": "string",
+            "description": "The key whose `true` means signed in."
+          },
+          "who": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The keys that name who it is signed in as, the first one set wins.",
+            "default": []
+          },
+          "how": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key that names how it signed in.",
+            "default": null
+          }
+        },
+        "required": [
+          "format",
+          "signed_in"
+        ],
+        "description": "How the status command's output reads; without it, exit 0 is signed in and the output is the status."
+      },
+      "StatusFormat": {
         "oneOf": [
           {
             "type": "string",
-            "const": "acp",
-            "description": "Its ACP adapter."
-          },
-          {
-            "type": "string",
-            "const": "stream",
-            "description": "Its own JSON-lines mode, by the record's `stream` table, when a lane can be served whole."
+            "const": "json",
+            "description": "One JSON object."
           }
         ],
-        "description": "The driver a provider's lanes run on."
+        "description": "A status command's output format."
       },
       "Stream": {
         "type": "object",
@@ -4972,133 +5414,31 @@
         },
         "description": "How the stream driver starts an agent in its own JSON-lines mode."
       },
-      "Capabilities": {
-        "type": "object",
-        "properties": {
-          "images": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "A prompt takes images (ACP `promptCapabilities.image`)."
-          },
-          "audio": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "A prompt takes audio (ACP `promptCapabilities.audio`)."
-          },
-          "embedded_context": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "A prompt takes embedded resources (ACP `promptCapabilities.embeddedContext`)."
-          },
-          "resume": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "`run`'s `resume` and a restart load the session (ACP `agentCapabilities.loadSession`)."
-          },
-          "fork": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "The session can be forked."
-          },
-          "close": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "`rm` closes the session at the agent (ACP `sessionCapabilities.close`)."
-          },
-          "steer": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "A message sent during a turn joins the running turn."
-          },
-          "mode": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "The session has modes to switch between (ACP `modes` in the session's answer)."
-          },
-          "effort": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "`acp.set` changes the effort."
-          },
-          "model": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "`acp.model` switches the model."
-          },
-          "compact": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "The agent compacts its context on `/compact`."
-          }
-        },
-        "description": "What a session's agent can do. Each flag is `true` or `false` where the ACP handshake, the session or the\nprovider record's `[capabilities]` states it, and absent where none does: absent is unknown, never `false`."
-      },
-      "StatusRead": {
+      "TokenSetup": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "format": {
-            "$ref": "#/components/schemas/StatusFormat",
-            "description": "The output's format."
-          },
-          "signed_in": {
+          "command": {
             "type": "string",
-            "description": "The key whose `true` means signed in."
+            "description": "The command that prints a new token."
           },
-          "who": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The keys that name who it is signed in as, the first one set wins.",
-            "default": []
+          "prefix": {
+            "type": "string",
+            "description": "The text the token on the screen starts with."
           },
-          "how": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The key that names how it signed in.",
-            "default": null
+          "days": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "The days it lasts."
           }
         },
         "required": [
-          "format",
-          "signed_in"
+          "command",
+          "prefix",
+          "days"
         ],
-        "description": "How the status command's output reads; without it, exit 0 is signed in and the output is the status."
-      },
-      "StatusFormat": {
-        "oneOf": [
-          {
-            "type": "string",
-            "const": "json",
-            "description": "One JSON object."
-          }
-        ],
-        "description": "A status command's output format."
+        "description": "The setup token: the command that makes one, how it starts and how long it lasts."
       },
       "UsageProbe": {
         "type": "object",
@@ -5188,346 +5528,6 @@
           "resets"
         ],
         "description": "How one usage window's line reads."
-      },
-      "BalanceProbe": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "url": {
-            "type": "string",
-            "description": "The URL."
-          },
-          "auth": {
-            "type": "string",
-            "description": "The header that carries the key, `{token}` standing for it."
-          },
-          "currency": {
-            "type": "array",
-            "items": true,
-            "description": "The keys and indexes down to the currency."
-          },
-          "total": {
-            "type": "array",
-            "items": true,
-            "description": "The keys and indexes down to the total, a number or a numeric string."
-          },
-          "fresh": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "Seconds a reading stands."
-          }
-        },
-        "required": [
-          "url",
-          "auth",
-          "currency",
-          "total",
-          "fresh"
-        ],
-        "description": "The balance probe: the API that answers an account's balance for its key, and where the answer holds it."
-      },
-      "Price": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "currency": {
-            "type": "string",
-            "description": "Its currency."
-          },
-          "input": {
-            "type": "number",
-            "format": "double",
-            "description": "Input tokens neither read from nor written to the prompt cache."
-          },
-          "cache_read": {
-            "type": "number",
-            "format": "double",
-            "description": "Input tokens read from the prompt cache."
-          },
-          "cache_write": {
-            "type": "number",
-            "format": "double",
-            "description": "Input tokens written to the prompt cache."
-          },
-          "output": {
-            "type": "number",
-            "format": "double",
-            "description": "Output tokens."
-          }
-        },
-        "required": [
-          "currency",
-          "input",
-          "cache_read",
-          "cache_write",
-          "output"
-        ],
-        "description": "What a million tokens of each kind cost, for agents whose usage carries no cost."
-      },
-      "TokenSetup": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "command": {
-            "type": "string",
-            "description": "The command that prints a new token."
-          },
-          "prefix": {
-            "type": "string",
-            "description": "The text the token on the screen starts with."
-          },
-          "days": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "The days it lasts."
-          }
-        },
-        "required": [
-          "command",
-          "prefix",
-          "days"
-        ],
-        "description": "The setup token: the command that makes one, how it starts and how long it lasts."
-      },
-      "RemoteLogin": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "command": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The command that logs in this way; the record's `login` when unset.",
-            "default": null
-          },
-          "link": {
-            "type": "string",
-            "description": "The text the sign-in link starts with."
-          },
-          "code": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Text on the line before the one-time code the link's page asks for.",
-            "default": null
-          },
-          "answer": {
-            "$ref": "#/components/schemas/LoginAnswer",
-            "description": "How the answer comes back."
-          }
-        },
-        "required": [
-          "link",
-          "answer"
-        ],
-        "description": "A login the owner finishes on another device: the sign-in link it prints, and how the answer comes back."
-      },
-      "ProxyRecord": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "upstream": {
-            "type": "string",
-            "description": "The provider's API."
-          },
-          "paths": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The path prefixes it signs; a request outside them is refused."
-          },
-          "base_url_var": {
-            "type": "string",
-            "description": "The variable that points the agent at the proxy."
-          },
-          "key_var": {
-            "type": "string",
-            "description": "The variable that carries the run's key."
-          },
-          "auth": {
-            "type": "string",
-            "description": "The header that carries the token, `{token}` standing for it."
-          },
-          "append": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Values added to a header's list when the request lacks them.",
-            "default": {}
-          }
-        },
-        "required": [
-          "upstream",
-          "paths",
-          "base_url_var",
-          "key_var",
-          "auth"
-        ],
-        "description": "The token proxy: where a run on another machine's calls go, and how they are signed."
-      },
-      "CredentialsRecord": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "file": {
-            "type": "string",
-            "description": "The file under the config folder."
-          },
-          "default_dir": {
-            "type": "string",
-            "description": "The default config folder, under the home folder."
-          },
-          "service": {
-            "type": "string",
-            "description": "The keychain item's service for the default folder."
-          },
-          "folder_hash": {
-            "type": "integer",
-            "format": "uint",
-            "minimum": 0,
-            "description": "A named folder's service: `service`, `-`, then this many hex digits of the folder path's sha256."
-          },
-          "keychain": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The command that prints an item's secret, `{service}` standing for its service."
-          },
-          "missing": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The command's exit status when the item is missing."
-          }
-        },
-        "required": [
-          "file",
-          "default_dir",
-          "service",
-          "folder_hash",
-          "keychain",
-          "missing"
-        ],
-        "description": "Where a login lives besides its status command: a file in the config folder and a keychain item, whose\nsha256 are compared for drift."
-      },
-      "SandboxNeeds": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "tmp_var": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The variable `srt` takes the run's temp folder from.",
-            "default": null
-          },
-          "read": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Folders and files it reads.",
-            "default": []
-          },
-          "write": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Folders and files it writes.",
-            "default": []
-          },
-          "hosts": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Domains it reaches.",
-            "default": []
-          }
-        },
-        "description": "An agent record's `[sandbox]`: what the agent itself needs inside, `~` for home and `{config}` for the run's\nconfig folder (its account's, else the record's `default_folder`)."
-      },
-      "StaleLock": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "file": {
-            "type": "string",
-            "description": "Its name in the config folder."
-          },
-          "secs": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "Seconds since its last change after which an empty one is stale."
-          }
-        },
-        "required": [
-          "file",
-          "secs"
-        ],
-        "description": "A lock file in the config folder that an agent killed mid-write leaves behind: an empty one unchanged for\nlonger than `secs` is stale."
-      },
-      "LoginShare": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "link": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Paths symlinked to the owner's: the agent rewrites them in place, so a refresh reaches both.",
-            "default": []
-          },
-          "copy": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Paths copied from the owner's: the agent replaces them whole, which would break a link.",
-            "default": []
-          },
-          "keychain_token": {
-            "type": "boolean",
-            "description": "Whether, on a host where `credentials.folder_hash` names the keychain item by folder, the login\nreaches a persona only as the owner's setup token in `token_var`, no file carrying it.",
-            "default": false
-          }
-        },
-        "description": "The sign-in a persona's config folder shares from the owner's `default_folder`: paths under the config\nfolder, sign-in only, never settings, MCP config, connectors, instructions, skills or plugins."
-      },
-      "ExecuteKeys": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "command_keys": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The keys that carry the shell command."
-          },
-          "cwd_keys": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The keys that carry the working folder."
-          }
-        },
-        "required": [
-          "command_keys",
-          "cwd_keys"
-        ],
-        "description": "The `rawInput` keys of an agent's `execute` tool call, each list in the order a client tries them."
       },
       "Agent": {
         "type": "object",

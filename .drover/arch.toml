@@ -14,6 +14,7 @@ generated = [
     "Cargo.lock",
     "crates/shed/tests/golden/**",
     "README.md",
+    "docs/acp/record-keys.md",
 ]
 generate = "sh \"$(git rev-parse --show-toplevel)/scripts/arch-gen.sh\""
 shared = [
@@ -460,6 +461,14 @@ glob = "*.md"
 [[collect]]
 dir = "crates/shed-proto/errors"
 glob = "*.md"
+
+[[collect]]
+dir = "crates/shed-proto/record"
+glob = "*.md"
+
+[[collect]]
+dir = "crates/shed-proto/src/agents"
+glob = "*.rs"
 
 [[size]]
 paths = ["crates/shed-proto/src/lib.rs"]
