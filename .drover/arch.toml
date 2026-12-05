@@ -47,6 +47,9 @@ shared = [
     "crates/shed-server/src/machines.rs",
     "crates/shed-catalog/tests/records/main.rs",
     "crates/shed-server/src/drivers/stream.rs",
+    "crates/shed-proto/src/accounts/account.rs",
+    "crates/shed-proto/src/terminal/info.rs",
+    "crates/shed-proto/src/terminal/run.rs",
     "crates/shed/src/cmd/account.rs",
 ]
 
@@ -582,6 +585,26 @@ max_file_lines = 510
 [[collect]]
 dir = "crates/shed-catalog/providers"
 glob = "*/*.toml"
+
+[[collect]]
+dir = "crates/shed-proto/src/accounts"
+glob = "*.rs"
+
+[[collect]]
+dir = "crates/shed-proto/src/terminal"
+glob = "*.rs"
+
+[[size]]
+paths = ["crates/shed-proto/src/terminal/run.rs"]
+max_file_lines = 150
+
+[[size]]
+paths = ["crates/shed-proto/src/terminal/info.rs"]
+max_file_lines = 200
+
+[[size]]
+paths = ["crates/shed-proto/src/accounts/account.rs"]
+max_file_lines = 250
 
 [[collect]]
 dir = "crates/shed/src/cmd/account"
