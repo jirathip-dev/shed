@@ -639,40 +639,12 @@ Answer once the reported state is one of `until` (`idle` too, from the `idle_aft
 ## Events
 
 An event names its terminal, carries its labels and its `parent` (absent without one) and counts up in
-`seq`; `event` is `started`, `state` (the reported state changed), `exited` (by itself, with its `code`),
-`killed` (by `kill`), `resources` (memory or CPU moved by more than 10 % since the last one) or `mem-limit`
-(the tree passed `mem_max_mb`; `ended_by` is `kernel`, `shed` or `none`).
+`seq`; `event` names its kind, each described in `EventKind`.
 
-`phase` events mark a session's start, each with its `phase` and `at_ms` (when shed saw it, ms since the
-epoch), on ACP and stream terminals: `spawned` (the agent process started), `ready` (it takes a
-prompt: ACP once the handshake and session are done, stream at the agent's init line), then in each turn
-`prompted` (ACP when the prompt is sent, stream when the agent echoes it) and `first_token` (ACP and stream:
-the turn's first text, tool call or plan). A phase its driver does not observe is never sent, nor guessed:
-a PTY terminal sends none, its spawn being its `started` event, as shed sees no prompt or turn there.
-
-An ACP terminal (`shed run --acp`) adds its agent's events, emitted by its bridge: `turn` (a prompt), `text`
-(a reply chunk), `tool_call` (started or changed), `plan`, `mode`, `approval_request` (answer with
-`shed approve`), `approved`, `reply` (the turn's whole reply and its `stop_reason`), `session` (the session
-is ready, its model or slash commands changed, or a turn ended and its `stats` with it) and `usage` (the agent's `usage_update`: tokens `used` of
-the context window's `size`, and its `cost`). `text`, `tool_call`, `plan` and `approval_request` carry
-`parent_call`, the id of the tool call they run under, when the agent marks them as a subagent's work; it is
-left out at the top level and when the agent gives no such mark. A resumed session's history (`run` with
-`resume`) comes first, from
-shed's own transcript, its events marked `"replay": true` so a client does not count them as new; what the
-agent replays is dropped. An idle agent hibernates (state `hibernated`, its processes stopped); the next
-send wakes it on the same session.
-
-A `session`'s `capabilities` says what its agent can do, each flag `true` or `false` where something states
-it and absent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its
-`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come
-from the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block
-(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the
-session (`loadSession`); `fork`: the session can be forked (the record); `close`: `rm` closes the session at
-the agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the
-record); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:
-`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`: `acp.model`
-switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash commands
-once the agent sends them, else the record). A method refused for a missing capability names its flag.
+An ACP terminal (`shed run --acp`) adds its agent's events, emitted by its bridge. A resumed session's history
+(`run` with `resume`) comes first, from shed's own transcript, its events marked `"replay": true` so a client
+does not count them as new; what the agent replays is dropped. An idle agent hibernates (state `hibernated`,
+its processes stopped); the next send wakes it on the same session.
 
 ```json
 {"seq":1,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"started"}

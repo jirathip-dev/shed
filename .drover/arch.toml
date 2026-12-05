@@ -47,6 +47,7 @@ shared = [
     "crates/shed-server/src/machines.rs",
     "crates/shed-catalog/tests/records/main.rs",
     "crates/shed-server/src/drivers/stream.rs",
+    "crates/shed-proto/src/events.rs",
     "crates/shed-proto/src/accounts/account.rs",
     "crates/shed-proto/src/terminal/info.rs",
     "crates/shed-proto/src/terminal/run.rs",
@@ -581,6 +582,14 @@ max_file_lines = 60
 [[size]]
 paths = ["crates/shed-server/src/drivers/stream.rs"]
 max_file_lines = 510
+
+[[collect]]
+dir = "crates/shed-proto/src/events"
+glob = "*/*.rs"
+
+[[size]]
+paths = ["crates/shed-proto/src/events.rs"]
+max_file_lines = 110
 
 [[collect]]
 dir = "crates/shed-catalog/providers"

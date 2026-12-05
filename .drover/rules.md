@@ -1,5 +1,5 @@
 - Don't write `//` or `/* */` comments (only `// SAFETY:` and `// TODO(#N)` on an open issue), and don't put `///` on anything but public API (enforced by: core/arch (`[comments]` in .drover/arch.toml))
-- Don't push unformatted Rust (enforced by: rust/fmt (cargo fmt --check))
+- Don't push unformatted Rust (enforced by: rust/fmt (cargo fmt --check), local/rows-fmt (rustfmt --check on the rows a build script joins))
 - Don't leave a clippy warning (pedantic), or add an `allow` past the workspace's 10, or one without a reason (enforced by: rust/clippy, local/allows)
 - Don't `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`, `dbg!`, index or slice, cast with `as`, or `let _ =` a must-use value outside tests, and don't write `unsafe` (enforced by: rust/clippy (`[workspace.lints]`), rust/bans)
 - Don't `print!` or `eprint!` outside crates/shed/src/out.rs (enforced by: rust/clippy (print_stdout, print_stderr), rust/bans)

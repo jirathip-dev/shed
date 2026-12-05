@@ -934,27 +934,30 @@
             "properties": {
               "event": {
                 "type": "string",
-                "const": "started"
-              }
-            },
-            "required": [
-              "event"
-            ],
-            "description": "The program started (`run`, or a kept terminal back after a server restart)."
-          },
-          {
-            "$ref": "#/components/schemas/Reported",
-            "type": "object",
-            "properties": {
-              "event": {
+                "const": "account"
+              },
+              "account": {
                 "type": "string",
-                "const": "state"
+                "description": "The account it runs on now."
+              },
+              "was": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The account it ran on before."
+              },
+              "why": {
+                "type": "string",
+                "description": "`start`, `limit` or `owner`."
               }
             },
             "required": [
-              "event"
+              "event",
+              "account",
+              "why"
             ],
-            "description": "The reported state changed."
+            "description": "The terminal runs on an account: from `start`, or after a `limit` on the account it `was` on or the owner's\n`account.use`."
           },
           {
             "type": "object",
@@ -991,18 +994,49 @@
             "description": "`kill` ended the process tree."
           },
           {
-            "$ref": "#/components/schemas/Resources",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "resources"
+                "const": "labels"
               }
             },
             "required": [
               "event"
             ],
-            "description": "The tree's memory or CPU moved by more than 10 % since the last such event."
+            "description": "`label.set` changed the labels; the event's `labels` are the new ones."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "lock_cleared"
+              },
+              "path": {
+                "type": "string",
+                "description": "The lock's path."
+              },
+              "size": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Its size in bytes."
+              },
+              "age_secs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Seconds since its last change."
+              }
+            },
+            "required": [
+              "event",
+              "path",
+              "size",
+              "age_secs"
+            ],
+            "description": "Before the start, the record's stale lock was removed from the agent's config folder."
           },
           {
             "type": "object",
@@ -1042,151 +1076,45 @@
             "description": "The process tree passed its memory limit."
           },
           {
+            "$ref": "#/components/schemas/Resources",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "turn"
-              },
-              "prompt": {
-                "type": "string",
-                "description": "The prompt text."
-              },
-              "agent": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32"
-                },
-                "description": "The bridge's to the server: the agent's own pids as the turn began; never in the event stream."
+                "const": "resources"
               }
             },
             "required": [
-              "event",
-              "prompt"
+              "event"
             ],
-            "description": "ACP: a prompt started a turn."
+            "description": "The tree's memory or CPU moved by more than 10 % since the last such event."
           },
           {
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "text"
-              },
-              "text": {
-                "type": "string",
-                "description": "The chunk."
-              },
-              "parent_call": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+                "const": "started"
               }
             },
             "required": [
-              "event",
-              "text"
+              "event"
             ],
-            "description": "ACP: a chunk of the agent's reply."
+            "description": "The program started (`run`, or a kept terminal back after a server restart)."
           },
           {
+            "$ref": "#/components/schemas/Reported",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "tool_call"
-              },
-              "id": {
-                "type": "string",
-                "description": "The agent's tool call id."
-              },
-              "title": {
-                "type": "string",
-                "description": "What the tool does, in the agent's words."
-              },
-              "status": {
-                "type": "string",
-                "description": "`pending`, `in_progress`, `completed` or `failed`."
-              },
-              "kind": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "ACP's tool kind (`read`, `edit`, `execute`, …), when the agent sends one."
-              },
-              "locations": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "The paths ACP's `locations` name in this update."
-              },
-              "raw_input": {
-                "description": "ACP's `rawInput` in this update, left out over 4 KiB."
-              },
-              "parent_call": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+                "const": "state"
               }
             },
             "required": [
-              "event",
-              "id",
-              "title",
-              "status"
+              "event"
             ],
-            "description": "ACP: a tool call started or changed."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "plan"
-              },
-              "entries": {
-                "type": "array",
-                "items": true,
-                "description": "The entries (`content`, `priority`, `status`)."
-              },
-              "parent_call": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
-              }
-            },
-            "required": [
-              "event",
-              "entries"
-            ],
-            "description": "ACP: the agent's plan, as it sent it."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "mode"
-              },
-              "mode": {
-                "type": "string",
-                "description": "The mode id."
-              }
-            },
-            "required": [
-              "event",
-              "mode"
-            ],
-            "description": "ACP: the session's mode changed."
+            "description": "The reported state changed."
           },
           {
             "type": "object",
@@ -1273,6 +1201,89 @@
             "properties": {
               "event": {
                 "type": "string",
+                "const": "mode"
+              },
+              "mode": {
+                "type": "string",
+                "description": "The mode id."
+              }
+            },
+            "required": [
+              "event",
+              "mode"
+            ],
+            "description": "ACP: the session's mode changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "phase"
+              },
+              "phase": {
+                "$ref": "#/components/schemas/Phase",
+                "description": "Which phase."
+              },
+              "at_ms": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "When shed saw it, in milliseconds since the Unix epoch."
+              }
+            },
+            "required": [
+              "event",
+              "phase",
+              "at_ms"
+            ],
+            "description": "A start phase of the terminal's session, sent only when its driver observes it.\n\nOn ACP and stream terminals: `spawned` (the agent process started), `ready` (it takes a prompt: ACP once\nthe handshake and session are done, stream at the agent's init line), then in each turn `prompted` (ACP\nwhen the prompt is sent, stream when the agent echoes it) and `first_token` (ACP and stream: the turn's\nfirst text, tool call or plan). A phase its driver does not observe is never sent, nor guessed: a PTY\nterminal sends none, its spawn being its `started` event, as shed sees no prompt or turn there."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "plan"
+              },
+              "entries": {
+                "type": "array",
+                "items": true,
+                "description": "The entries (`content`, `priority`, `status`)."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "entries"
+            ],
+            "description": "ACP: the agent's plan, as it sent it."
+          },
+          {
+            "$ref": "#/components/schemas/Usage",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "quota"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the account's plan usage, as the agent's own rate-limit report gave it."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
                 "const": "reply"
               },
               "text": {
@@ -1303,7 +1314,110 @@
             "required": [
               "event"
             ],
-            "description": "ACP: the session is ready, or its model or slash commands changed."
+            "description": "ACP: the session is ready, or its model or slash commands changed.\n\nIts `capabilities` says what its agent can do, each flag `true` or `false` where something states it and\nabsent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (the record); `close`: `rm` closes the session\nat the agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the\nrecord); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:\n`acp.model` switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash\ncommands once the agent sends them, else the record). A method refused for a missing capability names its\nflag."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "text"
+              },
+              "text": {
+                "type": "string",
+                "description": "The chunk."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "text"
+            ],
+            "description": "ACP: a chunk of the agent's reply."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "tool_call"
+              },
+              "id": {
+                "type": "string",
+                "description": "The agent's tool call id."
+              },
+              "title": {
+                "type": "string",
+                "description": "What the tool does, in the agent's words."
+              },
+              "status": {
+                "type": "string",
+                "description": "`pending`, `in_progress`, `completed` or `failed`."
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "ACP's tool kind (`read`, `edit`, `execute`, …), when the agent sends one."
+              },
+              "locations": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The paths ACP's `locations` name in this update."
+              },
+              "raw_input": {
+                "description": "ACP's `rawInput` in this update, left out over 4 KiB."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "id",
+              "title",
+              "status"
+            ],
+            "description": "ACP: a tool call started or changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "turn"
+              },
+              "prompt": {
+                "type": "string",
+                "description": "The prompt text."
+              },
+              "agent": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "description": "The bridge's to the server: the agent's own pids as the turn began; never in the event stream."
+              }
+            },
+            "required": [
+              "event",
+              "prompt"
+            ],
+            "description": "ACP: a prompt started a turn."
           },
           {
             "$ref": "#/components/schemas/AcpUsage",
@@ -1318,120 +1432,6 @@
               "event"
             ],
             "description": "ACP: the agent's context window use and cost changed (`usage_update`)."
-          },
-          {
-            "$ref": "#/components/schemas/Usage",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "quota"
-              }
-            },
-            "required": [
-              "event"
-            ],
-            "description": "ACP: the account's plan usage, as the agent's own rate-limit report gave it."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "account"
-              },
-              "account": {
-                "type": "string",
-                "description": "The account it runs on now."
-              },
-              "was": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The account it ran on before."
-              },
-              "why": {
-                "type": "string",
-                "description": "`start`, `limit` or `owner`."
-              }
-            },
-            "required": [
-              "event",
-              "account",
-              "why"
-            ],
-            "description": "The terminal runs on an account: from `start`, or after a `limit` on the account it `was` on or the owner's\n`account.use`."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "lock_cleared"
-              },
-              "path": {
-                "type": "string",
-                "description": "The lock's path."
-              },
-              "size": {
-                "type": "integer",
-                "format": "uint64",
-                "minimum": 0,
-                "description": "Its size in bytes."
-              },
-              "age_secs": {
-                "type": "integer",
-                "format": "uint64",
-                "minimum": 0,
-                "description": "Seconds since its last change."
-              }
-            },
-            "required": [
-              "event",
-              "path",
-              "size",
-              "age_secs"
-            ],
-            "description": "Before the start, the record's stale lock was removed from the agent's config folder."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "labels"
-              }
-            },
-            "required": [
-              "event"
-            ],
-            "description": "`label.set` changed the labels; the event's `labels` are the new ones."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "phase"
-              },
-              "phase": {
-                "$ref": "#/components/schemas/Phase",
-                "description": "Which phase."
-              },
-              "at_ms": {
-                "type": "integer",
-                "format": "uint64",
-                "minimum": 0,
-                "description": "When shed saw it, in milliseconds since the Unix epoch."
-              }
-            },
-            "required": [
-              "event",
-              "phase",
-              "at_ms"
-            ],
-            "description": "A start phase of the terminal's session, sent only when its driver observes it."
           }
         ],
         "description": "`emit` params."
@@ -6924,27 +6924,30 @@
             "properties": {
               "event": {
                 "type": "string",
-                "const": "started"
-              }
-            },
-            "required": [
-              "event"
-            ],
-            "description": "The program started (`run`, or a kept terminal back after a server restart)."
-          },
-          {
-            "$ref": "#/components/schemas/Reported",
-            "type": "object",
-            "properties": {
-              "event": {
+                "const": "account"
+              },
+              "account": {
                 "type": "string",
-                "const": "state"
+                "description": "The account it runs on now."
+              },
+              "was": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The account it ran on before."
+              },
+              "why": {
+                "type": "string",
+                "description": "`start`, `limit` or `owner`."
               }
             },
             "required": [
-              "event"
+              "event",
+              "account",
+              "why"
             ],
-            "description": "The reported state changed."
+            "description": "The terminal runs on an account: from `start`, or after a `limit` on the account it `was` on or the owner's\n`account.use`."
           },
           {
             "type": "object",
@@ -6981,18 +6984,49 @@
             "description": "`kill` ended the process tree."
           },
           {
-            "$ref": "#/components/schemas/Resources",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "resources"
+                "const": "labels"
               }
             },
             "required": [
               "event"
             ],
-            "description": "The tree's memory or CPU moved by more than 10 % since the last such event."
+            "description": "`label.set` changed the labels; the event's `labels` are the new ones."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "lock_cleared"
+              },
+              "path": {
+                "type": "string",
+                "description": "The lock's path."
+              },
+              "size": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Its size in bytes."
+              },
+              "age_secs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Seconds since its last change."
+              }
+            },
+            "required": [
+              "event",
+              "path",
+              "size",
+              "age_secs"
+            ],
+            "description": "Before the start, the record's stale lock was removed from the agent's config folder."
           },
           {
             "type": "object",
@@ -7032,151 +7066,45 @@
             "description": "The process tree passed its memory limit."
           },
           {
+            "$ref": "#/components/schemas/Resources",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "turn"
-              },
-              "prompt": {
-                "type": "string",
-                "description": "The prompt text."
-              },
-              "agent": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32"
-                },
-                "description": "The bridge's to the server: the agent's own pids as the turn began; never in the event stream."
+                "const": "resources"
               }
             },
             "required": [
-              "event",
-              "prompt"
+              "event"
             ],
-            "description": "ACP: a prompt started a turn."
+            "description": "The tree's memory or CPU moved by more than 10 % since the last such event."
           },
           {
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "text"
-              },
-              "text": {
-                "type": "string",
-                "description": "The chunk."
-              },
-              "parent_call": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+                "const": "started"
               }
             },
             "required": [
-              "event",
-              "text"
+              "event"
             ],
-            "description": "ACP: a chunk of the agent's reply."
+            "description": "The program started (`run`, or a kept terminal back after a server restart)."
           },
           {
+            "$ref": "#/components/schemas/Reported",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "tool_call"
-              },
-              "id": {
-                "type": "string",
-                "description": "The agent's tool call id."
-              },
-              "title": {
-                "type": "string",
-                "description": "What the tool does, in the agent's words."
-              },
-              "status": {
-                "type": "string",
-                "description": "`pending`, `in_progress`, `completed` or `failed`."
-              },
-              "kind": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "ACP's tool kind (`read`, `edit`, `execute`, …), when the agent sends one."
-              },
-              "locations": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "The paths ACP's `locations` name in this update."
-              },
-              "raw_input": {
-                "description": "ACP's `rawInput` in this update, left out over 4 KiB."
-              },
-              "parent_call": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+                "const": "state"
               }
             },
             "required": [
-              "event",
-              "id",
-              "title",
-              "status"
+              "event"
             ],
-            "description": "ACP: a tool call started or changed."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "plan"
-              },
-              "entries": {
-                "type": "array",
-                "items": true,
-                "description": "The entries (`content`, `priority`, `status`)."
-              },
-              "parent_call": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
-              }
-            },
-            "required": [
-              "event",
-              "entries"
-            ],
-            "description": "ACP: the agent's plan, as it sent it."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "mode"
-              },
-              "mode": {
-                "type": "string",
-                "description": "The mode id."
-              }
-            },
-            "required": [
-              "event",
-              "mode"
-            ],
-            "description": "ACP: the session's mode changed."
+            "description": "The reported state changed."
           },
           {
             "type": "object",
@@ -7263,6 +7191,89 @@
             "properties": {
               "event": {
                 "type": "string",
+                "const": "mode"
+              },
+              "mode": {
+                "type": "string",
+                "description": "The mode id."
+              }
+            },
+            "required": [
+              "event",
+              "mode"
+            ],
+            "description": "ACP: the session's mode changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "phase"
+              },
+              "phase": {
+                "$ref": "#/components/schemas/Phase",
+                "description": "Which phase."
+              },
+              "at_ms": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "When shed saw it, in milliseconds since the Unix epoch."
+              }
+            },
+            "required": [
+              "event",
+              "phase",
+              "at_ms"
+            ],
+            "description": "A start phase of the terminal's session, sent only when its driver observes it.\n\nOn ACP and stream terminals: `spawned` (the agent process started), `ready` (it takes a prompt: ACP once\nthe handshake and session are done, stream at the agent's init line), then in each turn `prompted` (ACP\nwhen the prompt is sent, stream when the agent echoes it) and `first_token` (ACP and stream: the turn's\nfirst text, tool call or plan). A phase its driver does not observe is never sent, nor guessed: a PTY\nterminal sends none, its spawn being its `started` event, as shed sees no prompt or turn there."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "plan"
+              },
+              "entries": {
+                "type": "array",
+                "items": true,
+                "description": "The entries (`content`, `priority`, `status`)."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "entries"
+            ],
+            "description": "ACP: the agent's plan, as it sent it."
+          },
+          {
+            "$ref": "#/components/schemas/Usage",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "quota"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the account's plan usage, as the agent's own rate-limit report gave it."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
                 "const": "reply"
               },
               "text": {
@@ -7293,7 +7304,110 @@
             "required": [
               "event"
             ],
-            "description": "ACP: the session is ready, or its model or slash commands changed."
+            "description": "ACP: the session is ready, or its model or slash commands changed.\n\nIts `capabilities` says what its agent can do, each flag `true` or `false` where something states it and\nabsent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (the record); `close`: `rm` closes the session\nat the agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the\nrecord); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:\n`acp.model` switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash\ncommands once the agent sends them, else the record). A method refused for a missing capability names its\nflag."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "text"
+              },
+              "text": {
+                "type": "string",
+                "description": "The chunk."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "text"
+            ],
+            "description": "ACP: a chunk of the agent's reply."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "tool_call"
+              },
+              "id": {
+                "type": "string",
+                "description": "The agent's tool call id."
+              },
+              "title": {
+                "type": "string",
+                "description": "What the tool does, in the agent's words."
+              },
+              "status": {
+                "type": "string",
+                "description": "`pending`, `in_progress`, `completed` or `failed`."
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "ACP's tool kind (`read`, `edit`, `execute`, …), when the agent sends one."
+              },
+              "locations": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The paths ACP's `locations` name in this update."
+              },
+              "raw_input": {
+                "description": "ACP's `rawInput` in this update, left out over 4 KiB."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "id",
+              "title",
+              "status"
+            ],
+            "description": "ACP: a tool call started or changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "turn"
+              },
+              "prompt": {
+                "type": "string",
+                "description": "The prompt text."
+              },
+              "agent": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "description": "The bridge's to the server: the agent's own pids as the turn began; never in the event stream."
+              }
+            },
+            "required": [
+              "event",
+              "prompt"
+            ],
+            "description": "ACP: a prompt started a turn."
           },
           {
             "$ref": "#/components/schemas/AcpUsage",
@@ -7308,123 +7422,9 @@
               "event"
             ],
             "description": "ACP: the agent's context window use and cost changed (`usage_update`)."
-          },
-          {
-            "$ref": "#/components/schemas/Usage",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "quota"
-              }
-            },
-            "required": [
-              "event"
-            ],
-            "description": "ACP: the account's plan usage, as the agent's own rate-limit report gave it."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "account"
-              },
-              "account": {
-                "type": "string",
-                "description": "The account it runs on now."
-              },
-              "was": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The account it ran on before."
-              },
-              "why": {
-                "type": "string",
-                "description": "`start`, `limit` or `owner`."
-              }
-            },
-            "required": [
-              "event",
-              "account",
-              "why"
-            ],
-            "description": "The terminal runs on an account: from `start`, or after a `limit` on the account it `was` on or the owner's\n`account.use`."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "lock_cleared"
-              },
-              "path": {
-                "type": "string",
-                "description": "The lock's path."
-              },
-              "size": {
-                "type": "integer",
-                "format": "uint64",
-                "minimum": 0,
-                "description": "Its size in bytes."
-              },
-              "age_secs": {
-                "type": "integer",
-                "format": "uint64",
-                "minimum": 0,
-                "description": "Seconds since its last change."
-              }
-            },
-            "required": [
-              "event",
-              "path",
-              "size",
-              "age_secs"
-            ],
-            "description": "Before the start, the record's stale lock was removed from the agent's config folder."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "labels"
-              }
-            },
-            "required": [
-              "event"
-            ],
-            "description": "`label.set` changed the labels; the event's `labels` are the new ones."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "phase"
-              },
-              "phase": {
-                "$ref": "#/components/schemas/Phase",
-                "description": "Which phase."
-              },
-              "at_ms": {
-                "type": "integer",
-                "format": "uint64",
-                "minimum": 0,
-                "description": "When shed saw it, in milliseconds since the Unix epoch."
-              }
-            },
-            "required": [
-              "event",
-              "phase",
-              "at_ms"
-            ],
-            "description": "A start phase of the terminal's session, sent only when its driver observes it."
           }
         ],
-        "description": "An event names its terminal, carries its labels and its `parent` (absent without one) and counts up in\n`seq`; `event` is `started`, `state` (the reported state changed), `exited` (by itself, with its `code`),\n`killed` (by `kill`), `resources` (memory or CPU moved by more than 10 % since the last one) or `mem-limit`\n(the tree passed `mem_max_mb`; `ended_by` is `kernel`, `shed` or `none`).\n\n`phase` events mark a session's start, each with its `phase` and `at_ms` (when shed saw it, ms since the\nepoch), on ACP and stream terminals: `spawned` (the agent process started), `ready` (it takes a\nprompt: ACP once the handshake and session are done, stream at the agent's init line), then in each turn\n`prompted` (ACP when the prompt is sent, stream when the agent echoes it) and `first_token` (ACP and stream:\nthe turn's first text, tool call or plan). A phase its driver does not observe is never sent, nor guessed:\na PTY terminal sends none, its spawn being its `started` event, as shed sees no prompt or turn there.\n\nAn ACP terminal (`shed run --acp`) adds its agent's events, emitted by its bridge: `turn` (a prompt), `text`\n(a reply chunk), `tool_call` (started or changed), `plan`, `mode`, `approval_request` (answer with\n`shed approve`), `approved`, `reply` (the turn's whole reply and its `stop_reason`), `session` (the session\nis ready, its model or slash commands changed, or a turn ended and its `stats` with it) and `usage` (the agent's `usage_update`: tokens `used` of\nthe context window's `size`, and its `cost`). `text`, `tool_call`, `plan` and `approval_request` carry\n`parent_call`, the id of the tool call they run under, when the agent marks them as a subagent's work; it is\nleft out at the top level and when the agent gives no such mark. A resumed session's history (`run` with\n`resume`) comes first, from\nshed's own transcript, its events marked `\"replay\": true` so a client does not count them as new; what the\nagent replays is dropped. An idle agent hibernates (state `hibernated`, its processes stopped); the next\nsend wakes it on the same session.\n\nA `session`'s `capabilities` says what its agent can do, each flag `true` or `false` where something states\nit and absent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (the record); `close`: `rm` closes the session at\nthe agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the\nrecord); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`: `acp.model`\nswitches the model (a `model` option); `compact`: `/compact` compacts the context (the slash commands\nonce the agent sends them, else the record). A method refused for a missing capability names its flag."
+        "description": "An event names its terminal, carries its labels and its `parent` (absent without one) and counts up in\n`seq`; `event` names its kind, each described in `EventKind`.\n\nAn ACP terminal (`shed run --acp`) adds its agent's events, emitted by its bridge. A resumed session's history\n(`run` with `resume`) comes first, from shed's own transcript, its events marked `\"replay\": true` so a client\ndoes not count them as new; what the agent replays is dropped. An idle agent hibernates (state `hibernated`,\nits processes stopped); the next send wakes it on the same session."
       },
       "Sandbox": {
         "type": "object",
@@ -8603,27 +8603,30 @@
             "properties": {
               "event": {
                 "type": "string",
-                "const": "started"
-              }
-            },
-            "required": [
-              "event"
-            ],
-            "description": "The program started (`run`, or a kept terminal back after a server restart)."
-          },
-          {
-            "$ref": "#/components/schemas/Reported",
-            "type": "object",
-            "properties": {
-              "event": {
+                "const": "account"
+              },
+              "account": {
                 "type": "string",
-                "const": "state"
+                "description": "The account it runs on now."
+              },
+              "was": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The account it ran on before."
+              },
+              "why": {
+                "type": "string",
+                "description": "`start`, `limit` or `owner`."
               }
             },
             "required": [
-              "event"
+              "event",
+              "account",
+              "why"
             ],
-            "description": "The reported state changed."
+            "description": "The terminal runs on an account: from `start`, or after a `limit` on the account it `was` on or the owner's\n`account.use`."
           },
           {
             "type": "object",
@@ -8660,18 +8663,49 @@
             "description": "`kill` ended the process tree."
           },
           {
-            "$ref": "#/components/schemas/Resources",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "resources"
+                "const": "labels"
               }
             },
             "required": [
               "event"
             ],
-            "description": "The tree's memory or CPU moved by more than 10 % since the last such event."
+            "description": "`label.set` changed the labels; the event's `labels` are the new ones."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "lock_cleared"
+              },
+              "path": {
+                "type": "string",
+                "description": "The lock's path."
+              },
+              "size": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Its size in bytes."
+              },
+              "age_secs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Seconds since its last change."
+              }
+            },
+            "required": [
+              "event",
+              "path",
+              "size",
+              "age_secs"
+            ],
+            "description": "Before the start, the record's stale lock was removed from the agent's config folder."
           },
           {
             "type": "object",
@@ -8711,151 +8745,45 @@
             "description": "The process tree passed its memory limit."
           },
           {
+            "$ref": "#/components/schemas/Resources",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "turn"
-              },
-              "prompt": {
-                "type": "string",
-                "description": "The prompt text."
-              },
-              "agent": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32"
-                },
-                "description": "The bridge's to the server: the agent's own pids as the turn began; never in the event stream."
+                "const": "resources"
               }
             },
             "required": [
-              "event",
-              "prompt"
+              "event"
             ],
-            "description": "ACP: a prompt started a turn."
+            "description": "The tree's memory or CPU moved by more than 10 % since the last such event."
           },
           {
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "text"
-              },
-              "text": {
-                "type": "string",
-                "description": "The chunk."
-              },
-              "parent_call": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+                "const": "started"
               }
             },
             "required": [
-              "event",
-              "text"
+              "event"
             ],
-            "description": "ACP: a chunk of the agent's reply."
+            "description": "The program started (`run`, or a kept terminal back after a server restart)."
           },
           {
+            "$ref": "#/components/schemas/Reported",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "tool_call"
-              },
-              "id": {
-                "type": "string",
-                "description": "The agent's tool call id."
-              },
-              "title": {
-                "type": "string",
-                "description": "What the tool does, in the agent's words."
-              },
-              "status": {
-                "type": "string",
-                "description": "`pending`, `in_progress`, `completed` or `failed`."
-              },
-              "kind": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "ACP's tool kind (`read`, `edit`, `execute`, …), when the agent sends one."
-              },
-              "locations": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "The paths ACP's `locations` name in this update."
-              },
-              "raw_input": {
-                "description": "ACP's `rawInput` in this update, left out over 4 KiB."
-              },
-              "parent_call": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+                "const": "state"
               }
             },
             "required": [
-              "event",
-              "id",
-              "title",
-              "status"
+              "event"
             ],
-            "description": "ACP: a tool call started or changed."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "plan"
-              },
-              "entries": {
-                "type": "array",
-                "items": true,
-                "description": "The entries (`content`, `priority`, `status`)."
-              },
-              "parent_call": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
-              }
-            },
-            "required": [
-              "event",
-              "entries"
-            ],
-            "description": "ACP: the agent's plan, as it sent it."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "mode"
-              },
-              "mode": {
-                "type": "string",
-                "description": "The mode id."
-              }
-            },
-            "required": [
-              "event",
-              "mode"
-            ],
-            "description": "ACP: the session's mode changed."
+            "description": "The reported state changed."
           },
           {
             "type": "object",
@@ -8942,6 +8870,89 @@
             "properties": {
               "event": {
                 "type": "string",
+                "const": "mode"
+              },
+              "mode": {
+                "type": "string",
+                "description": "The mode id."
+              }
+            },
+            "required": [
+              "event",
+              "mode"
+            ],
+            "description": "ACP: the session's mode changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "phase"
+              },
+              "phase": {
+                "$ref": "#/components/schemas/Phase",
+                "description": "Which phase."
+              },
+              "at_ms": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "When shed saw it, in milliseconds since the Unix epoch."
+              }
+            },
+            "required": [
+              "event",
+              "phase",
+              "at_ms"
+            ],
+            "description": "A start phase of the terminal's session, sent only when its driver observes it.\n\nOn ACP and stream terminals: `spawned` (the agent process started), `ready` (it takes a prompt: ACP once\nthe handshake and session are done, stream at the agent's init line), then in each turn `prompted` (ACP\nwhen the prompt is sent, stream when the agent echoes it) and `first_token` (ACP and stream: the turn's\nfirst text, tool call or plan). A phase its driver does not observe is never sent, nor guessed: a PTY\nterminal sends none, its spawn being its `started` event, as shed sees no prompt or turn there."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "plan"
+              },
+              "entries": {
+                "type": "array",
+                "items": true,
+                "description": "The entries (`content`, `priority`, `status`)."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "entries"
+            ],
+            "description": "ACP: the agent's plan, as it sent it."
+          },
+          {
+            "$ref": "#/components/schemas/Usage",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "quota"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the account's plan usage, as the agent's own rate-limit report gave it."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
                 "const": "reply"
               },
               "text": {
@@ -8972,7 +8983,110 @@
             "required": [
               "event"
             ],
-            "description": "ACP: the session is ready, or its model or slash commands changed."
+            "description": "ACP: the session is ready, or its model or slash commands changed.\n\nIts `capabilities` says what its agent can do, each flag `true` or `false` where something states it and\nabsent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (the record); `close`: `rm` closes the session\nat the agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the\nrecord); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:\n`acp.model` switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash\ncommands once the agent sends them, else the record). A method refused for a missing capability names its\nflag."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "text"
+              },
+              "text": {
+                "type": "string",
+                "description": "The chunk."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "text"
+            ],
+            "description": "ACP: a chunk of the agent's reply."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "tool_call"
+              },
+              "id": {
+                "type": "string",
+                "description": "The agent's tool call id."
+              },
+              "title": {
+                "type": "string",
+                "description": "What the tool does, in the agent's words."
+              },
+              "status": {
+                "type": "string",
+                "description": "`pending`, `in_progress`, `completed` or `failed`."
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "ACP's tool kind (`read`, `edit`, `execute`, …), when the agent sends one."
+              },
+              "locations": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The paths ACP's `locations` name in this update."
+              },
+              "raw_input": {
+                "description": "ACP's `rawInput` in this update, left out over 4 KiB."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "id",
+              "title",
+              "status"
+            ],
+            "description": "ACP: a tool call started or changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "turn"
+              },
+              "prompt": {
+                "type": "string",
+                "description": "The prompt text."
+              },
+              "agent": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "description": "The bridge's to the server: the agent's own pids as the turn began; never in the event stream."
+              }
+            },
+            "required": [
+              "event",
+              "prompt"
+            ],
+            "description": "ACP: a prompt started a turn."
           },
           {
             "$ref": "#/components/schemas/AcpUsage",
@@ -8987,120 +9101,6 @@
               "event"
             ],
             "description": "ACP: the agent's context window use and cost changed (`usage_update`)."
-          },
-          {
-            "$ref": "#/components/schemas/Usage",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "quota"
-              }
-            },
-            "required": [
-              "event"
-            ],
-            "description": "ACP: the account's plan usage, as the agent's own rate-limit report gave it."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "account"
-              },
-              "account": {
-                "type": "string",
-                "description": "The account it runs on now."
-              },
-              "was": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The account it ran on before."
-              },
-              "why": {
-                "type": "string",
-                "description": "`start`, `limit` or `owner`."
-              }
-            },
-            "required": [
-              "event",
-              "account",
-              "why"
-            ],
-            "description": "The terminal runs on an account: from `start`, or after a `limit` on the account it `was` on or the owner's\n`account.use`."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "lock_cleared"
-              },
-              "path": {
-                "type": "string",
-                "description": "The lock's path."
-              },
-              "size": {
-                "type": "integer",
-                "format": "uint64",
-                "minimum": 0,
-                "description": "Its size in bytes."
-              },
-              "age_secs": {
-                "type": "integer",
-                "format": "uint64",
-                "minimum": 0,
-                "description": "Seconds since its last change."
-              }
-            },
-            "required": [
-              "event",
-              "path",
-              "size",
-              "age_secs"
-            ],
-            "description": "Before the start, the record's stale lock was removed from the agent's config folder."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "labels"
-              }
-            },
-            "required": [
-              "event"
-            ],
-            "description": "`label.set` changed the labels; the event's `labels` are the new ones."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "phase"
-              },
-              "phase": {
-                "$ref": "#/components/schemas/Phase",
-                "description": "Which phase."
-              },
-              "at_ms": {
-                "type": "integer",
-                "format": "uint64",
-                "minimum": 0,
-                "description": "When shed saw it, in milliseconds since the Unix epoch."
-              }
-            },
-            "required": [
-              "event",
-              "phase",
-              "at_ms"
-            ],
-            "description": "A start phase of the terminal's session, sent only when its driver observes it."
           }
         ],
         "description": "One event of an ACP terminal's transcript."
