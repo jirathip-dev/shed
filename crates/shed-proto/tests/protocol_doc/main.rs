@@ -11,8 +11,14 @@ mod script;
 mod secret;
 mod terminal;
 
+mod examples {
+    include!(concat!(env!("OUT_DIR"), "/examples.rs"));
+}
+
 use serde_json::{Map, Value, json, to_value};
 use shed_proto::{ErrorCode, Hello, Method, PROTOCOL, RpcError, openrpc};
+
+use examples::example;
 
 use acp::{emit_params, events, session_record};
 use screen::screen_updates;
@@ -24,30 +30,6 @@ fn peer(build: &str, protocol: u32) -> Hello {
         protocol,
         oldest: Some(protocol.saturating_sub(1)),
         ..Hello::ours()
-    }
-}
-
-fn example(method: Method) -> (Value, Value) {
-    let hello = || to_value(peer("4254d78", PROTOCOL)).unwrap();
-    match method {
-        Method::Hello => (hello(), hello()),
-        Method::Heartbeat => (json!({}), json!({})),
-        Method::Discover => {
-            let doc = openrpc();
-            (
-                json!({}),
-                json!({"openrpc": doc["openrpc"], "info": doc["info"]}),
-            )
-        }
-        _ => terminal::example(method)
-            .or_else(|| acp::example(method))
-            .or_else(|| screen::example(method))
-            .or_else(|| machine::example(method))
-            .or_else(|| code::example(method))
-            .or_else(|| script::example(method))
-            .or_else(|| accounts::example(method))
-            .or_else(|| secret::example(method))
-            .unwrap_or_else(|| panic!("no golden example for {method:?}")),
     }
 }
 

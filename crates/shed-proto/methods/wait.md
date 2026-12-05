@@ -2,6 +2,7 @@ wire: wait
 params: WaitParams
 result: WaitResult
 on: name
+script: read
 
 Answer once the reported state is one of `until` (`idle` too, from the `idle_after` fallback; `blocked` only of `kind`, if given) or a visible screen line matches the pattern `output` (`matched`), the program exits (`exited`) or `timeout` seconds pass (`timeout`).
 The server blocks; nothing polls.

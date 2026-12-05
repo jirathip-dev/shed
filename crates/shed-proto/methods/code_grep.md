@@ -2,6 +2,7 @@ wire: code.grep
 params: GrepParams
 result: GrepResult
 on: machine
+script: guarded
 
 The lines under `root` that match, grouped by the symbols around them, in name order.
 The walk keeps to `.gitignore` and `info/exclude`, skips `.git`, dot names without `hidden`, symlinks and binary files.

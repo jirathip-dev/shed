@@ -4,12 +4,13 @@ mod collect;
 mod flows;
 
 use std::collections::BTreeSet;
+use std::env;
 use std::process::Command;
 
 use collect::Record;
 
-const METHOD_KEYS: [&str; 8] = [
-    "wire", "params", "result", "stream", "schema", "on", "input", "hello",
+const METHOD_KEYS: [&str; 9] = [
+    "wire", "params", "result", "stream", "schema", "on", "input", "hello", "script",
 ];
 
 const IN_SCOPE: [&str; 5] = ["BTreeMap", "Empty", "String", "Value", "Vec"];
@@ -91,9 +92,13 @@ fn one_of(r: &Record, key: &str, values: &[&str]) -> Result<(), String> {
     }
 }
 
-fn methods() -> Result<String, String> {
+fn methods() -> Result<Vec<Record>, String> {
     let mut records = collect::records("methods", &METHOD_KEYS, &["wire"])?;
     for r in &records {
+        if r.get("script").is_none() {
+            return Err(format!("{}: no `script:`", r.file));
+        }
+        one_of(r, "script", &["read", "guarded", "refused"])?;
         one_of(r, "on", &["machine", "name"])?;
         one_of(r, "input", &["yes"])?;
         one_of(r, "hello", &["no"])?;
@@ -102,6 +107,10 @@ fn methods() -> Result<String, String> {
         }
     }
     records.sort_by(|a, b| a.get("wire").cmp(&b.get("wire")));
+    Ok(records)
+}
+
+fn method_enum(records: &[Record]) -> String {
     let wire = |r: &Record| r.get("wire").unwrap_or_default().to_owned();
     let ty = |r: &Record, key| r.get(key).unwrap_or("Empty").to_owned();
     let route = |r: &Record| match r.get("on") {
@@ -120,7 +129,11 @@ fn methods() -> Result<String, String> {
         r.get("stream")
             .map(|t| format!("Some(g.subschema_for::<{t}>())"))
     };
-    Ok(format!(
+    let script = |r: &Record| {
+        let class = collect::camel(r.get("script").unwrap_or_default());
+        Some(format!("crate::Access::{class}"))
+    };
+    format!(
         "/// The methods, with their parameter and result types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {{
@@ -162,6 +175,13 @@ impl Method {{
     pub fn needs_hello(self) -> bool {{
         !matches!(self, {no_hello})
     }}
+
+    /// How the method may be called inside a script.
+    #[must_use]
+    pub const fn in_script(self) -> crate::Access {{
+        match self {{
+{scripts}        }}
+    }}
 }}
 
 #[cfg(feature = \"schema\")]
@@ -180,24 +200,54 @@ impl Method {{
     }}
 }}
 ",
-        variants = variants(&records, |r| format!(
+        variants = variants(records, |r| format!(
             "`{}`: `{}` → `{}`.",
             wire(r),
             ty(r, "params"),
             ty(r, "result")
         )),
         n = records.len(),
-        all = list(&records, |_| true).replace(" |", ","),
-        names = arms(&records, |r| Some(format!("{:?}", wire(r)))),
-        summaries = arms(&records, |r| Some(format!("{:?}", r.prose.join(" ")))),
-        routes = arms(&records, |r| Some(route(r).to_owned())),
-        inputs = list(&records, |r| r.get("input").is_some()),
-        no_hello = list(&records, |r| r.get("hello").is_some()),
-        schemas = arms(&records, schemas),
-        streams = arms(&records, stream),
-        schema_types = imports(&records, &["params", "result"]),
-        stream_types = imports(&records, &["stream"]),
-    ))
+        all = list(records, |_| true).replace(" |", ","),
+        names = arms(records, |r| Some(format!("{:?}", wire(r)))),
+        summaries = arms(records, |r| Some(format!("{:?}", r.prose.join(" ")))),
+        routes = arms(records, |r| Some(route(r).to_owned())),
+        inputs = list(records, |r| r.get("input").is_some()),
+        no_hello = list(records, |r| r.get("hello").is_some()),
+        scripts = arms(records, script),
+        schemas = arms(records, schemas),
+        streams = arms(records, stream),
+        schema_types = imports(records, &["params", "result"]),
+        stream_types = imports(records, &["stream"]),
+    )
+}
+
+fn examples(records: &[Record]) -> String {
+    let dir = env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
+    let stem = |r: &Record| {
+        r.file
+            .trim_start_matches("methods/")
+            .trim_end_matches(".md")
+            .to_owned()
+    };
+    let modules: Vec<String> = records
+        .iter()
+        .map(|r| {
+            let s = stem(r);
+            format!(
+                "#[path = {:?}]\nmod {s};\n",
+                format!("{dir}/tests/protocol_doc/examples/{s}.rs")
+            )
+        })
+        .collect();
+    let arms: Vec<String> = records
+        .iter()
+        .map(|r| format!("Method::{} => {}::example(),\n", r.variant, stem(r)))
+        .collect();
+    format!(
+        "{}\nuse serde_json::Value;\nuse shed_proto::Method;\n\npub(crate) fn example(method: Method) -> (Value, Value) {{\n    match method {{\n{}    }}\n}}\n",
+        modules.concat(),
+        arms.concat()
+    )
 }
 
 fn errors() -> Result<String, String> {
@@ -324,7 +374,9 @@ fn main() -> Result<(), String> {
     stamp();
     collect::write("record.rs", &provider()?).map_err(|e| e.to_string())?;
     collect::write("event_kinds.rs", &events()?).map_err(|e| e.to_string())?;
-    collect::write("methods.rs", &methods()?).map_err(|e| e.to_string())?;
+    let methods = methods()?;
+    collect::write("methods.rs", &method_enum(&methods)).map_err(|e| e.to_string())?;
+    collect::write("examples.rs", &examples(&methods)).map_err(|e| e.to_string())?;
     collect::write("errors.rs", &errors()?).map_err(|e| e.to_string())?;
     collect::rows("flows", "md").map_err(|e| format!("flows: {e}"))?;
     let tables = flows::load(std::path::Path::new("flows"))?;

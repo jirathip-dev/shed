@@ -1,10 +1,7 @@
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json, to_value};
 use shed_proto::{
-    AcpSession, AcpStats, AcpUsage, Agent, AgentInfo, Applied, ApprovalOption, Cache, EmitParams,
-    Event, EventKind, EventsParams, ExecuteKeys, Matched, Medians, Method, ModelParams, Provider,
-    Quota, SessionRecord, State, Tokens, TurnTime,
+    AcpSession, AcpStats, AcpUsage, ApprovalOption, EmitParams, Event, EventKind, SessionRecord,
+    State, Tokens, TurnTime,
 };
 
 use crate::events::terminal_events;
@@ -166,14 +163,6 @@ pub(crate) fn events() -> Vec<Event> {
         .collect()
 }
 
-fn events_params() -> Value {
-    to_value(EventsParams {
-        labels: BTreeMap::from([("issue".into(), "7".into())]),
-        since: Some(120),
-    })
-    .unwrap()
-}
-
 pub(crate) fn emit_params() -> Value {
     to_value(EmitParams {
         name: "agent".into(),
@@ -191,97 +180,4 @@ fn emit_params_round_trip() {
     let p: EmitParams = serde_json::from_value(emit_params()).unwrap();
     assert_eq!(p.name, "agent");
     assert!(p.kind.is_acp());
-}
-
-pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
-    Some(match method {
-        Method::Events => (events_params(), json!({})),
-        Method::Emit => (emit_params(), json!({})),
-        Method::Agents => (json!({}), to_value(vec![agent_info()]).unwrap()),
-        Method::SessionsLs => (
-            json!({"agent": "claude-acp", "labels": {"issue": "7"}}),
-            to_value(vec![session_record()]).unwrap(),
-        ),
-        Method::AgentsMatch => (
-            json!({"id": "fake-acp", "text": "working…\nfake: limit hit, back at 3pm."}),
-            to_value(Matched {
-                limit: Some("fake: limit hit, back at 3pm.".into()),
-                resets: Some("3pm".into()),
-                auth: None,
-            })
-            .unwrap(),
-        ),
-        Method::Model => (
-            to_value(ModelParams {
-                name: "agent".into(),
-                model: "haiku".into(),
-            })
-            .unwrap(),
-            json!({}),
-        ),
-        Method::Set => (
-            json!({"name": "agent", "effort": "high", "confirm": true}),
-            to_value(Applied::Restarted).unwrap(),
-        ),
-        _ => return None,
-    })
-}
-
-fn agent_info() -> AgentInfo {
-    let strings = |s: &[&str]| s.iter().map(|&s| s.to_owned()).collect();
-    let provider = Provider {
-        id: "fake-acp".into(),
-        agent: "fake".into(),
-        auth_failures: strings(&["fake: login gone"]),
-        limit: strings(&["fake: limit hit"]),
-        resets: strings(&["back at "]),
-        login: Some("fake login".into()),
-        status: Some("fake login status".into()),
-        logout: Some("fake logout".into()),
-        config_dir_var: Some("FAKE_HOME".into()),
-        install: Some("npm install -g fake-agent".into()),
-        token_var: Some("FAKE_TOKEN".into()),
-        models: vec![["fast".into(), "Fast".into()]],
-        model_args: strings(&["--model", "{model}"]),
-        effort_args: strings(&["--effort", "{effort}"]),
-        efforts: strings(&["low", "high"]),
-        quota: Some(Quota {
-            path: strings(&["quota", "token_count"]),
-            input: "inputTokens".into(),
-            cache_read: "cachedInputTokens".into(),
-            cache_write: "cachedWriteTokens".into(),
-            output: "outputTokens".into(),
-        }),
-        cache: Some(Cache {
-            plan: 3600,
-            api: 300,
-            api_vars: strings(&["FAKE_API_KEY"]),
-        }),
-        name: Some("Fake".into()),
-        execute: Some(ExecuteKeys {
-            command_keys: strings(&["command"]),
-            cwd_keys: strings(&["cwd"]),
-        }),
-        ..Provider::default()
-    };
-    AgentInfo {
-        id: "fake-acp".into(),
-        name: Some("Fake".into()),
-        icon: Some("https://example.com/fake.svg".into()),
-        source: Some("/home/me/.config/shed/providers/fake.toml".into()),
-        provider: Some(provider),
-        installed: Some(Agent {
-            id: "fake-acp".into(),
-            version: "0.1.0".into(),
-            distribution: "npx".into(),
-            cmd: strings(&["npx", "-y", "fake-acp@0.1.0"]),
-            name: Some("Fake Agent".into()),
-            icon: Some("https://example.com/fake.svg".into()),
-        }),
-        medians: Some(Medians {
-            sessions: 20,
-            ready_ms: 2500,
-            first_token_ms: 1900,
-        }),
-    }
 }

@@ -48,6 +48,10 @@ shared = [
     "crates/shed-server/src/machines.rs",
     "crates/shed-catalog/tests/records/main.rs",
     "crates/shed-server/src/drivers/stream.rs",
+    "crates/shed-proto/src/script.rs",
+    "crates/shed-proto/tests/protocol_doc/accounts.rs",
+    "crates/shed-proto/tests/protocol_doc/machine.rs",
+    "crates/shed-proto/tests/protocol_doc/main.rs",
     "crates/shed-accounts/src/choice.rs",
     "crates/shed-accounts/src/store/reading.rs",
     "crates/shed-proto/src/events.rs",
@@ -601,6 +605,32 @@ max_file_lines = 60
 [[size]]
 paths = ["crates/shed-server/src/drivers/stream.rs"]
 max_file_lines = 510
+
+[[collect]]
+dir = "crates/shed-proto/tests/protocol_doc/examples"
+glob = "*.rs"
+
+[[size]]
+paths = ["crates/shed-proto/tests/protocol_doc/accounts.rs"]
+max_file_lines = 80
+
+[[size]]
+paths = ["crates/shed-proto/tests/protocol_doc/machine.rs"]
+max_file_lines = 150
+
+[[size]]
+paths = ["crates/shed-proto/src/script.rs"]
+max_file_lines = 160
+
+[[size]]
+paths = ["crates/shed-proto/tests/protocol_doc/main.rs"]
+max_file_lines = 290
+
+[[ban]]
+pattern = "super::"
+paths = ["crates/shed-proto/tests/protocol_doc/examples/**"]
+except = []
+reason = "an example shares a fixture through its area's file, never through another example"
 
 [[collect]]
 dir = "crates/shed-proto/src/events"

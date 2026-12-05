@@ -2,6 +2,7 @@ wire: machine.stats
 params: StatsParams
 result: MachineStats
 on: machine
+script: read
 
 The machine's health now: load per CPU, memory pressure (percent of memory not available, and on macOS the kernel's level `mem_level`: `normal`, `warn` or `critical`), free and total memory, swap used and pages swapped out since boot, free and total space on the volume of the state file, CPUs, uptime and the terminals by state (the reported state while running, else `running`; `exited`).
 The server keeps one sample a minute for 24 h; `since` (unix seconds) adds those after it as `history`.

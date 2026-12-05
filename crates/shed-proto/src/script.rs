@@ -7,8 +7,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Method;
-
 /// `script` params.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -132,82 +130,6 @@ impl Access {
             Self::Read => "read",
             Self::Guarded => "guarded",
             Self::Refused => "refused",
-        }
-    }
-}
-
-impl Method {
-    /// How the method may be called inside a script.
-    #[must_use]
-    pub const fn in_script(self) -> Access {
-        match self {
-            Self::Ls
-            | Self::Get
-            | Self::Read
-            | Self::Wait
-            | Self::MachineStats
-            | Self::MachineLinks
-            | Self::FlowReport
-            | Self::Agents
-            | Self::AgentsMatch
-            | Self::Discover
-            | Self::SessionsLs
-            | Self::Doctor
-            | Self::TerminalProcs => Access::Read,
-            Self::Run
-            | Self::Send
-            | Self::Keys
-            | Self::Kill
-            | Self::Rm
-            | Self::Resize
-            | Self::State
-            | Self::LabelSet
-            | Self::Model
-            | Self::Set
-            | Self::Exec
-            | Self::FileWrite
-            | Self::Upload
-            | Self::FileRead
-            | Self::CodeOutline
-            | Self::CodeGrep
-            | Self::CodeFind
-            | Self::MachineAdd
-            | Self::MachineRm
-            | Self::AccountAdd
-            | Self::AccountRm
-            | Self::AccountLs
-            | Self::AccountUsage
-            | Self::AccountStatus
-            | Self::AccountUse
-            | Self::AccountSet
-            | Self::ProxyKeys
-            | Self::ProxyRevoke
-            | Self::SecretLs
-            | Self::SecretRm => Access::Guarded,
-            Self::Hello
-            | Self::Events
-            | Self::Changes
-            | Self::Attach
-            | Self::ScreenWatch
-            | Self::Input
-            | Self::AccountLogin
-            | Self::AccountAnswer
-            | Self::TerminalKeys
-            | Self::TerminalResize
-            | Self::ReadOnly
-            | Self::Heartbeat
-            | Self::Emit
-            | Self::HandoverCheck
-            | Self::Handover
-            | Self::InstallFind
-            | Self::InstallLs
-            | Self::InstallStage
-            | Self::InstallSwap
-            | Self::InstallBack
-            | Self::AgentsInstall
-            | Self::ProxyRelay
-            | Self::SecretSet
-            | Self::Script => Access::Refused,
         }
     }
 }

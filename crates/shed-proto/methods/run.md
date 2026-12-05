@@ -2,6 +2,7 @@ wire: run
 params: RunParams
 result: TerminalInfo
 on: machine
+script: guarded
 
 Start a terminal.
 The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped.
