@@ -1,0 +1,117 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use shed_core::{clock, redact};
+use shed_proto::{Account, AccountState, Provider, RpcError};
+
+use super::balance::{balance, fell};
+use super::drift::compare;
+use super::usage::usage;
+use super::{command, month, run};
+use crate::choice::fullest;
+use crate::store::{Reading, Store};
+
+const LINE: usize = 80;
+
+pub async fn status(
+    store: &Store,
+    provider: &Provider,
+    name: &str,
+    home: &Path,
+) -> Result<Account, RpcError> {
+    let (folder, now) = (store.folder(provider, name)?, clock::unix_now());
+    let read = balance(store, provider, name, now).await;
+    let mut reading = store.reading(provider, name);
+    let drop = fell(reading.balance.as_ref(), read.as_ref());
+    if provider.balance.is_some() {
+        (reading.balance, reading.checked_at) = (read.or(reading.balance), Some(now));
+    }
+    if let Some(record) = &provider.credentials {
+        reading.drift = Some(compare(record, folder.as_deref(), home).await);
+    }
+    let none = BTreeMap::new();
+    if let Some(line) = &provider.status {
+        let (ok, out, err) = run(&command(provider, folder.as_deref(), line, &none, &[])).await;
+        let status = provider.read_status(ok, &out, &err);
+        reading = Reading {
+            state: if status.signed_in {
+                AccountState::Ready
+            } else {
+                AccountState::SignedOut
+            },
+            who: status.who.as_deref().map(|w| redact(w, None)),
+            line: redact(&status.line, None).chars().take(LINE).collect(),
+            checked_at: Some(now),
+            ..reading
+        };
+    }
+    if provider.usage.is_some() && reading.state != AccountState::SignedOut {
+        let read = usage(provider, folder.as_deref(), now).await;
+        if (read.as_ref())
+            .and_then(|u| fullest(u, now))
+            .is_some_and(|w| w.0 < 100)
+        {
+            reading.limited_until = None;
+        }
+        (reading.usage, reading.checked_at) = (read, Some(now));
+    }
+    store.keep(provider, name, reading)?;
+    if let Some(drop) = drop {
+        store.fell(provider, name, &month(), drop)?;
+    }
+    store.account(provider, name)
+}
+
+#[must_use]
+pub fn stale(provider: &Provider, account: &Account, now: u64) -> bool {
+    let at = (account.checked_at).max(account.usage.as_ref().map(|u| u.read_at));
+    let read = |fresh| at.is_none_or(|t| t + fresh <= now);
+    let signed_in = account.state != AccountState::SignedOut;
+    let usage = provider.usage.as_ref().map(|u| u.fresh);
+    let fresh = usage
+        .into_iter()
+        .chain(provider.balance.as_ref().map(|b| b.fresh));
+    signed_in && fresh.min().is_some_and(read)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use shed_proto::{AccountAdd, AccountState};
+
+    use super::status;
+    use crate::check::logout;
+    use crate::store::Store;
+    use crate::store::tests::{provider, temp};
+
+    #[tokio::test]
+    async fn status_runs_in_the_folder_and_keeps_the_redacted_line() {
+        let dir = temp("check-status");
+        let store = Store::beside(&dir.path().join("state.json"));
+        let mut p = provider();
+        p.status =
+            Some("test -f \"$FAKE_HOME/in\" && echo in as a@b.c sk0123456789abcdefghijkl".into());
+        p.logout = Some("rm \"$FAKE_HOME/in\"".into());
+        let add = AccountAdd {
+            provider: "fake".into(),
+            name: "work".into(),
+            ..AccountAdd::default()
+        };
+        let folder = store.add(&p, &add).expect("added").folder.expect("folder");
+        let out = status(&store, &p, "work", "/".as_ref())
+            .await
+            .expect("status");
+        assert_eq!(out.state, AccountState::SignedOut);
+        fs::write(folder.join("in"), "").expect("write");
+        let read = status(&store, &p, "work", "/".as_ref())
+            .await
+            .expect("status");
+        assert_eq!(read.state, AccountState::Ready);
+        assert_eq!(read.line, "in as a@b.c [redacted]");
+        assert!(read.checked_at.is_some());
+        assert_eq!(store.account(&p, "work").expect("kept"), read);
+        logout(&store, &p, "work").await.expect("logout");
+        assert!(!folder.join("in").exists());
+    }
+}

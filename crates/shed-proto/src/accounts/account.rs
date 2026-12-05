@@ -56,7 +56,7 @@ pub struct Balance {
 }
 
 /// An account: a provider's login in a config folder shed keeps, and what shed last read of it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Account {
     /// The record's `agent` name.

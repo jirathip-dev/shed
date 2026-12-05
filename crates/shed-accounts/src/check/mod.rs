@@ -1,0 +1,101 @@
+mod balance;
+mod day;
+mod drift;
+mod limit;
+mod status;
+mod usage;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
+
+use shed_core::runner;
+use shed_proto::{Provider, RpcError};
+
+use crate::store::Store;
+
+pub(crate) use day::month_of;
+pub use day::{month, today};
+pub use drift::drift;
+pub use limit::limit;
+pub use status::{stale, status};
+
+const TIMEOUT: Duration = Duration::from_mins(2);
+const LIMIT: u64 = 1 << 16;
+
+/// The argv that runs `line` for an account in `folder` (none: the CLI's default) with `env` set and `unset` unset.
+#[must_use]
+pub fn command(
+    provider: &Provider,
+    folder: Option<&Path>,
+    line: &str,
+    env: &BTreeMap<String, String>,
+    unset: &[String],
+) -> Vec<String> {
+    let var = provider.config_dir_var.iter().filter(|_| folder.is_none());
+    let gone = crate::env::dropped(provider).chain(unset).chain(var);
+    let mut cmd = vec!["env".to_owned()];
+    cmd.extend(gone.flat_map(|v| ["-u".to_owned(), v.clone()]));
+    if let (Some(var), Some(folder)) = (&provider.config_dir_var, folder) {
+        cmd.push(format!("{var}={}", folder.display()));
+    }
+    let set = provider.env.iter().chain(env);
+    cmd.extend(set.map(|(k, v)| format!("{k}={v}")));
+    cmd.extend(["sh".to_owned(), "-c".to_owned(), line.to_owned()]);
+    cmd
+}
+
+async fn run(cmd: &[String]) -> (bool, String, String) {
+    let env = BTreeMap::new();
+    match runner::exec(cmd, Path::new("/"), &env, Vec::new(), TIMEOUT, LIMIT).await {
+        Ok((status, out, err)) => (
+            status.success(),
+            String::from_utf8_lossy(&out).into_owned(),
+            String::from_utf8_lossy(&err).into_owned(),
+        ),
+        Err(e) => (false, String::new(), e.to_string()),
+    }
+}
+
+pub async fn logout(store: &Store, provider: &Provider, name: &str) -> Result<(), RpcError> {
+    let folder = store.folder(provider, name)?;
+    if let Some(line) = &provider.logout {
+        run(&command(
+            provider,
+            folder.as_deref(),
+            line,
+            &BTreeMap::new(),
+            &[],
+        ))
+        .await;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use shed_proto::Cache;
+
+    use super::command;
+    use crate::store::tests::provider;
+
+    #[test]
+    fn a_command_sets_the_folder_and_inherits_no_scrubbed_variable() {
+        let mut p = provider();
+        p.scrub = vec!["FAKE_TOKEN".into()];
+        p.cache = Some(Cache {
+            api_vars: vec!["FAKE_API_KEY".into()],
+            plan: 0,
+            api: 0,
+        });
+        let none = BTreeMap::new();
+        let named = command(&p, Some("/a/work".as_ref()), "fake auth", &none, &[]);
+        let want = "env -u FAKE_TOKEN -u FAKE_API_KEY FAKE_HOME=/a/work sh -c fake auth";
+        assert_eq!(named.join(" "), want);
+        let default = command(&p, None, "fake auth", &none, &[]);
+        let want = "env -u FAKE_TOKEN -u FAKE_API_KEY -u FAKE_HOME sh -c fake auth";
+        assert_eq!(default.join(" "), want);
+    }
+}

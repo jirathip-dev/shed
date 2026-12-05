@@ -1,0 +1,86 @@
+mod beat;
+mod login;
+mod usage;
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use shed_accounts::{Store, check, choice, store};
+use shed_core::clock;
+
+pub(crate) use beat::{beat, noted, reported};
+pub(crate) use login::{answer, login};
+pub(crate) use usage::{quota, spent};
+
+use crate::call::{Call, blocking};
+use crate::proto::{Account, ErrorCode, Provider, RpcError, State};
+use crate::registry::Registry;
+use crate::{lock, providers};
+
+static PROBING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+pub(crate) async fn open(cx: &Call<'_>, provider: &str) -> Result<(Store, Provider), RpcError> {
+    let all = records(cx).await?;
+    let found = all.into_iter().find(|p| p.agent == provider);
+    let why = format!("no provider {provider} with a config folder variable or a balance probe");
+    let provider = found.ok_or_else(|| RpcError::new(ErrorCode::NoAccount, why))?;
+    Ok((store(cx), provider))
+}
+
+pub(crate) fn home() -> PathBuf {
+    crate::config::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
+pub(crate) fn store(cx: &Call<'_>) -> Store {
+    Store::beside(&lock(cx.registry).path)
+}
+
+pub(crate) async fn records(cx: &Call<'_>) -> Result<Vec<Provider>, RpcError> {
+    let dir = lock(cx.registry).providers.clone();
+    blocking(move || records_in(&dir)).await
+}
+
+pub(crate) fn records_in(dir: &Path) -> Vec<Provider> {
+    let catalog = providers::Catalog::load(dir).0;
+    let held = catalog.iter().map(|e| &e.provider);
+    let held = held.filter(|p| p.config_dir_var.is_some() || p.balance.is_some());
+    held.cloned().collect()
+}
+
+pub(crate) fn listed(reg: &Registry, provider: &Provider, accounts: Vec<Account>) -> Vec<Account> {
+    let mut shown: Vec<_> = (accounts.into_iter())
+        .map(|a| self::shown(reg, &provider.id, a))
+        .collect();
+    let now = clock::unix_now();
+    choice::rank(&mut shown, now);
+    for a in shown.iter().filter(|a| check::stale(provider, a, now)) {
+        let key = format!("{}/{}", a.provider, a.name);
+        if !lock(&PROBING).insert(key.clone()) {
+            continue;
+        }
+        let (store, provider, name) = (Store::beside(&reg.path), provider.clone(), a.name.clone());
+        tokio::spawn(async move {
+            check::status(&store, &provider, &name, &home()).await.ok();
+            lock(&PROBING).remove(&key);
+        });
+    }
+    shown
+}
+
+pub(crate) fn login_running(reg: &Registry, provider: &str, name: &str) -> Option<String> {
+    let terminal = store::login_terminal(provider, name);
+    let running = reg.get(&terminal).is_ok_and(|t| t.state == State::Running);
+    running.then_some(terminal)
+}
+
+pub(crate) fn shown(reg: &Registry, id: &str, account: Account) -> Account {
+    Account {
+        login: login_running(reg, &account.provider, &account.name),
+        runs: reg.runs(id, &account.name),
+        spend: account.spend.filter(|s| s.month == check::month()),
+        ..account
+    }
+}
