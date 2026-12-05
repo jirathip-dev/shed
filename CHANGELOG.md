@@ -457,6 +457,10 @@ All notable changes to this project are documented here. The format follows
   in the moment between a self-update's binary swap and serve's handover exits at once and must be run again.
 - Releases and the nightly soak run as drover pipelines on our hosts (`.drover/pipelines/release.toml`, `soak.toml`);
   a release publishes only after the owner approves its run card, and `scripts/client-tag.sh --tag` replaces `--push`.
+- Self-update follows signed releases only (#638): a pass takes the newest `v<semver>` release on its channel, never
+  main's head, and rejects one whose `SHA256SUMS.sig` does not verify against the release key built into shed.
+  `[update]` in shed's config file sets `source` (http(s) or `file://`), `enabled = false` (no-op passes, no update
+  job) and `pin = "<x.y.z>"`; `$SHED_UPDATE_REPO` is gone.
 
 ### Fixed
 

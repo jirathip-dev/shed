@@ -29,7 +29,8 @@ pub fn run(cx: &Cx<'_>, Args { force, action }: Args) -> anyhow::Result<ExitCode
         let text = || [("live", &i.live), ("staged", &i.staged), ("prev", &i.prev)].map(|(n, v)| row(n, v)).concat();
         cx.print(&i, text)?;
     } else {
-        service::install(force)?;
+        let update = shed_server::config::update(&cx.paths.config).map_err(anyhow::Error::msg)?;
+        service::install(force, update.enabled)?;
     }
     Ok(ExitCode::SUCCESS)
 }

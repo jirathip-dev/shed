@@ -57,11 +57,13 @@ fn curl(url: &str) -> Result<Vec<u8>, String> {
     ran.status.success().then_some(ran.stdout).ok_or(err)
 }
 
-pub fn find(src: &Source) -> Result<Release, RpcError> {
+fn sums(src: &Source) -> Result<Vec<u8>, RpcError> {
     let sums = curl(&format!("{}/{}/SHA256SUMS", src.releases, src.tag));
-    let sums =
-        sums.map_err(|why| RpcError::new(ErrorCode::NoRelease, format!("{}: {why}", src.tag)))?;
-    let assets = (String::from_utf8_lossy(&sums).lines())
+    sums.map_err(|why| RpcError::new(ErrorCode::NoRelease, format!("{}: {why}", src.tag)))
+}
+
+fn release(tag: &str, sums: &[u8]) -> Release {
+    let assets = (String::from_utf8_lossy(sums).lines())
         .filter_map(|l| {
             let (sum, name) = l.split_once(char::is_whitespace)?;
             Some((
@@ -70,10 +72,41 @@ pub fn find(src: &Source) -> Result<Release, RpcError> {
             ))
         })
         .collect();
-    Ok(Release {
-        tag: src.tag.clone(),
+    Release {
+        tag: tag.to_owned(),
         assets,
-    })
+    }
+}
+
+pub fn find(src: &Source) -> Result<Release, RpcError> {
+    Ok(release(&src.tag, &sums(src)?))
+}
+
+fn verify(signers: &Path, sums: &Path, sig: &Path) -> Result<(), String> {
+    let script =
+        "ssh-keygen -Y verify -f \"$1\" -I shed-release -n shed-release -s \"$2\" < \"$3\"";
+    let args = [OsString::from("-c"), script.into(), "sh".into()];
+    let args = args
+        .into_iter()
+        .chain([signers, sig, sums].map(OsString::from));
+    let ran = runner::output("sh", args, &[]).map_err(|e| e.to_string())?;
+    let said = String::from_utf8_lossy(&ran.stderr).trim().to_owned();
+    ran.status.success().then_some(()).ok_or(said)
+}
+
+fn signed(src: &Source, signers: &Path, dest: &Path) -> Result<Release, RpcError> {
+    let text = sums(src)?;
+    let url = format!("{}/{}/SHA256SUMS.sig", src.releases, src.tag);
+    let sig = curl(&url).map_err(|e| unstaged("signature", format!("SHA256SUMS.sig: {e}")))?;
+    let (sums_at, sig_at) = (beside(dest, ".sums"), beside(dest, ".sig"));
+    let checked = fs::write(&sums_at, &text)
+        .and_then(|()| fs::write(&sig_at, sig))
+        .map_err(|e| e.to_string())
+        .and_then(|()| verify(signers, &sums_at, &sig_at));
+    fs::remove_file(&sums_at).ok();
+    fs::remove_file(&sig_at).ok();
+    checked.map_err(|e| unstaged("signature", e))?;
+    Ok(release(&src.tag, &text))
 }
 
 fn version(exe: &Path) -> Option<String> {
@@ -119,9 +152,12 @@ fn sha256(file: &Path) -> Result<String, String> {
         .to_owned())
 }
 
-fn fetch(p: &Stage, part: &Path) -> Result<(), RpcError> {
+fn fetch(p: &Stage, signers: Option<&Path>, part: &Path) -> Result<(), RpcError> {
     let asset = asset(&p.source.tool);
-    let release = find(&p.source)?;
+    let release = match signers {
+        Some(signers) => signed(&p.source, signers, &p.dest)?,
+        None => find(&p.source)?,
+    };
     let want = release.assets.get(&asset);
     let want = want.ok_or_else(|| unstaged("asset", format!("SHA256SUMS names no {asset}")))?;
     let url = format!("{}/{}/{asset}", p.source.releases, p.source.tag);
@@ -137,10 +173,20 @@ fn fetch(p: &Stage, part: &Path) -> Result<(), RpcError> {
 }
 
 pub fn stage(p: &Stage) -> Result<Install, RpcError> {
+    stage_with(p, None)
+}
+
+/// [`stage`] with `SHA256SUMS` first checked against its `SHA256SUMS.sig` by `signers`, an `ssh-keygen` allowed-signers file.
+pub fn stage_signed(p: &Stage, signers: &Path) -> Result<Install, RpcError> {
+    stage_with(p, Some(signers))
+}
+
+fn stage_with(p: &Stage, signers: Option<&Path>) -> Result<Install, RpcError> {
     let new = beside(&p.dest, ".new");
     if is(&new, &p.build).is_err() {
         let part = beside(&p.dest, ".new.part");
-        let fetched = fetch(p, &part).and_then(|()| fs::rename(&part, &new).map_err(io(&new)));
+        let fetched =
+            fetch(p, signers, &part).and_then(|()| fs::rename(&part, &new).map_err(io(&new)));
         if fetched.is_err() {
             fs::remove_file(&part).ok();
         }

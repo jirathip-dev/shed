@@ -1,8 +1,26 @@
-# Self-update (#161)
+# Self-update (#161, #638)
 
-shed keeps itself on main's latest release. Nothing else installs, upgrades or restarts it: cooee and drover
-only check that the running build is compatible. The one other install path is the manual first install of a
-release in [releases/install.md](releases/install.md), followed once by `shed install`.
+shed keeps itself on the newest signed `v<semver>` release of its channel, never a branch head. Nothing else
+installs, upgrades or restarts it: cooee and drover only check that the running build is compatible. The one other
+install path is the manual first install of a release in [releases/install.md](releases/install.md), followed once
+by `shed install`.
+
+## Settings
+
+shed's config file (`config.toml`: `~/Library/Application Support/shed/` on macOS, `~/.config/shed/` on Linux)
+holds the channel:
+
+```toml
+[update]
+source = "file:///path/to/forge/releases"  # http(s) or file://; default the public releases feed
+enabled = true                             # false: every pass is a no-op that says so, and shed install writes no update job
+pin = "1.2.3"                              # the channel's newest version; a pass never goes past it
+```
+
+A release is the folder `<source>/v<x.y.z>/` holding the binaries, `SHA256SUMS` and `SHA256SUMS.sig`. A
+`file://` source lists its folder; an http(s) source must answer `<source>/` with a page naming its `v<x.y.z>`
+releases. `$SHED_UPDATE_RELEASES` overrides `source`, and `$SHED_UPDATE_SIGNERS` names an allowed-signers file in
+place of the release key built into the binary (the tests use both, with a `file://` folder and a throwaway key).
 
 ## The job
 
@@ -17,15 +35,20 @@ release in [releases/install.md](releases/install.md), followed once by `shed in
 
 `shed self-update`:
 
-1. With `<state dir>/update/paused` present, it says `paused since <unix time>` and exits 0.
-2. It reads main's head with `git ls-remote <repo> refs/heads/main` and names the release `build-<sha7>` from
-   that sha alone, so a `build-staging-<sha7>` release can never be picked.
-3. Main's head is this binary's build: up to date, or, when serve still runs the build before, it asks serve
-   to hand over.
-4. No `SHA256SUMS` on that release yet: it waits (`waiting for build-<sha7>`) and changes nothing.
-5. It stages the release through [installs](hosts/installs.md): `shed-<arch>-<os>` to `<binary>.new`, its
-   sha256 checked against `SHA256SUMS` and `<binary>.new --version` naming `<sha7>`. A failure removes the
-   download and exits 1 (`rejected`, naming the check).
+1. With `<state dir>/update/paused` present, it says `paused since <unix time>` and exits 0. With
+   `enabled = false` it says `off: [update] enabled = false in <config>` and exits 0.
+2. It lists the source's `v<x.y.z>` releases and takes the newest one at or under `pin` that is newer than this
+   binary's version; `build-<sha7>` and `build-staging-<sha7>` builds are never picked. A source that does not
+   answer is one line, `shed: update source <url>: <reason>`, naming the exact URL tried, and exit 1.
+3. No newer release: up to date (`up to date on <version> (<sha7>)`, `, pinned to <pin>` when pinned), or, when
+   serve still runs the build before, it asks serve to hand over.
+4. No `SHA256SUMS` on that release yet: it waits (`waiting for v<x.y.z>`) and changes nothing.
+5. It stages the release through [installs](hosts/installs.md): `SHA256SUMS` must verify against
+   `SHA256SUMS.sig` with `ssh-keygen -Y verify` and the public key compiled in from `release/allowed_signers`
+   (namespace `shed-release`), then `shed-<arch>-<os>` goes to `<binary>.new`, its sha256 checked against
+   `SHA256SUMS` and `<binary>.new --version` naming `<x.y.z>`. A missing or bad signature, a checksum mismatch or a
+   wrong version removes the download and exits 1 (`rejected`, naming the check: `signature`, `checksum`,
+   `version`); nothing is swapped.
 6. It asks serve `handover.check` on `<binary>.new`. A refusal (an older serve, a busy one, an ACP session
    the new build cannot serve) is `deferred`: nothing is swapped, `<binary>.new` stays staged and the next
    pass asks again without fetching it.
@@ -37,19 +60,20 @@ release in [releases/install.md](releases/install.md), followed once by `shed in
 
 Each pass writes `<state dir>/update/status.json` (`at`, `current`, `ok`, `why`) and prints its line only when
 it differs from the last one (or on a terminal), so the job's log holds changes only. One pass runs at a time
-(`<state dir>/update/lock`). `$SHED_UPDATE_REPO` and `$SHED_UPDATE_RELEASES` point a pass at another git
-remote and release URL (the tests use a local repo and a `file://` folder).
+(`<state dir>/update/lock`).
 
 ```console
 $ shed self-update --dry-run
 current  e55a367, serve e55a367
-target   build-1a2b3c4 (main)
-would    fetch shed-aarch64-apple-darwin, check, swap, hand over
+source   https://github.com/jirathip-dev/shed/releases/download
+target   v0.2.0
+would    fetch shed-aarch64-apple-darwin, verify, check, swap, hand over
 $ shed self-update --pause
 $ shed self-update --resume
 ```
 
-`shed doctor`'s `update` row shows the last pass, and fails on a `rejected` or `deferred` one with its reason.
+`shed doctor`'s `update` row shows the last pass and the source, says `off` when `enabled = false`, and fails on
+a `rejected` or `deferred` one with its reason.
 A serve from before the handover cannot take over: run `shed install` once, which restarts it cold.
 
 ## Clients

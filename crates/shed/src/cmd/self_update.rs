@@ -9,7 +9,7 @@ use shed_server::proto::BUILD;
 use shed_server::runner::ExitCode;
 
 use crate::cx::{Cx, On};
-use crate::update::{last, pass};
+use crate::update::{Unreachable, last, pass};
 
 pub const ON: On = On::No;
 
@@ -55,6 +55,7 @@ pub fn run(cx: &Cx<'_>, Args { dry_run, pause, resume }: Args) -> anyhow::Result
     }
     let (ok, line) = match pass(paths, &dir, &exe, dry) {
         Ok(line) => (true, line),
+        Err(e) if e.is::<Unreachable>() => return Err(e),
         Err(e) => (false, format!("rejected: {e:#}; the live binary stays")),
     };
     if dry || std::io::stdout().is_terminal() || last(paths).is_none_or(|why| why != line) {

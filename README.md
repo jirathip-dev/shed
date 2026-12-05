@@ -198,6 +198,9 @@ Each crate's tests sit in its own `tests/` folder. The layers each crate may use
   installed binary and exits 1. When the service job is installed, an install restarts the server (`shed install`
   stops and starts `dev.shed.serve`, ending its terminals), so the binary and the running server are the same build.
   `shed --version` prints the build's git sha; a client and server of different protocols refuse each other at once.
+  `shed install` also adds the self-update job, which follows signed `v<semver>` releases only: `[update]` in shed's
+  config file sets the `source` (http(s) or `file://`), `enabled = false` turns it off (no job is written; for
+  packagers) and `pin = "<x.y.z>"` holds it at a version ([docs/self-update.md](docs/self-update.md)).
 - **Repo files:** `LICENSE` (MIT OR Apache-2.0), `SECURITY.md` (private reporting), `CONTRIBUTING.md` (how to run the
   gates locally), and issue templates for bug and feature.
 - **Public-repo hygiene:** placeholders only in docs, tests and fixtures; a CI check bans setup-specific names; secret

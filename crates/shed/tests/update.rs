@@ -11,6 +11,7 @@ use shed_client::{Calls as _, Conn};
 use shed_server::Paths;
 use shed_server::proto::{
     BUILD, Dest, ErrorCode, Install, LsParams, Method, Source, Stage, Swap, TerminalInfo, Tool,
+    VERSION,
 };
 
 const SHED: &str = env!("CARGO_BIN_EXE_shed");
@@ -49,33 +50,18 @@ impl Host {
         }
         let exe = dir.join("bin/shed");
         std::fs::copy(SHED, &exe).expect("the live binary");
-        let repo = dir.join("repo");
-        let repo_s = repo.to_str().expect("utf-8");
-        assert!(
-            run("git", &["init", "-q", "-b", "main", repo_s])
-                .status
-                .success()
-        );
-        let commit = [
-            "-C",
-            repo_s,
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "main",
-        ];
-        assert!(run("git", &commit).status.success());
-        let head = run("git", &["-C", repo_s, "rev-parse", "HEAD"]).stdout;
-        let main = String::from_utf8_lossy(&head)
-            .get(..7)
-            .expect("sha")
-            .to_owned();
-        assert_ne!(main, BUILD);
+        std::fs::create_dir(dir.join("releases")).expect("releases");
+        key(&dir.join("key"));
+        let public = std::fs::read_to_string(dir.join("key.pub")).expect("key.pub");
+        let public: Vec<&str> = public.split_whitespace().take(2).collect();
+        let signers = format!("shed-release {}\n", public.join(" "));
+        std::fs::write(dir.join("allowed_signers"), signers).expect("allowed_signers");
+        let main = if BUILD == "1a2b3c4" {
+            "4c3b2a1"
+        } else {
+            "1a2b3c4"
+        }
+        .to_owned();
         Self {
             dir,
             exe,
@@ -106,7 +92,7 @@ impl Host {
             .env("XDG_RUNTIME_DIR", &self.dir)
             .env("PATH", path)
             .env_remove("XDG_CONFIG_HOME");
-        shed.env("SHED_UPDATE_REPO", self.dir.join("repo"))
+        shed.env("SHED_UPDATE_SIGNERS", self.dir.join("allowed_signers"))
             .env("SHED_UPDATE_RELEASES", releases)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -138,20 +124,34 @@ impl Host {
         let got = said.split_whitespace().next().expect("a sum").to_owned();
         let sums = format!("{}  {asset}\n", sum.unwrap_or(&got));
         std::fs::write(at.join("SHA256SUMS"), sums).expect("SHA256SUMS");
+        sign(&self.dir.join("key"), &at);
     }
 
-    fn stamped(&self) -> PathBuf {
+    fn stamped(&self, version: &str) -> PathBuf {
+        self.stamped_as(version, &self.main)
+    }
+
+    fn stamped_as(&self, version: &str, build: &str) -> PathBuf {
         let mut bytes = std::fs::read(SHED).expect("the binary");
-        let (from, to) = (BUILD.as_bytes(), self.main.as_bytes());
-        let mut at = 0;
-        while let Some(i) = bytes
-            .get(at..)
-            .and_then(|b| b.windows(7).position(|w| w == from))
-        {
-            bytes.splice(at + i..at + i + 7, to.iter().copied());
-            at += i + 7;
+        let free = |b: Option<&u8>| b.is_none_or(|b| *b != b'.' && !b.is_ascii_digit());
+        for (from, to, whole) in [(VERSION, version, true), (BUILD, build, false)] {
+            let (from, to) = (from.as_bytes(), to.as_bytes());
+            assert_eq!(from.len(), to.len());
+            let mut at = 0;
+            while let Some(i) = bytes
+                .get(at..)
+                .and_then(|b| b.windows(from.len()).position(|w| w == from))
+            {
+                let (start, end) = (at + i, at + i + from.len());
+                let alone =
+                    free(start.checked_sub(1).and_then(|s| bytes.get(s))) && free(bytes.get(end));
+                if !whole || alone {
+                    bytes.splice(start..end, to.iter().copied());
+                }
+                at = end;
+            }
         }
-        let file = self.dir.join("stamped");
+        let file = self.dir.join(format!("stamped-{version}"));
         std::fs::write(&file, bytes).expect("stamped copy");
         if cfg!(target_os = "macos") {
             let signed = run(
@@ -187,19 +187,68 @@ fn says(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
 }
 
+fn key(path: &Path) {
+    let path = path.to_str().expect("utf-8");
+    let made = run(
+        "ssh-keygen",
+        &["-q", "-t", "ed25519", "-N", "", "-C", "t", "-f", path],
+    );
+    assert!(made.status.success(), "{made:?}");
+}
+
+fn sign(key: &Path, release: &Path) {
+    let sums = release.join("SHA256SUMS");
+    std::fs::remove_file(release.join("SHA256SUMS.sig")).ok();
+    let (key, sums) = (key.to_str().expect("utf-8"), sums.to_str().expect("utf-8"));
+    let signed = run(
+        "ssh-keygen",
+        &["-Y", "sign", "-q", "-f", key, "-n", "shed-release", sums],
+    );
+    assert!(signed.status.success(), "{signed:?}");
+}
+
+fn newer(by: u8) -> String {
+    let (first, rest) = VERSION.split_at(1);
+    let first = first.as_bytes().first().expect("a digit") + by;
+    assert!(first.is_ascii_digit(), "{VERSION} has room above it");
+    format!("{}{rest}", char::from(first))
+}
+
 #[test]
-fn no_release_a_staging_release_a_bad_checksum_and_another_build_change_nothing() {
+fn unsigned_wrongly_signed_checksum_bad_and_other_build_releases_change_nothing() {
     let mut host = Host::new("update-refused");
     host.serve = Some(Server::start(&host.dir));
     let before = host.version();
     let unchanged = |host: &Host| {
         assert_eq!(host.version(), before, "the live binary stays");
         assert_eq!(host.serving(), BUILD, "serve stays");
-        assert!(!host.exe.with_extension("new").exists(), "nothing staged");
-        assert!(!host.exe.with_extension("prev").exists(), "nothing swapped");
+        let left: Vec<_> = std::fs::read_dir(host.dir.join("bin"))
+            .expect("bin")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        assert_eq!(left, ["shed"], "nothing staged, swapped or left beside it");
     };
-    let tag = format!("build-{}", host.main);
+    let up_to_date = format!("up to date on {VERSION} ({BUILD})");
 
+    let out = host.shed(&["self-update"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(says(&out).contains(&up_to_date), "{out:?}");
+    unchanged(&host);
+
+    let stamped = host.stamped(&newer(1));
+    host.release(&format!("build-{}", host.main), &stamped, None);
+    host.release(&format!("build-staging-{}", host.main), &stamped, None);
+    let out = host.shed(&["self-update"]);
+    assert!(out.status.success(), "{out:?}");
+    let status = std::fs::read_to_string(host.dir.join("update/status.json")).expect("status");
+    assert!(
+        status.contains(&up_to_date),
+        "main's build is no release: {status}"
+    );
+    unchanged(&host);
+
+    let tag = format!("v{}", newer(1));
+    std::fs::create_dir(host.dir.join("releases").join(&tag)).expect("a release on its way");
     let out = host.shed(&["self-update"]);
     assert!(out.status.success(), "{out:?}");
     assert!(
@@ -208,32 +257,127 @@ fn no_release_a_staging_release_a_bad_checksum_and_another_build_change_nothing(
     );
     unchanged(&host);
 
-    let stamped = host.stamped();
-    host.release(&format!("build-staging-{}", host.main), &stamped, None);
-    let out = host.shed(&["self-update"]);
-    assert!(out.status.success(), "{out:?}");
-    let status = std::fs::read_to_string(host.dir.join("update/status.json")).expect("status");
-    assert!(status.contains(&format!("waiting for {tag}")), "{status}");
-    unchanged(&host);
+    let at = host.dir.join("releases").join(&tag);
+    let rejected = |host: &Host, check: &str| {
+        let out = host.shed(&["self-update"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let line = format!("rejected: {tag}: UNSTAGED: {check}");
+        assert!(says(&out).contains(&line), "{out:?}");
+        unchanged(host);
+    };
+    host.release(&tag, &stamped, None);
+    std::fs::remove_file(at.join("SHA256SUMS.sig")).expect("unsigned");
+    rejected(&host, "signature: SHA256SUMS.sig");
+
+    key(&host.dir.join("other"));
+    sign(&host.dir.join("other"), &at);
+    rejected(&host, "signature");
 
     host.release(&tag, &stamped, Some(&"0".repeat(64)));
-    let out = host.shed(&["self-update"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(
-        says(&out).contains(&format!("rejected: {tag}: UNSTAGED: checksum")),
-        "{out:?}"
-    );
-    unchanged(&host);
+    rejected(&host, "checksum");
 
     host.release(&tag, Path::new(SHED), None);
-    let out = host.shed(&["self-update"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(says(&out).contains("--version says"), "{out:?}");
-    unchanged(&host);
+    rejected(&host, "version");
 }
 
 #[test]
-fn one_pass_installs_mains_release_and_hands_serve_over_keeping_the_terminals() {
+fn off_installs_no_job_and_a_pass_says_so() {
+    let host = Host::new("update-off");
+    let stamped = host.stamped(&newer(1));
+    host.release(&format!("v{}", newer(1)), &stamped, None);
+    let config = host.dir.join("config.toml");
+    std::fs::write(&config, "[update]\nenabled = false\n").expect("config");
+
+    let out = host.shed(&["self-update"]);
+    assert!(out.status.success(), "{out:?}");
+    let off = format!("off: [update] enabled = false in {}", config.display());
+    assert!(says(&out).contains(&off), "{out:?}");
+    assert!(
+        host.version().ends_with(&format!("({BUILD})")),
+        "nothing swapped"
+    );
+
+    let installed = host.shed(&["install"]);
+    assert!(installed.status.success(), "{installed:?}");
+    assert!(
+        update_jobs(&host.dir, "dev.shed.serve")
+            .iter()
+            .any(|f| f.exists()),
+        "{installed:?}"
+    );
+    for file in update_jobs(&host.dir, "dev.shed.update") {
+        assert!(!file.exists(), "{} written", file.display());
+    }
+}
+
+#[test]
+fn a_pin_holds_the_channel_at_its_version() {
+    let host = Host::new("update-pin");
+    for by in [1, 2] {
+        let stamped = host.stamped(&newer(by));
+        host.release(&format!("v{}", newer(by)), &stamped, None);
+    }
+    let pin = newer(1);
+    let config = format!("[update]\npin = \"{pin}\"\n");
+    std::fs::write(host.dir.join("config.toml"), config).expect("config");
+
+    let out = host.shed(&["self-update"]);
+    assert!(out.status.success(), "{out:?}");
+    let line = format!("updated {VERSION} ({BUILD}) -> {pin} ({})", host.main);
+    assert!(says(&out).contains(&line), "{out:?}");
+    assert!(
+        host.version().contains(&format!("{pin} (")),
+        "{}",
+        host.version()
+    );
+
+    let again = host.command(&["self-update"]).output().expect("runs");
+    let held = format!("pinned to {pin}");
+    assert!(says(&again).contains(&held), "{again:?}");
+    assert!(
+        host.version().contains(&format!("{pin} (")),
+        "{}",
+        host.version()
+    );
+}
+
+#[test]
+fn an_unreachable_source_is_one_line_naming_its_url() {
+    let host = Host::new("update-unreachable");
+    let gone = format!("file://{}", host.dir.join("gone").display());
+    let config = format!("[update]\nsource = \"{gone}\"\n");
+    std::fs::write(host.dir.join("config.toml"), config).expect("config");
+    let mut from_config = host.command(&["self-update"]);
+    from_config.env_remove("SHED_UPDATE_RELEASES");
+    let out = from_config.output().expect("runs");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(
+        err.starts_with(&format!("shed: update source {gone}: ")),
+        "{err}"
+    );
+
+    let mut dry = host.command(&["self-update", "--dry-run"]);
+    dry.env_remove("SHED_UPDATE_RELEASES");
+    let dry = dry.output().expect("runs");
+    assert!(says(&dry).contains(&format!("source   {gone}")), "{dry:?}");
+
+    let elsewhere = format!("file://{}", host.dir.join("elsewhere").display());
+    let mut overridden = host.command(&["self-update"]);
+    overridden.env("SHED_UPDATE_RELEASES", &elsewhere);
+    let out = overridden.output().expect("runs");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.starts_with(&format!("shed: update source {elsewhere}: ")),
+        "{err}"
+    );
+}
+
+#[test]
+fn one_pass_installs_the_newest_tagged_release_and_hands_serve_over_keeping_the_terminals() {
     let mut host = Host::new("update-pass");
     host.serve();
     let ran = host.shed(&["run", "--name", "sh", "--", "sh"]);
@@ -241,8 +385,13 @@ fn one_pass_installs_mains_release_and_hands_serve_over_keeping_the_terminals() 
     host.shed(&["send", "sh", "printf 'mark-%s\\n' one"]);
     host.shed(&["wait", "sh", "--output", "mark-one", "--timeout", "10"]);
     let pid = host.terminals().first().and_then(|t| t.pid);
-    let stamped = host.stamped();
-    host.release(&format!("build-{}", host.main), &stamped, None);
+    let older = host.stamped_as(&newer(1), "0ld0000");
+    host.release(&format!("v{}", newer(1)), &older, None);
+    let main = host.stamped_as(&newer(3), "3a1b000");
+    host.release("build-3a1b000", &main, None);
+    let to = newer(2);
+    let stamped = host.stamped(&to);
+    host.release(&format!("v{to}"), &stamped, None);
 
     let dry = host.shed(&["self-update", "--dry-run"]);
     assert!(dry.status.success(), "{dry:?}");
@@ -251,10 +400,9 @@ fn one_pass_installs_mains_release_and_hands_serve_over_keeping_the_terminals() 
         dry.contains(&format!("current  {BUILD}, serve {BUILD}")),
         "{dry}"
     );
-    assert!(
-        dry.contains(&format!("target   build-{} (main)", host.main)),
-        "{dry}"
-    );
+    let source = format!("source   file://{}", host.dir.join("releases").display());
+    assert!(dry.contains(&source), "{dry}");
+    assert!(dry.contains(&format!("target   v{to}\n")), "{dry}");
     assert!(
         dry.contains(&format!("would    fetch {}", asset())),
         "{dry}"
@@ -271,7 +419,10 @@ fn one_pass_installs_mains_release_and_hands_serve_over_keeping_the_terminals() 
     let waiting = waiting.spawn().expect("a wait across the handover");
     let out = host.shed(&["self-update"]);
     assert!(out.status.success(), "{out:?}");
-    let line = format!("updated {BUILD} -> {}; serve handed over", host.main);
+    let line = format!(
+        "updated {VERSION} ({BUILD}) -> {to} ({}); serve handed over",
+        host.main
+    );
     assert!(says(&out).contains(&line), "{out:?}");
     assert!(host.version().ends_with(&format!("({})", host.main)));
     eventually("serve on the new build", || {
@@ -292,7 +443,7 @@ fn one_pass_installs_mains_release_and_hands_serve_over_keeping_the_terminals() 
     let again = host.shed(&["self-update"]);
     assert!(again.status.success(), "{again:?}");
     assert!(
-        says(&again).contains(&format!("up to date on {}", host.main)),
+        says(&again).contains(&format!("up to date on {to} ({})", host.main)),
         "{again:?}"
     );
 }
@@ -301,8 +452,8 @@ fn one_pass_installs_mains_release_and_hands_serve_over_keeping_the_terminals() 
 fn a_pass_through_a_symlink_swaps_its_target_and_keeps_the_symlink() {
     let mut host = Host::new("update-symlink");
     host.serve();
-    let stamped = host.stamped();
-    host.release(&format!("build-{}", host.main), &stamped, None);
+    let stamped = host.stamped(&newer(1));
+    host.release(&format!("v{}", newer(1)), &stamped, None);
     std::fs::create_dir(host.dir.join("link")).expect("link dir");
     let link = host.dir.join("link/shed");
     std::os::unix::fs::symlink(&host.exe, &link).expect("symlink");
@@ -312,7 +463,7 @@ fn a_pass_through_a_symlink_swaps_its_target_and_keeps_the_symlink() {
         .output()
         .expect("runs");
     assert!(out.status.success(), "{out:?}");
-    let handed = format!("updated {BUILD} -> {}; serve handed over", host.main);
+    let handed = format!("-> {} ({}); serve handed over", newer(1), host.main);
     assert!(says(&out).contains(&handed), "{out:?}");
     assert_eq!(
         std::fs::read_link(&link).expect("still a symlink"),
@@ -335,8 +486,8 @@ fn a_pass_through_a_symlink_swaps_its_target_and_keeps_the_symlink() {
 fn a_pass_from_another_binary_than_serves_names_both_and_swaps_nothing() {
     let mut host = Host::new("update-other");
     host.serve = Some(Server::start(&host.dir));
-    let stamped = host.stamped();
-    host.release(&format!("build-{}", host.main), &stamped, None);
+    let stamped = host.stamped(&newer(1));
+    host.release(&format!("v{}", newer(1)), &stamped, None);
     let before = host.version();
 
     let out = host.shed(&["self-update"]);
@@ -369,12 +520,12 @@ fn a_pass_from_a_build_with_the_old_job_names_leaves_only_the_dev_shed_update_jo
     for file in &old {
         std::fs::write(file, "old\n").expect("old job");
     }
-    let stamped = host.stamped();
-    host.release(&format!("build-{}", host.main), &stamped, None);
+    let stamped = host.stamped(&newer(1));
+    host.release(&format!("v{}", newer(1)), &stamped, None);
 
     let out = host.shed(&["self-update"]);
     assert!(out.status.success(), "{out:?}");
-    let line = format!("updated {BUILD} -> {}", host.main);
+    let line = format!("updated {VERSION} ({BUILD}) -> {}", newer(1));
     assert!(says(&out).contains(&line), "{out:?}");
     for file in &old {
         assert!(!file.exists(), "{} removed", file.display());

@@ -92,8 +92,12 @@ fn services(drop_old: bool) -> anyhow::Result<[Service; 2]> {
     Ok([Service::new(serve, &env), Service::new(update, &env)])
 }
 
-pub fn install(force: bool) -> anyhow::Result<()> {
-    let services = services(true)?;
+pub fn install(force: bool, update: bool) -> anyhow::Result<()> {
+    let [serve, updater] = services(true)?;
+    let services: Vec<Service> = [Some(serve), update.then_some(updater)]
+        .into_iter()
+        .flatten()
+        .collect();
     for service in &services {
         if !force && service.status()?.files == Files::Differs {
             let label = service.label();

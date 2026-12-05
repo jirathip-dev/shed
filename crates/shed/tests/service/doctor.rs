@@ -37,7 +37,7 @@ fn doctor_reports_a_missing_job_and_server_with_their_fix_lines() {
         report.contains(&format!("ok    socket   {}\n", socket.display())),
         "{report}"
     );
-    let update = "ok    update   dev.shed.update: no pass yet\n";
+    let update = "ok    update   dev.shed.update: no pass yet; source ";
     assert!(report.contains(update), "{report}");
     let version = format!("ok    version  shed {LONG_VERSION}\n");
     assert!(report.contains(&version), "{report}");
@@ -140,7 +140,7 @@ fn doctor_fails_a_leftover_old_named_update_job_until_install_removes_it() {
 
     assert!(shed(&home, &["install"]).status.success());
     let report = text(&shed(&home, &["--dir", d, "doctor"]));
-    let update = "ok    update   dev.shed.update: no pass yet\n";
+    let update = "ok    update   dev.shed.update: no pass yet; source ";
     assert!(report.contains(update), "{report}");
 }
 
