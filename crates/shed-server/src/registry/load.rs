@@ -1,9 +1,8 @@
 use super::{
     Entry, GRACE, Registry, handover::picked_up, run::size, run::spawn, save::FILE_VERSION,
-    save::Saved, save::Saver, save::StateFile, save::write_state,
+    save::Saved, save::StateFile, save::write_state,
 };
 use crate::events::Events;
-use crate::stats::Stats;
 use shed_core::proctree::{self, ProcessTable as _};
 use shed_core::{History, Report, Terminal};
 use shed_proto::{EventKind, Reported, State, TerminalInfo};
@@ -77,6 +76,96 @@ fn end_left_over<'a>(state: &Path, terminals: impl Iterator<Item = &'a TerminalI
     }
 }
 
+fn read(path: &Path) -> io::Result<StateFile> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(StateFile {
+            version: FILE_VERSION,
+            terminals: Vec::new(),
+            handover: None,
+        }),
+        Err(e) => Err(e),
+    }
+}
+
+struct Revive<'a> {
+    state: &'a Path,
+    shell: String,
+    now: u64,
+}
+
+impl Revive<'_> {
+    fn new(state: &Path) -> Revive<'_> {
+        Revive {
+            state,
+            shell: crate::config::var("SHELL").unwrap_or_else(|| "/bin/sh".to_owned()),
+            now: shed_core::clock::unix_now(),
+        }
+    }
+
+    fn entry(&self, saved: Saved, adopted: Option<Terminal>, events: &mut Events) -> Entry {
+        let Saved {
+            mut info,
+            exited_at,
+            recipe,
+            was,
+            notes,
+            speaks,
+        } = saved;
+        let mut term = adopted.map(Arc::new);
+        if info.state == State::Running && term.is_none() {
+            if info.keep {
+                let cmd = vec![self.shell.clone()];
+                let history = history(self.state, &info.name);
+                term = spawn(
+                    size(None, None),
+                    &cmd,
+                    &info.cwd,
+                    info.idle_after,
+                    &history,
+                    &[("SHED".to_owned(), info.name.clone())],
+                    None,
+                )
+                .ok()
+                .map(Arc::new);
+                if term.is_some() {
+                    info.cmd = cmd;
+                    events.emit(&info, EventKind::Started);
+                }
+            }
+            if term.is_none() {
+                (info.state, info.exit) = (State::Exited, None);
+            }
+        }
+        info.pid = term.as_ref().map(|t| t.pid());
+        let exited_at = (info.state == State::Exited).then(|| exited_at.unwrap_or(self.now));
+        Entry {
+            exited_at,
+            notes,
+            recipe,
+            was,
+            speaks,
+            ..Entry::new(info, term)
+        }
+    }
+}
+
+fn drop_stray_histories(state: &Path, entries: &BTreeMap<String, Entry>) {
+    for file in fs::read_dir(state.with_file_name("history"))
+        .into_iter()
+        .flatten()
+    {
+        let Ok(file) = file else { continue };
+        let stem = file
+            .path()
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned());
+        if stem.is_some_and(|s| !entries.contains_key(&s)) {
+            fs::remove_file(file.path()).ok();
+        }
+    }
+}
+
 impl Registry {
     pub(crate) fn readable(path: &Path) -> io::Result<()> {
         serde_json::from_slice::<StateFile>(&fs::read(path)?)?;
@@ -84,105 +173,20 @@ impl Registry {
     }
 
     pub(crate) fn load(path: &Path, socket: &Path, masters: Vec<OwnedFd>) -> io::Result<Self> {
-        let file: StateFile = match fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => StateFile {
-                version: FILE_VERSION,
-                terminals: Vec::new(),
-                handover: None,
-            },
-            Err(e) => return Err(e),
-        };
+        let file = read(path)?;
         let handed = (file.handover.clone()).filter(|h| h.format == crate::handover::FORMAT);
         let mut adopted = picked_up(path, socket, &file, handed.as_ref(), masters);
         let infos = file.terminals.iter().map(|s| &s.info);
         end_left_over(path, infos.filter(|i| !adopted.contains_key(&i.name)));
-        let shell = crate::config::var("SHELL").unwrap_or_else(|| "/bin/sh".to_owned());
-        let mut entries = BTreeMap::new();
-        let mut events = Events::default();
-        events.resume(handed.as_ref().map_or(0, |h| h.seq));
-        let now = shed_core::clock::unix_now();
-        for Saved {
-            mut info,
-            exited_at,
-            recipe,
-            was,
-            notes,
-            speaks,
-        } in file.terminals
-        {
-            let mut term = adopted.remove(&info.name).map(Arc::new);
-            if info.state == State::Running && term.is_none() {
-                if info.keep {
-                    let cmd = vec![shell.clone()];
-                    let history = history(path, &info.name);
-                    term = spawn(
-                        size(None, None),
-                        &cmd,
-                        &info.cwd,
-                        info.idle_after,
-                        &history,
-                        &[("SHED".to_owned(), info.name.clone())],
-                        None,
-                    )
-                    .ok()
-                    .map(Arc::new);
-                    if term.is_some() {
-                        info.cmd = cmd;
-                        events.emit(&info, EventKind::Started);
-                    }
-                }
-                if term.is_none() {
-                    (info.state, info.exit) = (State::Exited, None);
-                }
-            }
-            info.pid = term.as_ref().map(|t| t.pid());
-            let exited_at = (info.state == State::Exited).then(|| exited_at.unwrap_or(now));
-            entries.insert(
-                info.name.clone(),
-                Entry {
-                    exited_at,
-                    notes,
-                    recipe,
-                    was,
-                    speaks,
-                    ..Entry::new(info, term)
-                },
-            );
+        let mut registry = Self::new(path, socket);
+        registry.events.resume(handed.as_ref().map_or(0, |h| h.seq));
+        let cx = Revive::new(path);
+        for saved in file.terminals {
+            let term = adopted.remove(&saved.info.name);
+            let entry = cx.entry(saved, term, &mut registry.events);
+            registry.entries.insert(entry.info.name.clone(), entry);
         }
-        for file in fs::read_dir(path.with_file_name("history"))
-            .into_iter()
-            .flatten()
-        {
-            let Ok(file) = file else { continue };
-            let stem = file
-                .path()
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned());
-            if stem.is_some_and(|s| !entries.contains_key(&s)) {
-                fs::remove_file(file.path()).ok();
-            }
-        }
-        let saver = Saver {
-            dirty: Arc::default(),
-            urgent: Arc::default(),
-            changes: 0,
-            wanted: 0,
-            closing: false,
-            written: tokio::sync::watch::Sender::new(0),
-        };
-        let registry = Self {
-            entries,
-            path: path.to_owned(),
-            providers: path.with_file_name("providers"),
-            socket: socket.to_owned(),
-            saver,
-            events,
-            stats: Stats::load(&path.with_file_name("stats.json")),
-            handed: None,
-            control: None,
-            doctor: None,
-        };
+        drop_stray_histories(path, &registry.entries);
         write_state(path, &registry.state_file())?;
         Ok(registry)
     }

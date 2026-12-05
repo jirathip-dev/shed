@@ -6,7 +6,7 @@ use shed_proto::{
     ErrorCode, EventKind, LsParams, PROTOCOL, Resources, RpcError, SOURCE, State, TerminalInfo,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -62,6 +62,23 @@ pub(crate) struct Registry {
     handed: Option<Handed>,
     pub(crate) control: Option<Arc<crate::handover::Control>>,
     pub(crate) doctor: Option<(crate::serve::Doctor, crate::Paths)>,
+}
+
+impl Registry {
+    fn new(path: &Path, socket: &Path) -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            path: path.to_owned(),
+            providers: path.with_file_name("providers"),
+            socket: socket.to_owned(),
+            saver: Saver::default(),
+            events: Events::default(),
+            stats: Stats::load(&path.with_file_name("stats.json")),
+            handed: None,
+            control: None,
+            doctor: None,
+        }
+    }
 }
 
 fn not_found(name: &str) -> RpcError {

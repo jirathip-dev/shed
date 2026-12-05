@@ -55,6 +55,14 @@ shared = [
     "crates/shed-proto/src/terminal/info.rs",
     "crates/shed-proto/src/terminal/run.rs",
     "crates/shed/src/cmd/account.rs",
+    ".gatekeeper/config.toml",
+    "crates/shed-proto/src/machine/link.rs",
+    "crates/shed-proto/src/machine/stats.rs",
+    "crates/shed-server/src/events.rs",
+    "crates/shed-server/src/registry/io.rs",
+    "crates/shed-server/src/registry/load.rs",
+    "crates/shed-server/src/serve.rs",
+    "crates/shed/tests/machines/faults.rs",
 ]
 
 [[layer]]
@@ -436,7 +444,7 @@ max_file_lines = 340
 
 [[size]]
 paths = [".drover/arch.toml"]
-max_file_lines = 760
+max_file_lines = 820
 
 [[collect]]
 dir = "crates/shed/tests"
@@ -653,3 +661,39 @@ glob = "*.rs"
 [[size]]
 paths = ["crates/shed/src/cmd/account.rs"]
 max_file_lines = 30
+
+[[collect]]
+dir = "crates/shed-proto/src/machine"
+glob = "*.rs"
+
+[[size]]
+paths = [".gatekeeper/config.toml"]
+max_file_lines = 60
+
+[[size]]
+paths = ["crates/shed-proto/src/machine/link.rs"]
+max_file_lines = 100
+
+[[size]]
+paths = ["crates/shed-proto/src/machine/stats.rs"]
+max_file_lines = 160
+
+[[size]]
+paths = ["crates/shed-server/src/registry/io.rs"]
+max_file_lines = 220
+
+[[size]]
+paths = ["crates/shed/tests/machines/faults.rs"]
+max_file_lines = 340
+
+[[size]]
+paths = ["crates/shed-server/src/serve.rs"]
+max_file_lines = 380
+
+[[size]]
+paths = ["crates/shed-server/src/registry/load.rs"]
+max_file_lines = 420
+
+[[size]]
+paths = ["crates/shed-server/src/events.rs"]
+max_file_lines = 580

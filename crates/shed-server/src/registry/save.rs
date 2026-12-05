@@ -38,6 +38,7 @@ pub(super) struct Saved {
     pub(super) speaks: Option<u32>,
 }
 
+#[derive(Default)]
 pub(crate) struct Saver {
     pub(super) dirty: Arc<Notify>,
     pub(super) urgent: Arc<Notify>,
