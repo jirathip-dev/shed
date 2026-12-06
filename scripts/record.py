@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record one turn of a live agent CLI as a replay fixture, scrubbed (docs/replay.md; run by hand, never in CI).
+"""Record one turn of a live agent CLI as a replay fixture, scrubbed (docs/acp/replay.md; run by hand, never in CI).
 
     scripts/record.py acp|stream KIND OUT [--cli NAME@VERSION] -- CMD...
 
