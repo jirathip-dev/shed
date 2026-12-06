@@ -12,14 +12,17 @@ holds the channel:
 
 ```toml
 [update]
-source = "file:///path/to/forge/releases"  # http(s) or file://; default the public releases feed
+source = "file:///path/to/forge/releases"  # a GitLab feed, http(s) or file://; default https://gitlab.com/guyjrt/shed/-/releases
 enabled = true                             # false: every pass is a no-op that says so, and shed install writes no update job
 pin = "1.2.3"                              # the channel's newest version; a pass never goes past it
 ```
 
-A release is the folder `<source>/v<x.y.z>/` holding the binaries, `SHA256SUMS` and `SHA256SUMS.sig`. A
-`file://` source lists its folder; an http(s) source must answer `<source>/` with a page naming its `v<x.y.z>`
-releases. `$SHED_UPDATE_RELEASES` overrides `source`, and `$SHED_UPDATE_SIGNERS` names an allowed-signers file in
+A source ending in `/-/releases` is a GitLab release feed (the default, `https://gitlab.com/guyjrt/shed/-/releases`,
+one GitLab release per `v*` tag): shed lists the tags from the releases API
+(`<host>/api/v4/projects/<url-encoded path>/releases`) and fetches each file from
+`<source>/<tag>/downloads/<file>`. No token is sent, so a private project answers 404. Any other source is a
+folder: a release is `<source>/v<x.y.z>/` holding the binaries, `SHA256SUMS` and `SHA256SUMS.sig`; a `file://`
+source lists its folder, and an http(s) one must answer `<source>/` with a page naming its `v<x.y.z>` releases. `$SHED_UPDATE_RELEASES` overrides `source`, and `$SHED_UPDATE_SIGNERS` names an allowed-signers file in
 place of the release key built into the binary (the tests use both, with a `file://` folder and a throwaway key).
 
 ## The job
@@ -58,14 +61,14 @@ place of the release key built into the binary (the tests use both, with a `file
    session keeps running with its screen ([protocol.md](protocol.md)), and clients see their connection close.
    A serve too busy to drain is `pending`, and the next pass, now running the new binary, asks again.
 
-Each pass writes `<state dir>/update/status.json` (`at`, `current`, `ok`, `why`) and prints its line only when
+Each pass, an unreachable one included, writes `<state dir>/update/status.json` (`at`, `current`, `ok`, `why`) and prints its line only when
 it differs from the last one (or on a terminal), so the job's log holds changes only. One pass runs at a time
 (`<state dir>/update/lock`).
 
 ```console
 $ shed self-update --dry-run
 current  e55a367, serve e55a367
-source   https://github.com/jirathip-dev/shed/releases/download
+source   https://gitlab.com/guyjrt/shed/-/releases
 target   v0.2.0
 would    fetch shed-aarch64-apple-darwin, verify, check, swap, hand over
 $ shed self-update --pause
@@ -73,7 +76,8 @@ $ shed self-update --resume
 ```
 
 `shed doctor`'s `update` row shows the last pass and the source, says `off` when `enabled = false`, and fails on
-a `rejected` or `deferred` one with its reason.
+a `rejected`, `deferred` or `unreachable` one with its reason (an unreachable one names the URL and the error,
+for example a 404).
 A serve from before the handover cannot take over: run `shed install` once, which restarts it cold.
 
 ## Clients

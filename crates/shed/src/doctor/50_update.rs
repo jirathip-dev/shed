@@ -16,7 +16,7 @@ pub(super) fn rows(cx: &Checks<'_>) -> Vec<Row> {
     };
     let update = &cx.update;
     let update = on_disk(update, &update.status()).and_then(|_| match crate::update::last(cx.paths) {
-        Some(why) if why.starts_with("rejected") || why.starts_with("deferred") => {
+        Some(why) if ["rejected", "deferred", "unreachable"].iter().any(|w| why.starts_with(w)) => {
             Err(format!("{why}; source {source}; see docs/self-update.md"))
         }
         why => Ok(format!(

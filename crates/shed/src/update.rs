@@ -45,21 +45,38 @@ impl fmt::Display for Unreachable {
 
 impl std::error::Error for Unreachable {}
 
+fn unreachable(url: &str, why: &dyn fmt::Display) -> Unreachable {
+    Unreachable(format!("update source {url}: {why}"))
+}
+
+fn get(url: &str) -> Result<String, Unreachable> {
+    let ran = runner::output("curl", ["-fsSL", url], &[]);
+    let ran = ran.map_err(|e| unreachable(url, &format!("curl: {e}")))?;
+    if !ran.status.success() {
+        let err = String::from_utf8_lossy(&ran.stderr);
+        return Err(unreachable(url, &err.trim()));
+    }
+    Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
+}
+
+fn gitlab_tags(project: &str) -> Result<Vec<String>, Unreachable> {
+    let (scheme, rest) = project.split_once("://").unwrap_or(("https", project));
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let id = path.replace('/', "%2F");
+    let url = format!("{scheme}://{host}/api/v4/projects/{id}/releases?per_page=100");
+    let list: Vec<Value> = serde_json::from_str(&get(&url)?).map_err(|e| unreachable(&url, &e))?;
+    let tags = list.iter().filter_map(|r| r.get("tag_name")?.as_str());
+    Ok(tags.map(str::to_owned).collect())
+}
+
 fn releases(source: &str) -> Result<Vec<Version>, Unreachable> {
-    let unreachable =
-        |url: &str, why: &dyn fmt::Display| Unreachable(format!("update source {url}: {why}"));
     let names: Vec<String> = if let Some(dir) = source.strip_prefix("file://") {
         let entries = fs::read_dir(dir).map_err(|e| unreachable(source, &e))?;
         (entries.filter_map(|e| e.ok()?.file_name().into_string().ok())).collect()
+    } else if let Some(project) = source.strip_suffix("/-/releases") {
+        gitlab_tags(project)?
     } else {
-        let url = format!("{source}/");
-        let ran = runner::output("curl", ["-fsSL", &url], &[]);
-        let ran = ran.map_err(|e| unreachable(&url, &format!("curl: {e}")))?;
-        if !ran.status.success() {
-            let err = String::from_utf8_lossy(&ran.stderr);
-            return Err(unreachable(&url, &err.trim()));
-        }
-        let page = String::from_utf8_lossy(&ran.stdout);
+        let page = get(&format!("{source}/"))?;
         let words = page.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'));
         words.map(str::to_owned).collect()
     };

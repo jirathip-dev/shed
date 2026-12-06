@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -731,4 +732,147 @@ fn stage_swap_and_back_keep_the_old_binary_until_the_new_one_answers() {
     assert_eq!(t.caller.install_back(&t.dest()).expect("back"), only_live);
     let again = t.caller.install_back(&t.dest()).expect_err("no prev left");
     assert_eq!(again.code(), Some(ErrorCode::Unstaged), "{again}");
+}
+
+fn gitlab_answer(releases: &Path, path: &str) -> Option<Vec<u8>> {
+    if path == "/api/v4/projects/guyjrt%2Fshed/releases?per_page=100" {
+        let tags: Vec<serde_json::Value> = std::fs::read_dir(releases)
+            .expect("releases")
+            .map(|e| e.expect("entry").file_name().into_string().expect("utf-8"))
+            .map(|tag| serde_json::json!({"tag_name": tag, "name": tag}))
+            .collect();
+        return Some(serde_json::to_vec(&tags).expect("JSON"));
+    }
+    let rest = path.strip_prefix("/guyjrt/shed/-/releases/")?;
+    let (tag, file) = rest.split_once("/downloads/")?;
+    std::fs::read(releases.join(tag).join(file)).ok()
+}
+
+fn gitlab(releases: PathBuf, private: bool) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bound");
+    let port = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        for mut conn in listener.incoming().map_while(Result::ok) {
+            let mut reader = BufReader::new(conn.try_clone().expect("clone"));
+            let mut request = String::new();
+            reader.read_line(&mut request).expect("request line");
+            let mut header = String::from("-");
+            while !header.trim().is_empty() {
+                header.clear();
+                reader.read_line(&mut header).expect("a header");
+            }
+            let path = request.split_whitespace().nth(1).unwrap_or_default();
+            let found = (!private).then(|| gitlab_answer(&releases, path)).flatten();
+            let (status, body) = match found {
+                Some(body) => ("200 OK", body),
+                None => (
+                    "404 Not Found",
+                    br#"{"message":"404 Project Not Found"}"#.to_vec(),
+                ),
+            };
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            conn.write_all(head.as_bytes()).expect("head");
+            conn.write_all(&body).expect("body");
+        }
+    });
+    format!("http://127.0.0.1:{port}/guyjrt/shed/-/releases")
+}
+
+#[test]
+fn a_gitlab_feed_takes_v_tags_from_its_api_never_a_build_and_honours_the_pin() {
+    let host = Host::new("update-gitlab");
+    let feed = gitlab(host.dir.join("releases"), false);
+    for by in [1, 2] {
+        let stamped = host.stamped(&newer(by));
+        host.release(&format!("v{}", newer(by)), &stamped, None);
+    }
+    let main = host.stamped_as(&newer(3), "3a1b000");
+    host.release("build-3a1b000", &main, None);
+    let gitlab = |args: &[&str]| {
+        let mut shed = host.command(args);
+        shed.env("SHED_UPDATE_RELEASES", &feed);
+        shed.output().expect("runs")
+    };
+
+    let dry = gitlab(&["self-update", "--dry-run"]);
+    assert!(dry.status.success(), "{dry:?}");
+    let dry = says(&dry);
+    assert!(dry.contains(&format!("source   {feed}\n")), "{dry}");
+    assert!(dry.contains(&format!("target   v{}\n", newer(2))), "{dry}");
+
+    let pin = newer(1);
+    let config = format!("[update]\npin = \"{pin}\"\n");
+    std::fs::write(host.dir.join("config.toml"), config).expect("config");
+    let out = gitlab(&["self-update"]);
+    assert!(out.status.success(), "{out:?}");
+    let line = format!("updated {VERSION} ({BUILD}) -> {pin} ({})", host.main);
+    assert!(says(&out).contains(&line), "{out:?}");
+    assert!(
+        host.version().contains(&format!("{pin} (")),
+        "{}",
+        host.version()
+    );
+}
+
+#[test]
+fn a_gitlab_release_without_its_signature_is_refused() {
+    let host = Host::new("update-gitlab-unsigned");
+    let feed = gitlab(host.dir.join("releases"), false);
+    let tag = format!("v{}", newer(1));
+    host.release(&tag, &host.stamped(&newer(1)), None);
+    let at = host.dir.join("releases").join(&tag);
+    std::fs::remove_file(at.join("SHA256SUMS.sig")).expect("unsigned");
+    let before = host.version();
+
+    let mut shed = host.command(&["self-update"]);
+    let out = shed
+        .env("SHED_UPDATE_RELEASES", &feed)
+        .output()
+        .expect("runs");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let line = format!("rejected: {tag}: UNSTAGED: signature: SHA256SUMS.sig");
+    assert!(says(&out).contains(&line), "{out:?}");
+    assert_eq!(host.version(), before, "the live binary stays");
+}
+
+#[test]
+fn doctor_names_an_unreachable_gitlab_feed_and_its_error() {
+    let host = Host::new("update-gitlab-private");
+    let feed = gitlab(host.dir.join("releases"), true);
+    let installed = host.shed(&["install"]);
+    assert!(installed.status.success(), "{installed:?}");
+    let with_feed = |args: &[&str]| {
+        let mut shed = host.command(args);
+        shed.env("SHED_UPDATE_RELEASES", &feed);
+        shed.output().expect("runs")
+    };
+
+    let out = with_feed(&["self-update"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let api = feed.replace(
+        "/guyjrt/shed/-/releases",
+        "/api/v4/projects/guyjrt%2Fshed/releases?per_page=100",
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.starts_with(&format!("shed: update source {api}: ")),
+        "{err}"
+    );
+
+    let report = says(&with_feed(&["doctor"]));
+    let row = report
+        .lines()
+        .find(|l| l.contains(" update "))
+        .unwrap_or_default();
+    assert!(
+        row.starts_with(&format!(
+            "FAIL  update   unreachable: update source {api}: "
+        )),
+        "{report}"
+    );
+    assert!(row.contains("404"), "{row}");
+    assert!(row.contains(&format!("; source {feed};")), "{row}");
 }

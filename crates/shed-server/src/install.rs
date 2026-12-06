@@ -57,8 +57,17 @@ fn curl(url: &str) -> Result<Vec<u8>, String> {
     ran.status.success().then_some(ran.stdout).ok_or(err)
 }
 
+fn url(src: &Source, file: &str) -> String {
+    let (releases, tag) = (&src.releases, &src.tag);
+    if releases.ends_with("/-/releases") {
+        format!("{releases}/{tag}/downloads/{file}")
+    } else {
+        format!("{releases}/{tag}/{file}")
+    }
+}
+
 fn sums(src: &Source) -> Result<Vec<u8>, RpcError> {
-    let sums = curl(&format!("{}/{}/SHA256SUMS", src.releases, src.tag));
+    let sums = curl(&url(src, "SHA256SUMS"));
     sums.map_err(|why| RpcError::new(ErrorCode::NoRelease, format!("{}: {why}", src.tag)))
 }
 
@@ -96,8 +105,8 @@ fn verify(signers: &Path, sums: &Path, sig: &Path) -> Result<(), String> {
 
 fn signed(src: &Source, signers: &Path, dest: &Path) -> Result<Release, RpcError> {
     let text = sums(src)?;
-    let url = format!("{}/{}/SHA256SUMS.sig", src.releases, src.tag);
-    let sig = curl(&url).map_err(|e| unstaged("signature", format!("SHA256SUMS.sig: {e}")))?;
+    let sig = curl(&url(src, "SHA256SUMS.sig"))
+        .map_err(|e| unstaged("signature", format!("SHA256SUMS.sig: {e}")))?;
     let (sums_at, sig_at) = (beside(dest, ".sums"), beside(dest, ".sig"));
     let checked = fs::write(&sums_at, &text)
         .and_then(|()| fs::write(&sig_at, sig))
@@ -160,8 +169,7 @@ fn fetch(p: &Stage, signers: Option<&Path>, part: &Path) -> Result<(), RpcError>
     };
     let want = release.assets.get(&asset);
     let want = want.ok_or_else(|| unstaged("asset", format!("SHA256SUMS names no {asset}")))?;
-    let url = format!("{}/{}/{asset}", p.source.releases, p.source.tag);
-    let bytes = curl(&url).map_err(|e| unstaged("download", e))?;
+    let bytes = curl(&url(&p.source, &asset)).map_err(|e| unstaged("download", e))?;
     fs::write(part, bytes).map_err(|e| unstaged("download", e))?;
     let got = sha256(part).map_err(|e| unstaged("checksum", e))?;
     if got != *want {

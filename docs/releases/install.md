@@ -11,7 +11,7 @@ chmod 755 "$a" && "./$a" --version && mv "$a" ~/.local/bin/shed
 ```
 
 This manual install is the only one: once the binary is in place, `shed install` adds the job that keeps it on
-the newest signed `v<semver>` release of the `[update] source` channel, and handing serve over keeps the terminals running ([self-update.md](../self-update.md)).
+the newest signed `v<semver>` release of the `[update] source` channel (by default the GitLab feed `https://gitlab.com/guyjrt/shed/-/releases`), and handing serve over keeps the terminals running ([self-update.md](../self-update.md)).
 
 A machine link runs `ssh <target> …` through the remote's non-login shell, which may not have `~/.local/bin` on
 its `PATH`. The link runs `shed` from that `PATH` when it is there, else `~/.local/bin/shed`; with neither, the dial

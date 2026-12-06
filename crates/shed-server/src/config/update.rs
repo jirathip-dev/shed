@@ -13,7 +13,7 @@ struct File {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Update {
-    /// The releases feed, http(s) or `file://`, one `v<semver>` folder per release.
+    /// The releases feed: a GitLab project's `<project>/-/releases`, or an http(s) or `file://` folder of `v<semver>` folders.
     pub source: String,
     /// `false`: every pass is a no-op and `shed install` writes no update job.
     pub enabled: bool,
@@ -24,7 +24,7 @@ pub struct Update {
 impl Default for Update {
     fn default() -> Self {
         Self {
-            source: "https://github.com/jirathip-dev/shed/releases/download".to_owned(),
+            source: "https://gitlab.com/guyjrt/shed/-/releases".to_owned(),
             enabled: true,
             pin: None,
         }
