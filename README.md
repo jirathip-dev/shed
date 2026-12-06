@@ -1,4 +1,4 @@
-# shed
+# <img src="assets/logo/shed.svg" width="48" height="48" alt=""> shed
 
 A small runtime that keeps coding-agent terminals alive, reads their screens and reports their state.
 Every lane docks in a shed and keeps running there, across restarts and machines.

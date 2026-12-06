@@ -37,7 +37,13 @@ struct Cli {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let cli = Cli::try_parse().unwrap_or_else(|e| {
+        if e.kind() == clap::error::ErrorKind::DisplayVersion {
+            out::banner();
+        }
+        e.exit()
+    });
+    match run(cli) {
         Ok(code) => code,
         Err(e) => {
             out::err(format_args!("shed: {e:#}"));

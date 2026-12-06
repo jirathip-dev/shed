@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 mod attach;
+mod banner;
 #[path = "../common/mod.rs"]
 mod common;
 mod family;
