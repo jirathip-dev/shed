@@ -8,7 +8,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 fail() { echo "gitlab-release-test: $*" >&2; exit 1; }
-mkdir -p "$t/bin" "$t/registry" "$t/repo" "$t/home"
+mkdir -p "$t/bin" "$t/registry" "$t/repo" "$t/fakehome"
 cat > "$t/bin/curl" <<'EOF'
 #!/bin/sh
 echo "$*" | tr '\n' ' ' >> "$T/curl.log" && echo >> "$T/curl.log"
@@ -48,15 +48,15 @@ EOF
 printf '#!/bin/sh\necho "$1" >> "$T/sleep.log"\n' > "$t/bin/sleep"
 chmod +x "$t/bin/curl" "$t/bin/release-cli" "$t/bin/sleep"
 printf '# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-12-06\n\n### Added\n\n- one\n\n## [0.0.9] - 2026-11-01\n\n- old\n' > "$t/repo/CHANGELOG.md"
-run() { (cd "$t/repo" && env T="$t" HOME="$t/home" PATH="${P:-$t/bin:$PATH}" CI_COMMIT_TAG="$1" CI_JOB_TOKEN=job-token \
+run() { (cd "$t/repo" && env T="$t" HOME="$t/fakehome" PATH="${P:-$t/bin:$PATH}" CI_COMMIT_TAG="$1" CI_JOB_TOKEN=job-token \
 	CI_API_V4_URL=https://gitlab.example/api/v4 CI_PROJECT_ID=7 sh "$root/scripts/gitlab-release.sh"); }
 
 ! run v0.1.0 2> "$t/err" || fail "no signed build passed"
-grep -qF "$t/home/forge/releases/shed/v0.1.0/SHA256SUMS.sig did not appear within 30 min" "$t/err" || fail "the timeout names no path: $(cat "$t/err")"
+grep -qF "$t/fakehome/forge/releases/shed/v0.1.0/SHA256SUMS.sig did not appear within 30 min" "$t/err" || fail "the timeout names no path: $(cat "$t/err")"
 [ "$(wc -l < "$t/sleep.log" | tr -d ' ')" = 60 ] && [ "$(sort -u "$t/sleep.log")" = 30 ] || fail "the wait is not 60 polls of 30 s"
 [ ! -e "$t/curl.log" ] && [ ! -e "$t/release-cli.log" ] || fail "a timed-out job uploaded or released"
 
-d="$t/home/forge/releases/shed/v0.1.0"
+d="$t/fakehome/forge/releases/shed/v0.1.0"
 mkdir -p "$d"
 printf 'bin\000\001\377\r\n' > "$d/shed-aarch64-apple-darwin"
 printf 'script' > "$d/shed-fake-link.py"
@@ -82,8 +82,8 @@ sed -i.bak '/SHA256SUMS.sig$/d' "$t/links-v0.1.0"
 run v0.1.0 > "$t/out" || fail "a rerun with a missing link failed"
 [ "$(grep -c . "$t/links-v0.1.0")" = 4 ] && grep -q 'SHA256SUMS.sig$' "$t/links-v0.1.0" || fail "a rerun did not add only the missing link"
 
-mkdir -p "$t/home/forge/releases/shed/v0.2.0"
-printf 'sig\n' > "$t/home/forge/releases/shed/v0.2.0/SHA256SUMS.sig"
+mkdir -p "$t/fakehome/forge/releases/shed/v0.2.0"
+printf 'sig\n' > "$t/fakehome/forge/releases/shed/v0.2.0/SHA256SUMS.sig"
 run v0.2.0 > "$t/out" || fail "a tag with no CHANGELOG section failed"
 [ "$(cat "$t/release-v0.2.0")" = "shed v0.2.0" ] || fail "the default notes are wrong: $(cat "$t/release-v0.2.0")"
 
