@@ -1,2 +1,1 @@
-# The release signing key's public half (#637, docs/releases/pipeline.md): one line, `shed-release <type> <key>`.
-# Until the owner adds it, every v tag's signing step fails and that release publishes nothing.
+shed-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINd1XZz1GTql4aKcGO8b03nlHmbouJuQ0YTqh/OcXxm1

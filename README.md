@@ -5,7 +5,7 @@ Every lane docks in a shed and keeps running there, across restarts and machines
 
 > **Status: experimental, unreleased (0.0.0).** The v0.1 commands below work; build and install from source with
 > `scripts/install.sh`. Built to be one runtime option for
-> [herdsman](https://github.com/jirathip-dev/herdsman) (`runtime = "shed"`) next to herdr.
+> drover (formerly herdsman; `runtime = "shed"`) next to herdr.
 
 ## Why
 
@@ -41,7 +41,7 @@ shed is the core runtime under the agents. Its job:
 - host and process stats;
 - the server as a user service, and its self-update;
 - accounts and credentials, the token proxy, usage monitoring, and every provider fact as catalog data
-  ([#256](https://github.com/jirathip-dev/shed/issues/256), the accounts ADR).
+  (#256, the accounts ADR).
 
 The v0.1 commands:
 
