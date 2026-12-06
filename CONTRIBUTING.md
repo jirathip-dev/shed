@@ -10,7 +10,9 @@ It runs every CI gate through the pinned [gatekeeper](https://github.com/jirathi
 itself and its tools: its core and rust packs (fmt, clippy, the banned APIs, cargo-deny, arch-check,
 hygiene, actionlint) and shed's own gates in `.gatekeeper/gates/` (tests, docs, generated files, benches). One gate
 runs alone with `--gate`, e.g. `./.gatekeeper/run check --gate rust/clippy`; `./.gatekeeper/run list` lists them.
-The toolchain is the MSRV pinned in `rust-toolchain.toml`; CI also tests stable.
+The toolchain is the MSRV pinned in `rust-toolchain.toml`. CI is the same command: drover's local forge runs
+it at each PR head on the fleet's host and mirrors `staging`, `main` and the tags to
+[GitLab](https://gitlab.com/guyjrt/shed), shed's public home.
 
 ## Pull requests
 

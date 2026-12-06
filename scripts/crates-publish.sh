@@ -4,7 +4,7 @@
 # publishing's: the job's OIDC id token (CRATES_IO_ID_TOKEN, audience crates.io) traded for a short-lived token, revoked at exit.
 set -eu
 api=https://crates.io/api/v1
-agent="shed-publish (https://github.com/jirathip-dev/shed)"
+agent="shed-publish (https://gitlab.com/guyjrt/shed)"
 
 version() { id=$(cargo pkgid --locked -p "$1"); echo "${id##*[#@]}"; }
 

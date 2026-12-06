@@ -10,11 +10,11 @@ starts no process: the caller passes the socket, does its own retry sleeps and i
 
 ```toml
 [dependencies]
-shed-client = { git = "https://github.com/jirathip-dev/shed", rev = "<rev>" }
-shed-catalog = { git = "https://github.com/jirathip-dev/shed", rev = "<rev>" }   # the agent records
+shed-client = { git = "https://gitlab.com/guyjrt/shed.git", rev = "<rev>" }
+shed-catalog = { git = "https://gitlab.com/guyjrt/shed.git", rev = "<rev>" }   # the agent records
 
 [dev-dependencies]
-shed-client = { git = "https://github.com/jirathip-dev/shed", rev = "<rev>", features = ["fake"] }
+shed-client = { git = "https://gitlab.com/guyjrt/shed.git", rev = "<rev>", features = ["fake"] }
 ```
 
 Pin both crates at one rev; `shed_client::proto` re-exports the protocol types, so add no `shed-proto` of
