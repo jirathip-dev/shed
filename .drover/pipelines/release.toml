@@ -1,14 +1,9 @@
 # shed's release (docs/releases/pipeline.md): each merge into staging or main builds and signs shed on the Mac, and
 # once the owner approves the run card, drover publishes what the steps kept under dist/ as build-<sha7> (main) or
-# build-staging-<sha7> (staging) and a main run tags its client release. A v<semver> tag on main (#637) runs the same
-# steps: the version step fails a tag off the Cargo.toml version, and sign-sums signs SHA256SUMS into SHA256SUMS.sig.
-on = ["merge", "tag"]
+# build-staging-<sha7> (staging) and a main run tags its client release. A v<semver> tag is release-tag.toml's (#650):
+# no step here needs SHED_RELEASE_KEY.
+on = ["merge"]
 branch = ["staging", "main"]
-
-[[step]]
-name = "version"
-heavy = false
-run = "sh scripts/release-version.sh"
 
 [[step]]
 name = "build-macos"
@@ -22,13 +17,6 @@ timeout = "60m"
 secrets = ["MACOS_CERT_P12", "MACOS_CERT_PASSWORD", "ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID"]
 run = "sh scripts/release-sign.sh dist/shed-aarch64-apple-darwin"
 keep = ["dist/shed-aarch64-apple-darwin"]
-
-[[step]]
-name = "sign-sums"
-heavy = false
-secrets = ["SHED_RELEASE_KEY"]
-run = "t=$(sh scripts/release-version.sh) && if [ -n \"$t\" ]; then sh scripts/release-sums.sh dist; else echo 'no v tag: an internal build, not signed'; fi"
-keep = ["dist/SHA256SUMS", "dist/SHA256SUMS.sig"]
 
 [[step]]
 name = "build-linux"

@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-06
+
 ### Added
 
 - Every build carries its git sha: `shed --version`, `shed hello`, the server's ready line and `shed doctor` show
@@ -464,6 +466,9 @@ All notable changes to this project are documented here. The format follows
   main's head, and rejects one whose `SHA256SUMS.sig` does not verify against the release key built into shed.
   `[update]` in shed's config file sets `source` (http(s) or `file://`), `enabled = false` (no-op passes, no update
   job) and `pin = "<x.y.z>"`; `$SHED_UPDATE_REPO` is gone.
+- Merge runs of the release pipeline no longer need `SHED_RELEASE_KEY` (#650): a tag on main runs
+  `.drover/pipelines/release-tag.toml`, which alone signs a `v<semver>` tag's `SHA256SUMS`. The public release feed is
+  the GitLab releases of gitlab.com/guyjrt/shed, which drover's mirror fills.
 
 ### Fixed
 

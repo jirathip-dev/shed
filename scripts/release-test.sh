@@ -1,7 +1,8 @@
 #!/bin/sh
 # release-test (#637): scripts/release-sums.sh and scripts/release-version.sh against a throwaway key and repo. The
 # signed SHA256SUMS passes the documented ssh-keygen -Y verify and a changed one fails it; a key the signers file does
-# not list, or no key, leaves no SHA256SUMS; a tag off the Cargo.toml version or off main fails.
+# not list, or no key, leaves no SHA256SUMS; a tag off the Cargo.toml version or off main fails. Only the tag pipeline
+# needs SHED_RELEASE_KEY (#650): a merge run goes green without it.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d)
@@ -35,4 +36,7 @@ g tag -d v0.2.0 >/dev/null && g tag v0.1.0
 [ "$(v)" = v0.1.0 ] || fail "v0.1.0 on main did not pass"
 g checkout -q -b side && g commit -q --allow-empty -m two && g tag -d v0.1.0 >/dev/null && g tag v0.1.0
 ! v || fail "a tag off main passed"
+p="$root/.drover/pipelines"
+! grep -q '"SHED_RELEASE_KEY"' "$p/release.toml" || fail "a merge run needs SHED_RELEASE_KEY"
+grep -qx 'on = \["tag"\]' "$p/release-tag.toml" && grep -q '"SHED_RELEASE_KEY"' "$p/release-tag.toml" || fail "the tag pipeline does not sign SHA256SUMS"
 echo "release-test: ok"
