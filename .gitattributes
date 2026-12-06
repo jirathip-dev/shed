@@ -1,0 +1,3 @@
+crates/*/tests/test262/** linguist-vendored linguist-detectable=false
+crates/*/tests/perf/** linguist-detectable=false
+crates/*/tests/golden/** linguist-detectable=false
