@@ -2,7 +2,7 @@
 
 ## Summary
 
-Decision: most of the 36 files are hot because each holds a table that every feature adds a row to: API methods, error codes, server handlers, commands, doctor rows, tests, fake-agent prompts, doc sections. Each table becomes a folder with one file per row, and the build collects the folder. Three kinds of file are regenerated instead of merged (the dependency lock, the test goldens, the README command table). Large single-purpose files are split by concern. What cannot be split (package manifests, the justfile, drover's own two files) stays whole under a size limit.
+Decision: most of the 36 files are hot because each holds a table that every feature adds a row to: API methods, error codes, server handlers, commands, doctor rows, tests, fake-agent prompts, doc sections. Each table becomes a folder with one file per row, and the build collects the folder. Three kinds of file are regenerated instead of merged (the dependency lock, the test goldens, the README command table). Large single-purpose files are split by concern. What cannot be split (package manifests, the justfile, the orchestrator's own two files) stays whole under a size limit.
 Slices: (0) marks, the bench jobs and the ACP doc split, no code moved: 18 files leave the list; (1) API methods and error codes as files, API types by area; (2) server: one handler file per method, registry and settings by concern; (3) commands and doctor rows as files, README table generated; (4) tests by topic, fake-agent prompts as files, goldens regenerated; (5) terminal and screen by concern.
 Open questions: (1) run slices 1 to 3 before the queued issues that add a method or a command (#209, #217, #218) start (recommended), or after them? (2) Lists come out in file-name order, so the methods in the protocol doc, the commands in the help text and the README table become alphabetical: accept (recommended), or number the files to keep today's order?
 
@@ -40,18 +40,18 @@ Counted on staging's first-parent history since 2026-11-07 (91 commits), by the 
 - **Queued work adds rows**: #208 and #209 a method and a subcommand each, #217 and #218 the `script` method
   and command. #238 edits `service.rs`.
 - **arch-check**, at the build installed here (`48f08b4`), measures the size of any file a `[[size]]` rule names
-  (the justfile, a workflow, `.drover/arch.toml` too), applies a tighter rule beside the general one, compares a
+  (the justfile, a workflow, the repo's `arch.toml` too), applies a tighter rule beside the general one, compares a
   `generated` entry that holds a `*` file by file, and lets a new file pass a `frozen` glob. Run on a scratch repo.
 
 ## Options
 
 | | Option | Verdict |
 |---|---|---|
-| A | Mark all 36 `shared` under size limits, move nothing | no: the PRs leave drover's serial rule but still collide in the same lists |
+| A | Mark all 36 `shared` under size limits, move nothing | no: the PRs leave the orchestrator's serial rule but still collide in the same lists |
 | B | Build #116's slices 3 to 5 as written: files by domain, lists kept by hand, one line per method | no: a method still edits the same lists, a line in each, and `summary` stays one line per method |
 | C | Rows as files in folders the build collects; other files split by concern, generated, or `shared` under a limit | **chosen** |
 | D | Collect rows at link time with a registry crate | no: a new dependency, and a missing handler shows at run time, not at compile time |
-| E | Derive every stem from the wire name by renaming four `Method` variants | no: cooee and drover name `Method::Input` and `Method::Model`; the stem is the variant instead |
+| E | Derive every stem from the wire name by renaming four `Method` variants | no: cooee and the orchestrator name `Method::Input` and `Method::Model`; the stem is the variant instead |
 | F | Tests as flat files, one binary per topic (Cargo's own collection) | only for small files: about 45 binaries instead of 8 would each link the server and run one after another, against a 180 s budget |
 
 ## Decision
@@ -84,7 +84,7 @@ Counted on staging's first-parent history since 2026-11-07 (91 commits), by the 
     `.github/workflows/bench-<name>.yml`; the `arch` recipe loops over `ci/fixtures/arch-*/`, and the nested
     `arch-script-pure/*` cases move up one level to be found by it.
 12. **`shared` under a limit** for what is one concern or cannot be a folder: three manifests, the justfile,
-    `ci.yml`, drover's `rules.md` and `arch.toml`, `runner.rs`, `links.rs`, `providers.rs`,
+    `ci.yml`, the orchestrator's `rules.md` and `arch.toml`, `runner.rs`, `links.rs`, `providers.rs`,
     `providers/claude.rs`, the two protocol example files, shed-core's `lib.rs` and its terminal test, the bench
     harness, and each module file a slice leaves behind. A limit is the file's size today plus about a tenth
     (`arch.toml` gets room for the lines below). When a file is full the next feature goes in a new file.
@@ -99,23 +99,23 @@ Counted on staging's first-parent history since 2026-11-07 (91 commits), by the 
 - The order of lists changes once: methods by wire name and errors by code in the two protocol docs, commands by
   name in `--help` and the README. `shed doctor` keeps its order through numbered file names.
 - `Method` gains `route`, `input` and `needs_hello`. Nothing is removed and no wire name, type or field changes,
-  so `PROTOCOL` stays and cooee and drover build unchanged.
+  so `PROTOCOL` stays and cooee and the orchestrator build unchanged.
 - Two PRs that add the same row conflict as before (the same new file). Two that take the same error code no
-  longer conflict in git: the merged tree fails to build, naming both files, at drover's premerge check or the
+  longer conflict in git: the merged tree fails to build, naming both files, at the orchestrator's premerge check or the
   next CI run.
 - Four build scripts and their shared helper, about 220 lines (80 today), write the tables; the cap does not
   count them. The tables are in `OUT_DIR`, not in the repo: a compile error inside one points there, and names
-  the row. The scripts read only files of this repo, so cooee's and drover's git dependency on `shed-proto`
+  the row. The scripts read only files of this repo, so cooee's and the orchestrator's git dependency on `shed-proto`
   builds as before.
 - A row file has no unit tests (`use super::*` is banned there); it is tested through the socket or the CLI.
-- `just generate` also runs `cargo metadata`, `scripts/commands.py` and the golden tests, so `drover turn done`
+- `just generate` also runs `cargo metadata`, `scripts/commands.py` and the golden tests, so `orch turn done`
   and CI's gate run those once more. Not timed here.
 - Each open PR takes one update round per slice that moves a file it edits. Slice 3 waits for #238.
 - The bench jobs keep their names, so required checks match as before. Each new workflow file carries its own
   concurrency group. `ci.yml` keeps `gate`, `stable` and `idle-terminals`, the only bench that runs on a push,
   so a release waits on the same jobs as today.
-- Slice 2 rewords two lines of `.drover/rules.md` that name `shed-server/src/lib.rs` and `config.rs`.
-- `git blame` and `drover why` follow a moved file with `-M`, a split one with `-C`.
+- Slice 2 rewords two lines of the repo's `rules.md` that name `shed-server/src/lib.rs` and `config.rs`.
+- `git blame` and `orch why` follow a moved file with `-M`, a split one with `-C`.
 - Source lines: about +160 over the five slices (README, Slices).
 
 Run here, on a throwaway crate outside the repo with the workspace's clap 4.6.7 and schemars 1.2.3: a
@@ -136,7 +136,7 @@ time the golden tests add to `just generate`.
    by its letter. Or keep today's order with a two-digit prefix on every method and command file, as the doctor
    rows have.
 
-## The `.drover/arch.toml` lines
+## The `arch.toml` lines
 
 Top-level keys go before the first table and replace today's `generated` line; tables go below the existing ones.
 If a file lands over its limit, the slice's PR sets the limit to the landed size rounded up to the next ten and
@@ -155,8 +155,8 @@ generated = [
 ]
 generate = "just generate"
 shared = [
-    ".drover/arch.toml",
-    ".drover/rules.md",
+    "arch.toml",
+    "rules.md",
     ".github/workflows/ci.yml",
     "Cargo.toml",
     "justfile",
@@ -194,7 +194,7 @@ dir = "crates/shed-server/src/providers"
 glob = "*.rs"
 
 [[size]]
-paths = [".drover/rules.md", "crates/shed-core/Cargo.toml"]
+paths = ["rules.md", "crates/shed-core/Cargo.toml"]
 max_file_lines = 30
 
 [[size]]
@@ -242,7 +242,7 @@ paths = ["crates/shed-server/src/providers/claude.rs", "crates/shed/tests/acp_be
 max_file_lines = 340
 
 [[size]]
-paths = [".drover/arch.toml"]
+paths = ["arch.toml"]
 max_file_lines = 400
 ```
 

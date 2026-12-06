@@ -68,14 +68,14 @@ pub(crate) fn sample(at: u64) -> Sample {
     }
 }
 
-pub(crate) const DROVER: &str = "/home/user/.cargo/bin/drover";
+pub(crate) const ORCH: &str = "/home/user/.cargo/bin/orch";
 
 pub(crate) fn source() -> Value {
-    json!({"tool": "drover", "releases": "https://github.com/o/drover/releases/download", "tag": "build-1a2b3c4"})
+    json!({"tool": "orch", "releases": "https://example.com/orch/releases/download", "tag": "build-1a2b3c4"})
 }
 
 pub(crate) fn install(staged: Option<&str>) -> Value {
-    json!({"live": "drover 0.4.0 (4254d78)", "staged": staged, "prev": null})
+    json!({"live": "orch 0.4.0 (4254d78)", "staged": staged, "prev": null})
 }
 
 pub(crate) fn handover() -> Value {

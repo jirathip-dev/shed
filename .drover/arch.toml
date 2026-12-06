@@ -13,7 +13,7 @@ generated = [
     "skill/script/methods.md",
     "Cargo.lock",
     "crates/shed/tests/golden/**",
-    "README.md",
+    "docs/commands.md",
     "docs/acp/record-keys.md",
 ]
 generate = "sh \"$(git rev-parse --show-toplevel)/scripts/arch-gen.sh\""

@@ -4,7 +4,7 @@
 
 ## Context
 
-Drover lanes and Cooee chats sit idle, then wake. Inside the prompt cache's lifetime the wake reads the
+Orchestrator lanes and Cooee chats sit idle, then wake. Inside the prompt cache's lifetime the wake reads the
 context from the cache; past it, the wake writes the whole context again. The question: would a compact just
 before the lifetime ends (a timer) cost less than the cold re-write that happens today? The owner asked to
 measure first.
@@ -22,7 +22,7 @@ shed's records only:
 
 A **wake** is a call that came at least 300 s (the shortest lifetime shed knows) after the session's last call.
 It is **warm** when the gap is under the session's `cache_lifetime` and **cold** at or past it. A call right after
-a compact is not a wake. A **drover lane** is a session whose folder is a lane worktree (`…/work/<fleet>/<lane>`);
+a compact is not a wake. A **lane** is a session whose folder is a lane worktree (`…/work/<fleet>/<lane>`);
 the role comes from the lane name. Cost is the input side of that first call (input, cache read, cache write)
 at Anthropic's list prices per MTok: Opus 5.5 $4 input, $0.20 read, $8 1-hour write, $20 output. Every
 write in the window used the 1-hour lifetime (171,658k tokens 1 h, 0 at 5 min). The logins are plans, so the
@@ -48,9 +48,9 @@ cache does. The 8–14% still read cold is the shared system prompt and tools pr
 
 | agent | kind | warm wakes | cold wakes |
 | --- | --- | --- | --- |
-| claude (terminal) | drover lane | 4890 | 74 |
+| claude (terminal) | lane | 4890 | 74 |
 | claude (terminal) | other | 283 | 5 |
-| claude-acp | drover lane | 58 | 3 |
+| claude-acp | lane | 58 | 3 |
 | claude-acp | other | 3 | 0 |
 
 | role | warm wakes | cold wakes |

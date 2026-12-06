@@ -3,11 +3,11 @@
 ## Summary
 
 Decision: every shed flow (a terminal, a link, a machine, an account, a proxy key, and the drain #307 adds) gets its states, its facts and its rows from one data file each, and the build turns the six files into the only code that may change a state. A row says: in this state, on this fact, go there, do this, who owes the next move, by when, and which event goes out when two retries have failed. A missing row stops the build. What the states mean: a finished terminal is "exited" while shed ends what its program left behind and "gone" once nothing of it runs, and its name stays held until it is removed, expires, or a new run takes it over in one call; a machine is offline only when its link is down; a key ends only when the shed on its machine says its run is gone; an account is "switched" when it is at its limit and its runs were moved off it.
-Slices: (1) the six tables, the engine and the gap check; (2) the runner and the fact readers in shadow, with the disagreement report; then one flow at a time, each after its own shadow week and each deleting the code it replaces: (3) terminal, (4) link, (5) machine, (6) account, (7) key; (8) the old wire fields go once drover and cooee read the new ones. #307's pinned host key and drain are built on the table from their first day.
+Slices: (1) the six tables, the engine and the gap check; (2) the runner and the fact readers in shadow, with the disagreement report; then one flow at a time, each after its own shadow week and each deleting the code it replaces: (3) terminal, (4) link, (5) machine, (6) account, (7) key; (8) the old wire fields go once the orchestrator and cooee read the new ones. #307's pinned host key and drain are built on the table from their first day.
 Owner answers (2026-11-23): (1) shed ends the processes a program leaves behind when it exits; children started with `outlive` are spared. (2) A flow takes over on its clean shadow report, through the normal review. (3) The cap raise of about 700 lines is its own issue, filed when slice 1 starts; about 150 of them come back by slice 8.
 
 **Status:** accepted by the owner, 2026-11-23 (proposed by the architect lane the same day), read on shed staging `675ab71`. It follows the owner's
-decisions of the same day (the same as drover#1649, sized to shed). Callers, statecharts, engine, gap test,
+decisions of the same day (the same as an orchestrator issue, sized to shed). Callers, statecharts, engine, gap test,
 shadow week and slices: [README.md](README.md). Facts and tables: [tables.md](tables.md). Types:
 [shapes.md](shapes.md).
 
@@ -43,7 +43,7 @@ ADR decides the table's form, where it lives, what every row is, and how it is r
 
 | | option | verdict |
 |---|---|---|
-| A | A statechart document beside the code, as drover's `STATES` was | not driving anything is what failed: the code and the chart drift, and nothing notices a pair with no actor |
+| A | A statechart document beside the code, as the orchestrator's `STATES` was | not driving anything is what failed: the code and the chart drift, and nothing notices a pair with no actor |
 | B | One exhaustive Rust `match` per flow | the compiler finds gaps, but it is code paths: no owner, time or escalation per row, nothing a report or a chart can read, and shadow cannot name the row that disagreed |
 | C | Rows as Rust constants in one file | typed, but one file every flow's PR edits, and about 700 lines against the cap |
 | D | **One data file per flow, turned into enums and rows by the build step** | chosen: the rows are data a person, a chart and the report all read; a flow's PR edits its own file; shed-proto already builds `Method` and `ErrorCode` from `methods/*.md` and `errors/*.md` this way |
@@ -67,7 +67,7 @@ ADR decides the table's form, where it lives, what every row is, and how it is r
 
 | | option | verdict |
 |---|---|---|
-| J | A watchdog beside the table (drover's `undriven.rs`) | it notices afterwards, and has no row to name |
+| J | A watchdog beside the table (the orchestrator's `undriven.rs`) | it notices afterwards, and has no row to name |
 | K | A fall-back state named inside each row | a second transition hidden in a column the gap check cannot see |
 | L | **The clock is a source: after the retries it feeds the fact `gave_up`, and that pair has a row like any other** | chosen: what happens after an escalation is in the table, and a state with no `gave_up` row is a gap |
 
@@ -77,7 +77,7 @@ ADR decides the table's form, where it lives, what every row is, and how it is r
 |---|---|---|
 | M | `gone` = lost in a restart, `exited` = seen to exit | two words for "it ended"; neither says whether anything still runs, which is what a key, a wip save and a VM delete need to know |
 | N | `gone` = removed from the list | then `gone` and "name freed" are one thing, and the key rule "ends when gone" would mean "never while anyone forgot to `rm`" |
-| O | **`exited` = the program ended, shed is ending what it left; `gone` = the process table shows nothing of it; the name is freed by `rm`, by expiry or by `run --replace`** | chosen: each word is one observable fact, and drover#1366's own wording ("a key ends only after its process is confirmed gone") becomes a row |
+| O | **`exited` = the program ended, shed is ending what it left; `gone` = the process table shows nothing of it; the name is freed by `rm`, by expiry or by `run --replace`** | chosen: each word is one observable fact, and an orchestrator issue's own wording ("a key ends only after its process is confirmed gone") becomes a row |
 
 **What a key is bound to**
 
@@ -128,17 +128,17 @@ Each symptom, with what happens to it and the rows that do it.
 
 | root cause | symptom | verdict | rows |
 |---|---|---|---|
-| 1. A finished terminal is ambiguous | drover#1597: `done` counts as live | fixed on shed's side: `done` and `asleep` are states of their own, in `ls` and in `machine.stats`'s counts. What drover does with a `done` lane past its stall time is a row of drover#1649 | T16, T17 |
-| | drover#1545: an extended round waits behind a same-name `done` lane | fixed: the refusal names the holder's state, so drover's row kills a `done` holder and replaces it in one retry-safe `run`. Its amendment's real loop (a start refused over a host wrongly offline, then a stale pending marker) is fixed by run ids and by root cause 2's rows | T11, T10, T28, T35; M14 |
-| | drover#1598: `NAME_TAKEN` instead of the message | fixed: the refusal carries the state and the run id, and input to a `running`, `done` or `asleep` holder is a row. Choosing to send is drover#1571's | T11; T14, T19, T22 |
-| 2. Up or down is not one fact | drover#1623: stuck offline while up | moot as filed: the stale fact was drover's own `cloud-stop` reading, which goes with drover#1567 and drover#1644. Its twin in shed is fixed: a dial is cut at 15 s, dialing never stops, and the first good dial is `up` at once | L2, L5, L7; L1, L4; M14 |
-| | drover#1510: one slow handshake marks a host offline (closed) | fixed: late is `slow`, never down; a drop is `reconnecting`; `down` needs three failed dials in about a minute; a machine is `offline` only from `link_down` | L10, L11, L13, L7; M5 |
-| | drover#1544: a stale `HOST_OFFLINE` (closed) | fixed: `offline` ends at the link's first `up`, with no cache between, and `machine stats --on`'s own dial, which could say offline while the link was up, is deleted | M14; slice 4 |
-| | drover#1254: a hung connect blocks the pass (closed) | fixed: 30 s of silence is `hung`, and the cut returns every waiting call; a late call fails alone at its deadline and later calls get a fresh connection; a call to a link that is not up is answered at once | L12, L13, L11 |
+| 1. A finished terminal is ambiguous | an orchestrator issue: `done` counts as live | fixed on shed's side: `done` and `asleep` are states of their own, in `ls` and in `machine.stats`'s counts. What the orchestrator does with a `done` lane past its stall time is a row of the orchestrator's table | T16, T17 |
+| | an orchestrator issue: an extended round waits behind a same-name `done` lane | fixed: the refusal names the holder's state, so the orchestrator's row kills a `done` holder and replaces it in one retry-safe `run`. Its amendment's real loop (a start refused over a host wrongly offline, then a stale pending marker) is fixed by run ids and by root cause 2's rows | T11, T10, T28, T35; M14 |
+| | an orchestrator issue: `NAME_TAKEN` instead of the message | fixed: the refusal carries the state and the run id, and input to a `running`, `done` or `asleep` holder is a row. Choosing to send is the orchestrator's | T11; T14, T19, T22 |
+| 2. Up or down is not one fact | an orchestrator issue: stuck offline while up | moot as filed: the stale fact was the orchestrator's own `cloud-stop` reading, which goes with the orchestrator's adoption. Its twin in shed is fixed: a dial is cut at 15 s, dialing never stops, and the first good dial is `up` at once | L2, L5, L7; L1, L4; M14 |
+| | an orchestrator issue: one slow handshake marks a host offline (closed) | fixed: late is `slow`, never down; a drop is `reconnecting`; `down` needs three failed dials in about a minute; a machine is `offline` only from `link_down` | L10, L11, L13, L7; M5 |
+| | an orchestrator issue: a stale `HOST_OFFLINE` (closed) | fixed: `offline` ends at the link's first `up`, with no cache between, and `machine stats --on`'s own dial, which could say offline while the link was up, is deleted | M14; slice 4 |
+| | an orchestrator issue: a hung connect blocks the pass (closed) | fixed: 30 s of silence is `hung`, and the cut returns every waiting call; a late call fails alone at its deadline and later calls get a fresh connection; a call to a link that is not up is answered at once | L12, L13, L11 |
 | | shed#195: `state` hangs instead of giving up (closed) | fixed by its own 2 s deadline; the rule is now general: no call over a link without one | L11 |
-| 3. A key's life follows a guess | drover#1253, drover#1366: a lane judged dead loses its key (closed) | moot once drover#1567 retires drover's proxy: drover ends no key. The same class in shed is fixed: a key in use ends only on the owning shed's answer that its run is gone | K6, K7 |
+| 3. A key's life follows a guess | orchestrator issues: a lane judged dead loses its key (closed) | moot once the orchestrator retires its proxy: the orchestrator ends no key. The same class in shed is fixed: a key in use ends only on the owning shed's answer that its run is gone | K6, K7 |
 | | 2026-11-23: `401 lane key ended` under running lanes | fixed: a `run` whose answer was lost is looked for, not revoked; facts are matched by run id, so an old lane's end cannot hit the new lane's key; no answer ends nothing. Shadow's `action` lines will count how often today's code ends a key the table would keep | K3, K6, K7 |
-| 4. The machine list is not reconciled | drover#1616: the list was emptied and nothing re-added it (closed in drover, which now re-adds each pass) | fixed at the source: a removal is one logged step with who asked; adding twice is once; the file and the links are compared each minute; a removed machine's keys do not end, so a re-add resumes its lanes; a lost `rm` no longer leaves `NAME_TAKEN` | M9, M1, M7; K7; T28, T35 |
+| 4. The machine list is not reconciled | an orchestrator issue: the list was emptied and nothing re-added it (closed in the orchestrator, which now re-adds each pass) | fixed at the source: a removal is one logged step with who asked; adding twice is once; the file and the links are compared each minute; a removed machine's keys do not end, so a re-add resumes its lanes; a lost `rm` no longer leaves `NAME_TAKEN` | M9, M1, M7; K7; T28, T35 |
 
 ## Consequences
 
@@ -166,8 +166,8 @@ Each symptom, with what happens to it and the rows that do it.
   180 lines inside it.
 - Timings are constants in the rows (180 s to start, 10 s to end a tree, 15 s a dial, 30 s of silence, 60 s
   between dials when down). Changing one is a one-cell diff, reviewed like code. There is no setting.
-- drover#1649's table reads shed's states as its lane and host facts. The two tables share no code: shed's
-  ends at the event, drover's starts there.
+- The orchestrator's table reads shed's states as its lane and host facts. The two tables share no code: shed's
+  ends at the event, the orchestrator's starts there.
 - #307's ADR stands. Its slice 2 writes the drain flow's file and the three `draining` rows rather than a flag
   with its own checks; its slice 1's pinned key is what makes `refused` over a key observable.
 
@@ -178,7 +178,7 @@ files in another, the chart is generated. Two files many PRs edit lose their sta
 from this work: `crates/shed-server/src/links.rs` (slice 4) and `crates/shed-server/src/registry/mod.rs`
 (slice 3).
 
-The impl lane adds these `.drover/arch.toml` lines.
+The impl lane adds these lines to the repo's `arch.toml`.
 
 Slice 1, in `generated = [...]` and below it:
 

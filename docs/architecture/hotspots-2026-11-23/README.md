@@ -4,9 +4,9 @@
 
 Decision: the 24 files are hot for four reasons. Eight still hold a list that every feature adds a line to (the keys of an agent record, the client's call per API method, which methods a script may call, the example per method, and a copy of that last list in a doc): each becomes a folder with one file per entry that the build collects, as API methods and commands already are. Eight are one large file that an epic (accounts, hosts, lanes) kept editing: each is split by concern. One doc is split by topic. Six are small or one concern and stay whole under a size limit. One is already deleted.
 Slices: (0) marks, the releases doc by topic, the copied list deleted: 8 files leave the list, no product code moves; (1) shed-proto's lists as files; (2) shed-proto's account and terminal types by concern; (3) the client's calls as files; (4) each built-in agent record as a folder of parts; (5) the account store, checks and server code by concern; (6) starting a run, the lane and the ACP driver by concern.
-Open questions: (1) the client's calls become small files that a build step joins back into the one interface drover and cooee import, so both build unchanged (recommended); the plainer layout, one small interface per area, would change an import line in both repos: which? (2) each run option still reaches the lane's own process as its own variable; one typed value would end that but changes how saved terminals restart, so it is not in this plan: file it as its own issue?
+Open questions: (1) the client's calls become small files that a build step joins back into the one interface the orchestrator and cooee import, so both build unchanged (recommended); the plainer layout, one small interface per area, would change an import line in both repos: which? (2) each run option still reaches the lane's own process as its own variable; one typed value would end that but changes how saved terminals restart, so it is not in this plan: file it as its own issue?
 
-Status: proposed (architect lane, 2026-11-29), read on staging `3daac343`. The decision and the `.drover/arch.toml`
+Status: proposed (architect lane, 2026-11-29), read on staging `3daac343`. The decision and the repo's `arch.toml`
 lines: [adr.md](adr.md). File formats and file maps: [shapes.md](shapes.md). Who may call whom:
 [boundaries.md](boundaries.md). It continues [the plan of 2026-11-16](../hotspots-2026-11-16/README.md), whose rule
 (a row is a file) and whose collector (`build/collect.rs`) it reuses.
@@ -53,7 +53,7 @@ fixtures that name every field of `Account`.
 
 Counts are the issue's: merged PRs / conflict-predicted / update rounds, of 111 merged PRs in 14 days. Why each is
 hot was counted on staging's first-parent history since 2026-11-15, by the function each hunk falls in. "shared ≤ N"
-is drover's mark for a file many PRs touch by nature, held under N lines.
+is the orchestrator's mark for a file many PRs touch by nature, held under N lines.
 
 | file | counts | why it is hot | after | slice |
 |---|---|---|---|---|

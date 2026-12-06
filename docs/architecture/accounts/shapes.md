@@ -141,7 +141,7 @@ New error codes:
 ## The record's new keys
 
 `crates/shed-catalog/providers/claude.toml`, added lines. The values are today's facts from cooee
-(`providers/claude.rs`) and drover (`providers/claude.rs`, `proxy.rs`), except `token.prefix`.
+(`providers/claude.rs`) and the orchestrator (`providers/claude.rs`, `proxy.rs`), except `token.prefix`.
 
 ```toml
 setup_files = ["CLAUDE.md", "settings.json", "rules", "agents", "commands", "skills", "plugins"]

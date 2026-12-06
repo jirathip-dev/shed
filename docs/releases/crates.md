@@ -1,6 +1,6 @@
 # crates.io releases (#640)
 
-shed-proto and shed-client are on crates.io, so drover, cooee and any other client depend on
+shed-proto and shed-client are on crates.io, so an orchestrator, cooee and any other client depend on
 `shed-client = "0.1"` instead of a git pin. They are the only published crates: every other crate in the workspace
 stays `publish = false`.
 

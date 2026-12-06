@@ -1,7 +1,7 @@
 # The agents list and session timings
 
 `shed agents --json` and the `agents` method list every agent with a record or an installed adapter: `id`,
-`name` and `icon` (the record's, else the registry's; absent when neither has one, so a client shows the id), `source` (`built-in` or the user file), `provider` (the record, its `execute` keys absent when it has none, so a tool guard such as drover's reads the keys from here), `installed` and `medians`. `agents.match {id, text}`
+`name` and `icon` (the record's, else the registry's; absent when neither has one, so a client shows the id), `source` (`built-in` or the user file), `provider` (the record, its `execute` keys absent when it has none, so a tool guard such as an orchestrator's reads the keys from here), `installed` and `medians`. `agents.match {id, text}`
 applies an agent's limit and auth rules to text of a caller's own (a pane's screen) and returns the `limit`
 line, its `resets` time and the `auth` line, as a lane would read them.
 

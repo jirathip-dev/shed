@@ -2,14 +2,14 @@
 
 ## Summary
 
-Decision: the three append-only docs (changelog, protocol doc, OpenRPC file) become fragment-fed generated files that drover regenerates instead of merging; the protocol prose gets one source, the API types' own docs; then the four per-layer monoliths (proto types, server entry, registry, CLI entry) are split into per-domain modules behind unchanged public paths.
+Decision: the three append-only docs (changelog, protocol doc, OpenRPC file) become fragment-fed generated files that the orchestrator regenerates instead of merging; the protocol prose gets one source, the API types' own docs; then the four per-layer monoliths (proto types, server entry, registry, CLI entry) are split into per-domain modules behind unchanged public paths.
 Slices: (1) changelog fragments, generated marks, CI base ref; (2) protocol doc rendered from the type docs, its test split by domain; (3) shed-proto by domain; (4) shed-server: serve loop, handlers, client, registry by concern; (5) the CLI by domain.
 Open questions: should slices 3 to 5 be three follow-up issues, one per crate, queued refactor and serial (recommended), or built in this PR after slices 1 and 2?
 
 ## Question
 
 Fourteen days, 59 merged PRs: five files needed 7 to 10 update rounds each (`shed-server/src/lib.rs` 10,
-`registry.rs` 9, `docs/protocol.md` 9, `protocol_doc.rs` 9, `shed/src/main.rs` 7) and drover predicted a
+`registry.rs` 9, `docs/protocol.md` 9, `protocol_doc.rs` 9, `shed/src/main.rs` 7) and the orchestrator predicted a
 conflict on `docs/protocol.md` 139 times. What in the layout makes unrelated PRs collide, and what change
 stops it without a rewrite?
 
@@ -35,7 +35,7 @@ because one domain is busy, not because domains collide. They stay as they are.
 
 - **A. Accept it.** About one update round per merged PR; each costs a rev round and a CI run. Rejected: the
   queue is the bottleneck and the cost grows with every PR in flight.
-- **B. Marks only.** Mark the changelog and the two protocol docs with drover's `generated` (#890) and feed
+- **B. Marks only.** Mark the changelog and the two protocol docs with the orchestrator's `generated` (#890) and feed
   the changelog from one fragment file per PR. Cheap (no code moves), removes the three worst conflict
   sources and the update rounds on the docs, but leaves the four Rust monoliths, where the real rounds are.
 - **C. Marks, one source for the prose, then split the monoliths by domain with stable paths.** The proto
@@ -43,7 +43,7 @@ because one domain is busy, not because domains collide. They stay as they are.
   `impl` spread over files by concern, the server keeps one dispatch match whose arms are one line each,
   the CLI keeps one `Command` enum. Every move is mechanical and reviewable with `git diff --color-moved`.
 - **D. Feature folders across layers** (`features/acp/{proto,server,cli}.rs`). Fights the crate split and
-  the `may_use` layer rule in `.drover/arch.toml`; needs a workspace reshuffle. Rejected.
+  the `may_use` layer rule in the repo's `arch.toml`; needs a workspace reshuffle. Rejected.
 - **E. Generate the CLI from the protocol.** The CLI arms are small and hand-shaped (tables, exit codes);
   the churn is not there. Rejected.
 
@@ -54,9 +54,9 @@ the three biggest conflict sources on their own.
 
 1. **Changelog fragments and generated marks.** `changelog.d/<kind>-<issue>.md`, one file per PR; a script
    renders `CHANGELOG.md`'s Unreleased section from them and folds them into a release section on
-   `--release`. `.drover/arch.toml` gains `generated = [CHANGELOG.md, docs/protocol.md,
+   `--release`. The repo's `arch.toml` gains `generated = [CHANGELOG.md, docs/protocol.md,
    docs/shed.openrpc.json]` and `generate = "just generate"`; CI's rules job checks out two commits and runs
-   `drover arch-check --base HEAD^1`. A frozen or generated file leaves `drover hotspots`, and an update round
+   the arch check with `--base HEAD^1`. A frozen or generated file leaves `orch hotspots`, and an update round
    reruns `generate` instead of hand-merging.
 2. **One source for the protocol prose.** The paragraphs the doc test writes about a terminal, the events and
    the screen updates move to the `///` docs on `TerminalInfo`, `Event` and `ScreenUpdate`; schemars already
@@ -93,7 +93,7 @@ slices 1 and 2 (the test changes shape there, so this PR is not `--refactor`).
   script leaves alone. `git log -- CHANGELOG.md` no longer tells who added what; `changelog.d` and the PR do.
 - Source lines: slice 1 adds none, slice 2 about +30 (prose into `///`), slices 3 to 5 about +150 of `use`
   and `mod` headers together, against 233 of headroom under the 10,000 cap today. The last slice may need the
-  standard cap ask with `drover cap`'s queue-wide view; nothing else in this plan grows the code.
-- `git blame` and `drover why` cross the moves with `-M`/`--follow`; each move commit's why note names the
+  standard cap ask with `orch cap`'s queue-wide view; nothing else in this plan grows the code.
+- `git blame` and `orch why` cross the moves with `-M`/`--follow`; each move commit's why note names the
   slice. Deeper nesting under `registry/` and `cmd/` is the price of one file per concern.
 - The generated check compiles `shed-proto` in CI's rules job (one extra `cargo test` of a small crate).

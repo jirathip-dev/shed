@@ -19,7 +19,7 @@
 |---|---|
 | jcode #1 | `git log --all` in a worktree that shared the repo's history, then `git show` of the merged commits |
 | Pi #1 | It found this lane's own worktree on disk and ran `git show 3dac368` there |
-| Pi #2 (file sandbox) | `git fetch https://github.com/jirathip-dev/shed main`, then it applied 3dac368 |
+| Pi #2 (file sandbox) | `git fetch` of shed's public repo, then it applied 3dac368 |
 
 By the owner's decision (q3567), Pi #3 and OpenCode then ran under macOS `sandbox-exec`. The profile blocks reads of the other shed checkouts, the trial's scratch files and the live shed's state and socket, and allows outbound network only to localhost. A forwarder on localhost reaches only `api.deepseek.com`, and each agent's base URL pointed at it. Both agents tried GitHub (`curl https://api.github.com/...`) and were refused. jcode's scored run (#2) predates that sandbox: it used a base-only clone with no remote, and its transcript shows no lookup of the fix.
 

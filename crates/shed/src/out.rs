@@ -43,3 +43,19 @@ pub fn raw<T: serde::Serialize>(
     std::io::stderr().write_all(stderr)?;
     Ok(())
 }
+
+const BANNER: &str = concat!(
+    "\x1b[1m =(o)\x1b[0m\n",
+    "\x1b[36m _/\x1b[1m_)\x1b[0m\x1b[36m\\_\x1b[0m     \x1b[1mshed\x1b[0m\n",
+    "\x1b[36m/______\\\x1b[0m    \x1b[2ma shed out back for your agents\x1b[0m\n",
+    "\x1b[33m | \x1b[1;34m[]\x1b[0m\x1b[33m | |\x1b[0m\n",
+    "\x1b[33m |____|_|\x1b[0m\n",
+);
+
+pub fn banner() {
+    use std::io::IsTerminal as _;
+    let no_color = shed_server::config::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
+    if std::io::stdout().is_terminal() && !no_color {
+        text(BANNER);
+    }
+}

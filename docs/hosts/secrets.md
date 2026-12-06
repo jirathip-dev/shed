@@ -1,6 +1,6 @@
 # Secrets: the shed-secrets crate and shed's own
 
-One store implementation for shed, cooee and drover (#259, slice H1). Each program links `shed-secrets` and reads
+One store implementation for shed, cooee and an orchestrator (#259, slice H1). Each program links `shed-secrets` and reads
 its own secrets in its own process; shed's server keeps only the ones shed itself uses, and no shed method ever
 returns a value.
 

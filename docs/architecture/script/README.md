@@ -25,7 +25,7 @@ $ shed script -f long.js --timeout 300       # the deadline, 60 s unless raised 
 $ shed script --check -f blocked.js         # parse and compile only: nothing runs, no call, no guard
 ```
 
-drover, in place of N calls: one line after `hello`, one line back.
+the orchestrator, in place of N calls: one line after `hello`, one line back.
 
 ```json
 {"jsonrpc":"2.0","id":2,"method":"script","params":{"code":"…","timeout":120,"caller":{"terminal":"orchestrator-7","role":"orchestrator"}}}
@@ -118,11 +118,11 @@ return "killed";
 ```
 
 ```json
-{"error":{"name":"GuardError","message":"kill refused by the guard: lanes are stopped with drover kill",
+{"error":{"name":"GuardError","message":"kill refused by the guard: lanes are stopped with orch kill",
           "line":2,"column":12,"code":"GUARD_REFUSED","method":"kill"},
  "logs":[],"calls":1,
  "acting":[{"method":"kill","params":{"name":"impl-190"},
-            "error":{"code":"GUARD_REFUSED","message":"kill refused by the guard: lanes are stopped with drover kill"}}],
+            "error":{"code":"GUARD_REFUSED","message":"kill refused by the guard: lanes are stopped with orch kill"}}],
  "ms":21}
 ```
 
@@ -431,7 +431,7 @@ The guard's table in the server's config file (`config.toml`, beside `[machines]
 
 ```toml
 [script]
-guard = ["drover", "guard"]     # started at a run's first guarded call: a line in and a line out per call
+guard = ["orch", "guard"]       # started at a run's first guarded call: a line in and a line out per call
 guard_timeout = 10              # seconds for one answer, the first with the start; 10 unless given
 # guard_per = "call"            # the fallback, for a plain hook: a process per call, its exit status the answer
 ```
@@ -542,7 +542,7 @@ stateDiagram-v2
 - A dropped call may or may not have taken effect: a `send` half written, an `exec` whose group was just
   ended. The error names the methods that were in flight. What ran before stays done; nothing is rolled
   back.
-- The peer closing its whole socket cancels, within a second; a peer that only finished writing does not (drover's remote
+- The peer closing its whole socket cancels, within a second; a peer that only finished writing does not (the orchestrator's remote
   call is `shed connect` with the request on stdin, which closes that side at once). The two are told apart
   in adr.md, "Checked by running".
 
@@ -570,7 +570,7 @@ SyntaxError 3:14: a regex literal is not in the subset: use text.includes(…) o
 ReferenceError 1:1: setTimeout is not defined: a script has no timers; shed.wait({…, timeout}) waits
 TypeError 7:10: result[1].tail is a Promise: await it (Promise.all for a list)
 ShedError 4:22: read: NO_SUCH_TERMINAL: impl-19
-GuardError 2:12: kill refused by the guard: lanes are stopped with drover kill
+GuardError 2:12: kill refused by the guard: lanes are stopped with orch kill
 GuardError 2:12: kill refused: this server has no script guard ([script] guard in config.toml)
 LimitError 9:3: stopped at the 60 s deadline; in flight: wait, wait
 LimitError 12:1: the reply is 9,437,201 bytes, over the limit of 8,388,608: return less
@@ -583,8 +583,8 @@ LimitError 12:1: the reply is 9,437,201 bytes, over the limit of 8,388,608: retu
 | Where | `[script]` in the server's `config.toml`: `guard`, a command line; `guard_timeout` (10 s); `guard_per`, `"run"` unless given. Read once when a run starts, never from the request: a caller cannot name its own guard |
 | The process | One for the run, started at its first guarded call (a run of reads starts none) in a process group of its own, its stderr the server's. It ends with the run: its stdin is closed and its group ended. A guard that has ended is started again at the next guarded call |
 | Asked | Before each call of a guarded method, every time; nothing is remembered between calls. One line on its stdin, `id` first: `{"id":7,"method":"exec","params":{"cmd":["git","push"],"cwd":"/home/user/project"},"machine":null,"caller":{"terminal":"impl-190","cwd":"/home/user/work/shed/issue-190"}}`. `params` are the call's, untouched; `machine` is where the call will act when it names one (`machine`, or `box/t1`), else `null`; `caller` is the request's, `role` included |
-| Roles | `caller.role` is what the sender says (`shed script --role rev`; drover sets it per lane). The guard may refuse by it (a reviewer's script may not act); shed never reads it, and no role allows a call the guard would refuse without one |
-| Answers | One line on its stdout: `{"id":7,"allow":true}`, or `{"id":7,"allow":false,"reason":"lanes are stopped with drover kill"}`. One call is asked at a time, in call order, so a guard is a loop: read a line, write a line. The calls of one `Promise.all` are asked one after another and then run together |
+| Roles | `caller.role` is what the sender says (`shed script --role rev`; the orchestrator sets it per lane). The guard may refuse by it (a reviewer's script may not act); shed never reads it, and no role allows a call the guard would refuse without one |
+| Answers | One line on its stdout: `{"id":7,"allow":true}`, or `{"id":7,"allow":false,"reason":"lanes are stopped with orch kill"}`. One call is asked at a time, in call order, so a guard is a loop: read a line, write a line. The calls of one `Promise.all` are asked one after another and then run together |
 | Allowed | Only by a line that parses, carries this call's `id` and says `"allow":true`, within the timeout |
 | Refused | `"allow":false`: `GUARD_REFUSED` with its `reason` (at most 400 characters). It cannot start, ends before it answers, or its line is not JSON or carries another `id`: `GUARD_FAILED`. No line within `guard_timeout`: `GUARD_TIMEOUT`. After either of the last two its group is ended, so a guard that lost its place is never asked again. No `guard` key: `NO_GUARD` |
 | In the script | A `GuardError` thrown at the call, naming the method and the reason; the method was never dispatched |
@@ -651,7 +651,7 @@ from `<name>.host.json`.
 
 | level | what | where it runs | it fails when |
 |---|---|---|---|
-| exact | `counts.json` beside the scripts holds each one's `Counts` (steps, peak bytes, collections, the largest collection, calls). It is generated: `just generate` gains `SHED_BLESS=1 cargo test -p shed-script --locked --test perf counts`, as `protocol_doc` writes the protocol docs, and `.drover/arch.toml` lists the file under `generated` | CI: `just arch`, and `counts_match_the_baseline` in `just test` | a change moved a count and the file was not regenerated. Regenerated, every count that moved is a line of the PR's diff |
+| exact | `counts.json` beside the scripts holds each one's `Counts` (steps, peak bytes, collections, the largest collection, calls). It is generated: `just generate` gains `SHED_BLESS=1 cargo test -p shed-script --locked --test perf counts`, as `protocol_doc` writes the protocol docs, and the repo's `arch.toml` lists the file under `generated` | CI: `just arch`, and `counts_match_the_baseline` in `just test` | a change moved a count and the file was not regenerated. Regenerated, every count that moved is a line of the PR's diff |
 | ceiling | the first line of each script, written by hand at its first counts plus 10%; `just generate` never writes it | CI: `counts_stay_under_their_ceilings` in `just test` | steps or peak bytes pass the ceiling. Raising one is a hand edit a reviewer sees, with its reason in the PR body |
 | times | `just script-bench`: `speed_report` of `crates/shed-script/tests/perf.rs` and, from slice 6, of `crates/shed/tests/script.rs`, both `--release -- --nocapture`. One line per target: the value, the target, the range of 5 runs. `scripts/script-remote.sh <machine>` for target 1 | a fleet host, by impl and by rev: slices 3 to 7 are queued `--perf` | rev's `Perf:` block shows a target missed by more than the runs' range. A target changes only by the owner's answer |
 
@@ -668,7 +668,7 @@ a row the base cannot run yet is new, and is held to its target instead.
 
 `scripts/script-remote.sh <machine>` makes 8 terminals there labelled `fleet=perf`, each reported blocked,
 then runs both ways 10 times with no link held, so each `shed --on <machine>` call is its own `shed connect`
-over SSH, as drover's is today: `ls` then a `read` for each lane, and `script -f blocked.js`. An `ssh` shim
+over SSH, as the orchestrator's is today: `ls` then a `read` for each lane, and `script -f blocked.js`. An `ssh` shim
 first on `PATH` counts the sessions. It prints the median and the range of each, and removes the terminals.
 
 ## The CLI and the skill doc
@@ -695,7 +695,7 @@ connect`, as `exec` does.
 | file | what |
 |---|---|
 | `SKILL.md` | 60 lines: when a script pays (three or more calls, or a read you need a part of); the form (an async function's body, `return` the answer, `console.log` to trace); `shed.<method>(params)`, `methods`, `describe`; the limits in one table; what is not JavaScript here, as the "out" column; how a refusal and a limit read |
-| `methods.md` | generated by `just generate` from the OpenRPC document: each method, its one line, its class. Listed under `generated` in `.drover/arch.toml` |
+| `methods.md` | generated by `just generate` from the OpenRPC document: each method, its one line, its class. Listed under `generated` in the repo's `arch.toml` |
 | `examples/blocked.js`, `start.js`, `errors.js` | the three above. A test in `crates/shed/tests/script.rs` runs each against a real server, so they cannot rot |
 
 ## Tests that prove the limits
@@ -766,7 +766,7 @@ are queued `--perf`.
 | 6 | **The server** | `ScriptParams` and friends, `Access`, `Method::Script`; `script.rs` with its loop and the stepping permits; `script/guard.rs`, the guard per run and per call, `[script]`; `runner::held`; the peer-closed watch; `exec` ends its group on drop; `check`, `caller.role` and the reply's `acting` list; the engine's errors to the wire's; the two protocol docs regenerate | +650 | 19,178 |
 | 7 | **The command and the skill** | `shed script` with `--check` and `--role`; `script` over a link on its own connection, ended with the run; `shed connect` ends when its reader is gone (rustix's `event` feature, on in shed-core already); `skill/script/` with `methods.md` generated; the examples' test; `scripts/script-remote.sh` and its numbers | +170 | 19,348 |
 
-Slices 1 to 5 touch no existing file but `Cargo.toml`, `.drover/arch.toml` and the `justfile` (in 1 and
+Slices 1 to 5 touch no existing file but `Cargo.toml`, the repo's `arch.toml` and the `justfile` (in 1 and
 3), so they conflict with nothing in flight; slice 4 waits for #193's `shed-pattern`. The estimate is
 6,100: 270 over the 5,830 of this ADR's first version, for the guard as one process (+105),
 `runner::held` (+30), the server's loop and permits (+25), the collector in slices (+40), the counters
@@ -775,5 +775,5 @@ files, their harness and the goldens are tests and cost the cap nothing. PR #205
 for staging's 13,248, #194's 47, the client slices' 690 and 5,830 of this, with 485 to spare; with 6,100
 that is 20,085 and 215 to spare, so no slice needs a further raise unless it runs over its estimate. The last design's largest slice landed 43% over its own estimate (#178:
 472 for 330), so a slice here may well cross it; the one that would trims first, then asks with
-`drover cap`'s view, as the cap rule says. drover's side (its guard command, its generated scripts) is
-drover's issue, after slice 7.
+`orch cap`'s view, as the cap rule says. The orchestrator's side (its guard command, its generated scripts) is
+the orchestrator's issue, after slice 7.

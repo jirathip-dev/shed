@@ -1,13 +1,13 @@
 # Installs (#345)
 
 shed moves releases of two binaries only, on the main host: its own, and the binary of the tool that calls it
-(drover's at drover's path). It installs no toolchain, agent CLI or cache: a shed machine is only a place to
+(an orchestrator's at its own path). It installs no toolchain, agent CLI or cache: a shed machine is only a place to
 run an agent.
 
 ## Which binary is the caller's
 
 A client names its own tool at `hello`, as `tool: {name, exe}`: the name its release assets start with, and the
-absolute path of its live binary, whose last part must be that name (`drover` at `/home/user/.cargo/bin/drover`).
+absolute path of its live binary, whose last part must be that name (`orch` at `/home/user/.cargo/bin/orch`).
 `shed_client::Conn::connect_as` and `Shed::tool` send it. The `install` methods on that connection accept
 `shed` with shed's own binary (the running server's) and that tool with that path; any other name or path is
 `NOT_OWN_BINARY` and nothing changes. A client that names no tool moves shed's binary only.

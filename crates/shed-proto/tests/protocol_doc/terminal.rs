@@ -26,7 +26,7 @@ pub(crate) fn info(state: State) -> TerminalInfo {
         account: None,
         auto: false,
         sandboxed: false,
-        source: Some("drover".into()),
+        source: Some("orch".into()),
     }
 }
 

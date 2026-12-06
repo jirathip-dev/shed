@@ -1,6 +1,6 @@
 # Boundaries: who may call whom
 
-The crate layers in `.drover/arch.toml` stay as they are: core, proto and pattern use nothing; client and catalog
+The crate layers in the repo's `arch.toml` stay as they are: core, proto and pattern use nothing; client and catalog
 use proto; search uses pattern and proto; script uses proto and pattern; server uses all of those; the CLI uses
 server and client. This plan adds no layer and moves no code across a crate. The rules below are inside a crate.
 
@@ -56,4 +56,4 @@ which see the private fields of `mod.rs`; nothing outside `registry/` names a ch
 | `crates/shed/tests/golden/**` | the `golden::` tests under `SHED_BLESS` | the running binary | new |
 | `Cargo.lock` | `cargo metadata` | the manifests | new |
 
-All of them through `just generate`, which `drover arch-check` runs and compares.
+All of them through `just generate`, which the arch check runs and compares.

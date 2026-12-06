@@ -3,9 +3,12 @@
 Download the asset for the machine from the release you want, check it, and put it in place:
 
 ```sh
-t=v<x.y.z>; a=shed-aarch64-apple-darwin   # or shed-x86_64-unknown-linux-gnu
-gh release download "$t" -R jirathip-dev/shed -p "$a" -p SHA256SUMS -p SHA256SUMS.sig
-ssh-keygen -Y verify -f release/allowed_signers -I shed-release -n shed-release -s SHA256SUMS.sig < SHA256SUMS
+t=v<x.y.z>; a=shed-aarch64-apple-darwin   # a release's other assets are named the same way
+for f in "$a" SHA256SUMS SHA256SUMS.sig; do
+  curl -fLO "https://gitlab.com/guyjrt/shed/-/releases/$t/downloads/$f"
+done
+curl -fLo allowed_signers https://gitlab.com/guyjrt/shed/-/raw/main/release/allowed_signers
+ssh-keygen -Y verify -f allowed_signers -I shed-release -n shed-release -s SHA256SUMS.sig < SHA256SUMS
 grep " $a\$" SHA256SUMS | shasum -a 256 -c -
 chmod 755 "$a" && "./$a" --version && mv "$a" ~/.local/bin/shed
 ```

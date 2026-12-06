@@ -28,11 +28,11 @@ How serve hands over:
 | | option | verdict |
 |---|---|---|
 | A | **Exec in place, once.** Drain, detach the terminals, queue the fds, exec the new binary on the same pid | chosen |
-| B | Drover's two steps: start a copy of the new binary on the listeners, drain, exec in place, the copy leaves | A PTY has one reader and a child has one parent. The copy would need every master and screen, then give them back: three transfers where A has one. Drover's copy exists to answer HTTP while requests drain; here the listener's backlog covers the gap, about a second |
+| B | The orchestrator's two steps: start a copy of the new binary on the listeners, drain, exec in place, the copy leaves | A PTY has one reader and a child has one parent. The copy would need every master and screen, then give them back: three transfers where A has one. The orchestrator's copy exists to answer HTTP while requests drain; here the listener's backlog covers the gap, about a second |
 | C | A new process takes the fds and the old one exits | launchd and systemd watch the old pid: its exit starts a second serve, and systemd ends the unit's whole cgroup, the terminals included. The children lose their parent and their exit statuses |
 | D | Split for good: a small PTY holder that never updates, and a front end that does | The holder becomes the part that cannot be updated without dropping lanes, and terminal ownership is rewritten for it |
 
-A keeps the one step of drover's handover that matters to launchd (the exec in place) and replaces
+A keeps the one step of the orchestrator's handover that matters to launchd (the exec in place) and replaces
 "start the new binary first" with a preflight: the old serve runs the new binary's `serve --preflight`,
 which must start, read the live state file and name a format it can inherit, before anything is frozen.
 
@@ -122,11 +122,11 @@ Order and undo:
   get registration lines and two saved fields; the behaviour is in `handover.rs` and `update.rs`.
   `acp.rs`, 88 lines under its size limit, loses the two fd helpers. The docs are a new
   `docs/self-update.md`, not a section of #160's `docs/releases/`.
-- **cooee and drover** change nothing here. shed's own version-mismatch hints stop recommending
+- **cooee and the orchestrator** change nothing here. shed's own version-mismatch hints stop recommending
   `cargo install`.
 - **The cap** has 490 lines of headroom and this is about +530 (README, Slices).
 
-## `.drover/arch.toml`
+## The repo's `arch.toml`
 
 No lines to add. This issue turns no shared list into a folder and adds no generated file. The two
 protocol docs it changes are already under `generated`, and `runner.rs` is already the one file where

@@ -167,7 +167,7 @@ What the numbers say:
   one blocking thread for at most 10 s and one file in memory at a time.
 - `wait --output` gets the new syntax. `(`, `)` and `|` were plain characters there, and `^` and `$` were
   plain except first and last; a caller's pattern that holds them changes meaning, and an unbalanced `(`
-  is now refused. Slice 1 lists drover's and cooee's patterns in its PR body (open question 2). #192's
+  is now refused. Slice 1 lists the orchestrator's and cooee's patterns in its PR body (open question 2). #192's
   `text.matches(pattern)` gets the same syntax.
 - A pattern with no fixed text is slower than rg by the factor above, and rg with threads is faster on
   very large trees. Both are bounded by the limits; neither shows on a lane's worktree.
@@ -196,7 +196,7 @@ What the numbers say:
 
 Staging is at 13,248 of 13,250 (`48d5312`), so slice 1 cannot land without a raise. Recommended: one
 orchestrator-filed raise of 2,200 before slice 1 (2,010 plus a tenth), to 15,450 if nothing else moves,
-summed with the rest of the queue by `drover cap`. #192 asks for 19,500 on its own count; with both it is
+summed with the rest of the queue by the orchestrator's cap check. #192 asks for 19,500 on its own count; with both it is
 21,700. The alternative is four raises to the column above.
 Slices 2 to 4 each rerun `just generate` for the two protocol documents.
 
@@ -212,11 +212,11 @@ No file is converted here, so nothing is frozen or collected. The feature is lai
   under `crates/shed-search/tests/golden/`, collected by a glob in the test.
 - `docs/protocol.md` and `docs/shed.openrpc.json` are already `generated`.
 
-## `.drover/arch.toml`
+## The repo's `arch.toml`
 
 Slice 1 adds the `pattern` layer and its ban, and `pattern` to the server's `may_use`; slice 2 adds the
 rest. Each ban comes with a fixture under `ci/fixtures/` that `just arch` proves it bites on, and the layer
-line in `.drover/rules.md` is updated to match.
+line in the repo's `rules.md` is updated to match.
 
 ```toml
 [[layer]]

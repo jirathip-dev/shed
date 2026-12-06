@@ -20,7 +20,7 @@ Node 24.22.2, the `claude` CLI 2.1.311 logged in with `claude.ai` on a Max plan.
 - **Works on the plan login.** Steps 2–6 all exit 0: `send` "Say hello in one word", `wait --until done` reaches
   `done`, `read` shows `Hello!`, and the event log ends with `reply` (`stop_reason` `end_turn`). The session's
   transcript names `claude-sonnet-5-5`. With no API key set and the only credential the `claude.ai` login, the
-  request went to the plan; the plan's usage page was not checked (the herdsman meter tracks its own accounts,
+  request went to the plan; the plan's usage page was not checked (the orchestrator's meter tracks its own accounts,
   not this login).
 - **An expired login hangs the turn.** The first run, before the owner logged in again, got this as reply
   text: `Failed to authenticate: OAuth session expired and could not be refreshed` (plain `claude -p` failed the

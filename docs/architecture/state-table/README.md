@@ -3,7 +3,7 @@
 ## Summary
 
 Decision: every shed flow (a terminal, a link, a machine, an account, a proxy key, and the drain #307 adds) gets its states, its facts and its rows from one data file each, and the build turns the six files into the only code that may change a state. A row says: in this state, on this fact, go there, do this, who owes the next move, by when, and which event goes out when two retries have failed. A missing row stops the build. What the states mean: a finished terminal is "exited" while shed ends what its program left behind and "gone" once nothing of it runs, and its name stays held until it is removed, expires, or a new run takes it over in one call; a machine is offline only when its link is down; a key ends only when the shed on its machine says its run is gone; an account is "switched" when it is at its limit and its runs were moved off it.
-Slices: (1) the six tables, the engine and the gap check; (2) the runner and the fact readers in shadow, with the disagreement report; then one flow at a time, each after its own shadow week and each deleting the code it replaces: (3) terminal, (4) link, (5) machine, (6) account, (7) key; (8) the old wire fields go once drover and cooee read the new ones. #307's pinned host key and drain are built on the table from their first day.
+Slices: (1) the six tables, the engine and the gap check; (2) the runner and the fact readers in shadow, with the disagreement report; then one flow at a time, each after its own shadow week and each deleting the code it replaces: (3) terminal, (4) link, (5) machine, (6) account, (7) key; (8) the old wire fields go once the orchestrator and cooee read the new ones. #307's pinned host key and drain are built on the table from their first day.
 Owner answers (2026-11-23): (1) shed ends the processes a program leaves behind when it exits; children started with `outlive` are spared. (2) A flow takes over on its clean shadow report, through the normal review. (3) The cap raise of about 700 lines is its own issue, filed when slice 1 starts; about 150 of them come back by slice 8.
 
 The question, the options, the decision, the four root causes with their rows, the consequences and the
@@ -15,12 +15,12 @@ Read on shed staging `675ab71`.
 
 ## How it reads
 
-### drover, after drover#1567
+### The orchestrator, after its flow adoption
 
 One field per flow, the same shape everywhere: `flow: { state, since, row, stuck? }`.
 
 ```rust
-// a lane: one value. drover#1649 maps these to its own lane facts.
+// a lane: one value. The orchestrator maps these to its own lane facts.
 let lane = match shed.get(&name) {
     Ok(t) => match t.flow.state {
         Life::Starting | Life::Running => Lane::Running,
@@ -213,7 +213,7 @@ The drain flow has two states: `serving` and `draining`, moved by `machine.drain
 | the generated chart | `docs/flows.md` | every table and its statechart, written by `just generate` |
 
 It is in shed-proto because the states are wire values: the enum a client matches on and the enum the table
-names are one generated type, so they cannot drift, and drover gets them with the tagged client release.
+names are one generated type, so they cannot drift, and the orchestrator gets them with the tagged client release.
 shed-proto's build already turns `methods/*.md` and `errors/*.md` into `Method` and `ErrorCode` the same way.
 Where each flow runs: the terminal and drain flows on the shed that owns the terminal; link, machine, account
 and key on the main host, which has the machine list, the accounts and the proxy.
@@ -309,7 +309,7 @@ Each is one issue. `src/` lines are estimates.
 | 5 | machine takes over: `machine.ls`, the server as the list's one writer, `removed` kept 24 h with who, file and links compared each minute | `flows/machine.rs`'s `act` | `Links::sync` and its 4 calls; the CLI's own writes of the list in `cmd/machine.rs` | +70 |
 | 6 | account takes over | `flows/account.rs`'s `act` | the state `match` in `Store::account`; `choice::usable`'s; `proxy.rs`'s `rate-limited` branch and `switch`, which becomes the action | -30 |
 | 7 | key takes over (after 3 and 4): keys bound to run ids, `find` | `flows/key.rs`'s `act` | `proxy::sweep`, `proxy::removed`, `watch`'s exit branch, `run_on`'s revoke on any error, `Keys::end` and `Keys::name` by terminal name, `dispatch.rs`'s `rm` special case | -15 |
-| 8 | the old wire goes, after drover (drover#1567's adoption) and cooee read `flow`: `TerminalInfo.state`, `Link.state` and `since`, `machine.links`, the old `AccountState` and `KeyState`; `flows/shadow.rs` | - | all of those | -120 |
+| 8 | the old wire goes, after the orchestrator (its flow adoption) and cooee read `flow`: `TerminalInfo.state`, `Link.state` and `since`, `machine.links`, the old `AccountState` and `KeyState`; `flows/shadow.rs` | - | all of those | -120 |
 
 Order: 1, 2, then the shadow week; 3 and 4 in either order; 5 after 4; 6 any time after the week; 7 after 3
 and 4; 8 last. #307's slices 1 (pinned key: `refused`, `key_mismatch`, `change`, rows M8 and M10) and 2 (the

@@ -15,13 +15,13 @@ The lane goes to the driver only when it can be served whole: the record says `d
 flags (`allow`: `--permission-mode bypassPermissions --permission-prompts none`; `deny`: `--permission-mode
 default --permission-prompts none`; `ask` has none), the `run` command is absent or ends in the adapter
 (`…claude-agent-acp…` as its last word, after `npx -y` or `node`; that part is replaced by `claude` and the
-wrapper before it, drover's `sh -c '…' sh`, is kept), and every `--meta` option has a flag in the record's
-`[stream.meta]` (drover's `claudeCode.options.settingSources`, `settings` and `strictMcpConfig`, cooee's
+wrapper before it, an orchestrator's `sh -c '…' sh`, is kept), and every `--meta` option has a flag in the record's
+`[stream.meta]` (an orchestrator's `claudeCode.options.settingSources`, `settings` and `strictMcpConfig`, cooee's
 `tools` and `systemPrompt.*` have). Otherwise it runs on ACP as above, `session.driver` is `acp` and the bridge's
 `--why` names the reason. `claude` runs as `claude -p --input-format stream-json --output-format stream-json
 --include-partial-messages --verbose --replay-user-messages`, then `--session-id <id>` (an id shed made) or
 `--resume <id>`, `--model`, the policy's flags, `--mcp-config <file>` and the meta flags; shed writes it nothing
-but user messages. Policy `allow` is Claude's bypass mode: the guard is the lane's own hook (drover's
+but user messages. Policy `allow` is Claude's bypass mode: the guard is the lane's own hook (an orchestrator's
 `PreToolUse` blocks a call under it, as under the adapter), and a call that would still prompt is refused.
 
 What a client sees differently, from the ADR's map (everything else is as on ACP):

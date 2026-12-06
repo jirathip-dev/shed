@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Render README.md's command table from docs/commands/*.md (#250), in the current directory.
+"""Render docs/commands.md from docs/commands/*.md (#250), in the current directory.
 
 A row is `docs/commands/<command>.md`: its first paragraph is the Command cell, the rest, joined by single
 spaces, the What-it-does cell; a `|` in either is escaped. The script replaces everything between
 `<!-- commands -->` and `<!-- /commands -->` with the table, rows in file-name order, and leaves the rest of
-the README alone. A folder with neither README.md nor docs/commands/ is left alone.
+the page alone. A folder with neither docs/commands.md nor docs/commands/ is left alone.
 """
 
 import pathlib
@@ -26,16 +26,16 @@ def row(path):
 
 
 def main():
-    readme, folder = pathlib.Path("README.md"), pathlib.Path("docs/commands")
-    if not readme.exists() and not folder.is_dir():
+    page, folder = pathlib.Path("docs/commands.md"), pathlib.Path("docs/commands")
+    if not page.exists() and not folder.is_dir():
         return
-    text = readme.read_text()
+    text = page.read_text()
     head, start, rest = text.partition(START)
     _, end, tail = rest.partition(END)
     if not start or not end:
-        sys.exit(f"{readme}: no {START.strip()} … {END.strip()} markers")
+        sys.exit(f"{page}: no {START.strip()} … {END.strip()} markers")
     rows = "".join(row(path) for path in sorted(folder.glob("*.md"), key=lambda p: p.stem))
-    readme.write_text(head + START + HEAD + rows + END + tail)
+    page.write_text(head + START + HEAD + rows + END + tail)
 
 
 if __name__ == "__main__":

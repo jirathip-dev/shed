@@ -1,7 +1,7 @@
 # The security model
 
 Three properties, each with what holds it. "Test" means a test the slice ships; "ban" means an
-`.drover/arch.toml` line from [adr.md](adr.md).
+line of the repo's `arch.toml` from [adr.md](adr.md).
 
 ## 1. A token never leaves the main host
 
@@ -29,16 +29,16 @@ Three properties, each with what holds it. "Test" means a test the slice ships; 
 | It signs only paths under the record's `proxy.paths`, checked before the token file is opened. | test: a path outside is 400 and the token file's read count stays 0 |
 | The proxy listens on a 0600 Unix socket on the main host, never on TCP. | ban `TcpListener` |
 | The relay on a machine binds loopback, and only relays bytes: it holds no key and no token. | ban `TcpListener` outside `relay.rs`; test: its bind address |
-| The proxy drops the caller's `authorization` and `x-api-key` before it adds its own. | test, moved from drover |
-| An upstream 401 marks the token `rejected` once, not once per lane; the proxy then answers 401 itself until a new token is saved. | test, moved from drover's `proxy-token-rejected` |
+| The proxy drops the caller's `authorization` and `x-api-key` before it adds its own. | test, moved from the orchestrator |
+| An upstream 401 marks the token `rejected` once, not once per lane; the proxy then answers 401 itself until a new token is saved. | test, moved from the orchestrator's `proxy-token-rejected` |
 
 A process on the machine that reads another run's environment can use that run's key until the run ends. That
-is drover's exposure today; a machine is one trust zone. What it cannot get is the token, or a key that
+is the orchestrator's exposure today; a machine is one trust zone. What it cannot get is the token, or a key that
 outlives the run.
 
 ## 3. A lane never loads the owner's own setup
 
-The owner's setup is their config folder: instructions, settings, hooks, MCP servers, skills. Today drover keeps
+The owner's setup is their config folder: instructions, settings, hooks, MCP servers, skills. Today the orchestrator keeps
 a lane out of it with session options (`meta`: setting sources, excludes, strict MCP), and two guards make sure
 those options take effect. All of that stays, and the account layer adds to it:
 
@@ -48,18 +48,18 @@ those options take effect. All of that stays, and the account layer adds to it:
 | A caller's `env` that sets an account variable (the folder, token, base URL or key variable) is refused. | `INVALID_PARAMS`; test |
 | A named account's folder holds a login, not a setup: `account.add` makes it empty and refuses to adopt a folder holding one of the record's `setup_files`; every start checks again. | `ACCOUNT_SETUP`; test |
 | `auto` never picks `default`, the owner's own folder. A caller that wants it names it. | test; open question 2 |
-| A run on an account inherits none of the record's `scrub` and `api_vars` variables from shed's own environment, so an exported token or API key cannot replace the account. | test; this replaces drover's doctor warning |
+| A run on an account inherits none of the record's `scrub` and `api_vars` variables from shed's own environment, so an exported token or API key cannot replace the account. | test; this replaces the orchestrator's doctor warning |
 | On a machine, shed sets the two proxy variables and no folder: the lane's guard there is the caller's `meta`, as now. | unchanged |
 
-**drover's two guards still hold**, because both run before `run` and the account layer changes nothing they
+**The orchestrator's two guards still hold**, because both run before `run` and the account layer changes nothing they
 look at:
 
-- `ACP_UNGUARDED` checks that the lane's adapter runs drover's hook: the profile's settings, which drover puts
-  in the worktree. `account` moves the config folder, not the worktree, and with drover's `meta` the adapter
-  reads project and local settings only. drover adds one check of its own: it refuses an account whose `setup`
-  list is not empty (shed refuses it too; drover's refusal names the role).
+- `ACP_UNGUARDED` checks that the lane's adapter runs the orchestrator's hook: the profile's settings, which the orchestrator puts
+  in the worktree. `account` moves the config folder, not the worktree, and with the orchestrator's `meta` the adapter
+  reads project and local settings only. The orchestrator adds one check of its own: it refuses an account whose `setup`
+  list is not empty (shed refuses it too; the orchestrator's refusal names the role).
 - `SHED_OLD` checks that the host's shed honours `meta`. Since #191 that is the client's protocol floor. This
-  ADR raises drover's floor to 5 and adds the same rule for accounts: a machine whose shed is under protocol 5
+  ADR raises the orchestrator's floor to 5 and adds the same rule for accounts: a machine whose shed is under protocol 5
   is `NO_PROXY`; shed never falls back to that machine's own login.
 
 ## What this does not cover

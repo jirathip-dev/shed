@@ -1,7 +1,7 @@
 # Secrets
 
 The `sign-macos` steps and the tag pipeline's `sign-sums` step get these as step secrets; the owner enters each with
-`drover secret request`. The five Apple ones are the same certificate and key as drover's:
+the orchestrator's secret request. The five Apple ones are the same certificate and key as the orchestrator's:
 
 | Name | What |
 |---|---|

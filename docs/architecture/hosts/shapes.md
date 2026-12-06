@@ -29,7 +29,7 @@ An install has no file of shed's: `<dest>`, `<dest>.new` and `<dest>.prev` are i
 
 ```rust
 pub struct Source {
-    pub tool: String,          // "drover": the asset is `<tool>-<arch>-<os>`, as all three repos name it
+    pub tool: String,          // "orch": the asset is `<tool>-<arch>-<os>`, as all three repos name it
     pub releases: String,      // `<releases>/<tag>/<asset>` and `<releases>/<tag>/SHA256SUMS`; https
     pub tag: String,           // "build-1a2b3c4", "build-staging-1a2b3c4": the caller's choice
 }
@@ -84,7 +84,7 @@ step on the machine's shed, with `~/.local/bin` and `~/.cargo/bin` on its `PATH`
 ## VMs
 
 A provider record, `crates/shed-catalog/vms/<name>.toml`; a file of the same name in `<config>/vms/` replaces it.
-`boat.toml` and `boat-api.toml` are drover's `assets/recipes/boat.toml` split in two; `container.toml` is
+`boat.toml` and `boat-api.toml` are the orchestrator's `assets/recipes/boat.toml` split in two; `container.toml` is
 cooee-desk's calls.
 
 ```toml
@@ -150,7 +150,7 @@ pub struct Vm {
     pub address: Option<String>,         // `user@host port`, as last read
     pub snapshot_at: Option<u64>,
     pub rate_usd_hour: Option<f64>,      // the record's rate for its size: a fact, not a budget
-    pub labels: BTreeMap<String, String>,   // the caller's: drover's host, cooee's persona
+    pub labels: BTreeMap<String, String>,   // the caller's: the orchestrator's host, cooee's persona
 }
 
 pub struct VmCreate {
@@ -183,7 +183,7 @@ A VM machine has no line in `[machines]`: `links.rs` builds its ssh target from 
 
 ## Secrets
 
-Crate `shed-secrets`, linked by shed's server, cooee and drover:
+Crate `shed-secrets`, linked by shed's server, cooee and the orchestrator:
 
 ```rust
 pub struct Secret(String);               // no Debug, Display, Serialize or Clone; 1 to 8,192 bytes
@@ -237,13 +237,13 @@ pub struct ExecParams { /* … */ pub slot: Option<Slot>, pub sandbox: Option<Sa
 | `slot.take` | `Slot` → `Taken` | answers when admitted, or with `admitted: false` once `wait_s` have passed; the slot ends with the connection |
 | `slot.free` | `{}` → `{}` | ends this connection's slot early |
 | `slot.ls` | `{machine?}` → `Slots` | the line in order: running first, then waiting |
-| `slot.limits` | `SlotLimits` → `{}` | kept in `slots.json`; unset is 3 slots and no kind limit, drover's default |
+| `slot.limits` | `SlotLimits` → `{}` | kept in `slots.json`; unset is 3 slots and no kind limit, the orchestrator's default |
 
-Admission is drover's: the waiting tickets in order, each admitted while fewer than `max` run and fewer than
+Admission is the orchestrator's: the waiting tickets in order, each admitted while fewer than `max` run and fewer than
 its kind's limit run of its kind; a ticket held back by its kind does not hold back the ones behind it.
 `shed slot run <kind> [--wait 30m] [--late run|fail] -- <cmd…>` takes a slot, runs the command as its child with
-its own stdin, stdout and exit code, and closes. Late with `run` (drover's `heavy`) it runs without a slot; with
-`fail` (drover's `hold`) it exits 75.
+its own stdin, stdout and exit code, and closes. Late with `run` (the orchestrator's `heavy`) it runs without a slot; with
+`fail` (the orchestrator's `hold`) it exits 75.
 
 ## The sandbox
 

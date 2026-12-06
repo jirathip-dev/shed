@@ -4,7 +4,7 @@ For [adr.md](adr.md). No crate is added and no `[[layer]]` changes: every `may_u
 record keys, method files, examples, client calls, record parts and the split `store/`, `check/`, `accounts/`,
 `lane/`, `drivers/acp/` and `registry/run/` are
 [those of 2026-11-23](../hotspots-2026-11-23/boundaries.md). Below is what this plan adds. "arch" is
-`drover arch-check` on `.drover/arch.toml`; "build" is a build script or the compiler.
+the arch check on the repo's `arch.toml`; "build" is a build script or the compiler.
 
 ## Rows
 

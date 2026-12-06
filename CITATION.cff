@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use shed, please cite it as below."
+title: shed
+type: software
+authors:
+  - name: The shed contributors
+license:
+  - MIT
+  - Apache-2.0
+repository-code: "https://gitlab.com/guyjrt/shed"
+version: 0.1.0

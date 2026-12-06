@@ -10,9 +10,9 @@ first.
 ## 1. Sessions near full context
 
 Two sources. Shed's ACP session records (`sessions/<id>.json` and its `.jsonl`): the peak `used / size` over a
-session's `usage` events. Claude CLI sessions run in shed terminals (where most drover lanes run) have no
+session's `usage` events. Claude CLI sessions run in shed terminals (where most orchestrator lanes run) have no
 `usage` events with a size, so for them the signal is a `compact_boundary` record: the session was compacted.
-A drover lane is a session whose folder is a drover worktree (`issue-N`, `rev-N`, `verify-N`, `design-N`,
+A lane is a session whose folder is an orchestrator worktree (`issue-N`, `rev-N`, `verify-N`, `design-N`,
 `architect-N`); everything else (orchestrator threads, chat topics, eval scratch) is "other".
 
 ACP sessions (`python3 -I near_full.py`, exit 0):
@@ -20,7 +20,7 @@ ACP sessions (`python3 -I near_full.py`, exit 0):
 | agent | kind | sessions | with usage | ≥ 80% | ≥ 95% |
 |---|---|---|---|---|---|
 | antigravity-acp | other | 2 | 2 | 0 | 0 |
-| claude-acp | drover lane | 59 | 52 | 0 | 0 |
+| claude-acp | lane | 59 | 52 | 0 | 0 |
 | claude-acp | other | 60 | 53 | 0 | 0 |
 | codex-acp | other | 14 | 14 | 0 | 0 |
 | copilot-365 | other | 1 | 0 | 0 | 0 |
@@ -33,16 +33,16 @@ Claude CLI sessions (`python3 -I cli_compactions.py`, exit 0):
 
 | kind | sessions | sessions compacted | compactions | trigger |
 |---|---|---|---|---|
-| drover lane | 4016 | 10 | 10 | all `manual` |
+| lane | 4016 | 10 | 10 | all `manual` |
 | other | 8329 | 0 | 0 | |
 
-All 10 compactions were manual (drover's `/compact`, seen as "Compact conversation" in its lane-state notes), at
+All 10 compactions were manual (the orchestrator's `/compact`, seen as "Compact conversation" in its lane-state notes), at
 200k–735k tokens before compaction (median about 280k). Not one session was compacted automatically because
 its context was full.
 
 ## 2. Lanes dying from context or limits
 
-From drover's event log, opened read-only (`python3 -I lane_deaths.py`, exit 0):
+From the orchestrator's event log, opened read-only (`python3 -I lane_deaths.py`, exit 0):
 
 | cause | events (30 days) | lanes / issues hit | wait |
 |---|---|---|---|
@@ -73,7 +73,7 @@ the work:
   2026-11-18.
 - **`LOGIN_NEEDED` holds:** nothing. The fix is configuring the account.
 
-Drover's spawns already carry a handover summary of the previous lane on 410 of 1074 spawns in the window. A
+The orchestrator's spawns already carry a handover summary of the previous lane on 410 of 1074 spawns in the window. A
 respawn after a limit does not start from nothing today.
 
 ## 4. Recommendation
@@ -81,17 +81,17 @@ respawn after a limit does not start from nothing today.
 Skip `sessions.seed` for now. In 30 days, 0 of 136 ACP sessions passed 80% of their context, 0 of 12,345 CLI
 sessions compacted automatically, and 0 of 161 respawns were caused by context. The context case, the main
 reason for seeding, never happened. Limits cost 3 episodes and about 3.6 h of issue wait across 1074 spawns,
-and drover's handover summary already covers the restart. The one costly event, the 32 h sign-out burst, was a
+and the orchestrator's handover summary already covers the restart. The one costly event, the 32 h sign-out burst, was a
 host sign-in fault that seeding would not have fixed, and it has not come back since 2026-11-18. Re-run these three scripts monthly.
 Revisit when they show more than one usage-limit episode a week, or any session automatically compacting or
-passing 95%. If it is ever built, the shape that fits the data is narrow: on a lane's usage-limit error, drover
+passing 95%. If it is ever built, the shape that fits the data is narrow: on a lane's usage-limit error, the orchestrator
 respawns the same handover in the other agent (a role `fallback` harness), not a general transcript seed in
 shed.
 
 ## Commands
 
-Run each script with `python3 -I <file>` on the host that runs shed and drover. They only read:
-shed's state folder and drover's `state.db`, opened with `mode=ro`.
+Run each script with `python3 -I <file>` on the host that runs shed and the orchestrator. They only read:
+shed's state folder and the orchestrator's `state.db` (its path in `ORCH_STATE_DB`), opened with `mode=ro`.
 
 ### near_full.py (section 1, ACP sessions)
 
@@ -100,7 +100,7 @@ import collections, glob, json, os, re, sys, time
 
 root = os.path.expanduser("~/Library/Application Support/shed/sessions")
 since = time.time() - 30 * 86400
-lane = re.compile(r"/(drover|herdsman)/work/[^/]+/(issue|rev|verify|design|architect)-[^/]+/?$")
+lane = re.compile(r"/[^/]+/work/[^/]+/(issue|rev|verify|design|architect)-[^/]+/?$")
 rows = collections.defaultdict(lambda: [0, 0, 0, 0])
 span = []
 for meta in glob.glob(os.path.join(root, "*.json")):
@@ -117,7 +117,7 @@ for meta in glob.glob(os.path.join(root, "*.json")):
                     peak = max(peak, u["used"] / u["size"])
     except FileNotFoundError:
         pass
-    kind = "drover lane" if lane.search(d.get("cwd") or "") else "other"
+    kind = "lane" if lane.search(d.get("cwd") or "") else "other"
     r = rows[(d["agent"], kind)]
     r[0] += 1
     r[1] += peak > 0
@@ -138,14 +138,14 @@ import collections, glob, json, os, re, time
 
 root = os.path.expanduser("~/Library/Application Support/shed/accounts/claude")
 since = time.time() - 30 * 86400
-lane = re.compile(r"-(drover|herdsman)-work-[^-]+(-[^-]+)*-(issue|rev|verify|design|architect)-\d+")
+lane = re.compile(r"-work-[^-]+(-[^-]+)*-(issue|rev|verify|design|architect)-\d+")
 total = collections.Counter()
 hits = collections.Counter()
 pre = []
 for f in glob.glob(os.path.join(root, "*", "projects", "*", "*.jsonl")):
     if os.path.getmtime(f) < since:
         continue
-    kind = "drover lane" if lane.search(os.path.basename(os.path.dirname(f))) else "other"
+    kind = "lane" if lane.search(os.path.basename(os.path.dirname(f))) else "other"
     total[kind] += 1
     text = open(f, errors="replace").read()
     if '"compact_boundary"' not in text:
@@ -167,7 +167,7 @@ print("tokens before compaction:", sorted(p[2] for p in pre if p[2]))
 ```python
 import collections, os, re, sqlite3, statistics, time
 
-db = sqlite3.connect("file:" + os.path.expanduser("~/.local/state/drover/state.db") + "?mode=ro", uri=True)
+db = sqlite3.connect("file:" + os.environ["ORCH_STATE_DB"] + "?mode=ro", uri=True)
 since = int(time.time()) - 30 * 86400
 q = lambda sql, *a: db.execute(sql, (since, *a)).fetchall()
 mins = lambda xs: f"n={len(xs)} total={sum(xs) / 60:.0f}h median={statistics.median(xs):.0f}m max={max(xs):.0f}m" if xs else "n=0"

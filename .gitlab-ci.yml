@@ -1,5 +1,6 @@
-# The GitLab.com mirror's only job (#640, docs/releases/crates.md): on a v<semver> tag, publish shed-proto and
-# shed-client to crates.io with trusted publishing (OIDC, no stored token). Build and test stay on the local pipeline.
+# The GitLab.com mirror's jobs, both on a v tag only; build and test stay on the local pipeline.
+# publish-crates (#640, docs/releases/crates.md): shed-proto and shed-client to crates.io with trusted publishing
+# (OIDC, no stored token).
 publish-crates:
   image: rust:1.97
   rules:
@@ -9,3 +10,12 @@ publish-crates:
       aud: crates.io
   script:
     - sh scripts/crates-publish.sh
+
+# release (#658, docs/releases/gitlab.md): the forge's signed build for the tag as the GitLab release, on the Mac mini's
+# shell runner, with CI_JOB_TOKEN only.
+release:
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v\d/'
+  tags: [mini]
+  script:
+    - sh scripts/gitlab-release.sh

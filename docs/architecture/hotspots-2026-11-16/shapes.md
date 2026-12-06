@@ -24,7 +24,7 @@ The build scripts share one helper file, `build/collect.rs` at the repo root, ea
 `crates/*/src`, so the line cap does not count them: about 220 lines after, 80 today.
 
 The names join the crates: the file stem is the variant in snake case, everywhere. `methods/read_only.md`,
-`src/methods/read_only.rs` and `Method::ReadOnly` are one method. No variant is renamed, because cooee and drover
+`src/methods/read_only.rs` and `Method::ReadOnly` are one method. No variant is renamed, because cooee and the orchestrator
 name `Method::Input` and `Method::Model` at their pinned revisions.
 
 ## A method file

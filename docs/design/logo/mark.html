@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8"><title>shed: the mark</title>
+<link rel="stylesheet" href="page.css">
+<style>
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.sizes { display: flex; align-items: flex-end; gap: 28px; flex-wrap: wrap; }
+.sizes figure { margin: 0; display: grid; justify-items: center; gap: 6px; }
+.sizes img { display: block; }
+.big img { width: 100%; max-width: 512px; height: auto; }
+.zoom { display: flex; gap: 20px; margin-top: 20px; align-items: flex-end; }
+.zoom img { image-rendering: pixelated; }
+.glyph { margin-top: 20px; font: 14px/1 Menlo, monospace; display: flex; gap: 16px; flex-wrap: wrap; }
+.glyph span { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--panel); }
+@media (max-width: 600px) { .pair { grid-template-columns: 1fr; } .sizes { gap: 18px; } }
+</style>
+<main>
+  <h1 class="page">shed's mark: a garden shed with cooee perched on the roof</h1>
+  <p class="page">One navy tile (cooee's Perched ground, #13263d) for every background. 16 and 32 are hand-placed pixel drawings; 128 and up are the vector.</p>
+  <div class="pair">
+    <section class="panel"><h2>Light background</h2>
+      <div class="sizes">
+        <figure><img src="shed-16.svg" width="16" height="16" alt=""><figcaption class="cap">16</figcaption></figure>
+        <figure><img src="shed-32.svg" width="32" height="32" alt=""><figcaption class="cap">32</figcaption></figure>
+        <figure><img src="shed.svg" width="128" height="128" alt=""><figcaption class="cap">128</figcaption></figure>
+      </div>
+      <figure class="sizes big" style="margin-top:20px"><img src="shed.svg" width="512" height="512" alt=""><figcaption class="cap">512</figcaption></figure>
+      <div class="zoom"><img src="shed-16.svg" width="128" height="128" alt=""><img src="shed-32.svg" width="128" height="128" alt=""><span class="cap">16 and 32, zoomed ×8 and ×4</span></div>
+      <div class="glyph"><span>⌂ shed</span><span>⌂ 3 working · 1 blocked</span></div>
+    </section>
+    <section class="panel dark"><h2>Dark background</h2>
+      <div class="sizes">
+        <figure><img src="shed-16.svg" width="16" height="16" alt=""><figcaption class="cap">16</figcaption></figure>
+        <figure><img src="shed-32.svg" width="32" height="32" alt=""><figcaption class="cap">32</figcaption></figure>
+        <figure><img src="shed.svg" width="128" height="128" alt=""><figcaption class="cap">128</figcaption></figure>
+      </div>
+      <figure class="sizes big" style="margin-top:20px"><img src="shed.svg" width="512" height="512" alt=""><figcaption class="cap">512</figcaption></figure>
+      <div class="zoom"><img src="shed-16.svg" width="128" height="128" alt=""><img src="shed-32.svg" width="128" height="128" alt=""><span class="cap">16 and 32, zoomed ×8 and ×4</span></div>
+      <div class="glyph"><span>⌂ shed</span><span>⌂ 3 working · 1 blocked</span></div>
+    </section>
+  </div>
+</main>
+<script>addEventListener("load",()=>document.body.setAttribute("data-h",Math.ceil(document.documentElement.scrollHeight)))</script>

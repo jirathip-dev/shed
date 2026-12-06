@@ -7,7 +7,7 @@ Slices: one PR: the message's type with its sender and its reader; the old argum
 Open questions: (1) on macOS, between a self-update's swap of the binary and serve's handover (normally under a second, up to the next 5-minute pass when serve was too busy), a serve of the previous release starts its lanes from the new binary: such a lane ends at once with an argument error and the run must be sent again. Accept that, once, for this release (recommended: from then on the message tolerates fields it does not know or does not get), or keep reading the old arguments for one more release?
 
 Status: proposed (architect lane, 2026-11-30), read on staging `9dde3ea`. The question, the options, the
-decision, its consequences and the `.drover/arch.toml` lines: [adr.md](adr.md). This file has how the code reads,
+decision, its consequences and the repo's `arch.toml` lines: [adr.md](adr.md). This file has how the code reads,
 the shapes, the boundaries, the statechart, the tests and what is deleted.
 
 ## How it reads

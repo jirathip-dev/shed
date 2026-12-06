@@ -4,7 +4,7 @@
 
 Decision: the 24 files are hot for four reasons. Eight still hold a list that every feature adds a line to (the keys of an agent record, the client's call per API method, which methods a script may call, the example per method, and a copy of that last list in a doc): each becomes a folder with one file per entry that the build collects, as API methods and commands already are. Eight are one large file that an epic (accounts, hosts, lanes) kept editing: each is split by concern. One doc is split by topic. Six are small or one concern and stay whole under a size limit. One is already deleted.
 Slices: (0) marks, the releases doc by topic, the copied list deleted: 8 files leave the list, no product code moves; (1) shed-proto's lists as files; (2) shed-proto's account and terminal types by concern; (3) the client's calls as files; (4) each built-in agent record as a folder of parts; (5) the account store, checks and server code by concern; (6) starting a run, the lane and the ACP driver by concern.
-Open questions: (1) the client's calls become small files that a build step joins back into the one interface drover and cooee import, so both build unchanged (recommended); the plainer layout, one small interface per area, would change an import line in both repos: which? (2) each run option still reaches the lane's own process as its own variable; one typed value would end that but changes how saved terminals restart, so it is not in this plan: file it as its own issue?
+Open questions: (1) the client's calls become small files that a build step joins back into the one interface the orchestrator and cooee import, so both build unchanged (recommended); the plainer layout, one small interface per area, would change an import line in both repos: which? (2) each run option still reaches the lane's own process as its own variable; one typed value would end that but changes how saved terminals restart, so it is not in this plan: file it as its own issue?
 
 Status: proposed (architect lane, 2026-11-29). [README.md](README.md) has the table of all 24 files and how a PR
 reads afterwards; [shapes.md](shapes.md) the formats and file maps; [boundaries.md](boundaries.md) the call rules.
@@ -49,7 +49,7 @@ Counted on staging's first-parent history since 2026-11-15 (131 commits), by the
 |---|---|---|
 | A | Mark all 24 `shared` under size limits, move nothing | no: the lists stay lists, and `Registry::run` cannot take one more option |
 | B | Rows as files for the lists; split by concern for the epic files; `shared` under a limit for the small ones | **chosen** |
-| C | Client: one small trait per area, each implemented for every `Calls` | no (open question 1): callers then import the area traits, so `use shed_client::Calls` in drover and cooee stops finding the calls |
+| C | Client: one small trait per area, each implemented for every `Calls` | no (open question 1): callers then import the area traits, so `use shed_client::Calls` in the orchestrator and cooee stops finding the calls |
 | D | Client: leave `Calls` whole in its own file, `shared` under a limit | no: a trait cannot continue in a new file when it is full, which is what a limit asks for |
 | E | Record keys: split `Provider` into nested structs by area, flattened on the wire | no: serde cannot combine a flattened struct with the refusal of unknown keys the record relies on |
 | F | Examples as JSON files beside the method files | no: five account methods would each carry a copy of the same account, and a renamed field would no longer fail to compile |
@@ -99,51 +99,51 @@ Counted on staging's first-parent history since 2026-11-15 (131 commits), by the
   8 files leave the list with slice 0, the other 16 over slices 1 to 6.
 - The record's keys come out in name order in `docs/protocol.md`, `docs/shed.openrpc.json` and
   `shed agents --json`; `just generate` rewrites the docs and the goldens once. The client's calls come out in
-  name order in its rustdoc. No name or type changes, so `PROTOCOL` stays and cooee and drover build unchanged.
+  name order in its rustdoc. No name or type changes, so `PROTOCOL` stays and cooee and the orchestrator build unchanged.
 - `Method` loses nothing: `in_script` is written by the build instead of by hand. A new method must say its
   script class, as the `match` with no `_` arm made it today.
 - `shed-client` gains a build script (about 15 lines on `build/collect.rs`). It reads only its own folder, so the
-  git dependency drover and cooee have on it builds as `shed-proto`'s does today.
+  git dependency the orchestrator and cooee have on it builds as `shed-proto`'s does today.
 - A client call row is not a Rust file on its own: `cargo fmt` does not reach it and an editor shows no types in
   it. A compile error in one points into `OUT_DIR` and shows the function. A new gate, `local/rows-fmt`, runs
-  `rustfmt --check` on the rows; the format rule in `.drover/rules.md` names it.
+  `rustfmt --check` on the rows; the format rule in the repo's `rules.md` names it.
 - Two PRs that add the same row conflict as before (the same new file). Two parts of one record that set the
   same key no longer conflict in git: the merged tree fails the catalog's test, naming both parts.
 - The script README can no longer be edited without lifting its freeze in the same PR. A method's reason for its
   class, where it has one, is prose in its method file.
-- Each open PR takes one update round per slice that moves a file it edits. `git blame` and `drover why` follow a
+- Each open PR takes one update round per slice that moves a file it edits. `git blame` and `orch why` follow a
   moved file with `-M`, a split one with `-C`.
-- `.drover/arch.toml` grows by about 140 lines; its own limit goes from 535 to 700.
+- The repo's `arch.toml` grows by about 140 lines; its own limit goes from 535 to 700.
 - `RunParams`, `TerminalInfo`, `Account` and `Registry::run` stay places where run options and account facts
   meet, now in files of 100 to 180 lines marked `shared`. If one of the new by-concern files is listed again, it
   was cut along the wrong line and the next report says so.
 
-Run here, outside the repo, with rustc 1.97.1 and drover `2cbc57e`: a trait whose functions a build script reads
+Run here, outside the repo, with rustc 1.97.1 and the orchestrator at `2cbc57e`: a trait whose functions a build script reads
 from a folder and passes to a `macro_rules!` wrapper compiles, its test passes, pedantic clippy lints the result,
 and a type error in a row is reported with the row's function; `include!` inside a trait body is refused by rustc,
-which is why the macro; `rustfmt --check` exits 1 on an unformatted row and 0 on a formatted one; `drover
-arch-check` passes a PR that edits a file and freezes it in the same PR, and fails the next PR that adds a line to
+which is why the macro; `rustfmt --check` exits 1 on an unformatted row and 0 on a formatted one; the arch check
+passes a PR that edits a file and freezes it in the same PR, and fails the next PR that adds a line to
 it, naming the collected folder. Not run: any slice, arch-check's comment rule on a row's `///` line, and the
 build time the two new tables add.
 
 ## Open questions for the owner
 
 1. **The client's calls.** Rows joined by a build step keep `Calls` as it is, at the price of files that are not
-   Rust on their own (recommended: nothing changes for drover and cooee). Or one small trait per area
+   Rust on their own (recommended: nothing changes for the orchestrator and cooee). Or one small trait per area
    (`AccountCalls`, `TerminalCalls`, …), plain Rust in plain files: every caller then imports the areas it uses,
-   in shed and, at their next client tag, in drover and cooee.
+   in shed and, at their next client tag, in the orchestrator and cooee.
 2. **The run options' way to the lane.** `drivers/launch.rs` turns each ACP run option into an argument or a
    `SHED_ACP_*` variable, and the lane's process reads them back in four files. One typed value would make a
    new option one field. It also changes the command line saved with each terminal, which a restart replays, so
    it needs its own design. File it as an issue, or leave `launch.rs` `shared` for good?
 
-## The `.drover/arch.toml` lines
+## The `arch.toml` lines
 
 Top-level keys go before the first table: `frozen` replaces today's line, and each `shared` list is appended to
 today's. Tables go below the existing ones. If a file lands over its limit, the slice's PR sets the limit to the
 landed size rounded up to the next ten and says so in its body.
 
-Slice 0. The last `[[size]]` table replaces today's limit of 535 for `.drover/arch.toml`:
+Slice 0. The last `[[size]]` table replaces today's limit of 535 for the repo's `arch.toml`:
 
 ```toml
 frozen = ["docs/acp/README.md", "docs/architecture/script/README.md", "docs/releases/README.md"]
@@ -180,7 +180,7 @@ paths = ["crates/shed-server/src/machines.rs"]
 max_file_lines = 610
 
 [[size]]
-paths = [".drover/arch.toml"]
+paths = ["arch.toml"]
 max_file_lines = 700
 ```
 

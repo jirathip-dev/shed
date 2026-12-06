@@ -47,7 +47,7 @@ falls in.
 | A | Mark all 26 `shared` under limits, move nothing | no: six list functions are full, so the next run option, event, example or account action has nowhere to go |
 | B | A new plan for all 26 | no: nothing in today's code speaks against #424's layout, and a second plan is a second thing not built |
 | C | #424's plan for its 15 files, the 11 new ones by the same rule, in smaller slices that each get an issue | **chosen** |
-| D | Event kinds as `.md` rows with a named type per kind's fields | no: `EventKind::Exited { code }` becomes `EventKind::Exited(Exited { code })` at 85 places in shed, about 50 in cooee and about 20 in drover |
+| D | Event kinds as `.md` rows with a named type per kind's fields | no: `EventKind::Exited { code }` becomes `EventKind::Exited(Exited { code })` at 85 places in shed, about 50 in cooee and about 20 in the orchestrator |
 | E | `events.rs` `shared` under a limit | no: three open PRs append to the same enum; a limit stops none of them colliding |
 | F | `cmd/account.rs` `shared` under a limit | no: its `run` cannot take another arm |
 | G | Keep the docs' two key lists, split only the topics | no: every record-key PR would still edit both |
@@ -90,29 +90,29 @@ falls in.
   no shared list. 7 files leave the list with slice 0, the other 19 over slices 1 to 9.
 - `EventKind`'s variants come out in a new order (server kinds, then ACP kinds, each by name) in
   `docs/shed.openrpc.json`; `just generate` rewrites it once. No name or shape changes, so `PROTOCOL` stays and
-  cooee and drover build unchanged.
+  cooee and the orchestrator build unchanged.
 - `shed account --help` lists the actions by name instead of in the order they were written; the help goldens
   are regenerated once.
 - An event row and (slice 5) a client call row are not modules: `cargo fmt` does not reach them, and a compile
   error in one points into `OUT_DIR`. The gate `local/rows-fmt` runs `rustfmt --check` on them; the format rule
-  in `.drover/rules.md` names it.
+  in the repo's `rules.md` names it.
 - Between slice 0 and slice 2, `record-keys.md` is one hand-kept table instead of two lists. If slice 2 is never
   built it stays that: still better than today.
 - Links to `usage.md` and `login.md` are rewritten in the same PR (`choice.md`, one comment in `claude.toml`, two
-  unreleased changelog entries); the `.drover/rules.md` line on probes names
+  unreleased changelog entries); the repo's `rules.md` line on probes names
   `crates/shed-catalog/tests/records/probe.rs`.
 - Each open PR takes one update round per slice that moves a file it edits. Slices 7 to 9 are where that costs:
   #478, #481 and #484 all edit `lane.rs` and `drivers/acp.rs` today.
-- `.drover/arch.toml` grows by about 150 lines over the ten slices; its own limit goes from 700 to 760.
+- The repo's `arch.toml` grows by about 150 lines over the ten slices; its own limit goes from 700 to 760.
 - `RunParams`, `TerminalInfo`, `Account`, `Reading` and the short `Registry::run` and `Registry::emit` stay
   places where features meet, each in a short file. If one of the new files is listed again it was cut along the
   wrong line and the next report says so.
 
-Run here, outside the repo, with rustc 1.100.1 and drover `591df23`: five event rows of all three variant shapes
+Run here, outside the repo, with rustc 1.100.1 and the orchestrator at `591df23`: five event rows of all three variant shapes
 (unit, tuple, fields), joined by stripping each file's first and last line, compile under `-D warnings` into one
 enum whose `is_acp` matches every shape with `Self::Name { .. }`, and the test of it passes; pedantic clippy has
 nothing to say about those patterns; `rustfmt --check` exits 0 on a formatted row and 1 on an unformatted one.
-`drover arch-check` with slice 0's lines added passes on today's tree (2,465 files, 0 violations); with all ten
+The arch check with slice 0's lines added passes on today's tree (2,465 files, 0 violations); with all ten
 slices' lines (724 lines) it reports only the seven files slices 1, 4, 5, 6 and 9 are to shrink. Not run: any
 slice, clap's name for the `use_` row, arch-check's comment rule on a client call row, and the build time the new
 tables add.
@@ -125,9 +125,9 @@ tables add.
    their files.
 2. **The weekly report.** Until a slice merges, each Monday's report lists its files again and starts an
    architect lane that can only repeat this plan. Should the report skip files an approved plan covers, or the
-   lane be skipped when every listed file is covered? That is drover's to change, not this repo's.
+   lane be skipped when every listed file is covered? That is the orchestrator's to change, not this repo's.
 
-## The `.drover/arch.toml` lines
+## The `arch.toml` lines
 
 Top-level keys go before the first table: `frozen` replaces today's line, and each `shared` or `generated` list
 is appended to today's. Tables go below the existing ones. If a file lands over its limit, the slice's PR sets
@@ -136,7 +136,7 @@ tables for `docs/accounts`, `docs/acp`, `crates/shed/tests` and `crates/shed-ser
 `shared` mark on `crates/shed/tests/*/main.rs`, already cover the new pages, `tests/script/` and
 `registry/emit.rs`.
 
-Slice 0. The last `[[size]]` table replaces today's limit of 700 for `.drover/arch.toml`:
+Slice 0. The last `[[size]]` table replaces today's limit of 700 for the repo's `arch.toml`:
 
 ```toml
 frozen = [
@@ -163,7 +163,7 @@ paths = ["crates/shed-server/src/drivers/stream.rs"]
 max_file_lines = 510
 
 [[size]]
-paths = [".drover/arch.toml"]
+paths = ["arch.toml"]
 max_file_lines = 760
 ```
 
