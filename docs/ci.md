@@ -6,9 +6,9 @@ requires. It runs the core and rust packs of the gatekeeper pinned in `.gatekeep
 <version>` moves it) and shed's own gates in `.gatekeeper/gates/`, the macOS ones included: the host is a Mac.
 
 After a merge drover pushes `staging`, `main` and the tags, fast-forward only, to the public GitLab mirror
-(`gitlab.com/guyjrt/shed`). The mirror runs no gates: its `.gitlab-ci.yml` only publishes the crates on a
-`v<semver>` tag (`docs/releases/crates.md`). `.github/workflows/ci.yml` is kept and `local/self-hosted` still
-checks it, but no GitHub runner runs it.
+(`gitlab.com/guyjrt/shed`). The mirror runs no gates: on a `v<semver>` tag its `.gitlab-ci.yml` only publishes
+the crates (`docs/releases/crates.md`) and the GitLab release (`docs/releases/gitlab.md`).
+`.github/workflows/ci.yml` is kept and `local/self-hosted` still checks it, but no GitHub runner runs it.
 
 ## The multi-host fault gate and the nightly soak (#308)
 

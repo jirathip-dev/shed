@@ -1,5 +1,9 @@
-about = "the release's checks (#637, scripts/release-test.sh): SHA256SUMS signed with a throwaway key passes ssh-keygen -Y verify, a failed signing leaves nothing, and a v tag off the Cargo.toml version or off main fails"
-fix = "fix scripts/release-sums.sh or scripts/release-version.sh so the case the log names holds again"
+about = "the release's checks (#637, scripts/release-test.sh): SHA256SUMS signed with a throwaway key passes ssh-keygen -Y verify, a failed signing leaves nothing, and a v tag off the Cargo.toml version or off main fails; the GitLab release job (#658, scripts/gitlab-release-test.sh) waits 30 min, uploads every file once with CI_JOB_TOKEN and reruns without duplicates"
+fix = "fix scripts/release-sums.sh, scripts/release-version.sh or scripts/gitlab-release.sh so the case the log names holds again"
 budget_secs = 30
-paths = ["scripts/release-sums.sh", "scripts/release-version.sh", "scripts/release-test.sh", "release/**", ".drover/pipelines/release.toml", ".drover/pipelines/release-tag.toml"]
-run = "sh scripts/release-test.sh"
+paths = ["scripts/release-sums.sh", "scripts/release-version.sh", "scripts/release-test.sh", "scripts/gitlab-release.sh", "scripts/gitlab-release-test.sh", ".gitlab-ci.yml", "release/**", ".drover/pipelines/release.toml", ".drover/pipelines/release-tag.toml"]
+run = """
+set -eu
+sh scripts/release-test.sh
+sh scripts/gitlab-release-test.sh
+"""
