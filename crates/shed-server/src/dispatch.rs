@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::io::AsyncBufReadExt as _;
 
-use crate::call::{Call, Reply, Session};
+use crate::call::{Call, Reply, Session, blocking};
 use crate::proto::{self, ErrorCode, Method, Request, Response, RpcError};
 use crate::{Shared, WRITE_TIMEOUT, handover, links, lock, registry, send};
 
@@ -49,7 +49,7 @@ pub(crate) async fn connection(
         if line.trim().is_empty() {
             continue;
         }
-        let answering = registry::answering(respond(&registry, &mut session, &line));
+        let answering = Box::pin(registry::answering(respond(&registry, &mut session, &line)));
         let (response, changed) = if scripted(&line) {
             tokio::select! {
                 answered = answering => answered,
@@ -61,8 +61,14 @@ pub(crate) async fn connection(
         let flushed = lock(&registry).saver.flushed_to(changed);
         flushed.await;
         if let (Some(response), Some(out)) = (response, &mut out) {
-            let mut bytes = serde_json::to_vec(&response).unwrap_or_default();
-            bytes.push(b'\n');
+            let bytes = blocking(move || {
+                let mut bytes = serde_json::to_vec(&response).unwrap_or_default();
+                bytes.push(b'\n');
+                bytes
+            });
+            let Ok(bytes) = bytes.await else {
+                return;
+            };
             if !send(out, &bytes).await {
                 return;
             }
@@ -183,6 +189,10 @@ pub(crate) async fn dispatch(registry: &Shared, session: &mut Session, request: 
         undocumented(method, &request.params)?;
     }
     if let Some((machine, params)) = links::remote(method, request) {
+        if session.link {
+            let why = format!("{machine}: a link's call goes one hop, never on to another machine");
+            return Err(RpcError::new(ErrorCode::NoLink, why));
+        }
         if method == Method::Run && params.get("account").is_some() {
             return crate::proxy::run_on(registry, &session.links, &machine, params).await;
         }
@@ -198,8 +208,22 @@ pub(crate) async fn dispatch(registry: &Shared, session: &mut Session, request: 
         registry,
         session,
     };
-    methods::call(&mut cx).await
+    let reply = methods::call(&mut cx).await;
+    if ACCOUNTS.contains(&method) {
+        crate::accounts::noted(registry, &session.links.changes).await;
+    }
+    reply
 }
+
+const ACCOUNTS: [Method; 7] = [
+    Method::AccountAdd,
+    Method::AccountAnswer,
+    Method::AccountLogin,
+    Method::AccountRm,
+    Method::AccountSet,
+    Method::AccountStatus,
+    Method::AccountUse,
+];
 
 include!(concat!(env!("OUT_DIR"), "/methods.rs"));
 
@@ -287,9 +311,8 @@ mod tests {
             tail,
         ];
         let run = serde_json::json!({"name": "login", "cwd": "/", "cmd": cmd});
-        reg.run(serde_json::from_value(run).expect("run"))
+        reg.run_redacted(serde_json::from_value(run).expect("run"), "test")
             .expect("run");
-        reg.mark_redacted("login");
         let reg = Arc::new(Mutex::new(reg));
         let open = || async {
             let (_, lines, write) = served(Arc::clone(&reg), false).await;

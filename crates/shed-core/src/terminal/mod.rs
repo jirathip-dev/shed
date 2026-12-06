@@ -1,5 +1,3 @@
-//! A terminal: one program on a PTY, its screen, and its process tree.
-
 pub mod exit;
 pub mod io;
 pub mod status;
@@ -30,10 +28,6 @@ use exit::{is_child, reap, runtime};
 use io::{batches, feed_loop, read_loop, stage, write_loop};
 use status::{Status, bump};
 
-/// A program running on a PTY, in its own session and process group.
-///
-/// Its output feeds a [`Screen`] from a reader thread. Dropping the terminal SIGKILLs its process group,
-/// unless it was [`release`](Self::release)d.
 pub struct Terminal {
     pty: Weak<File>,
     input: mpsc::UnboundedSender<Input>,
@@ -63,14 +57,6 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Terminal {
-    /// Starts `cmd` (program and arguments) in `cwd` on a new PTY of `size`, with the default
-    /// [`History`] caps and no log.
-    ///
-    /// The program inherits this process's environment plus `TERM=xterm-256color`, then `env`.
-    ///
-    /// # Errors
-    /// [`Error::EmptyCommand`] when `cmd` is empty; [`Error::Pty`] when the PTY cannot be opened or the
-    /// program cannot start.
     pub fn spawn<S, K, V>(
         cmd: &[S],
         cwd: &Path,
@@ -85,12 +71,6 @@ impl Terminal {
         Self::spawn_with(cmd, cwd, env, size, &History::default(), None)
     }
 
-    /// [`spawn`](Self::spawn) keeping `history`: its caps bound the scrollback, the screen starts from
-    /// the tail of its log, and the output is appended to the log. With `stderr`, the program's stderr
-    /// is that file instead of the PTY.
-    ///
-    /// # Errors
-    /// As [`spawn`](Self::spawn); [`Error::Io`] when the log cannot be read or opened.
     pub fn spawn_with<S, K, V>(
         cmd: &[S],
         cwd: &Path,
@@ -115,14 +95,6 @@ impl Terminal {
         Self::start(OwnedFd::from(pty).into(), pid, true, screen, log)
     }
 
-    /// Takes over a terminal that another process started: `master` is its PTY's master, `pid` its program,
-    /// which leads its session. The screen starts from `history` as in [`spawn_with`](Self::spawn_with).
-    /// Not being its parent, the terminal learns of the program's end when the PTY closes, as exit 0. With
-    /// `repaint`, it picks up a [`detach`](Self::detach)ed terminal of this process instead: the log tail,
-    /// then `repaint`, and it waits on `pid` when that is its child.
-    ///
-    /// # Errors
-    /// [`Error::Io`] when the PTY's size or the log cannot be read.
     pub fn adopt(
         master: OwnedFd,
         pid: i32,
@@ -215,11 +187,6 @@ impl Terminal {
         })
     }
 
-    /// Stops the reader once the PTY is quiet (at most 100 ms), flushes the log and stops the reaper; the
-    /// program runs on, and the terminal's own screen and output streams stop.
-    ///
-    /// # Errors
-    /// [`Error::Io`] when the PTY is closed: the program has ended.
     pub fn detach(&self) -> Result<Detached, Error> {
         let master = self.master()?;
         self.release();
@@ -239,10 +206,6 @@ impl Terminal {
         Ok(Detached { master, repaint })
     }
 
-    /// A duplicate of the PTY's master, for a process that is to keep the terminal open.
-    ///
-    /// # Errors
-    /// [`Error::Io`] when the PTY is closed or cannot be duplicated.
     pub fn master(&self) -> Result<OwnedFd, Error> {
         Ok(self.open_pty()?.try_clone()?.into())
     }
@@ -264,8 +227,6 @@ impl Terminal {
         lock(&self.screen).text()
     }
 
-    /// The visible screen as runs, with the cursor and the scrollback length, and the
-    /// [`changes`](Self::changes) count it shows.
     #[must_use]
     pub fn snapshot(&self) -> (u64, Snapshot) {
         let screen = lock(&self.screen);

@@ -26,6 +26,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         no_enter: args.no_enter,
         no_paste: args.no_paste,
         draft_wait: args.draft_wait,
+        ..SendParams::default()
     };
     let client = cx.server.connect(None)?;
     if client.get(&params.name)?.acp.is_some() {

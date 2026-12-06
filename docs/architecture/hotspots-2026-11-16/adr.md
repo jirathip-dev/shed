@@ -145,7 +145,7 @@ says so in its body.
 Slice 0:
 
 ```toml
-frozen = ["ci/cap.toml", "docs/acp/README.md"]
+frozen = ["docs/acp/README.md"]
 generated = [
     "CHANGELOG.md",
     "docs/protocol.md",

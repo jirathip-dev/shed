@@ -1,4 +1,3 @@
-//! herdsman's fixed bug classes that apply to shed (herdsman#553, "Reliability"), one test per row.
 #![cfg(test)]
 
 #[path = "../common/mod.rs"]

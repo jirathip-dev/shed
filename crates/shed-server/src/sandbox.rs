@@ -1,5 +1,3 @@
-//! A command inside `srt`: the rules file shed writes on the machine that runs it, links resolved there, and the wrap.
-
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
@@ -7,8 +5,6 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use shed_proto::{ErrorCode, RpcError, Sandbox, SandboxNeeds};
-
-pub(crate) const WRAP_VAR: &str = "SHED_SANDBOX";
 
 pub(crate) struct Own<'a> {
     pub(crate) state: &'a Path,

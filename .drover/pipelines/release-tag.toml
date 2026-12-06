@@ -1,0 +1,37 @@
+# shed's tagged release (#637, #650, docs/releases/pipeline.md): a tag on main builds, signs and notarizes shed like a
+# merge run, and a v<semver> tag also signs SHA256SUMS into SHA256SUMS.sig. The version step fails a v tag off the
+# Cargo.toml version or off main; any other tag (build-<sha7>, client-v*) skips every step.
+on = ["tag"]
+branch = ["main"]
+
+[[step]]
+name = "version"
+heavy = false
+run = "sh scripts/release-version.sh"
+
+[[step]]
+name = "build-macos"
+run = "t=$(sh scripts/release-version.sh) || exit 1; if [ -z \"$t\" ]; then echo 'not a v tag: nothing to release'; exit 0; fi; cargo build --release --locked -p shed && mkdir -p dist && cp \"${CARGO_TARGET_DIR:-target}/release/shed\" dist/shed-aarch64-apple-darwin && dist/shed-aarch64-apple-darwin --version | grep -qF \"($(git rev-parse HEAD | cut -c1-7)\" && cp scripts/fake-link.py dist/shed-fake-link.py"
+keep = ["dist/shed-fake-link.py"]
+
+[[step]]
+name = "sign-macos"
+heavy = false
+timeout = "60m"
+secrets = ["MACOS_CERT_P12", "MACOS_CERT_PASSWORD", "ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID"]
+run = "t=$(sh scripts/release-version.sh) || exit 1; if [ -z \"$t\" ]; then echo 'not a v tag: nothing to release'; exit 0; fi; sh scripts/release-sign.sh dist/shed-aarch64-apple-darwin"
+keep = ["dist/shed-aarch64-apple-darwin"]
+
+[[step]]
+name = "sign-sums"
+heavy = false
+secrets = ["SHED_RELEASE_KEY"]
+run = "t=$(sh scripts/release-version.sh) || exit 1; if [ -z \"$t\" ]; then echo 'not a v tag: nothing to sign'; exit 0; fi; sh scripts/release-sums.sh dist"
+keep = ["dist/SHA256SUMS", "dist/SHA256SUMS.sig"]
+
+[[step]]
+name = "build-linux"
+needs = ["linux"]
+optional = true
+run = "t=$(sh scripts/release-version.sh) || exit 1; if [ -z \"$t\" ]; then echo 'not a v tag: nothing to release'; exit 0; fi; cargo build --release --locked -p shed && mkdir -p dist && cp \"${CARGO_TARGET_DIR:-target}/release/shed\" dist/shed-x86_64-unknown-linux-gnu && dist/shed-x86_64-unknown-linux-gnu --version | grep -qF \"($(git rev-parse HEAD | cut -c1-7)\""
+keep = ["dist/shed-x86_64-unknown-linux-gnu"]

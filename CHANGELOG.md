@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-06
+
 ### Added
 
 - Every build carries its git sha: `shed --version`, `shed hello`, the server's ready line and `shed doctor` show
@@ -175,7 +177,7 @@ All notable changes to this project are documented here. The format follows
   carries ACP's `locations` (paths) and `raw_input` (left out over 4 KiB). All additive.
 - CI publishes signed, notarized builds after green pushes: `build-<sha7>` releases from main and
   `build-staging-<sha7>` prereleases from staging, for macOS (arm64) and Linux (x86_64), with `SHA256SUMS`
-  (docs/releases.md).
+  (docs/releases/workflow.md).
 - `shed self-update` follows main's releases: it reads main's head, downloads that commit's `build-<sha7>` asset,
   checks it against `SHA256SUMS` and its `--version`, asks serve whether the new build can take over, swaps the
   binary and hands serve over without dropping terminals. No release yet, a bad checksum, another build or a
@@ -270,7 +272,7 @@ All notable changes to this project are documented here. The format follows
   `machine.add` and `machine.rm` do what `shed machine add|rm` do, and adding the same pair twice is one machine.
 - Client releases: after a green push to main the release workflow tags `client-v<PROTOCOL>.<n>` when
   `shed-proto`, `shed-client` or `shed-catalog` changed since the last such tag, so clients can pin shed's client
-  crates by tag (docs/releases.md). Starting the workflow by hand is a dry run that prints the tag it would push.
+  crates by tag (docs/releases/client.md). Starting the workflow by hand is a dry run that prints the tag it would push.
 - Keychain and credentials-file drift: `account.status`, the status beat (every account, `default` too) and the
   end of `shed account login` compare the sha256 of an account's keychain item (read from shed serve's own
   session) with its `.credentials.json`, in memory. When both exist and differ the account is `drifted`: its
@@ -284,6 +286,10 @@ All notable changes to this project are documented here. The format follows
 - The flow tables run in shadow beside today's code: where they disagree, a line goes to `flow-shadow.jsonl`
   beside the state file; `shed flow report` (`flow.report`) shows rows fired, facts never seen, stuck rows and
   the disagreements by class, and `shed doctor` counts the last 24 h's.
+- `shed_client::fake::Server` is a scriptable test double: per-method handlers over a shared `World`, built-in
+  `run`, `get`, `ls`, `kill`, `rm`, `send`, `state`, `exec`, `file.read` and `file.write`, cued agent replies,
+  live `events` streams a test pushes to until it closes them, `restart` and a forgotten ring (`reset`).
+- cooee: pin shed at this release to swap its own fake of shed for `shed_client::fake`.
 - `machine.stats` reports macOS's memory pressure level as `mem_level` (`normal`, `warn` or `critical`), now and in
   `history`, and every process row in it and in `terminal.procs` carries `cpu_ms`, its CPU time, so two reads give a
   CPU share.
@@ -306,7 +312,90 @@ All notable changes to this project are documented here. The format follows
 - API-key accounts' tokens and cost this month: each lane's usage on a key-only account adds to the account's
   `spend` (`month`, `tokens`, `cost`) in `account.ls` and `account.status`, priced by the event's own cost,
   else the record's new `[price]` table, else `"unknown"`. The totals survive a restart and start again each
-  month, in the machine's local time (docs/accounts/usage.md).
+  month, in the machine's local time (docs/accounts/spend.md).
+- An API-key account whose lanes report no tokens counts its month's cost from its balance's drops between
+  readings; the account's `spend.source` says `usage` or `balance`. Built-in `opencode` and `pi-acp` records run
+  on a `deepseek` key account with no user file (OpenCode's model through `OPENCODE_MODEL`). Every record has an
+  `id`: the built-in `deepseek` one says it, and a user file without one takes its file's name.
+- `caller = true` in a host's `providers/claude.toml` starts claude lanes, on the ACP adapter and the stream
+  driver, with `CLAUDE_CODE_ENTRYPOINT=shed`; off in the shipped record (A/B in `docs/accounts/caller-ab.md`).
+- Each login's usage reading carries `extra`: whether the account draws paid extra usage now. A Claude lane's
+  `rate_limit_event` becomes a `quota` event that updates its login's reading, and Claude's probe asks Claude
+  Code's `get_usage` control request (no model call) instead of reading `/usage`. A probe that reads no window
+  leaves no reading, never the old one.
+- `shed account login <provider> <name> --remote` (`account.login` with `remote`) signs in from any device: no browser
+  opens on the host, the sign-in link (and a one-time code) comes back unredacted, and the answer goes back with
+  `account.answer` (the CLI asks for it): pasted into the login for claude, fetched on the host as the localhost
+  callback for antigravity-acp, none for codex's device-code login. Each provider's way is its record's
+  `[remote_login]` (docs/accounts/remote-login.md).
+- Agents carry a display name and icon: `shed agents add` keeps the ACP registry entry's `name` and `icon`, a
+  provider record's `name` and `icon` keys set or override them (for a local agent the registry does not list),
+  and `shed agents` and the `agents` method's `AgentInfo` show the resolved `name` and `icon`. Agents installed
+  earlier take the registry's on the next `add`; an old `agents.json` loads as before.
+- Provider records say how a persona's own config folder signs in: `[login_share]` (`link`, `copy` and
+  `keychain_token`) names the sign-in files to share from the owner's `default_folder`, and nothing else. The
+  built-in claude, codex and antigravity-acp records carry it with their `config_dir_var` (codex and
+  antigravity-acp gain `default_folder`), and a new built-in `copilot-365` record has none: copilot-chat cannot
+  move its folder. `shed agents --json`, the `agents` method and `Catalog::built_in` show it.
+- A provider record's `[execute]` table names the `rawInput` keys of an `execute` tool call that carry its
+  command and its folder (`command_keys`, `cwd_keys`); the built-in ACP records set them, a file in
+  `<config>/providers/` replaces them, and `shed agents --json` shows them under `provider.execute`.
+- ACP session stats: `session.stats` on `get`, `ls --json` and the `session` event sent as each turn ends
+  carries `turns` (prompt turns completed) and, for the last turn and the session, the time spent
+  `generating_ms`, in `tools_ms` and `waiting_ms` (asks, usage limits), and `output_rate` (output tokens per
+  generating second, with token counts). `shed ls` shows the session's rate as `TOK/S`.
+- Account end dates: `shed account set <provider> <name> --ends YYYY-MM-DD` (`account.set`; `--clear-ends`
+  drops it). From the day before, `auto` skips the account for new runs, `shed account ls` shows `ending`, then
+  `ended`, and the server warns once on its log. A sign-in from then on, or a later date, clears it.
+- `label.set` changes a live terminal's labels (`k=v` sets, a bare `k` removes; `<machine>/<name>` on a linked
+  machine); `ls`, `get` and a new `labels` event show the change. Each terminal now carries a `source` the server
+  stamps from the running client's `hello` (its new `client` name, else its tool, else `unknown`); no client can
+  set or change it, and `run` drops a `source` label.
+- A session record now keeps its terminal's `labels` (from `run`, then each `label.set`) and its `source`; records
+  written before have neither. The new `sessions.ls` method lists the records `shed agents sessions` prints,
+  filtered by `agent`, `labels` and `source`. How long records are kept is `keep_days` of `[sessions]` in the
+  config file (default 30); `$SHED_SESSIONS_KEEP` still applies when the config file does not set it.
+- Attachments in a prompt: `upload` saves a file for a terminal in chunks (in its own folder, deleted by `rm`;
+  `$SHED_UPLOAD_MAX`, default `1G`), and `send`'s `attachments` names uploads by handle. An ACP agent gets each
+  as an `image`, `audio` or embedded `resource` block when it declares support (image and audio up to 5 MB, text
+  under 1 MB), else a `resource_link` to the saved file; a PTY terminal gets the paths after the text.
+- `acp.set` changes a running ACP session's `effort` or `policy`. A change the session can make live is made at
+  once: the policy on the ACP driver, and the effort when the agent offers a `thought_level` config option.
+  Any other change answers `restart_needed` and changes nothing. Called again with `confirm`, shed restarts the
+  agent with the new setting and loads the same session. The `session` gains `effort`, `effort_live`, `policy` and
+  `policy_live`.
+- The new read-only `doctor` method returns the checks `shed doctor` prints, from the same code, as
+  `{check, status, detail}` with `status` `ok`, `warn` or `fail`; `machine` asks a linked machine. It names
+  files and accounts, never a secret's or token's value. `shed --json doctor` prints the same list.
+- `agents.install` installs or updates an agent for a local client, as `shed agents add <id> --update` does, in a
+  terminal whose output is the progress; a machine link's connection is refused `LOCAL_ONLY`. `shed agents add
+  --update` moves an installed agent to the registry's version, and `add` prints each step on stderr.
+- `changes` (S8): one server-wide stream, beside the per-terminal `events`, of `account_added`,
+  `account_state` (signed out, ready, limited, drifted), `account_removed`, `link_added`, `link_state` (up,
+  reconnecting, down), `link_removed`, `secret_set` and `secret_removed`, each by name only: no token, key
+  or secret value is ever in one. A Settings view subscribes once instead of polling.
+- Each usage reading of a lane on an account now also adds its tokens and cost to a daily row per account and
+  ACP agent, kept beside the month's spend. The new `account.usage` method returns the rows for a date range,
+  filtered by `account` and `agent`. Rows are kept `keep_days` of `[usage]` in the config file (default 90).
+- A session's `capabilities` says what its agent can do (images, audio, embedded context, resume, fork, close,
+  steer, mode, effort, model, compact): an ACP session's from its handshake, a stream session's from the provider
+  record's new `[capabilities]` table; a flag nothing states is left out.
+- Start-phase events: a `phase` event (`spawned`, `ready`, `prompted`, `first_token`, each with `at_ms`) as a
+  session starts and as each turn starts, from what the driver observes, on ACP and stream terminals (a PTY's
+  spawn stays its `started` event). None is guessed from elapsed time.
+- A Claude stream session's subagent work now reaches clients: its text, tool calls and plan come through as
+  ordinary events with `parent_call` set to the id of the tool call that started the subagent; it never ends
+  the turn, counts toward the session's usage or changes its model.
+- `account.*`, `agents` and `agents.match` take `machine`: the call runs on that linked machine against its
+  own accounts and records (`shed account … --on <machine>`, `shed agents --on <machine>`). A token or browser
+  login there keeps the credential on that machine; nothing about the account is copied to the caller.
+- Tagged, signed releases (#637): a `v<semver>` tag on main that matches the `Cargo.toml` version runs the release
+  pipeline, which signs `SHA256SUMS` into `SHA256SUMS.sig` with `ssh-keygen -Y sign` (namespace `shed-release`).
+  Check a release with `ssh-keygen -Y verify -f release/allowed_signers -I shed-release -n shed-release -s
+  SHA256SUMS.sig < SHA256SUMS`. A tag off the version, or a failed signing, publishes nothing.
+- shed-proto and shed-client are published to crates.io (`shed-client = "0.1"`) with their own SemVer versions,
+  apart from the wire `PROTOCOL`. `shed_client::check_protocol` is the one protocol check a client reads, and the
+  compatibility window is in shed-client's README.
 
 ### Changed
 
@@ -366,6 +455,20 @@ All notable changes to this project are documented here. The format follows
   it), `send` to a plain terminal types the text as before, `shed setup` and the `NOT_DELIVERED` error are
   removed, and the dsh-TUI record is dropped. Plain shells, `screen.watch`, `send`, `keys`, `read`, `wait`,
   `state` and `run --idle-after` are unchanged.
+- An ACP lane gets its run options as one order from serve, sent with its terminal at its start, instead of an
+  argument or `SHED_ACP_*` variable per option. `get` and `ls` show an ACP terminal's `cmd` as
+  `shed acp-bridge -- <agent command>`; the agent no longer sees `SHED_ACP_RESUME`, `_MCP`, `_META`, `_JUDGE`,
+  `_AUTO` or `SHED_SANDBOX`. Lanes started by the previous release keep running and close as before; one started
+  in the moment between a self-update's binary swap and serve's handover exits at once and must be run again.
+- Releases and the nightly soak run as drover pipelines on our hosts (`.drover/pipelines/release.toml`, `soak.toml`);
+  a release publishes only after the owner approves its run card, and `scripts/client-tag.sh --tag` replaces `--push`.
+- Self-update follows signed releases only (#638): a pass takes the newest `v<semver>` release on its channel, never
+  main's head, and rejects one whose `SHA256SUMS.sig` does not verify against the release key built into shed.
+  `[update]` in shed's config file sets `source` (http(s) or `file://`), `enabled = false` (no-op passes, no update
+  job) and `pin = "<x.y.z>"`; `$SHED_UPDATE_REPO` is gone.
+- Merge runs of the release pipeline no longer need `SHED_RELEASE_KEY` (#650): a tag on main runs
+  `.drover/pipelines/release-tag.toml`, which alone signs a `v<semver>` tag's `SHA256SUMS`. The public release feed is
+  the GitLab releases of gitlab.com/guyjrt/shed, which drover's mirror fills.
 
 ### Fixed
 
@@ -401,3 +504,16 @@ All notable changes to this project are documented here. The format follows
   `scripts/soak.py` times throwaway terminals on real machines against `ci/soak.toml`, nightly.
 - A release of a main commit that lacks `scripts/fake-link.py` no longer fails: staging's release workflow skips
   `shed-fake-link.py` with a notice and still publishes the binaries.
+- A claude killed mid token refresh no longer locks every later claude lane out: before an ACP start shed removes
+  the record's `stale_lock` (`.oauth_refresh.lock`) from the login's config folder when it is empty and older
+  than its window (60 s), and logs a `lock_cleared` event (path, size, age). A lock with content or a fresh one
+  stays. `shed doctor` reports a stale one it finds.
+- `shed self-update` run through a symlink installs into the file the symlink points to and leaves the symlink
+  in place. When serve runs another binary than this one, the pass names both paths and swaps nothing instead
+  of reporting `serve pending`. `hello`'s answer gains the server's `exe`.
+- A large `exec` reply over a held link no longer drops the link on a loaded host: a server now builds and
+  serializes replies off the threads that keep its timers, so its events heartbeat is not held behind them.
+- Two machines that link each other no longer loop: a link is served one hop only, so its events and `ls` hold
+  only the other server's own terminals, and names never grow (`a/b/a/...`) nor links flap.
+- `machine ls` says why a link is down or reconnecting: the cut's cause, the event stream's end or ssh's last
+  stderr line (e.g. `command not found: shed`); the reason stays until the link is up again.

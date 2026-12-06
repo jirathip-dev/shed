@@ -1,5 +1,3 @@
-//! Input and output: writes and keys to the program, its raw output to the screen, the log and subscribers.
-
 use std::fs::File;
 use std::io::{ErrorKind::BrokenPipe, Read as _};
 use std::os::fd::OwnedFd;
@@ -24,8 +22,6 @@ const QUIET: Duration = Duration::from_millis(20);
 const DETACH_WAIT: Duration = Duration::from_millis(100);
 
 impl Terminal {
-    /// The program's raw output from now on, chunk by chunk, each chunk shared by all subscribers; the
-    /// channel closes when the PTY does, or, for a receiver 256 chunks behind, after those chunks.
     #[must_use]
     pub fn subscribe(&self) -> mpsc::Receiver<Arc<[u8]>> {
         let (tx, rx) = mpsc::channel(OUTPUT_BEHIND);
@@ -35,10 +31,6 @@ impl Terminal {
         rx
     }
 
-    /// Writes raw bytes to the program's input, waiting at most a second for the program to take them.
-    ///
-    /// # Errors
-    /// [`Error::Stuck`] when the program has not taken them in time (they stay queued); [`Error::Io`] when closed.
     pub fn write(&self, bytes: &[u8]) -> Result<(), Error> {
         let (done, wrote) = sync_channel(1);
         self.input.send((bytes.to_vec(), done)).ok();
@@ -56,18 +48,10 @@ impl Terminal {
         }
     }
 
-    /// Sends one key by name (`enter`, `ctrl+c`, `up`, …); see [`keys::encode`].
-    ///
-    /// # Errors
-    /// [`Error::UnknownKey`] for a name not in the table; [`Error::Io`] when the PTY is closed.
     pub fn press(&self, key: &str) -> Result<(), Error> {
         self.write(&keys::encode(key)?)
     }
 
-    /// Resizes the PTY (the program gets SIGWINCH) and the screen.
-    ///
-    /// # Errors
-    /// [`Error::Pty`] when the PTY rejects the size; [`Error::Io`] when it is closed.
     pub fn resize(&self, size: Size) -> Result<(), Error> {
         let mut screen = lock(&self.screen);
         let ws = Winsize {

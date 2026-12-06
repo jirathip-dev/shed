@@ -24,7 +24,8 @@ accounts/
 An account is `ready` when its status command last said signed in, or when it has a token; else `signed-out`.
 
 A folder holding one of the record's `setup_files` is a setup, not a login: `account.add --folder` refuses it
-with `ACCOUNT_SETUP`, and `account.ls` lists what a folder shed made has gained since.
+with `ACCOUNT_SETUP`, and `account.ls` lists what a folder shed made has gained since. A `setup_files` folder that holds
+only the record's `setup_ignore` paths, what the agent writes there itself, is no setup.
 
 The token is a `Token` in `shed-accounts`: it has no `Debug`, `Display`, `Serialize` or `Clone`, and no method
 takes or returns one. Only a run's environment and the token proxy may read it (`.expose()` is banned elsewhere).

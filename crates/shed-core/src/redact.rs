@@ -1,4 +1,4 @@
-//! Tokens out of text a redacted terminal shows.
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr as _};
 
 const SECRET_KEYS: [&str; 4] = ["token", "secret", "password", "key"];
 
@@ -42,18 +42,37 @@ fn words(word: &str, out: &mut String) {
 }
 
 /// `text` with anything that looks like a token replaced by `[redacted]`: a run of 20 or more token characters
-/// with both a letter and a digit, and in a link the values of `token`, `secret`, `password` and `key` parameters.
 #[must_use]
-pub fn redact(text: &str) -> String {
+pub fn redact(text: &str, cols: Option<u16>) -> String {
     let mut out = String::with_capacity(text.len());
-    for word in text.split_inclusive(char::is_whitespace) {
-        let bare = word.trim_end();
-        if bare.starts_with("https://") || bare.starts_with("http://") {
-            link(bare, &mut out);
-        } else {
-            words(bare, &mut out);
+    let mut wrapped = false;
+    let mut lines = text.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        let row = line.strip_suffix('\n').unwrap_or(line);
+        let mut in_link = false;
+        for word in line.split_inclusive(char::is_whitespace) {
+            let bare = word.trim_end();
+            in_link = std::mem::take(&mut wrapped)
+                || bare.starts_with("https://")
+                || bare.starts_with("http://");
+            if in_link {
+                link(bare, &mut out);
+            } else {
+                words(bare, &mut out);
+            }
+            out.push_str(word.strip_prefix(bare).unwrap_or_default());
         }
-        out.push_str(word.strip_prefix(bare).unwrap_or_default());
+        let next_wide = lines
+            .peek()
+            .and_then(|next| next.chars().next())
+            .and_then(UnicodeWidthChar::width)
+            == Some(2);
+        wrapped = in_link
+            && row.trim_end() == row
+            && cols.is_some_and(|c| {
+                let (cols, width) = (usize::from(c), row.width());
+                width == cols || (next_wide && width + 1 == cols)
+            });
     }
     out
 }
@@ -70,12 +89,15 @@ mod tests {
             "token: {token}\nid {jwt}.\nOpen https://example.com/auth?client_id=abc&state=s1&access_token={token}#x\ncode ABCD-1234 in ~/.config/shed\n"
         );
         assert_eq!(
-            redact(&screen),
+            redact(&screen, None),
             "token: [redacted]\nid [redacted]\nOpen https://example.com/auth?client_id=abc&state=s1&access_token=[redacted]#x\ncode ABCD-1234 in ~/.config/shed\n"
         );
         let long_link = format!("https://example.com/a?code_challenge={}", "Q9".repeat(20));
-        assert_eq!(redact(&long_link), long_link);
-        assert_eq!(redact("Logged in using ChatGPT"), "Logged in using ChatGPT");
+        assert_eq!(redact(&long_link, None), long_link);
+        assert_eq!(
+            redact("Logged in using ChatGPT", None),
+            "Logged in using ChatGPT"
+        );
     }
 
     #[test]
@@ -84,8 +106,55 @@ mod tests {
         let letters = "a".repeat(30);
         let text = format!("{digits} {letters} abc123 \"{}\"", "b2".repeat(10));
         assert_eq!(
-            redact(&text),
+            redact(&text, None),
             format!("{digits} {letters} abc123 \"[redacted]\"")
+        );
+    }
+
+    #[test]
+    fn a_google_sign_in_link_stays_whole_even_wrapped_across_screen_rows() {
+        let link = "https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=http%3A%2F%2F127.0.0.1%3A57865%2Fauth%2Faicode&access_type=offline&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email&code_challenge=Xk3vQ9mB2rT7wLpZ8nY4cF6hJ1sD5gA0eU2iO3kP7qW&code_challenge_method=S256&state=9f2c4e7a1b3d5f6e8a0c2b4d6f8e1a3c&response_type=code&client_id=123456789012-a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6.apps.googleusercontent.com";
+        let printed = format!("Open the following link to authenticate the ACP server: {link}");
+        assert_eq!(redact(&printed, None), printed);
+        let rows: Vec<String> = printed
+            .chars()
+            .collect::<Vec<_>>()
+            .chunks(80)
+            .map(String::from_iter)
+            .collect();
+        let screen = rows.join("\n");
+        assert_eq!(redact(&screen, Some(80)), screen);
+        let token = format!(
+            "https://example.com/cb?state=s1&access_token={}",
+            "a1".repeat(12)
+        );
+        assert_eq!(
+            redact(&token, None),
+            "https://example.com/cb?state=s1&access_token=[redacted]"
+        );
+    }
+
+    #[test]
+    fn a_link_row_short_of_the_terminal_width_does_not_run_on() {
+        let token = format!("sk-{}", "a1".repeat(12));
+        let screen = format!("Open https://example.com/cb?state=s1\n{token}\nok");
+        let shown = "Open https://example.com/cb?state=s1\n[redacted]\nok";
+        assert_eq!(redact(&screen, Some(80)), shown);
+        assert_eq!(redact(&screen, None), shown);
+        let row = "https://example.com/a?b=xy中文";
+        let wrapped = format!("{row}\n{token}");
+        assert_eq!(redact(&wrapped, Some(30)), wrapped);
+    }
+
+    #[test]
+    fn a_link_row_one_short_because_a_wide_char_wrapped_still_runs_on() {
+        let token = format!("sk-{}", "a1".repeat(12));
+        let screen = format!("https://example.com/a?b=xyzzz\n中{token}");
+        assert_eq!(redact(&screen, Some(30)), screen);
+        let narrow = format!("https://example.com/a?b=xyzzz\n!{token}");
+        assert_eq!(
+            redact(&narrow, Some(30)),
+            "https://example.com/a?b=xyzzz\n![redacted]"
         );
     }
 }

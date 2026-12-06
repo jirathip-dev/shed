@@ -6,9 +6,10 @@ reason on stderr) on the first that does not fit.
 
 A prompt runs `fake_acp/<word>.py`, named by its first word (each file's docstring says what it does),
 else `fake_acp/echo.py`. The file's `run(agent, text)` is handed this module and returns the stop reason,
-or the whole result.
+the whole result, or `{"error": …}` to answer with that error.
 
-It offers the models "fast" and "smart" (a `model` config option). `--history FILE` keeps the session's
+It offers the models "fast" and "smart" (a `model` config option); `--effort-option` adds the
+efforts "low" and "high" (an `effort` config option of category thought_level, "low" at first). `--history FILE` keeps the session's
 prompts and updates in FILE (JSON lines) and advertises loadSession, which replays them; without it
 loadSession is off.
 
@@ -21,6 +22,9 @@ of sess-1 (lanes sharing a folder then have their own transcripts), and session/
 `--mcp FILE` is the JSON list of MCP servers session/new and session/load must get (default none);
 each entry is checked against ACP's stdio, http and sse shapes. `--mcp-caps http,sse` advertises
 those `mcpCapabilities`.
+
+`--prompt-caps image,audio,embeddedContext` advertises those `promptCapabilities`; session/prompt must
+start with a text block and carry no block of a kind not advertised. The prompt's blocks are in `BLOCKS`.
 
 `--meta FILE` is the JSON object session/new and session/load must get as `_meta`; without it they
 must carry no `_meta` and no key shed did not send before.
@@ -36,12 +40,16 @@ UNIQUE = "--unique" in sys.argv
 SESSION = f"sess-{os.getpid()}" if UNIQUE else "sess-1"
 HISTORY = sys.argv[sys.argv.index("--history") + 1] if "--history" in sys.argv else None
 MODEL = "fast"
+EFFORT = "low"
 PROMPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_acp")
 
 
 MCP = json.load(open(sys.argv[sys.argv.index("--mcp") + 1])) if "--mcp" in sys.argv else []
 META = json.load(open(sys.argv[sys.argv.index("--meta") + 1])) if "--meta" in sys.argv else None
 CAPS = sys.argv[sys.argv.index("--mcp-caps") + 1].split(",") if "--mcp-caps" in sys.argv else []
+PROMPT_CAPS = sys.argv[sys.argv.index("--prompt-caps") + 1].split(",") if "--prompt-caps" in sys.argv else []
+NEEDS = {"image": "image", "audio": "audio", "resource": "embeddedContext", "resource_link": None, "text": None}
+BLOCKS = []
 KEPT = []
 CANNED = "--canned" in sys.argv
 REPLAY = sys.argv[sys.argv.index("--replay") + 1] if "--replay" in sys.argv else None
@@ -52,9 +60,13 @@ LISTED = [{"sessionId": "sess-1", "cwd": "/work", "title": "First", "updatedAt":
 
 
 def options():
-    return [{"id": "model", "name": "Model", "category": "model", "type": "select",
+    model = {"id": "model", "name": "Model", "category": "model", "type": "select",
              "currentValue": MODEL, "options": [{"value": "fast", "name": "Fast"},
-                                                {"value": "smart", "name": "Smart"}]}]
+                                                {"value": "smart", "name": "Smart"}]}
+    effort = {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+              "currentValue": EFFORT, "options": [{"value": "low", "name": "Low"},
+                                                  {"value": "high", "name": "High"}]}
+    return [model, effort] if "--effort-option" in sys.argv else [model]
 
 
 def fail(why):
@@ -151,7 +163,7 @@ def prompt(text):
 
 
 def main():
-    global MODEL, SESSION
+    global BLOCKS, EFFORT, MODEL, SESSION
     while True:
         msg = read()
         method, params, rid = msg.get("method"), msg.get("params", {}), msg.get("id")
@@ -160,7 +172,8 @@ def main():
             check(params.get("protocolVersion") == 1, "initialize: protocolVersion 1")
             check(isinstance(params.get("clientCapabilities"), dict), "initialize: clientCapabilities")
             caps = {"loadSession": HISTORY is not None or SESSIONS,
-                    "mcpCapabilities": {k: k in CAPS for k in ("http", "sse")}}
+                    "mcpCapabilities": {k: k in CAPS for k in ("http", "sse")},
+                    "promptCapabilities": {k: k in PROMPT_CAPS for k in ("image", "audio", "embeddedContext")}}
             if SESSIONS:
                 caps["sessionCapabilities"] = {"list": {}, "close": {}}
             version = 2 if "--v2" in sys.argv else 1
@@ -202,20 +215,32 @@ def main():
             if params.get("configId") == "model" and params.get("value") in ("fast", "smart"):
                 MODEL = params["value"]
                 send({"id": rid, "result": {"configOptions": options()}})
+            elif params.get("configId") == "effort" and params.get("value") in ("low", "high"):
+                check("--effort-option" in sys.argv, "set_config_option: effort not offered")
+                EFFORT = params["value"]
+                send({"id": rid, "result": {"configOptions": options()}})
             else:
                 send({"id": rid, "error": {"code": -32602, "message": f"no model {params}"}})
         elif method == "session/prompt":
             check(params.get("sessionId") == SESSION, "session/prompt: sessionId")
             blocks = params.get("prompt")
             check(isinstance(blocks, list) and blocks, "session/prompt: prompt blocks")
-            check(all(b.get("type") == "text" and isinstance(b.get("text"), str) for b in blocks),
-                  "session/prompt: text blocks")
+            check(blocks[0].get("type") == "text" and isinstance(blocks[0].get("text"), str),
+                  "session/prompt: a text block first")
+            for b in blocks:
+                check(b.get("type") in NEEDS, f"session/prompt: block {b}")
+                need = NEEDS[b["type"]]
+                check(need is None or need in PROMPT_CAPS, f"session/prompt: {b['type']} not advertised")
+            BLOCKS = blocks
             text = blocks[0]["text"]
             KEPT.append({"sessionUpdate": "user_message_chunk",
                          "content": {"type": "text", "text": text}})
             result = prompt(text)(sys.modules[__name__], text)
             keep()
-            send({"id": rid, "result": result if isinstance(result, dict) else {"stopReason": result}})
+            if isinstance(result, dict) and "error" in result:
+                send({"id": rid, "error": result["error"]})
+            else:
+                send({"id": rid, "result": result if isinstance(result, dict) else {"stopReason": result}})
         elif method == "session/cancel":
             pass
         else:

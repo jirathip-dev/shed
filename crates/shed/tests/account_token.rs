@@ -1,5 +1,3 @@
-//! `account login --token`: shed runs the record's token command on a redacted screen, so its readers see
-//! `[redacted]`, and saves the token it prints, read off the screen itself, to the account's 0600 file.
 #![cfg(test)]
 
 mod common;

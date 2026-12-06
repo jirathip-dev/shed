@@ -148,6 +148,15 @@ pub struct Hello {
     /// A client's own tool, which the `install` methods may move besides shed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<crate::Tool>,
+    /// A client's own name, which the server stamps as the `source` of each terminal the connection runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
+    /// A server's binary, the one it was started from and hands over to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exe: Option<std::path::PathBuf>,
+    /// Set by a machine link's own connection: the server serves it only its own terminals and events, one hop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub link: bool,
 }
 
 impl Hello {
@@ -161,6 +170,9 @@ impl Hello {
             protocol: PROTOCOL,
             oldest: Some(OLDEST_PROTOCOL),
             tool: None,
+            client: None,
+            exe: None,
+            link: false,
         }
     }
 
@@ -186,6 +198,14 @@ impl Hello {
 
     fn oldest(&self) -> u32 {
         self.oldest.unwrap_or(self.protocol)
+    }
+
+    /// The `source` a server stamps on the terminals this client runs: its `client`, else its `tool`'s name, else `unknown`.
+    #[must_use]
+    pub fn source(&self) -> String {
+        let tool = self.tool.as_ref().map(|t| t.name.as_str());
+        let named = self.client.as_deref().filter(|c| !c.is_empty());
+        named.or(tool).unwrap_or("unknown").to_owned()
     }
 
     /// The build's sha (`unknown` when it sent none), after the product unless that is `shed`.

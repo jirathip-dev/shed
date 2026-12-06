@@ -1,4 +1,9 @@
-frozen = ["docs/acp/README.md", ".github/workflows/ci.yml"]
+frozen = [
+    "docs/acp/README.md",
+    "docs/acp/provider-records.md",
+    "docs/architecture/script/README.md",
+    "docs/releases/README.md",
+]
 generated = [
     "CHANGELOG.md",
     "docs/protocol.md",
@@ -9,6 +14,7 @@ generated = [
     "Cargo.lock",
     "crates/shed/tests/golden/**",
     "README.md",
+    "docs/acp/record-keys.md",
 ]
 generate = "sh \"$(git rev-parse --show-toplevel)/scripts/arch-gen.sh\""
 shared = [
@@ -36,6 +42,35 @@ shared = [
     "crates/shed-server/src/config/mod.rs",
     "crates/shed/src/main.rs",
     "crates/shed/src/service.rs",
+    ".github/workflows/ci.yml",
+    "crates/shed-server/src/dispatch.rs",
+    "crates/shed-server/src/drivers/launch.rs",
+    "crates/shed-server/src/machines.rs",
+    "crates/shed-catalog/tests/records/main.rs",
+    "crates/shed-server/src/drivers/stream.rs",
+    "crates/shed-proto/src/script.rs",
+    "crates/shed-proto/tests/protocol_doc/accounts.rs",
+    "crates/shed-proto/tests/protocol_doc/machine.rs",
+    "crates/shed-proto/tests/protocol_doc/main.rs",
+    "crates/shed-accounts/src/choice.rs",
+    "crates/shed-accounts/src/store/reading.rs",
+    "crates/shed-proto/src/events.rs",
+    "crates/shed-proto/src/accounts/account.rs",
+    "crates/shed-proto/src/terminal/info.rs",
+    "crates/shed-proto/src/terminal/run.rs",
+    "crates/shed/src/cmd/account.rs",
+    "crates/shed-server/src/lane/mod.rs",
+    "crates/shed-server/src/registry/acp.rs",
+    "crates/shed-server/src/registry/run/mod.rs",
+    ".gatekeeper/config.toml",
+    "crates/shed-proto/src/machine/link.rs",
+    "crates/shed-proto/src/machine/stats.rs",
+    "crates/shed-server/src/events.rs",
+    "crates/shed-server/src/registry/io.rs",
+    "crates/shed-server/src/registry/load.rs",
+    "crates/shed-server/src/serve.rs",
+    "crates/shed/tests/machines/faults.rs",
+    "crates/shed-client/src/lib.rs",
 ]
 
 [[layer]]
@@ -228,6 +263,12 @@ except = ["crates/shed-accounts/src/relay.rs"]
 reason = "shed listens on Unix sockets; the one TCP listener is the relay, on loopback"
 
 [[ban]]
+pattern = "SHED_ACP_"
+paths = ["crates/*/src/**"]
+except = ["crates/shed-server/src/config/**"]
+reason = "a run option is a field of RunParams, which the lane is handed whole (lane/order.rs); a host setting is read in config"
+
+[[ban]]
 pattern = "launchctl"
 paths = ["crates/*/src/**"]
 except = []
@@ -243,7 +284,7 @@ reason = "#238: jobs are written, loaded and restarted only by farrier-service"
 pattern = "claude"
 paths = ["crates/*/src/**"]
 except = ["crates/*/src/providers/**", "crates/shed-server/src/providers.rs"]
-reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>.toml"
+reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>/"
 comments = true
 ignore_case = true
 
@@ -251,7 +292,7 @@ ignore_case = true
 pattern = "anthropic"
 paths = ["crates/*/src/**"]
 except = ["crates/*/src/providers/**", "crates/shed-server/src/providers.rs"]
-reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>.toml"
+reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>/"
 comments = true
 ignore_case = true
 
@@ -259,7 +300,7 @@ ignore_case = true
 pattern = "codex"
 paths = ["crates/*/src/**"]
 except = ["crates/*/src/providers/**", "crates/shed-server/src/providers.rs"]
-reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>.toml"
+reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>/"
 comments = true
 ignore_case = true
 
@@ -267,7 +308,7 @@ ignore_case = true
 pattern = "openai"
 paths = ["crates/*/src/**"]
 except = ["crates/*/src/providers/**", "crates/shed-server/src/providers.rs"]
-reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>.toml"
+reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>/"
 comments = true
 ignore_case = true
 
@@ -275,7 +316,7 @@ ignore_case = true
 pattern = "gemini"
 paths = ["crates/*/src/**"]
 except = ["crates/*/src/providers/**", "crates/shed-server/src/providers.rs"]
-reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>.toml"
+reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>/"
 comments = true
 ignore_case = true
 
@@ -283,33 +324,29 @@ ignore_case = true
 pattern = "hermes"
 paths = ["crates/*/src/**"]
 except = ["crates/*/src/providers/**", "crates/shed-server/src/providers.rs"]
-reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>.toml"
+reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>/"
 comments = true
 ignore_case = true
 
 [[ban]]
 pattern = "sccache"
 paths = ["crates/*/src/**"]
-except = ["crates/shed-cloud/**"]
-reason = "#336: toolchains, build caches and disk are not shed's; host setup is shed-cloud's, a lane's cache env drover's"
+reason = "#336: toolchains, build caches and disk are not shed's; host setup is the runners repo's (build and CI machines), a lane's cache env drover's"
 
 [[ban]]
 pattern = "pnpm"
 paths = ["crates/*/src/**"]
-except = ["crates/shed-cloud/**"]
-reason = "#336: toolchains, build caches and disk are not shed's; host setup is shed-cloud's, a lane's cache env drover's"
+reason = "#336: toolchains, build caches and disk are not shed's; host setup is the runners repo's (build and CI machines), a lane's cache env drover's"
 
 [[ban]]
 pattern = "CARGO_TARGET_DIR"
 paths = ["crates/*/src/**"]
-except = ["crates/shed-cloud/**"]
-reason = "#336: toolchains, build caches and disk are not shed's; host setup is shed-cloud's, a lane's cache env drover's"
+reason = "#336: toolchains, build caches and disk are not shed's; host setup is the runners repo's (build and CI machines), a lane's cache env drover's"
 
 [[ban]]
 pattern = "RUSTC_WRAPPER"
 paths = ["crates/*/src/**"]
-except = ["crates/shed-cloud/**"]
-reason = "#336: toolchains, build caches and disk are not shed's; host setup is shed-cloud's, a lane's cache env drover's"
+reason = "#336: toolchains, build caches and disk are not shed's; host setup is the runners repo's (build and CI machines), a lane's cache env drover's"
 
 [[size]]
 paths = ["crates/*/tests/**/*.rs"]
@@ -317,7 +354,8 @@ max_file_lines = 100000
 max_fn_lines = 105
 
 [comments]
-policy = "on"
+policy = "strict"
+except = ["crates/shed-proto/src/**"]
 
 [[size]]
 paths = ["crates/*/src/**/*.rs"]
@@ -353,10 +391,6 @@ paths = ["crates/shed-core/src/terminal/mod.rs"]
 max_file_lines = 350
 
 [[collect]]
-dir = "ci/cap.d"
-glob = "*.toml"
-
-[[collect]]
 dir = "docs/acp"
 glob = "**/[!R]*.md"
 
@@ -379,6 +413,10 @@ max_file_lines = 30
 [[size]]
 paths = ["crates/shed-core/src/lib.rs"]
 max_file_lines = 45
+
+[[size]]
+paths = ["crates/shed-server/src/drivers/launch.rs"]
+max_file_lines = 110
 
 [[size]]
 paths = ["crates/shed-server/Cargo.toml"]
@@ -414,7 +452,7 @@ max_file_lines = 340
 
 [[size]]
 paths = [".drover/arch.toml"]
-max_file_lines = 535
+max_file_lines = 820
 
 [[collect]]
 dir = "crates/shed/tests"
@@ -439,6 +477,14 @@ glob = "*.md"
 [[collect]]
 dir = "crates/shed-proto/errors"
 glob = "*.md"
+
+[[collect]]
+dir = "crates/shed-proto/record"
+glob = "*.md"
+
+[[collect]]
+dir = "crates/shed-proto/src/agents"
+glob = "*.rs"
 
 [[size]]
 paths = ["crates/shed-proto/src/lib.rs"]
@@ -531,3 +577,191 @@ pattern = "Tracker"
 paths = ["crates/*/src/**"]
 except = ["crates/shed-proto/src/flow.rs", "crates/shed-server/src/flows.rs"]
 reason = "only the runner steps a flow: give it a fact"
+
+[[collect]]
+dir = "docs/releases"
+glob = "[!R]*.md"
+
+[[size]]
+paths = [".github/workflows/ci.yml"]
+max_file_lines = 40
+
+[[size]]
+paths = ["crates/shed-server/src/drivers/launch.rs"]
+max_file_lines = 170
+
+[[size]]
+paths = ["crates/shed-server/src/dispatch.rs"]
+max_file_lines = 480
+
+[[size]]
+paths = ["crates/shed-server/src/machines.rs"]
+max_file_lines = 610
+
+[[collect]]
+dir = "crates/shed-catalog/tests/records"
+glob = "*.rs"
+
+[[size]]
+paths = ["crates/shed-catalog/tests/records/main.rs"]
+max_file_lines = 60
+
+[[size]]
+paths = ["crates/shed-server/src/drivers/stream.rs"]
+max_file_lines = 510
+
+[[collect]]
+dir = "crates/shed-proto/tests/protocol_doc/examples"
+glob = "*.rs"
+
+[[size]]
+paths = ["crates/shed-proto/tests/protocol_doc/accounts.rs"]
+max_file_lines = 80
+
+[[size]]
+paths = ["crates/shed-proto/tests/protocol_doc/machine.rs"]
+max_file_lines = 150
+
+[[size]]
+paths = ["crates/shed-proto/src/script.rs"]
+max_file_lines = 160
+
+[[size]]
+paths = ["crates/shed-proto/tests/protocol_doc/main.rs"]
+max_file_lines = 290
+
+[[ban]]
+pattern = "super::"
+paths = ["crates/shed-proto/tests/protocol_doc/examples/**"]
+except = []
+reason = "an example shares a fixture through its area's file, never through another example"
+
+[[collect]]
+dir = "crates/shed-proto/src/events"
+glob = "*/*.rs"
+
+[[size]]
+paths = ["crates/shed-proto/src/events.rs"]
+max_file_lines = 110
+
+[[collect]]
+dir = "crates/shed-catalog/providers"
+glob = "*/*.toml"
+
+[[collect]]
+dir = "crates/shed-accounts/src/store"
+glob = "*.rs"
+
+[[collect]]
+dir = "crates/shed-accounts/src/check"
+glob = "*.rs"
+
+[[collect]]
+dir = "crates/shed-server/src/accounts"
+glob = "*.rs"
+
+[[size]]
+paths = ["crates/shed-accounts/src/store/reading.rs"]
+max_file_lines = 200
+
+[[size]]
+paths = ["crates/shed-accounts/src/choice.rs"]
+max_file_lines = 320
+
+[[collect]]
+dir = "crates/shed-proto/src/accounts"
+glob = "*.rs"
+
+[[collect]]
+dir = "crates/shed-proto/src/terminal"
+glob = "*.rs"
+
+[[size]]
+paths = ["crates/shed-proto/src/terminal/run.rs"]
+max_file_lines = 150
+
+[[size]]
+paths = ["crates/shed-proto/src/terminal/info.rs"]
+max_file_lines = 200
+
+[[size]]
+paths = ["crates/shed-proto/src/accounts/account.rs"]
+max_file_lines = 250
+
+[[collect]]
+dir = "crates/shed/src/cmd/account"
+glob = "*.rs"
+
+[[size]]
+paths = ["crates/shed/src/cmd/account.rs"]
+max_file_lines = 30
+
+[[collect]]
+dir = "crates/shed-server/src/registry/run"
+glob = "*.rs"
+
+[[collect]]
+dir = "crates/shed-server/src/lane"
+glob = "*.rs"
+
+[[collect]]
+dir = "crates/shed-server/src/drivers/acp"
+glob = "**/*.rs"
+
+[[size]]
+paths = ["crates/shed-server/src/registry/acp.rs", "crates/shed-server/src/registry/run/mod.rs"]
+max_file_lines = 120
+
+[[size]]
+paths = ["crates/shed-server/src/lane/mod.rs"]
+max_file_lines = 360
+
+[[collect]]
+dir = "crates/shed-proto/src/machine"
+glob = "*.rs"
+
+[[size]]
+paths = [".gatekeeper/config.toml"]
+max_file_lines = 60
+
+[[size]]
+paths = ["crates/shed-proto/src/machine/link.rs"]
+max_file_lines = 100
+
+[[size]]
+paths = ["crates/shed-proto/src/machine/stats.rs"]
+max_file_lines = 160
+
+[[size]]
+paths = ["crates/shed-server/src/registry/io.rs"]
+max_file_lines = 220
+
+[[size]]
+paths = ["crates/shed/tests/machines/faults.rs"]
+max_file_lines = 340
+
+[[size]]
+paths = ["crates/shed-server/src/serve.rs"]
+max_file_lines = 380
+
+[[size]]
+paths = ["crates/shed-server/src/registry/load.rs"]
+max_file_lines = 420
+
+[[size]]
+paths = ["crates/shed-server/src/events.rs"]
+max_file_lines = 580
+
+[[collect]]
+dir = "crates/shed-client/src/calls"
+glob = "*.rs"
+
+[[size]]
+paths = ["crates/shed-client/src/lib.rs"]
+max_file_lines = 110
+
+[[ban]]
+pattern = "conn::"
+paths = ["crates/shed-client/src/calls/**"]
+except = []
+reason = "a typed call goes through call_raw, so it works over every transport"

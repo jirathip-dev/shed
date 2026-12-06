@@ -37,7 +37,7 @@ fn doctor_reports_a_missing_job_and_server_with_their_fix_lines() {
         report.contains(&format!("ok    socket   {}\n", socket.display())),
         "{report}"
     );
-    let update = "ok    update   dev.shed.update: no pass yet\n";
+    let update = "ok    update   dev.shed.update: no pass yet; source ";
     assert!(report.contains(update), "{report}");
     let version = format!("ok    version  shed {LONG_VERSION}\n");
     assert!(report.contains(&version), "{report}");
@@ -140,6 +140,43 @@ fn doctor_fails_a_leftover_old_named_update_job_until_install_removes_it() {
 
     assert!(shed(&home, &["install"]).status.success());
     let report = text(&shed(&home, &["--dir", d, "doctor"]));
-    let update = "ok    update   dev.shed.update: no pass yet\n";
+    let update = "ok    update   dev.shed.update: no pass yet; source ";
     assert!(report.contains(update), "{report}");
+}
+
+#[test]
+fn the_doctor_method_gives_the_checks_shed_doctor_prints() {
+    let home = temp_dir("doctor-rpc");
+    let (d, h) = (home.to_str().expect("utf-8 dir"), home.display());
+    let config = format!("{h}/.config");
+    let fake = shed_with(&home, &["--version"], &[]);
+    assert!(fake.status.success(), "{fake:?}");
+    let path = format!("{h}/fake-bin:{}", std::env::var("PATH").unwrap_or_default());
+    let env = [
+        ("HOME", d),
+        ("XDG_RUNTIME_DIR", d),
+        ("XDG_CONFIG_HOME", config.as_str()),
+        ("SHED_BIN", crate::SHED),
+        ("PATH", path.as_str()),
+    ];
+    let _server = Server::with_env(&home, "3600", &env);
+    let cli = shed_with(&home, &["--dir", d, "--json", "doctor"], &env[2..3]);
+    assert_eq!(cli.status.code(), Some(1), "{cli:?}");
+    let cli: serde_json::Value = serde_json::from_slice(&cli.stdout).expect("JSON");
+
+    let socket = shed_server::Paths::in_dir(&home).socket;
+    let mut client = shed_client::Conn::connect(&socket).expect("connect");
+    let rpc: serde_json::Value = client
+        .call(shed_server::proto::Method::Doctor, &json!({}))
+        .expect("doctor");
+    assert_eq!(rpc, cli);
+    let status = |check: &str| {
+        let list = rpc.as_array().expect("a list").iter();
+        list.into_iter()
+            .find(|c| c["check"] == check)
+            .map(|c| c["status"].clone())
+    };
+    assert_eq!(status("job"), Some(json!("fail")), "{rpc}");
+    assert_eq!(status("socket"), Some(json!("ok")), "{rpc}");
+    assert_eq!(status("version"), Some(json!("ok")), "{rpc}");
 }

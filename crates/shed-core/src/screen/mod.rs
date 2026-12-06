@@ -1,9 +1,3 @@
-//! The screen model: a VT parser feeding a visible grid and a bounded scrollback ring.
-//!
-//! Each cell keeps its character and pen (colours, bold, italic, underline, inverse) for
-//! [`Screen::snapshot`]; the text reads drop the pen. A wide character takes two cells and a combining
-//! one joins the cell before it, as `unicode-width` measures them.
-
 mod grid;
 mod paint;
 pub mod report;
@@ -30,13 +24,10 @@ pub struct Size {
 /// A colour: a palette index (0–15 the named colours, up to 255 the xterm palette) or 24-bit RGB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Color {
-    /// A palette index.
     Index(u8),
-    /// Red, green, blue.
     Rgb(u8, u8, u8),
 }
 
-/// How a cell is drawn, as SGR set it; `None` colours are the terminal's defaults.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -92,8 +83,6 @@ impl Screen {
         Self::bounded(size, scrollback, usize::MAX)
     }
 
-    /// A blank screen of `size` whose scrollback keeps at most `lines` lines and `bytes` bytes of text;
-    /// the oldest whole lines go first, so no UTF-8 character is ever split.
     #[must_use]
     pub fn bounded(size: Size, lines: usize, bytes: usize) -> Self {
         Self {
@@ -107,8 +96,6 @@ impl Screen {
         self.parser.advance(&mut self.grid, bytes);
     }
 
-    /// Feeds program output like [`feed`](Self::feed) and returns it without the queries the screen
-    /// answered, so an attached client's terminal does not answer them a second time.
     pub fn relay(&mut self, mut bytes: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(bytes.len());
         while !bytes.is_empty() {
@@ -131,9 +118,6 @@ impl Screen {
         std::mem::take(&mut self.grid.replies)
     }
 
-    /// Takes the states the program reported since the previous call, oldest first: OSC 7501 (`state=<s>[:<key>=<value>]…`
-    /// or shed's `state=<s>;note=<n>`), or another agent's state escape (Jan's OSC 9999). The escape never
-    /// reaches the screen.
     pub fn take_reports(&mut self) -> Vec<Report> {
         std::mem::take(&mut self.grid.reports)
     }

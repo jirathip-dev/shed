@@ -1,14 +1,12 @@
-//! `shed serve` end to end: a real server in a temp dir, driven over its socket.
-//!
-//! Every method's request and response is checked against `tests/golden/<method>.jsonl` (the temp
-//! dir, version and pids normalised). Regenerate with `just generate` (the tests in `golden.rs`).
 #![cfg(test)]
 
+mod changes;
 #[path = "../common/mod.rs"]
 mod common;
 mod events;
 mod golden;
 mod input;
+mod labels;
 mod protocol;
 mod screen;
 

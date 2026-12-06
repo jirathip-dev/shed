@@ -40,6 +40,7 @@ pub fn run(cx: &Cx<'_>, Args { detach, sample, inherit, preflight }: Args) -> an
         inherit: [serve_args(dir, Some(sample)), vec!["--inherit".into()]].concat(),
         preflight: [serve_args(dir, None), vec!["--preflight".into()]].concat(),
     };
-    shed_server::serve(paths, every, inherit, again).context("shed serve")?;
+    let doctor = |paths: &_| crate::service::doctor(paths).map_err(|e| format!("{e:#}"));
+    shed_server::serve(paths, every, inherit, again, doctor).context("shed serve")?;
     Ok(ExitCode::SUCCESS)
 }

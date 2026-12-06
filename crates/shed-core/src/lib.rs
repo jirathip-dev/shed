@@ -1,6 +1,3 @@
-//! shed's core: terminals, the screen model, the state machine, persistence and process trees.
-//!
-//! No sockets, and no dependency on any other shed crate (CI checks this).
 #![forbid(unsafe_code)]
 
 pub mod clock;
@@ -21,19 +18,14 @@ pub use terminal::{Detached, Terminal, Wake};
 /// Errors from shed-core.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// A terminal was asked to run an empty command.
     #[error("empty command")]
     EmptyCommand,
-    /// A key name that is not in the key table.
     #[error("unknown key: {0:?}")]
     UnknownKey(String),
-    /// Opening, sizing or spawning on the PTY failed.
     #[error("pty: {0}")]
     Pty(#[from] pty_process::Error),
-    /// The program has not taken its input within the write timeout; the input stays queued.
     #[error("stuck: the program has not taken its input; it stays queued")]
     Stuck,
-    /// An I/O error.
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

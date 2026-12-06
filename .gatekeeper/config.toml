@@ -1,11 +1,6 @@
 packs = ["core", "rust"]
 integration = "staging"
 
-[pin]
-version = "1.1.1"
-x86_64-unknown-linux-gnu = "c5546582c424cb11b488c9dea8c7194fd23ba314b8c49f08d04b5a66cffaa7d7"
-aarch64-apple-darwin = "4e011e77c5123fbdeb9297b78c460740ab97d0937641afb1fa474c6ec3fcd583"
-
 [cache]
 
 [legs.macos]
@@ -19,3 +14,25 @@ platform = "linux"
 
 [legs.bench-fanout]
 platform = "linux"
+
+[off]
+"rust/complexity" = "gatekeeper 1.7 reports functions reached through a build script's OUT_DIR (the generated methods.rs and the wait.rs it includes) by absolute path, so no baseline matches on two hosts"
+
+[pin]
+version = "1.10.1"
+aarch64-apple-darwin = "64726e38cf1a352a356dfb903704a12804114355d027ccc1fee7345b91f250a1"
+x86_64-unknown-linux-gnu = "7113cda6fa7a3943b11d80997b19a567a878abb96f8bfaf2263e9f8f7b91d408"
+
+[docs]
+watch = ["crates/shed/src/cmd/**", "crates/shed-server/src/config/**", "crates/shed-proto/methods/**", "crates/shed-proto/src/**"]
+
+[docs.records]
+"docs/decisions/**" = "decision records, kept as written"
+
+[docs.written]
+"skill/script/SKILL.md" = "the script skill's hand-written guide; its methods.md is generated"
+"skill/shed-client/SKILL.md" = "the client skill, written by hand"
+
+[rust.exported]
+"crates/shed-client/src/**" = "the client library other repos build against; its callers live outside this workspace"
+"crates/shed-proto/src/accounts/record.rs" = "the types the record keys in crates/shed-proto/record/*.md name: build.rs writes them into Provider, which no .rs source spells out"

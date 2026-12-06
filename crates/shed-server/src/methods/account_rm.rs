@@ -2,7 +2,7 @@ use crate::call::{Call, Reply, blocking, empty};
 use crate::proto::{AccountName, ErrorCode, RpcError};
 
 pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
-    let AccountName { provider, name } = cx.params()?;
+    let AccountName { provider, name, .. } = cx.params()?;
     let (store, record) = crate::accounts::open(cx, &provider).await?;
     if let Some(login) = crate::accounts::login_running(&*cx.reg()?, &provider, &name) {
         return Err(RpcError::new(ErrorCode::StillRunning, format!("its login {login} runs")));

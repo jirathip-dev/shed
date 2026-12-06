@@ -1,0 +1,19 @@
+# Gemini CLI, which speaks ACP itself (`gemini --acp`). A file <config>/providers/<this folder>.toml overrides keys of this record.
+id = "gemini"
+agent = "gemini"
+login = "gemini"
+status = "sh -c 'test -s \"${GEMINI_CLI_HOME:-$HOME}/.gemini/oauth_creds.json\" && echo signed in with Google'"
+config_dir_var = "GEMINI_CLI_HOME"
+install = "npm install -g @google/gemini-cli"
+token_var = "GEMINI_API_KEY"
+model_env = "GEMINI_MODEL"
+
+# The rawInput keys of its execute tool calls that carry the command and the folder.
+[execute]
+command_keys = ["command", "cmd", "script"]
+cwd_keys = ["cwd", "workdir"]
+
+# What a session can do beyond what its ACP handshake states.
+[capabilities]
+effort = false
+compact = false

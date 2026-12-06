@@ -1,10 +1,9 @@
-//! `docs/protocol.md` and `docs/shed.openrpc.json` are generated from the types; these tests fail when
-//! they drift. Regenerate with `just generate`. One golden example file per domain.
 #![cfg(test)]
 
 mod accounts;
 mod acp;
 mod code;
+mod events;
 mod machine;
 mod render;
 mod screen;
@@ -12,8 +11,14 @@ mod script;
 mod secret;
 mod terminal;
 
+mod examples {
+    include!(concat!(env!("OUT_DIR"), "/examples.rs"));
+}
+
 use serde_json::{Map, Value, json, to_value};
 use shed_proto::{ErrorCode, Hello, Method, PROTOCOL, RpcError, openrpc};
+
+use examples::example;
 
 use acp::{emit_params, events, session_record};
 use screen::screen_updates;
@@ -25,30 +30,6 @@ fn peer(build: &str, protocol: u32) -> Hello {
         protocol,
         oldest: Some(protocol.saturating_sub(1)),
         ..Hello::ours()
-    }
-}
-
-fn example(method: Method) -> (Value, Value) {
-    let hello = || to_value(peer("4254d78", PROTOCOL)).unwrap();
-    match method {
-        Method::Hello => (hello(), hello()),
-        Method::Heartbeat => (json!({}), json!({})),
-        Method::Discover => {
-            let doc = openrpc();
-            (
-                json!({}),
-                json!({"openrpc": doc["openrpc"], "info": doc["info"]}),
-            )
-        }
-        _ => terminal::example(method)
-            .or_else(|| acp::example(method))
-            .or_else(|| screen::example(method))
-            .or_else(|| machine::example(method))
-            .or_else(|| code::example(method))
-            .or_else(|| script::example(method))
-            .or_else(|| accounts::example(method))
-            .or_else(|| secret::example(method))
-            .unwrap_or_else(|| panic!("no golden example for {method:?}")),
     }
 }
 
@@ -222,6 +203,10 @@ fn every_golden_message_validates_against_its_schema() {
     let stream = &method_doc(&doc, "events")["x-stream"];
     for event in events() {
         check(&doc, stream, &to_value(&event).unwrap()).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let changes = &method_doc(&doc, "changes")["x-stream"];
+    for change in machine::changes() {
+        check(&doc, changes, &to_value(&change).unwrap()).unwrap_or_else(|e| panic!("{e}"));
     }
     let record = &doc["x-files"]["sessions/<id>.json"];
     check(&doc, record, &to_value(session_record()).unwrap()).unwrap_or_else(|e| panic!("{e}"));

@@ -249,7 +249,7 @@ In shed, each blocked on #248 to #250:
 | S4 | accounts 4: usage, `auto` and the switch on a limit | first a live test that a session copied between two folders loads; the probe's beat, `choice.rs`, limit marks, `session.rs`, the switch in `lane.rs`, the go-on prompt; `docs/acp/lane-states.md` loses "nor switches its account" | +350 |
 | S5 | accounts 5: the token proxy | `keys`, `proxy`, `relay`; `proxy.keys`, `revoke`, `relay`; the forward in `links.rs`; a run on a machine; the key re-pointed on a switch; `account login --token`; the `TcpListener` ban; drover's proxy tests moved | +450 |
 | S6 | shed APIs for drover's split | `file.write` `mode`; `exec` `env`; `Link::down_since`, `hello`, `os`, `arch`, `home`; `Sample`'s new fields, `top`, `machine`; `terminal.procs`; `machine.add`, `machine.rm` | +250 |
-| S7 | release: a tag per client change | the release workflow tags main `client-v<PROTOCOL>.<n>` when `shed-proto`, `shed-client` or `shed-catalog` changed since the last tag; `docs/releases.md` | 0 |
+| S7 | release: a tag per client change | the release workflow tags main `client-v<PROTOCOL>.<n>` when `shed-proto`, `shed-client` or `shed-catalog` changed since the last tag; `docs/releases/client.md` | 0 |
 | cap | cap: raise for the accounts slices | one raise, sized by `drover cap shed` on the day | 0 |
 
 In cooee:

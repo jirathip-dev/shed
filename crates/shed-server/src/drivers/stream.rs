@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Map, Value};
-use shed_proto::{DriverKind, Provider, Stream};
+use shed_proto::{Capabilities, DriverKind, Provider, Stream};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::process::{Child, ChildStdout};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::Error;
+use crate::lane::order::Order;
 use crate::lane::{Driver, Heard, Opened, Start, Stop, sessions};
 
 pub(crate) trait Wire: Send {
@@ -98,24 +99,25 @@ pub(crate) struct Launch {
     shown: Vec<Value>,
     model: Option<String>,
     ended: bool,
-    cmd: Vec<String>,
+    pub(crate) cmd: Vec<String>,
     cwd: PathBuf,
     session: String,
     resumed: bool,
+    wrap: Vec<String>,
     pub(crate) account: shed_accounts::env::Injected,
 }
 
 impl Launch {
-    pub(crate) fn from_env(cmd: &[String], record: Provider, state: &Path) -> Result<Self, Error> {
-        let mcp = crate::config::var("SHED_ACP_MCP").unwrap_or_default();
-        let mcp: Vec<Value> = serde_json::from_str(&mcp).unwrap_or_default();
+    pub(crate) fn new(cmd: &[String], record: Provider, order: &Order) -> Result<Self, Error> {
+        let mcp = order.run.mcp_servers.clone();
         let shown = super::acp::mcp_servers(&mcp).map_err(Error::Acp)?;
         Ok(Self {
             record,
-            state: state.to_owned(),
+            state: order.state.clone(),
             cmd: cmd.to_vec(),
             shown: super::acp::redacted(&shown),
             mcp,
+            wrap: order.wrap.clone(),
             ..Self::default()
         })
     }
@@ -160,8 +162,9 @@ impl Agent {
             args.extend(with(&record.mcp, "{file}", &file.to_string_lossy()));
         }
         let (program, args) = args.split_first().ok_or("empty agent command")?;
-        let mut child = super::launch::agent(program, args, &launch.cwd, &launch.account)
-            .map_err(|e| format!("{program}: {e}"))?;
+        let mut child =
+            super::launch::agent(program, args, &launch.cwd, &launch.account, &launch.wrap)
+                .map_err(|e| format!("{program}: {e}"))?;
         let (Some(mut stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -192,7 +195,10 @@ impl Agent {
         };
         for heard in heard {
             match heard {
-                Heard::Prompted => self.taken += 1,
+                Heard::Prompted => {
+                    self.taken += 1;
+                    self.held.push_back(Heard::Prompted);
+                }
                 Heard::TurnEnd { .. } if self.taken == 0 => {}
                 end @ Heard::TurnEnd { .. } => {
                     (self.taken, self.launch.ended) = (self.taken - 1, true);
@@ -226,6 +232,7 @@ impl Driver for Agent {
                 models,
                 commands: None,
             },
+            capabilities: Capabilities::default(),
             pid,
             stirred: Arc::clone(&self.stirred),
         })
@@ -262,8 +269,11 @@ impl Driver for Agent {
         std::future::pending()
     }
 
-    fn prompt(&mut self, text: &str) -> Result<(), String> {
-        let line = self.wire.prompt(text);
+    fn prompt(&mut self, text: &str, files: &[PathBuf]) -> Result<(), String> {
+        let paths = files.iter().map(|f| format!(" {}", f.display()));
+        let line = self
+            .wire
+            .prompt(&paths.fold(text.to_owned(), |t, p| t + &p));
         if !self.said {
             self.sent.push(line.clone());
         }
@@ -280,6 +290,10 @@ impl Driver for Agent {
     fn model(&mut self, model: &str) -> Result<Stop, String> {
         self.launch.model = Some(model.to_owned());
         Ok(Stop::Yes)
+    }
+
+    fn effort(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
     }
 
     fn approve(&mut self, _: &str, _: Option<&str>) -> Result<(), String> {

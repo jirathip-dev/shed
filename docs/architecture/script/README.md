@@ -591,11 +591,11 @@ LimitError 12:1: the reply is 9,437,201 bytes, over the limit of 8,388,608: retu
 | The fallback, `guard_per = "call"` | For a guard that is a plain hook and cannot stay up: a process for each call, the same line on its stdin and then the end of input. Allowed when it exits 0 and wrote nothing to stdout; any other exit is `GUARD_REFUSED`, the reason its stderr's last line, else `exit 3`; anything on stdout is `GUARD_FAILED`. It costs a process a call (46 ms here for a Python hook, [guard-trip.py](guard-trip.py)) |
 | A wrong `guard_per` | Refuses, both ways. A per-run guard asked per call writes its answer to stdout: `GUARD_FAILED`, the message naming the setting. A hook asked per run ends without a line, or waits for the end of input until the timeout |
 
-| class | methods | in a script |
-|---|---|---|
-| read | `ls`, `get`, `read`, `wait`, `machine.stats`, `machine.links`, `flow.report`, `agents`, `agents.match`, `rpc.discover`, `terminal.procs` | called as they are; work with no guard configured |
-| guarded | `run`, `send`, `keys`, `kill`, `rm`, `resize`, `state`, `acp.model`, `exec`, `file.write`, `file.read` (it changes nothing but reads any file the server's user can: the owner's decision), `code.outline`, `code.grep` and `code.find` (they read files too), `machine.add`, `machine.rm`, `account.add`, `account.rm`, `account.ls` and `account.status` (they run the provider's status command), `account.use` (it moves lanes), `proxy.keys` and `proxy.revoke` (they list or end the per-run keys), `secret.ls`, `secret.rm` (names only: no value) | the guard first |
-| refused | `events`, `attach`, `screen.watch`, `terminal.input`, `account.login` (a person signs in at its screen), `proxy.relay` (it belongs to the link between machines), `secret.set` (its value would reach the guard), `terminal.keys`, `terminal.resize`, `terminal.readonly`, `handover`, `handover.check`, `install.find`, `install.ls`, `install.stage`, `install.swap`, `install.back` (they move a binary of the connection's own tool), `hello`, `heartbeat`, `emit`, `script` | `ShedError` `NOT_IN_SCRIPT`: they stream, belong to a person's keyboard or to the connection, or replace the server |
+Each method's class (`read`, `guarded` or `refused`) is listed in the generated
+[`skill/script/methods.md`](../../../skill/script/methods.md); `Method::in_script` in `shed-proto` is its source.
+A `read` is called as it is and works with no guard configured, a `guarded` one goes through the guard first, and a
+`refused` one is a `ShedError` `NOT_IN_SCRIPT`: it streams, belongs to a person's keyboard or to the connection, or
+replaces the server.
 
 A script runs under the guard of the server it runs on: with `--on box`, box's `[script]`. A call it
 forwards to another machine (`machine`, `box/t1`) is guarded here, with that machine named, and arrives
@@ -713,7 +713,6 @@ the real binary over its socket (`crates/shed/tests/script.rs`).
 | `only_the_listed_globals_exist` | the global table equals the list above; `require`, `process`, `fetch`, `globalThis`, `Date`, `setTimeout`, `eval`, `Function`, `Symbol`, `Reflect`, `Proxy` are each a `ReferenceError` |
 | `a_guard_that_says_no_refuses`, `a_guard_that_exits_non_zero_refuses`, `…_cannot_start_refuses`, `…_times_out_refuses`, `…_answers_out_of_turn_refuses`, `no_guard_refuses_what_acts`, `a_read_needs_no_guard` | each `GuardError` code, with a per-run guard and with `guard_per = "call"` (a per-run guard that exits non-zero has ended without its answer); the refused `exec` left no process and no event; `ls` and `read` answer on a server with no `[script]` |
 | `one_guard_process_serves_a_run`, `a_run_of_reads_starts_no_guard`, `the_guard_ends_with_its_run`, `a_wrong_guard_per_refuses` | 50 guarded calls reach one process, which is gone when the reply is; a per-run guard set per call and a hook set per run both refuse |
-| `every_method_has_a_class` | the table in this file equals `Method::in_script` (which also cannot compile without a new method's arm) |
 | `the_2001st_call_stops_the_run`, `logs_stop_at_64k`, `a_reply_over_the_limit_is_an_error_not_a_cut` | `CALLS`, `LOGS` with the logs kept, `REPLY_LIMIT` with a reply that parses |
 | `the_reply_lists_every_acting_call`, `acting_survives_an_error_and_the_deadline`, `acting_over_the_limit_keeps_each_method` | `start.js`'s reply has `run` and `send` with their params and results and no read; `refused.js`'s has `kill` with `GUARD_REFUSED`; a run stopped at the deadline lists its in-flight `exec` as `CANCELLED`; 200 `file.write`s of 64 KiB give a `REPLY_LIMIT` reply that still names all 200 |
 | `check_parses_without_running`, `check_reports_a_syntax_error` | `shed script --check` on `start.js` exits 0 against a server with no `[script]`, and no terminal, event or guard process appears; on a regex literal it exits 1 with the `SyntaxError` at its line and column |

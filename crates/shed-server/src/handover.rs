@@ -1,5 +1,3 @@
-//! Serve's handover to a new build in place: the check, the drain, the fd queue and the exec.
-
 use std::ffi::OsString;
 use std::io::{self, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
@@ -60,11 +58,6 @@ pub(crate) struct Inherited {
     pub(crate) early: Vec<UnixStream>,
 }
 
-/// The JSON line `shed serve --preflight` prints once the state file parses: this build, the oldest
-/// protocol it serves and the handover formats it inherits.
-///
-/// # Errors
-/// [`Error::Io`] or [`Error::Json`] when the state file cannot be read.
 pub fn preflight(paths: &Paths) -> Result<String, Error> {
     crate::registry::Registry::readable(&paths.state)?;
     let (build, oldest, inherits) = (BUILD.to_owned(), OLDEST_PROTOCOL, vec![FORMAT]);
@@ -255,12 +248,15 @@ pub(crate) fn hand_over(to: impl AsFd, fds: &[BorrowedFd<'_>], said: &[u8]) -> i
     if !fds.is_empty() {
         ancillary.push(SendAncillaryMessage::ScmRights(fds));
     }
-    sendmsg(
-        to,
+    let mut sent = sendmsg(
+        &to,
         &[IoSlice::new(said)],
         &mut ancillary,
         SendFlags::empty(),
     )?;
+    while let Some(rest) = said.get(sent..).filter(|r| !r.is_empty()) {
+        sent += rustix::net::send(&to, rest, SendFlags::empty())?;
+    }
     Ok(())
 }
 
@@ -301,7 +297,7 @@ mod tests {
         let registry = Arc::new(Mutex::new(reg.expect("a registry")));
         let run_sh = serde_json::json!({"name": "sh", "cwd": "/", "cmd": ["sh"]});
         lock(&registry)
-            .run(serde_json::from_value(run_sh).expect("params"))
+            .run(serde_json::from_value(run_sh).expect("params"), "test")
             .expect("run");
         let pid = lock(&registry).live("sh").expect("running").pid();
         let listener = tokio::net::UnixListener::bind(&socket).expect("bind");

@@ -30,7 +30,8 @@ fn machine_add_links_file_mode_exec_env_procs_and_top_then_machine_rm() {
     let taken = shed.machine_add("box", "other.example").unwrap_err();
     assert_eq!(taken.code(), Some(ErrorCode::InvalidParams), "{taken}");
     common::eventually("the link to box", || {
-        shed.links().expect("links")["box"].state == LinkState::Up
+        let link = &shed.links().expect("links")["box"];
+        link.state == LinkState::Up && link.home.is_some()
     });
     let link = shed.links().expect("links").remove("box").expect("box");
     let uname = |flag| {

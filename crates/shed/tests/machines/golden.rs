@@ -83,7 +83,7 @@ fn on_a_machine_run_read_kill_and_ls_reach_the_remote_server_and_versions_must_m
         "-o BatchMode=yes",
         "-o ConnectTimeout=10",
         "-o ControlMaster=auto",
-        "-- user@box.example shed connect",
+        "-- user@box.example s=$(command -v shed) || s=\"$HOME/.local/bin/shed\";",
     ] {
         assert!(log.contains(option), "{option} missing from {log}");
     }

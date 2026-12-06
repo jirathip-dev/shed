@@ -1,7 +1,6 @@
-//! The server: the socket, its terminals and the samplers.
-
 use std::fs;
 use std::io::{self, Write as _};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -11,10 +10,11 @@ use std::time::Duration;
 use rustix::process::{Resource, Rlimit, Signal, getrlimit, setrlimit};
 use shed_core::proctree::ProcessTable as _;
 use shed_core::{Terminal, Wake};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::call::blocking;
 use crate::dispatch::connection;
-use crate::proto::{ErrorCode, LONG_VERSION, RpcError, TerminalInfo};
+use crate::proto::{DoctorCheck, ErrorCode, LONG_VERSION, RpcError, TerminalInfo};
 use crate::registry::{self, Registry};
 use crate::{Error, Paths, Shared, handover, links, lock, proctree, runner, stats};
 
@@ -78,7 +78,7 @@ async fn sample(registry: Shared, every: Duration) {
     }
 }
 
-async fn record_stats(registry: &Mutex<Registry>) -> Duration {
+async fn record_stats(registry: &Mutex<Registry>, config: &Path) -> Duration {
     let (wait, dir) = {
         let reg = lock(registry);
         (reg.stats.until_due(shed_core::clock::unix_now()), reg.dir())
@@ -89,24 +89,21 @@ async fn record_stats(registry: &Mutex<Registry>) -> Duration {
     let Ok(sample) = blocking(move || stats::system(&dir)).await else {
         return Duration::from_secs(1);
     };
-    let save = lock(registry).record(sample);
+    let save = lock(registry).record(sample, config.to_owned());
     blocking(save).await.ok();
     let wait = lock(registry).stats.until_due(shed_core::clock::unix_now());
     Duration::from_secs(wait.max(1))
 }
 
-/// Loads the state, binds the socket (mode 0600, its directory 0700) or, with `inherit`, takes it and the
-/// terminals from the image it replaced, prints `shed ready <semver> (<sha>) <socket>` and serves
-/// until killed, sampling each terminal's memory and CPU every `sample_every`; `handover` restarts it as `again`.
-///
-/// # Errors
-/// [`Error::AlreadyRunning`] when another server answers on the socket or holds the state file; [`Error::Io`] or
-/// [`Error::Json`] when the state file or socket cannot be set up.
+/// The checks `shed doctor` prints, for the `doctor` method: the CLI's own code.
+pub type Doctor = fn(&Paths) -> Result<Vec<DoctorCheck>, String>;
+
 pub fn serve(
     paths: &Paths,
     sample_every: Duration,
     inherit: bool,
     again: handover::Restart,
+    doctor: Doctor,
 ) -> Result<(), Error> {
     let inherited = inherit.then(|| handover::take(io::stdin())).flatten();
     if inherited.is_none() && UnixStream::connect(&paths.socket).is_ok() {
@@ -131,7 +128,7 @@ pub fn serve(
         .worker_threads(workers)
         .enable_all()
         .build()?;
-    let served = runtime.block_on(listen(paths, sample_every, inherited, again));
+    let served = runtime.block_on(listen(paths, sample_every, inherited, again, doctor));
     runtime.shutdown_background();
     served
 }
@@ -167,30 +164,53 @@ async fn listen(
     sample_every: Duration,
     inherited: Option<handover::Inherited>,
     again: handover::Restart,
+    doctor: Doctor,
 ) -> Result<(), Error> {
     let stop = stop_signals()?;
     let (listener, masters, early) = match inherited {
         Some(i) => (Some(i.listener), i.masters, i.early),
         None => (None, Vec::new(), Vec::new()),
     };
+    let (registry, mut handovers) = load(paths, masters, again, doctor)?;
+    let links = start(&registry, paths, sample_every).await?;
+    let listener = open(paths, listener, early, &registry, &links)?;
+    serving(&listener, &registry, &links, stop, &mut handovers).await;
+    drain(&registry).await;
+    Ok(())
+}
+
+fn load(
+    paths: &Paths,
+    masters: Vec<OwnedFd>,
+    again: handover::Restart,
+    doctor: Doctor,
+) -> io::Result<(Shared, UnboundedReceiver<()>)> {
     let mut loaded = Registry::load(&paths.state, &paths.socket, masters)?;
     loaded.providers = paths.providers();
-    let (asked, mut handovers) = tokio::sync::mpsc::unbounded_channel();
+    loaded.doctor = Some((doctor, paths.clone()));
+    let (asked, handovers) = tokio::sync::mpsc::unbounded_channel();
     loaded.control = Some(Arc::new(handover::Control { again, asked }));
     let registry = Arc::new(Mutex::new(loaded));
     for (name, term) in lock(&registry).running() {
         watch(&registry, name, term);
     }
-    tokio::spawn(registry::keep_saved(Arc::clone(&registry)));
-    tokio::spawn(sample(Arc::clone(&registry), sample_every));
-    tokio::spawn(crate::accounts::beat(Arc::clone(&registry)));
-    let first = record_stats(&registry).await;
-    let recorder = Arc::clone(&registry);
+    Ok((registry, handovers))
+}
+
+async fn start(
+    registry: &Shared,
+    paths: &Paths,
+    sample_every: Duration,
+) -> io::Result<Arc<links::Links>> {
+    tokio::spawn(registry::keep_saved(Arc::clone(registry)));
+    tokio::spawn(sample(Arc::clone(registry), sample_every));
+    let first = record_stats(registry, &paths.config).await;
+    let (recorder, config) = (Arc::clone(registry), paths.config.clone());
     tokio::spawn(async move {
         let mut wait = first;
         loop {
             tokio::time::sleep(wait).await;
-            wait = record_stats(&recorder).await;
+            wait = record_stats(&recorder, &config).await;
         }
     });
     let control = paths.socket.parent().unwrap_or(Path::new("."));
@@ -200,18 +220,31 @@ async fn listen(
         .create(control)?;
     let (links, watched) = links::Links::new(paths.config.clone(), control.to_owned());
     let links = Arc::new(links);
-    links.sync(&registry);
-    tokio::spawn(crate::flows::run(Arc::clone(&registry), Arc::clone(&links)));
+    let changes = Arc::clone(&links.changes);
+    crate::accounts::noted(registry, &changes).await;
+    tokio::spawn(crate::accounts::beat(Arc::clone(registry), changes));
+    links.sync(registry);
+    tokio::spawn(crate::flows::run(Arc::clone(registry), Arc::clone(&links)));
     crate::proxy::start(
-        &registry,
+        registry,
         &links,
         watched,
         bind(&crate::proxy::socket(control))?,
     );
-    if let Err(e) = crate::inside::listen(&registry, &links, &paths.state) {
+    if let Err(e) = crate::inside::listen(registry, &links, &paths.state) {
         writeln!(io::stderr(), "shed serve: no inside socket: {e}").ok();
     }
-    let listener = match listener {
+    Ok(links)
+}
+
+fn open(
+    paths: &Paths,
+    inherited: Option<std::os::unix::net::UnixListener>,
+    early: Vec<UnixStream>,
+    registry: &Shared,
+    links: &Arc<links::Links>,
+) -> io::Result<tokio::net::UnixListener> {
+    let listener = match inherited {
         Some(listener) => tokio::net::UnixListener::from_std(listener)?,
         None => bind(&paths.socket)?,
     };
@@ -225,34 +258,46 @@ async fn listen(
     .ok();
     for early in early {
         tokio::spawn(connection(
-            Arc::clone(&registry),
-            Arc::clone(&links),
+            Arc::clone(registry),
+            Arc::clone(links),
             early,
             false,
         ));
     }
+    Ok(listener)
+}
+
+async fn serving(
+    listener: &tokio::net::UnixListener,
+    registry: &Shared,
+    links: &Arc<links::Links>,
+    stop: impl Future<Output = ()>,
+    handovers: &mut UnboundedReceiver<()>,
+) {
     let mut stop = std::pin::pin!(stop);
     loop {
         tokio::select! {
-            () = accept(&listener, &registry, &links, false) => {}
+            () = accept(listener, registry, links, false) => {}
             () = &mut stop => break,
             Some(()) = handovers.recv() => {
-                let (why, back) = handover::run(&registry, &listener).await;
+                let (why, back) = handover::run(registry, listener).await;
                 for (name, term) in back {
-                    watch(&registry, name, term);
+                    watch(registry, name, term);
                 }
                 writeln!(io::stderr(), "shed serve: no handover: {why}").ok();
             }
         }
     }
-    let saved = lock(&registry).close();
+}
+
+async fn drain(registry: &Shared) {
+    let saved = lock(registry).close();
     saved.await;
-    let rest = lock(&registry).release_lanes();
+    let rest = lock(registry).release_lanes();
     let ends = rest
         .into_iter()
         .map(|t| blocking(move || t.kill(registry::GRACE)));
     futures::future::join_all(ends).await;
-    Ok(())
 }
 
 pub(crate) fn bind(socket: &Path) -> io::Result<tokio::net::UnixListener> {

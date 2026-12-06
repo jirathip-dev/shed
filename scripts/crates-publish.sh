@@ -1,0 +1,42 @@
+#!/bin/sh
+# Publishes shed-proto, then shed-client, to crates.io (#640, docs/releases/crates.md): the GitLab job on a v<semver> tag.
+# A version already on crates.io is skipped, so a re-run publishes nothing twice. The token is crates.io trusted
+# publishing's: the job's OIDC id token (CRATES_IO_ID_TOKEN, audience crates.io) traded for a short-lived token, revoked at exit.
+set -eu
+api=https://crates.io/api/v1
+agent="shed-publish (https://github.com/jirathip-dev/shed)"
+
+version() { id=$(cargo pkgid --locked -p "$1"); echo "${id##*[#@]}"; }
+
+on_crates_io() {
+  code=$(curl -sS -o /dev/null -w '%{http_code}' -A "$agent" "$api/crates/$1/$2")
+  case $code in
+    200) return 0 ;;
+    404) return 1 ;;
+    *) echo "crates.io answered $code for $1 $2" >&2; exit 1 ;;
+  esac
+}
+
+revoke() { curl -fsS -X DELETE -A "$agent" -H "Authorization: Bearer $CARGO_REGISTRY_TOKEN" "$api/trusted_publishing/tokens" >/dev/null || true; }
+
+login() {
+  [ -n "${CARGO_REGISTRY_TOKEN:-}" ] && return 0
+  : "${CRATES_IO_ID_TOKEN:?no id token: the job needs id_tokens CRATES_IO_ID_TOKEN with aud crates.io}"
+  answer=$(curl -fsS -X POST -A "$agent" -H 'Content-Type: application/json' \
+    -d "{\"jwt\":\"$CRATES_IO_ID_TOKEN\"}" "$api/trusted_publishing/tokens")
+  CARGO_REGISTRY_TOKEN=$(printf '%s' "$answer" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+  [ -n "$CARGO_REGISTRY_TOKEN" ] || { echo "crates.io gave no token" >&2; exit 1; }
+  export CARGO_REGISTRY_TOKEN
+  trap revoke EXIT
+}
+
+for crate in shed-proto shed-client; do
+  v=$(version "$crate")
+  if on_crates_io "$crate" "$v"; then
+    echo "$crate $v is on crates.io already: skipped"
+    continue
+  fi
+  login
+  cargo publish --locked -p "$crate"
+  echo "$crate $v published"
+done

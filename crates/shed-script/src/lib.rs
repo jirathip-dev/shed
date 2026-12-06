@@ -1,5 +1,3 @@
-//! shed's script engine: a JavaScript subset parsed, compiled and run on a machine of its own.
-
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -18,11 +16,6 @@ mod task;
 pub mod value;
 pub mod vm;
 
-/// Parses a program, the body of an async function, into its tree.
-///
-/// # Errors
-///
-/// A `SyntaxError` at the line and column of the first construct outside the subset.
 pub fn parse(code: &str) -> Result<ast::Script, ScriptError> {
     let chars: Vec<char> = code.chars().collect();
     parse::Parser::new(&chars)?.script()
@@ -35,11 +28,6 @@ pub struct Program {
 }
 
 impl Program {
-    /// Parses and compiles a program, the body of an async function.
-    ///
-    /// # Errors
-    ///
-    /// A `SyntaxError` at the line and column of the first construct outside the subset.
     pub fn parse(code: &str) -> Result<Self, ScriptError> {
         let script = parse(code)?;
         Ok(Self {
@@ -50,7 +38,6 @@ impl Program {
 
 /// What a script can reach: shed's methods, by wire name. The engine's only way out.
 pub trait Host: Sync {
-    /// Starts one call; the engine polls it with the others in flight and drops it to cancel.
     fn call(&self, method: &str, params: serde_json::Value) -> Call<'_>;
 }
 

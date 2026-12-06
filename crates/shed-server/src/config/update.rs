@@ -1,14 +1,60 @@
-//! Where `self-update` looks.
+use std::path::{Path, PathBuf};
 
-use super::var;
+use serde::Deserialize;
 
-/// Where `self-update` reads main's head and the releases: `$SHED_UPDATE_REPO` (a git remote) and
-/// `$SHED_UPDATE_RELEASES` (a URL whose `<tag>/<asset>` is a release asset), else shed's GitHub repo.
+use super::{var, var_os};
+
+#[derive(Deserialize)]
+struct File {
+    update: Option<Update>,
+}
+
+/// `[update]` of shed's config file: where and whether `shed self-update` updates.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Update {
+    /// The releases feed: a GitLab project's `<project>/-/releases`, or an http(s) or `file://` folder of `v<semver>` folders.
+    pub source: String,
+    /// `false`: every pass is a no-op and `shed install` writes no update job.
+    pub enabled: bool,
+    /// The newest version the channel may take.
+    pub pin: Option<String>,
+}
+
+impl Default for Update {
+    fn default() -> Self {
+        Self {
+            source: "https://gitlab.com/guyjrt/shed/-/releases".to_owned(),
+            enabled: true,
+            pin: None,
+        }
+    }
+}
+
+/// `[update]` of `config` (missing: the defaults), its source overridden by `$SHED_UPDATE_RELEASES`.
+pub fn update(config: &Path) -> Result<Update, String> {
+    let at = config.display();
+    let text = match std::fs::read_to_string(config) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        read => read.map_err(|e| format!("{at}: {e}"))?,
+    };
+    let file = toml::from_str::<File>(&text).map_err(|e| format!("{at}: {e}"))?;
+    let mut update = file.update.unwrap_or_default();
+    if let Some(source) = var("SHED_UPDATE_RELEASES") {
+        update.source = source;
+    }
+    let schemes = ["http://", "https://", "file://"];
+    if !schemes.iter().any(|s| update.source.starts_with(s)) {
+        let source = &update.source;
+        return Err(format!(
+            "{at}: [update] source = {source:?}: not http(s) or file://"
+        ));
+    }
+    Ok(update)
+}
+
+/// `$SHED_UPDATE_SIGNERS`: an allowed-signers file used in place of the release key built in.
 #[must_use]
-pub fn update_source() -> (String, String) {
-    let repo = "https://github.com/jirathip-dev/shed";
-    let repo_var = var("SHED_UPDATE_REPO").unwrap_or_else(|| format!("{repo}.git"));
-    let releases =
-        var("SHED_UPDATE_RELEASES").unwrap_or_else(|| format!("{repo}/releases/download"));
-    (repo_var, releases)
+pub fn update_signers() -> Option<PathBuf> {
+    var_os("SHED_UPDATE_SIGNERS").map(PathBuf::from)
 }

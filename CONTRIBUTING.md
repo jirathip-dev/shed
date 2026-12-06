@@ -7,7 +7,7 @@
 ```
 
 It runs every CI gate through the pinned [gatekeeper](https://github.com/jirathip-dev/gatekeeper), which fetches
-itself and its tools: its core and rust packs (fmt, clippy, the banned APIs, cargo-deny, the line cap, arch-check,
+itself and its tools: its core and rust packs (fmt, clippy, the banned APIs, cargo-deny, arch-check,
 hygiene, actionlint) and shed's own gates in `.gatekeeper/gates/` (tests, docs, generated files, benches). One gate
 runs alone with `--gate`, e.g. `./.gatekeeper/run check --gate rust/clippy`; `./.gatekeeper/run list` lists them.
 The toolchain is the MSRV pinned in `rust-toolchain.toml`; CI also tests stable.

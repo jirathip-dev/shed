@@ -1,6 +1,3 @@
-//! The one module that reads the clock or sleeps (CI bans `Instant::now`, `SystemTime::now` and
-//! `thread::sleep` elsewhere).
-
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Now, on the monotonic clock.
@@ -21,6 +18,14 @@ pub fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// Milliseconds since the Unix epoch; 0 for a clock set before it.
+#[must_use]
+pub fn unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// Blocks the calling thread for `d`.

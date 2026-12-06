@@ -1,29 +1,23 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::lane::order::Driver;
 use shed_proto::{DriverKind, ErrorCode, Policy, RpcError, RunParams};
 
 fn bad(what: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::InvalidParams, what)
 }
 
-pub(crate) fn bridge(
-    p: &mut RunParams,
-    socket: &Path,
-    state: &Path,
-    providers: &Path,
-) -> Result<(), RpcError> {
+pub(crate) fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<Driver, RpcError> {
     let internal = |e: String| RpcError::new(ErrorCode::Internal, e);
     let cmd = std::mem::take(&mut p.cmd);
     let id = p.acp.as_deref().unwrap_or_default();
-    let policy = match p.policy.unwrap_or(Policy::Ask) {
-        Policy::Allow => "allow",
-        Policy::Deny => "deny",
-        Policy::Ask => "ask",
-        Policy::Judge if p.judge.is_empty() => {
-            return Err(bad("policy judge needs a judge command"));
-        }
-        Policy::Judge => "judge",
-    };
+    let policy = p.policy.unwrap_or_default();
+    p.policy = Some(policy);
+    if policy == Policy::Judge && p.judge.is_empty() {
+        return Err(bad("policy judge needs a judge command"));
+    }
+    let policy = super::setting::word(policy);
     let installed = crate::agents::list(state).map_err(|e| internal(e.to_string()))?;
     let adapter = installed
         .iter()
@@ -39,9 +33,11 @@ pub(crate) fn bridge(
     };
     let picked = (record.pick(kind, p.model.as_deref(), p.effort.as_deref())).map_err(bad)?;
     let driver = match &chosen {
-        Ok(_) => vec!["--stream".to_owned()],
-        Err(why) if record.driver == DriverKind::Stream => vec![format!("--why={why}")],
-        Err(_) => Vec::new(),
+        Ok(_) => Driver::Stream,
+        Err(why) if record.driver == DriverKind::Stream => Driver::Acp {
+            why: Some(why.clone()),
+        },
+        Err(_) => Driver::default(),
     };
     let cmd = match (chosen, adapter) {
         (Ok(stream), _) => stream,
@@ -60,89 +56,45 @@ pub(crate) fn bridge(
         }
     };
     p.env.extend(picked.env);
+    if let (Some(var), true) = (&record.caller_var, record.caller) {
+        let named = record.env.get(var).map_or("shed", String::as_str);
+        p.env.entry(var.clone()).or_insert_with(|| named.to_owned());
+    }
     let exe = std::env::current_exe().map_err(|e| internal(e.to_string()))?;
-    let path = |p: &Path| p.to_string_lossy().into_owned();
     let bridge = [
-        path(&exe),
+        exe.to_string_lossy().into_owned(),
         "acp-bridge".to_owned(),
-        "--socket".to_owned(),
-        path(socket),
-        "--state".to_owned(),
-        path(state),
-        "--policy".to_owned(),
-        policy.to_owned(),
-        "--agent".to_owned(),
-        id.to_owned(),
-        "--providers".to_owned(),
-        path(providers),
+        "--".to_owned(),
     ];
-    p.cmd = [
-        bridge.to_vec(),
-        driver,
-        vec!["--".to_owned()],
-        cmd,
-        picked.args,
-    ]
-    .concat();
-    Ok(())
+    p.cmd = [bridge.to_vec(), cmd, picked.args].concat();
+    Ok(driver)
 }
 
-pub(crate) const AUTO_ACCOUNT: &str = "SHED_ACP_AUTO";
-
-pub(crate) const JUDGE: &str = "SHED_ACP_JUDGE";
-
-pub(crate) const LANE_ONLY: [&str; 7] = [
-    AUTO_ACCOUNT,
-    crate::sandbox::WRAP_VAR,
-    JUDGE,
-    "SHED_ACP_RESUME",
-    "SHED_ACP_MCP",
-    "SHED_ACP_META",
-    "SHED_ACP_HIBERNATE_AFTER",
-];
+pub(crate) fn sent(p: &RunParams) -> RunParams {
+    let (cmd, env) = (Vec::new(), BTreeMap::new());
+    RunParams {
+        cmd,
+        env,
+        ..p.clone()
+    }
+}
 
 pub(crate) fn agent<A: AsRef<std::ffi::OsStr>>(
     program: &str,
     args: impl IntoIterator<Item = A>,
     cwd: &Path,
     account: &shed_accounts::env::Injected,
+    wrap: &[String],
 ) -> std::io::Result<tokio::process::Child> {
     let unset = account.unset.iter().map(String::as_str);
-    let unset: Vec<_> = LANE_ONLY.into_iter().chain(unset).collect();
-    let wrap = crate::config::var(crate::sandbox::WRAP_VAR);
-    let wrap: Vec<String> = wrap
-        .and_then(|w| serde_json::from_str(&w).ok())
-        .unwrap_or_default();
+    let unset: Vec<_> = [crate::config::HIBERNATE_VAR]
+        .into_iter()
+        .chain(unset)
+        .collect();
     let args = args
         .into_iter()
         .map(|a| a.as_ref().to_string_lossy().into_owned());
-    let mut cmd = wrap.into_iter().chain([program.to_owned()]).chain(args);
+    let mut cmd = wrap.iter().cloned().chain([program.to_owned()]).chain(args);
     let program = cmd.next().unwrap_or_default();
     shed_core::runner::piped(&program, cmd, cwd, (&unset, &account.set))
-}
-
-pub(crate) fn vars(p: &RunParams, name: &str) -> serde_json::Result<Vec<(String, String)>> {
-    let mut vars: Vec<_> = p.env.clone().into_iter().collect();
-    vars.push(("SHED".to_owned(), name.to_owned()));
-    if p.acp.is_none() {
-        return Ok(vars);
-    }
-    let mut set = |key: &str, value: String| vars.push((key.to_owned(), value));
-    if let Some(id) = &p.resume {
-        set("SHED_ACP_RESUME", id.clone());
-    }
-    if !p.mcp_servers.is_empty() {
-        set("SHED_ACP_MCP", serde_json::to_string(&p.mcp_servers)?);
-    }
-    if let Some(meta) = &p.meta {
-        set("SHED_ACP_META", serde_json::to_string(meta)?);
-    }
-    if p.policy == Some(Policy::Judge) {
-        let judge = serde_json::json!({"cmd": p.judge, "secs": p.judge_secs, "labels": p.labels});
-        set(JUDGE, judge.to_string());
-    }
-    if p.no_hibernate {
-        set("SHED_ACP_HIBERNATE_AFTER", "0".to_owned());
-    }
-    Ok(vars)
 }

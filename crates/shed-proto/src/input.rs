@@ -1,6 +1,10 @@
 //! The prompt framing: what `send` types into an ACP bridge's terminal.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
+
+use crate::Setting;
 
 /// One framed input to the bridge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -8,12 +12,23 @@ use serde::{Deserialize, Serialize};
 pub enum Input {
     /// Start a turn (`session/prompt`).
     Prompt(String),
+    /// Send these saved files with the next prompt.
+    Attach(Vec<PathBuf>),
     /// Cancel the turn (`session/cancel`).
     Cancel,
     /// Switch to this model (`session/set_config_option`, the `model` option).
     Model(String),
     /// Report under this terminal name from now on: a spare session taken by `run --warm`.
     Name(String),
+    /// Change the effort or the policy: live, else (`restart`) by restarting the agent on the same session.
+    Set {
+        /// What to change.
+        #[serde(flatten)]
+        to: Setting,
+        /// Restart the agent to make the change.
+        #[serde(default)]
+        restart: bool,
+    },
     /// Move to this named account now, then follow `auto`: the owner's `account.use`.
     Account(String),
     /// Answer permission request `request` (else the oldest) with this option id or kind.

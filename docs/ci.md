@@ -52,6 +52,6 @@ its own test with a time bound. `local/fake-link` runs them on any PR that touch
 stats, account or token-proxy code. Each release carries the script as `shed-fake-link.py`, so drover's tests can
 put it on PATH as `ssh` and set `FAKE_LINK_HOSTS` and `FAKE_LINK_FAULTS`.
 
-`.github/workflows/soak.yml` runs `scripts/soak.py` nightly on the self-hosted runner: this machine and each
-`label=ssh-target` in the repository variable `SOAK_MACHINES`, timed against `ci/soak.toml`. The run's summary
-and its `soak` artifact hold the numbers; each missed target files one issue that night.
+The `soak` pipeline (`.drover/pipelines/soak.toml`) runs `scripts/soak.py` once a day on the fleet's host with a
+shed built at the integration head, timed against `ci/soak.toml`. The run's kept files hold the numbers; a missed
+target fails the run, and drover's `pipeline-failed` alert carries its miss lines.

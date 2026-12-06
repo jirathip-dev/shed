@@ -69,7 +69,7 @@ impl Writer {
                 let name = self.name.clone();
                 let call = match out {
                     Out::Emit(kind) => {
-                        redraw |= self.keep(&kind);
+                        redraw |= !matches!(kind, EventKind::Phase { .. }) && self.keep(&kind);
                         let replay = false;
                         shed_client::notification(Method::Emit, &EmitParams { name, kind, replay })
                     }
@@ -117,6 +117,9 @@ impl Writer {
                 }
             }
             EventKind::Reply { .. } => {
+                if let Some(stamped) = sessions::read(&self.state, &self.record.id) {
+                    (self.record.labels, self.record.source) = (stamped.labels, stamped.source);
+                }
                 (self.record.turns, self.record.updated) =
                     (self.record.turns + 1, shed_core::clock::unix_now());
                 sessions::write(&self.state, &self.record).ok();
@@ -138,6 +141,8 @@ impl Writer {
             id: id.to_owned(),
             agent: std::mem::take(&mut self.record.agent),
             cwd: std::mem::take(&mut self.record.cwd),
+            labels: std::mem::take(&mut self.record.labels),
+            source: self.record.source.take(),
             updated: shed_core::clock::unix_now(),
             ..SessionRecord::default()
         });

@@ -2,15 +2,13 @@ use std::process::Stdio;
 
 use serde_json::{Value, json};
 
-use crate::common::{self, Server, temp_dir};
-use crate::{fake_hosts, fault, shed_on};
+use crate::common::{self, temp_dir};
+use crate::{fault, link, linked, ok, shed_on};
 
 #[test]
-fn machine_stats_here_and_on_a_machine_and_an_offline_one_answers_without_waiting_for_ssh() {
+fn machine_stats_here_and_over_the_held_link_and_a_link_not_up_answers_no_link_at_once() {
     let root = temp_dir("machine-stats");
-    fake_hosts(&root);
-    let _local = Server::start(&root.join("local"));
-    let _remote = Server::start(&root.join("remote"));
+    let _servers = linked(&root);
     let shed = |args: &[&str]| {
         let out = shed_on(&root, args)
             .stderr(Stdio::null())
@@ -52,36 +50,29 @@ fn machine_stats_here_and_on_a_machine_and_an_offline_one_answers_without_waitin
     assert_eq!(code, Some(0));
     assert!(without.get("history").is_none(), "{without}");
 
-    assert_eq!(
-        shed(&["machine", "add", "box", "user@box.example"]).0,
-        Some(0)
-    );
-    let (code, there) = shed(&["--json", "--on", "box", "machine", "stats"]);
-    assert_eq!(code, Some(0));
+    let there = ok(&root, &["--json", "--on", "box", "machine", "stats"]);
+    let there: Value = serde_json::from_str(&there).expect("JSON");
     check(&there);
     assert_eq!(there["terminals"], json!({}));
-    let seen = std::fs::read_to_string(root.join("local/seen/box")).expect("seen");
-
-    fault(&root, "* gone 600\n");
+    fault(&root, "* cut\n");
+    common::eventually("box's link down", || link(&root, "box")["state"] != "up");
     let started = shed_server::clock::now();
-    let (code, offline) = shed(&["--json", "--on", "box", "machine", "stats"]);
+    let out = shed_on(&root, &["--on", "box", "machine", "stats"])
+        .output()
+        .expect("shed runs");
     let took = started.elapsed();
-    assert_eq!(code, Some(1));
-    let last_seen: u64 = seen.parse().expect("unix seconds");
-    assert_eq!(
-        offline,
-        json!({"machine": "box", "online": false, "last_seen": last_seen})
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("NO_LINK: box: link reconnecting since"),
+        "{stderr}"
     );
     assert!(
         took < shed_server::clock::PATIENCE,
         "answered after {took:?}"
     );
-    let text = shed_on(&root, &["--on", "box", "machine", "stats"])
-        .stderr(Stdio::null())
-        .output()
-        .expect("shed runs");
-    assert_eq!(
-        String::from_utf8_lossy(&text.stdout),
-        format!("box offline, last seen {last_seen}\n")
+    assert!(
+        !root.join("local/seen").exists(),
+        "no second up-or-down record"
     );
 }

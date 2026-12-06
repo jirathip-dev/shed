@@ -1,26 +1,98 @@
+use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use anyhow::{Context as _, bail};
 use serde_json::{Value, json};
 use shed_client::Conn;
 use shed_server::install::{self, asset};
-use shed_server::proto::{BUILD, Handover, Method, Source, Stage, Swap};
+use shed_server::proto::{BUILD, Handover, Method, Source, Stage, Swap, VERSION};
 use shed_server::runner;
 use shed_server::{Paths, config};
 
-fn main_head(repo: &str) -> anyhow::Result<String> {
-    let ran = runner::output("git", ["ls-remote", repo, "refs/heads/main"], &[])?;
-    let (said, err) = (
-        String::from_utf8_lossy(&ran.stdout),
-        String::from_utf8_lossy(&ran.stderr),
-    );
-    let sha = (said.lines()).find_map(|l| l.strip_suffix("\trefs/heads/main"));
-    match sha.filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())) {
-        Some(sha) if ran.status.success() => Ok(sha.get(..7).unwrap_or_default().to_owned()),
-        _ => bail!("git ls-remote {repo} main: {}", err.trim()),
+const SIGNERS: &str = include_str!("../../../release/allowed_signers");
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Version([u64; 3]);
+
+impl Version {
+    fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.split('.').map(|p| {
+            let digits = !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+            digits.then(|| p.parse().ok()).flatten()
+        });
+        let version = [parts.next()??, parts.next()??, parts.next()??];
+        parts.next().is_none().then_some(Self(version))
     }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [major, minor, patch] = self.0;
+        write!(f, "{major}.{minor}.{patch}")
+    }
+}
+
+#[derive(Debug)]
+pub struct Unreachable(String);
+
+impl fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unreachable {}
+
+fn unreachable(url: &str, why: &dyn fmt::Display) -> Unreachable {
+    Unreachable(format!("update source {url}: {why}"))
+}
+
+fn get(url: &str) -> Result<String, Unreachable> {
+    let ran = runner::output("curl", ["-fsSL", url], &[]);
+    let ran = ran.map_err(|e| unreachable(url, &format!("curl: {e}")))?;
+    if !ran.status.success() {
+        let err = String::from_utf8_lossy(&ran.stderr);
+        return Err(unreachable(url, &err.trim()));
+    }
+    Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
+}
+
+fn gitlab_tags(project: &str) -> Result<Vec<String>, Unreachable> {
+    let (scheme, rest) = project.split_once("://").unwrap_or(("https", project));
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let id = path.replace('/', "%2F");
+    let url = format!("{scheme}://{host}/api/v4/projects/{id}/releases?per_page=100");
+    let list: Vec<Value> = serde_json::from_str(&get(&url)?).map_err(|e| unreachable(&url, &e))?;
+    let tags = list.iter().filter_map(|r| r.get("tag_name")?.as_str());
+    Ok(tags.map(str::to_owned).collect())
+}
+
+fn releases(source: &str) -> Result<Vec<Version>, Unreachable> {
+    let names: Vec<String> = if let Some(dir) = source.strip_prefix("file://") {
+        let entries = fs::read_dir(dir).map_err(|e| unreachable(source, &e))?;
+        (entries.filter_map(|e| e.ok()?.file_name().into_string().ok())).collect()
+    } else if let Some(project) = source.strip_suffix("/-/releases") {
+        gitlab_tags(project)?
+    } else {
+        let page = get(&format!("{source}/"))?;
+        let words = page.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'));
+        words.map(str::to_owned).collect()
+    };
+    let tags = names
+        .iter()
+        .filter_map(|n| Version::parse(n.strip_prefix('v')?));
+    Ok(tags.collect())
+}
+
+fn signers(dir: &Path) -> anyhow::Result<PathBuf> {
+    if let Some(file) = config::update_signers() {
+        return Ok(file);
+    }
+    let file = dir.join("allowed_signers");
+    fs::write(&file, SIGNERS).with_context(|| file.display().to_string())?;
+    Ok(file)
 }
 
 fn hand_over(serve: Option<Conn>, to: &str) -> String {
@@ -31,28 +103,65 @@ fn hand_over(serve: Option<Conn>, to: &str) -> String {
     }
 }
 
+enum Target {
+    Off(String),
+    Current(String),
+    Release(Version, String),
+}
+
+fn target(paths: &Paths, dry: bool) -> anyhow::Result<Target> {
+    let update = config::update(&paths.config).map_err(anyhow::Error::msg)?;
+    if !update.enabled {
+        let at = paths.config.display();
+        return Ok(Target::Off(format!(
+            "off: [update] enabled = false in {at}"
+        )));
+    }
+    if dry {
+        crate::out::line(format_args!("source   {}", update.source));
+    }
+    let pin = update.pin.as_deref().map(|pin| {
+        Version::parse(pin).with_context(|| format!("[update] pin = {pin:?}: not <x.y.z>"))
+    });
+    let pin = pin.transpose()?;
+    let running = Version::parse(VERSION).with_context(|| format!("this build's {VERSION}"))?;
+    let newest = (releases(&update.source)?.into_iter())
+        .filter(|v| pin.is_none_or(|pin| *v <= pin))
+        .max();
+    let held = pin.map(|pin| format!(", pinned to {pin}"));
+    match newest.filter(|v| *v > running) {
+        Some(to) => Ok(Target::Release(to, update.source)),
+        None => Ok(Target::Current(format!(
+            "up to date on {VERSION} ({BUILD}){}",
+            held.unwrap_or_default()
+        ))),
+    }
+}
+
 pub fn pass(paths: &Paths, dir: &Path, exe: &Path, dry: bool) -> anyhow::Result<String> {
     if let Ok(meta) = fs::metadata(dir.join("paused")) {
         let since = meta.modified()?.duration_since(UNIX_EPOCH)?.as_secs();
         return Ok(format!("paused since {since}; shed self-update --resume"));
     }
+    let (to, releases) = match target(paths, dry)? {
+        Target::Release(to, releases) => (to, releases),
+        Target::Off(line) => return Ok(line),
+        Target::Current(line) => {
+            let serve = Conn::connect(&paths.socket).ok();
+            let serving = serve.as_ref().map(|c| c.server().build.clone());
+            return Ok(match serving.filter(|b| b != BUILD) {
+                None => line,
+                Some(b) if dry => format!("would    hand serve over from {b}"),
+                Some(_) => format!("serve {} on {BUILD}", hand_over(serve, BUILD)),
+            });
+        }
+    };
     if !dry {
         crate::service::migrate_updater()?;
     }
-    let (repo, releases) = config::update_source();
-    let to = main_head(&repo)?;
-    let tag = format!("build-{to}");
+    let tag = format!("v{to}");
     if dry {
-        crate::out::line(format_args!("target   {tag} (main)"));
-    }
-    let mut serve = Conn::connect(&paths.socket).ok();
-    let serving = serve.as_ref().map(|c| c.server().build.clone());
-    if to == BUILD {
-        return Ok(match serving.filter(|b| b != BUILD) {
-            None => format!("up to date on {BUILD}"),
-            Some(b) if dry => format!("would    hand serve over from {b}"),
-            Some(_) => format!("serve {} on {BUILD}", hand_over(serve, BUILD)),
-        });
+        crate::out::line(format_args!("target   {tag}"));
     }
     let source = Source {
         tool: "shed".to_owned(),
@@ -64,26 +173,48 @@ pub fn pass(paths: &Paths, dir: &Path, exe: &Path, dry: bool) -> anyhow::Result<
     }
     if dry {
         let asset = asset("shed");
-        return Ok(format!("would    fetch {asset}, check, swap, hand over"));
+        return Ok(format!(
+            "would    fetch {asset}, verify, check, swap, hand over"
+        ));
     }
-    let (dest, build) = (exe.to_owned(), to.clone());
-    install::stage(&Stage {
-        source,
-        build,
-        dest,
-    })
-    .context(tag.clone())?;
-    let check = json!({"build": to, "candidate": exe.with_extension("new")});
+    let (dest, version) = (exe.to_owned(), format!("shed {to} ("));
+    let build = version.clone();
+    let staged = install::stage_signed(
+        &Stage {
+            source,
+            build,
+            dest,
+        },
+        &signers(dir)?,
+    );
+    let staged = staged.context(tag.clone())?.staged.unwrap_or_default();
+    let build = staged
+        .rsplit_once('(')
+        .and_then(|(_, b)| b.strip_suffix(')'));
+    let build = build.unwrap_or_default().to_owned();
+    let mut serve = Conn::connect(&paths.socket).ok();
+    let serve_exe = serve.as_ref().and_then(|c| c.server().exe.clone());
+    if let Some(theirs) = serve_exe.map(|e| fs::canonicalize(&e).unwrap_or(e))
+        && theirs != exe
+    {
+        let (theirs, ours) = (theirs.display(), exe.display());
+        bail!("serve runs {theirs}, not {ours}; run {theirs} self-update");
+    }
+    let check = json!({"build": build, "candidate": exe.with_extension("new")});
     let checked = serve
         .as_mut()
         .map(|c| c.call::<_, Handover>(Method::HandoverCheck, &check));
     if let Some(Err(e)) = checked {
         return Ok(format!("deferred {tag}: {e}; staged, nothing swapped"));
     }
-    let (dest, build) = (exe.to_owned(), to.clone());
-    install::swap(&Swap { dest, build })?;
-    let served = hand_over(serve, &to);
-    Ok(format!("updated {BUILD} -> {to}; serve {served}"))
+    install::swap(&Swap {
+        dest: exe.to_owned(),
+        build: version,
+    })?;
+    let served = hand_over(serve, &build);
+    Ok(format!(
+        "updated {VERSION} ({BUILD}) -> {to} ({build}); serve {served}"
+    ))
 }
 
 pub fn last(paths: &Paths) -> Option<String> {

@@ -1,7 +1,3 @@
-//! The token proxy on the main host: a 0600 Unix socket a machine's relay forwards to. A request's key is
-//! checked by its sha256, its path against the record's `proxy.paths` before any token file opens, and the call
-//! goes upstream through `curl`, whose config, the account's token in it, goes over stdin.
-
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io;

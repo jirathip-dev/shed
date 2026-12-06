@@ -1,5 +1,3 @@
-//! Transcripts as text: [`render`] for `read`, [`Preview`] for a reader's terminal.
-
 use std::collections::BTreeMap;
 use std::io;
 
@@ -15,8 +13,6 @@ pub(super) fn clean(text: &str) -> String {
         .collect()
 }
 
-/// A transcript (JSONL events) as text: each prompt (`> …`), one line per tool call with its last
-/// status, and each turn's final reply.
 #[must_use]
 pub fn render(transcript: &str) -> String {
     let mut lines: Vec<String> = Vec::new();
@@ -45,8 +41,6 @@ pub fn render(transcript: &str) -> String {
     clean(&lines.join("\n"))
 }
 
-/// A transcript drawn for a reader: each block styled and wrapped, every tool call on one line at its
-/// first place with its last status. Only ACP's own fields are read; an unknown status gets no glyph.
 #[derive(Default)]
 pub struct Preview {
     pub(super) blocks: Vec<Result<EventKind, String>>,
@@ -113,7 +107,7 @@ impl Preview {
                     let line = format!("{glyph}{kind}{}", title.lines().next().unwrap_or(""));
                     put("2", "", "", &line.chars().take(width).collect::<String>());
                 }
-                Ok(EventKind::Plan { entries }) => {
+                Ok(EventKind::Plan { entries, .. }) => {
                     for e in entries {
                         let mark = mark(e["status"].as_str().unwrap_or("")).1;
                         put("", mark, "    ", e["content"].as_str().unwrap_or(""));
@@ -222,8 +216,6 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// Columns, rows and colour for drawing to stdout: 80 × 24 unless it is a terminal, and colour only
-/// on a terminal without `NO_COLOR`.
 #[must_use]
 pub fn stdout_style() -> (usize, usize, bool) {
     let tty = rustix::termios::isatty(io::stdout());
@@ -251,11 +243,15 @@ mod tests {
             kind: kind.map(Into::into),
             locations: Vec::new(),
             raw_input: None,
+            parent_call: None,
         };
         let mut preview = Preview::default();
         assert!(preview.push(call("a", "pending", Some("execute"))));
         assert!(preview.push(call("b", "teleported", Some("warp"))));
-        assert!(!preview.push(EventKind::Text { text: "x".into() }));
+        assert!(!preview.push(EventKind::Text {
+            text: "x".into(),
+            parent_call: None,
+        }));
         assert!(preview.push(call("a", "failed", None)));
         assert_eq!(preview.draw(12, false, 9), ["✗ line one", "warp line on"]);
         assert_eq!(preview.draw(40, false, 1), ["warp line one"]);

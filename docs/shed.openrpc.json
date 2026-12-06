@@ -2,13 +2,13 @@
   "openrpc": "1.3.2",
   "info": {
     "title": "shed",
-    "version": "0.0.0",
+    "version": "0.1.0",
     "x-protocol": 6
   },
   "methods": [
     {
       "name": "account.add",
-      "description": "Make an account: an empty config folder of mode 0700 under `accounts/<provider>/<name>`, or with `folder` a link to that existing folder, adopted in place; a folder holding one of the record's `setup_files` is refused (`ACCOUNT_SETUP`). `token_file`, a file of mode 0600 on this host, is copied in as the account's setup token. The same call twice is one account.",
+      "description": "Make an account: an empty config folder of mode 0700 under `accounts/<provider>/<name>`, or with `folder` a link to that existing folder, adopted in place; a folder holding one of the record's `setup_files` is refused (`ACCOUNT_SETUP`). `token_file`, a file of mode 0600 on this host, is copied in as the account's setup token. The same call twice is one account. `machine` runs it on that machine against its own accounts and records, over its held link; `folder` and `token_file` are paths there and the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -48,6 +48,17 @@
             ],
             "description": "A setup token file on this host (0600), copied in."
           }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
+          }
         }
       ],
       "result": {
@@ -58,8 +69,56 @@
       }
     },
     {
+      "name": "account.answer",
+      "description": "The answer to the account's running remote login (`account.login` with `remote`), delivered the way its record's `remote_login.answer` says: `paste` types it into the login, `callback` fetches it on the host (only a `http://localhost:` or `http://127.0.0.1:` address); `none` takes no answer and is refused. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "provider",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The record's `agent` name."
+          }
+        },
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The account."
+          }
+        },
+        {
+          "name": "answer",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The code, or the callback address, one line."
+          }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
       "name": "account.login",
-      "description": "The record's `login` in a redacted terminal `login-<provider>-<name>` with the account's folder set; a second call while it runs returns the same terminal. shed kills it after 600 s; when it ends shed runs `account.status`. With `token`, the record's `token.command` runs instead, and shed saves the setup token it prints, read off the unredacted screen, to the account's 0600 token file.",
+      "description": "The record's `login` in a redacted terminal `login-<provider>-<name>` with the account's folder set; a second call while it runs returns the same terminal. shed kills it after 600 s; when it ends shed runs `account.status`. With `token`, the record's `token.command` runs instead, and shed saves the setup token it prints, read off the unredacted screen, to the account's 0600 token file. With `remote`, the record's `remote_login.command` (else `login`) runs with `open`, `xdg-open` and `BROWSER` shadowed so no browser opens on the host, and the call waits up to 30 s for the sign-in link: the result carries it and the one-time code unredacted, and `answer` says how `account.answer` finishes it; the terminal stays redacted. `machine` runs the login on that machine, over its held link: its terminal comes back as `<machine>/login-<provider>-<name>`, a `remote` link comes back to the caller, `account.answer` with the same `machine` finishes it there, and a saved token or credential stays on that machine.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -85,6 +144,25 @@
             "type": "boolean",
             "description": "Run the record's `token.command` and save the setup token it prints (0600)."
           }
+        },
+        {
+          "name": "remote",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Run the record's `remote_login`: no browser on the host, the link handed back."
+          }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
+          }
         }
       ],
       "result": {
@@ -96,7 +174,7 @@
     },
     {
       "name": "account.ls",
-      "description": "The accounts, per provider `default` first, then in the order `auto` picks: what shed last read of each, its token's dates (never the token), the setup files its folder holds and the terminals on it. A reading older than the record's `usage.fresh` is read again in the background.",
+      "description": "The accounts, per provider `default` first, then in the order `auto` picks: what shed last read of each, its token's dates (never the token), the setup files its folder holds and the terminals on it. A reading older than the record's `usage.fresh` is read again in the background. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -108,6 +186,17 @@
               "null"
             ],
             "description": "Only this provider's."
+          }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
           }
         }
       ],
@@ -123,7 +212,7 @@
     },
     {
       "name": "account.rm",
-      "description": "The record's `logout`, then the account's folder (an adopted one: only its link), its token and its readings; refused for `default` and while its login runs.",
+      "description": "The record's `logout`, then the account's folder (an adopted one: only its link), its token and its readings; refused for `default` and while its login runs. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -140,6 +229,17 @@
           "schema": {
             "type": "string",
             "description": "The account."
+          }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
           }
         }
       ],
@@ -151,8 +251,8 @@
       }
     },
     {
-      "name": "account.status",
-      "description": "Run the record's status command and usage probe for the account now, and keep what they say.",
+      "name": "account.set",
+      "description": "Set a named account's end date (`ends`, `YYYY-MM-DD` in UTC; without it the date is cleared). From the day before it, `auto` picks the account no more (lanes already on it stay), `account.ls` shows it `ending`, then `ended`, and the server warns once per account and date on its log. A sign-in from then on (a login, or a newly saved token) clears the date; a later date moves it and warns again when that one nears. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -170,6 +270,28 @@
             "type": "string",
             "description": "The account."
           }
+        },
+        {
+          "name": "ends",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its end date, `YYYY-MM-DD` in UTC; none clears it."
+          }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
+          }
         }
       ],
       "result": {
@@ -180,8 +302,102 @@
       }
     },
     {
+      "name": "account.status",
+      "description": "Run the record's status command and usage probe for the account now, and keep what they say. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "provider",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The record's `agent` name."
+          }
+        },
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The account."
+          }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Account"
+        }
+      }
+    },
+    {
+      "name": "account.usage",
+      "description": "Each account's tokens and cost per day and per ACP agent on this machine, from `from` to `to` (`YYYY-MM-DD`, both included), by day, then provider, account and agent; `account` and `agent` filter them. Each usage reading of a lane on an account adds to its day's row (its own cost, else its tokens by the record's `[price]`; `\"unknown\"` without either); a day is the machine's local date. Rows are kept `keep_days` of `[usage]` in the config file days (default 90); an invalid date is `INVALID_PARAMS`.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "from",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The first day."
+          }
+        },
+        {
+          "name": "to",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The last day."
+          }
+        },
+        {
+          "name": "account",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only this account's (by name)."
+          }
+        },
+        {
+          "name": "agent",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only this ACP agent id's."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/UsageDay"
+          }
+        }
+      }
+    },
+    {
       "name": "account.use",
-      "description": "Make a named, ready account the provider's preferred one, which `auto` picks first while it is ready and not limited, and move every live ACP or stream lane of the provider on `auto` or `default` to it: the lane stops its agent (a busy one once its tool call ends), copies the session's `session_files` and loads the session on the account, now on `auto`; a lane that was mid-turn or rate-limited gets one prompt to go on. Refused for `default`, an unknown, signed-out, limited or set-up account. Without `name` it only drops the preference.",
+      "description": "Make a named, ready account the provider's preferred one, which `auto` picks first while it is ready and not limited, and move every live ACP or stream lane of the provider on `auto` or `default` to it: the lane stops its agent (a busy one once its tool call ends), copies the session's `session_files` and loads the session on the account, now on `auto`; a lane that was mid-turn or rate-limited gets one prompt to go on. Refused for `default`, an unknown, signed-out, limited or set-up account. Without `name` it only drops the preference. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -201,6 +417,17 @@
               "null"
             ],
             "description": "The named account to prefer and move the lanes to; none drops the preference."
+          }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
           }
         }
       ],
@@ -241,10 +468,77 @@
       }
     },
     {
-      "name": "agents",
-      "description": "Each agent shed has a provider record for or has installed, by id, as `shed agents --json` prints it: the record (its limit and login-expired lines, hooks and program facts), its `source` (`built-in` or the user file in `<config>/providers/` that adds or overrides it) and the installed adapter. A bad user file is skipped (`shed doctor` names it).",
+      "name": "acp.set",
+      "description": "Change an ACP terminal's `effort` or `policy`, each one given. A change the session can make live (its `effort_live`, `policy_live`) is made at once: `live`. Otherwise nothing changes and the answer is `restart_needed`; called again with `confirm`, the bridge stops the agent once its turn ends, starts it with the new setting and loads the same session (its id and history kept): `restarted`. An effort outside the provider record's `efforts` or a policy the stream driver has no flags for is refused with `INVALID_PARAMS`. The bridge emits `session` with the new values.",
       "paramStructure": "by-name",
-      "params": [],
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The terminal's name."
+          }
+        },
+        {
+          "name": "effort",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The effort, one of the provider record's `efforts` (or the agent's `thought_level` values when live)."
+          }
+        },
+        {
+          "name": "policy",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Policy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The policy."
+          }
+        },
+        {
+          "name": "confirm",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Restart the agent on the same session when a change cannot be made live."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Applied"
+        }
+      }
+    },
+    {
+      "name": "agents",
+      "description": "Each agent shed has a provider record for or has installed, by id, as `shed agents --json` prints it: the record (its limit and login-expired lines, hooks and program facts), its `source` (`built-in` or the user file in `<config>/providers/` that adds or overrides it) and the installed adapter. A bad user file is skipped (`shed doctor` names it). `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
+          }
+        }
+      ],
       "result": {
         "name": "result",
         "schema": {
@@ -256,8 +550,40 @@
       }
     },
     {
+      "name": "agents.install",
+      "description": "Install agent `id` from the registry, or update it to the registry's version, as `shed agents add <id> --update` does, in a terminal `agents-install-<id>`: its output is the progress, its exit code the outcome, and `agents` lists the result. A second call while it runs returns the same terminal. Only a local-socket client may call it, as it runs installers on the host: a machine link's connection (a paired or linked client) is `LOCAL_ONLY` and nothing runs.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The ACP agent id."
+          }
+        },
+        {
+          "name": "registry",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The registry to read, a URL or a file (default the ACP registry)."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TerminalInfo"
+        }
+      }
+    },
+    {
       "name": "agents.match",
-      "description": "Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, as an ACP lane would read them. An agent with no record matches nothing.",
+      "description": "Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, as an ACP lane would read them. An agent with no record matches nothing. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -274,6 +600,17 @@
           "schema": {
             "type": "string",
             "description": "The text, e.g. a pane's screen."
+          }
+        },
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run it on this machine, over its held link."
           }
         }
       ],
@@ -303,6 +640,21 @@
         "schema": {
           "$ref": "#/components/schemas/TerminalInfo"
         }
+      }
+    },
+    {
+      "name": "changes",
+      "description": "Stream server-wide changes: accounts added, removed or changing state, links added, removed, up, down or reconnecting, and secrets set or removed, each one line by name only, never a token, key or secret value. After the response the server writes one change per line as it happens, and never closes the connection; closing it unsubscribes. Nothing is replayed: read `account.ls`, `machine.links` and `secret.ls` once after subscribing. Account states are checked after each `account.*` call and once a minute. A client more than 1,024 changes behind gets `{\"jsonrpc\":\"2.0\",\"method\":\"lagged\"}` and the connection is closed; it subscribes again and reads the lists again. A connection that sent `heartbeat` gets `{\"jsonrpc\":\"2.0\",\"method\":\"heartbeat\"}` lines when idle.",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      },
+      "x-stream": {
+        "$ref": "#/components/schemas/Change"
       }
     },
     {
@@ -507,6 +859,33 @@
       }
     },
     {
+      "name": "doctor",
+      "description": "The checks `shed doctor` prints, from the same code, each `check` (`job`, `loaded`, `socket`, `version`, `update`, `log`, `memory`, `provider`, `account`, `token`, `secrets`, `flows`), its `status` (`ok`, `warn` or `fail`) and its `detail`, with the fix when it is not `ok`. Read only; it names files and accounts, never a secret's or token's value. `machine` asks that machine, over its held link.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask this machine, over its held link."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/DoctorCheck"
+          }
+        }
+      }
+    },
+    {
       "name": "emit",
       "description": "Emit one of an ACP terminal's structured events (`turn`, `text`, `tool_call`, `plan`, `mode`, `approval_request`, `approved`, `reply`); its bridge (`shed run --acp`) calls this. Other events are refused.",
       "paramStructure": "by-name",
@@ -555,27 +934,30 @@
             "properties": {
               "event": {
                 "type": "string",
-                "const": "started"
-              }
-            },
-            "required": [
-              "event"
-            ],
-            "description": "The program started (`run`, or a kept terminal back after a server restart)."
-          },
-          {
-            "$ref": "#/components/schemas/Reported",
-            "type": "object",
-            "properties": {
-              "event": {
+                "const": "account"
+              },
+              "account": {
                 "type": "string",
-                "const": "state"
+                "description": "The account it runs on now."
+              },
+              "was": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The account it ran on before."
+              },
+              "why": {
+                "type": "string",
+                "description": "`start`, `limit` or `owner`."
               }
             },
             "required": [
-              "event"
+              "event",
+              "account",
+              "why"
             ],
-            "description": "The reported state changed."
+            "description": "The terminal runs on an account: from `start`, or after a `limit` on the account it `was` on or the owner's\n`account.use`."
           },
           {
             "type": "object",
@@ -612,18 +994,49 @@
             "description": "`kill` ended the process tree."
           },
           {
-            "$ref": "#/components/schemas/Resources",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "resources"
+                "const": "labels"
               }
             },
             "required": [
               "event"
             ],
-            "description": "The tree's memory or CPU moved by more than 10 % since the last such event."
+            "description": "`label.set` changed the labels; the event's `labels` are the new ones."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "lock_cleared"
+              },
+              "path": {
+                "type": "string",
+                "description": "The lock's path."
+              },
+              "size": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Its size in bytes."
+              },
+              "age_secs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Seconds since its last change."
+              }
+            },
+            "required": [
+              "event",
+              "path",
+              "size",
+              "age_secs"
+            ],
+            "description": "Before the start, the record's stale lock was removed from the agent's config folder."
           },
           {
             "type": "object",
@@ -663,130 +1076,45 @@
             "description": "The process tree passed its memory limit."
           },
           {
+            "$ref": "#/components/schemas/Resources",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "turn"
-              },
-              "prompt": {
-                "type": "string",
-                "description": "The prompt text."
-              },
-              "agent": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32"
-                },
-                "description": "The bridge's to the server: the agent's own pids as the turn began; never in the event stream."
+                "const": "resources"
               }
             },
             "required": [
-              "event",
-              "prompt"
+              "event"
             ],
-            "description": "ACP: a prompt started a turn."
+            "description": "The tree's memory or CPU moved by more than 10 % since the last such event."
           },
           {
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "text"
-              },
-              "text": {
-                "type": "string",
-                "description": "The chunk."
+                "const": "started"
               }
             },
             "required": [
-              "event",
-              "text"
+              "event"
             ],
-            "description": "ACP: a chunk of the agent's reply."
+            "description": "The program started (`run`, or a kept terminal back after a server restart)."
           },
           {
+            "$ref": "#/components/schemas/Reported",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "tool_call"
-              },
-              "id": {
-                "type": "string",
-                "description": "The agent's tool call id."
-              },
-              "title": {
-                "type": "string",
-                "description": "What the tool does, in the agent's words."
-              },
-              "status": {
-                "type": "string",
-                "description": "`pending`, `in_progress`, `completed` or `failed`."
-              },
-              "kind": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "ACP's tool kind (`read`, `edit`, `execute`, …), when the agent sends one."
-              },
-              "locations": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "The paths ACP's `locations` name in this update."
-              },
-              "raw_input": {
-                "description": "ACP's `rawInput` in this update, left out over 4 KiB."
+                "const": "state"
               }
             },
             "required": [
-              "event",
-              "id",
-              "title",
-              "status"
+              "event"
             ],
-            "description": "ACP: a tool call started or changed."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "plan"
-              },
-              "entries": {
-                "type": "array",
-                "items": true,
-                "description": "The entries (`content`, `priority`, `status`)."
-              }
-            },
-            "required": [
-              "event",
-              "entries"
-            ],
-            "description": "ACP: the agent's plan, as it sent it."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "mode"
-              },
-              "mode": {
-                "type": "string",
-                "description": "The mode id."
-              }
-            },
-            "required": [
-              "event",
-              "mode"
-            ],
-            "description": "ACP: the session's mode changed."
+            "description": "The reported state changed."
           },
           {
             "type": "object",
@@ -813,6 +1141,13 @@
               },
               "call": {
                 "description": "ACP's `toolCall` as the agent sent it, without `content`."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
               }
             },
             "required": [
@@ -866,6 +1201,89 @@
             "properties": {
               "event": {
                 "type": "string",
+                "const": "mode"
+              },
+              "mode": {
+                "type": "string",
+                "description": "The mode id."
+              }
+            },
+            "required": [
+              "event",
+              "mode"
+            ],
+            "description": "ACP: the session's mode changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "phase"
+              },
+              "phase": {
+                "$ref": "#/components/schemas/Phase",
+                "description": "Which phase."
+              },
+              "at_ms": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "When shed saw it, in milliseconds since the Unix epoch."
+              }
+            },
+            "required": [
+              "event",
+              "phase",
+              "at_ms"
+            ],
+            "description": "A start phase of the terminal's session, sent only when its driver observes it.\n\nOn ACP and stream terminals: `spawned` (the agent process started), `ready` (it takes a prompt: ACP once\nthe handshake and session are done, stream at the agent's init line), then in each turn `prompted` (ACP\nwhen the prompt is sent, stream when the agent echoes it) and `first_token` (ACP and stream: the turn's\nfirst text, tool call or plan). A phase its driver does not observe is never sent, nor guessed: a PTY\nterminal sends none, its spawn being its `started` event, as shed sees no prompt or turn there."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "plan"
+              },
+              "entries": {
+                "type": "array",
+                "items": true,
+                "description": "The entries (`content`, `priority`, `status`)."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "entries"
+            ],
+            "description": "ACP: the agent's plan, as it sent it."
+          },
+          {
+            "$ref": "#/components/schemas/Usage",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "quota"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the account's plan usage, as the agent's own rate-limit report gave it."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
                 "const": "reply"
               },
               "text": {
@@ -896,7 +1314,110 @@
             "required": [
               "event"
             ],
-            "description": "ACP: the session is ready, or its model or slash commands changed."
+            "description": "ACP: the session is ready, or its model or slash commands changed.\n\nIts `capabilities` says what its agent can do, each flag `true` or `false` where something states it and\nabsent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (the record); `close`: `rm` closes the session\nat the agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the\nrecord); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:\n`acp.model` switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash\ncommands once the agent sends them, else the record). A method refused for a missing capability names its\nflag."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "text"
+              },
+              "text": {
+                "type": "string",
+                "description": "The chunk."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "text"
+            ],
+            "description": "ACP: a chunk of the agent's reply."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "tool_call"
+              },
+              "id": {
+                "type": "string",
+                "description": "The agent's tool call id."
+              },
+              "title": {
+                "type": "string",
+                "description": "What the tool does, in the agent's words."
+              },
+              "status": {
+                "type": "string",
+                "description": "`pending`, `in_progress`, `completed` or `failed`."
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "ACP's tool kind (`read`, `edit`, `execute`, …), when the agent sends one."
+              },
+              "locations": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The paths ACP's `locations` name in this update."
+              },
+              "raw_input": {
+                "description": "ACP's `rawInput` in this update, left out over 4 KiB."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "id",
+              "title",
+              "status"
+            ],
+            "description": "ACP: a tool call started or changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "turn"
+              },
+              "prompt": {
+                "type": "string",
+                "description": "The prompt text."
+              },
+              "agent": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "description": "The bridge's to the server: the agent's own pids as the turn began; never in the event stream."
+              }
+            },
+            "required": [
+              "event",
+              "prompt"
+            ],
+            "description": "ACP: a prompt started a turn."
           },
           {
             "$ref": "#/components/schemas/AcpUsage",
@@ -911,36 +1432,6 @@
               "event"
             ],
             "description": "ACP: the agent's context window use and cost changed (`usage_update`)."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "account"
-              },
-              "account": {
-                "type": "string",
-                "description": "The account it runs on now."
-              },
-              "was": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The account it ran on before."
-              },
-              "why": {
-                "type": "string",
-                "description": "`start`, `limit` or `owner`."
-              }
-            },
-            "required": [
-              "event",
-              "account",
-              "why"
-            ],
-            "description": "The terminal runs on an account: from `start`, or after a `limit` on the account it `was` on or the owner's\n`account.use`."
           }
         ],
         "description": "`emit` params."
@@ -1367,7 +1858,7 @@
     },
     {
       "name": "hello",
-      "description": "The handshake; must come first on every connection. Another product, or a protocol range that does not overlap the server's, is refused with `SHED_VERSION`.",
+      "description": "The handshake; must come first on every connection. Another product, or a protocol range that does not overlap the server's, is refused with `SHED_VERSION`. A client's `client` names it: the server stamps it as the `source` of each terminal the connection runs (else the `tool`'s name, else `unknown`).",
       "paramStructure": "by-name",
       "params": [
         {
@@ -1433,6 +1924,36 @@
               }
             ],
             "description": "A client's own tool, which the `install` methods may move besides shed."
+          }
+        },
+        {
+          "name": "client",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A client's own name, which the server stamps as the `source` of each terminal the connection runs."
+          }
+        },
+        {
+          "name": "exe",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A server's binary, the one it was started from and hands over to."
+          }
+        },
+        {
+          "name": "link",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Set by a machine link's own connection: the server serves it only its own terminals and events, one hop."
           }
         }
       ],
@@ -1631,6 +2152,38 @@
           "schema": {
             "type": "string",
             "description": "The terminal's name."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TerminalInfo"
+        }
+      }
+    },
+    {
+      "name": "label.set",
+      "description": "Change a terminal's labels, in order: `k=v` sets `k` to `v` and a bare `k` removes it, with `run`'s key rules (non-empty, no `=`); `<machine>/<name>` changes one on a linked machine. The terminal's events carry the new labels from a `labels` event on. `source` is the server's stamp (`hello`'s `client`), not a label: setting or removing it is refused with `INVALID_PARAMS`, and `run` drops a `source` label.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The terminal's name, `<machine>/<name>` for one on a linked machine."
+          }
+        },
+        {
+          "name": "labels",
+          "required": true,
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The changes, in order: `k=v` sets `k` to `v`, a bare `k` removes it."
           }
         }
       ],
@@ -2011,7 +2564,7 @@
     },
     {
       "name": "run",
-      "description": "Start a terminal. `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200. ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown. `meta` (an object) goes unchanged as the session's `_meta`. `no_hibernate` keeps the agent running when idle. `mem_max_mb` (default the server's `$SHED_MEM_MAX`, e.g. `4G`) limits the process tree's memory, and a `mem-limit` event (with `notify`, a `[shed] <name> mem-limit …` line to the parent) says what was ended: on Linux with a user systemd that has the memory controller the program runs in its own scope with `MemoryMax` and the kernel ends a process (the agent's children are ranked first); elsewhere, once the tree is over for two samples in a row, the sampler ends the largest process the agent started (SIGTERM, SIGKILL 2 s later), and an agent over it by itself is only reported. The sampler is a guard against sustained use, not a hard limit: a fast allocation can pass it between samples. `warm` takes the ready spare session of the same recipe (agent, command, cwd, policy, MCP servers, meta, size), renamed to `name` with these labels, and starts the next spare; spares are listed as `.warm-N`, at most `$SHED_WARM_MAX` (default 2) of them, each killed after `$SHED_WARM_IDLE` seconds (default 600) unused. `parent` links it to the terminal that started it: when the parent's program ends the child is killed too, unless `outlive`; with `notify` a `[shed] <name> blocked|error|exited …` line is typed into the parent (a prompt for an ACP parent) when the child blocks, errors or ends, once per piece of news, held while the parent reports `working`. `account` (ACP, on the main host) runs the agent on that account of its provider (`account.ls`): its folder variable set, its token too while its own login is signed out, none of the record's `scrub` and `cache.api_vars` inherited, and a caller `env` setting any of them refused; `meta` and the command are unchanged, and the token is kept in memory only. `policy` `judge` (ACP) runs `judge` (argv) in the terminal's cwd for each permission request, with one JSON object on its stdin: `name`, `labels`, `cwd`, `tool_call` (the agent's ACP `toolCall`: `kind`, `title`, `rawInput`, `locations`, …; `null` when it sent none) and `options` (each `id`, `name`, `kind`); it answers on stdout with `{\"decision\": \"allow\" | \"deny\", \"reason\": \"…\"}`. `allow` picks the first `allow_once` option, else `allow_always`, so a later call still reaches the judge; `deny` picks the first `reject_once`, else `reject_always`; with no such option the request is cancelled. It fails closed: a judge that does not start, exits non-zero, takes over `judge_secs` (default 30) or prints no verdict is a `deny` with that reason. The `approved` event records `by: judge`, the `decision` and the `reason`. `sandbox` runs the program (ACP: the agent, each time the bridge starts it) inside `srt` with rules shed writes on that machine: the caller's `read`, `write`, `deny`, `hosts`, `sockets` and `mach`, the agent record's `[sandbox]`, and shed's own denies; a `write` that holds shed's state, its config or the folder `srt` or shed is in is `INVALID_PARAMS`, `keep` or `warm` with it is `INVALID_PARAMS`, and no `srt` there is `SANDBOX_MISSING` (`docs/hosts/sandbox.md`).",
+      "description": "Start a terminal. The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped. `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200. ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown. `meta` (an object) goes unchanged as the session's `_meta`. `no_hibernate` keeps the agent running when idle. `mem_max_mb` (default the server's `$SHED_MEM_MAX`, e.g. `4G`) limits the process tree's memory, and a `mem-limit` event (with `notify`, a `[shed] <name> mem-limit …` line to the parent) says what was ended: on Linux with a user systemd that has the memory controller the program runs in its own scope with `MemoryMax` and the kernel ends a process (the agent's children are ranked first); elsewhere, once the tree is over for two samples in a row, the sampler ends the largest process the agent started (SIGTERM, SIGKILL 2 s later), and an agent over it by itself is only reported. The sampler is a guard against sustained use, not a hard limit: a fast allocation can pass it between samples. `warm` takes the ready spare session of the same recipe (agent, command, cwd, policy, MCP servers, meta, size), renamed to `name` with these labels, and starts the next spare; spares are listed as `.warm-N`, at most `$SHED_WARM_MAX` (default 2) of them, each killed after `$SHED_WARM_IDLE` seconds (default 600) unused. `parent` links it to the terminal that started it: when the parent's program ends the child is killed too, unless `outlive`; with `notify` a `[shed] <name> blocked|error|exited …` line is typed into the parent (a prompt for an ACP parent) when the child blocks, errors or ends, once per piece of news, held while the parent reports `working`. `account` (ACP, on the main host) runs the agent on that account of its provider (`account.ls`): its folder variable set, its token too while its own login is signed out, none of the record's `scrub` and `cache.api_vars` inherited, and a caller `env` setting any of them refused; `meta` and the command are unchanged, and the token is kept in memory only. `policy` `judge` (ACP) runs `judge` (argv) in the terminal's cwd for each permission request, with one JSON object on its stdin: `name`, `labels`, `cwd`, `tool_call` (the agent's ACP `toolCall`: `kind`, `title`, `rawInput`, `locations`, …; `null` when it sent none) and `options` (each `id`, `name`, `kind`); it answers on stdout with `{\"decision\": \"allow\" | \"deny\", \"reason\": \"…\"}`. `allow` picks the first `allow_once` option, else `allow_always`, so a later call still reaches the judge; `deny` picks the first `reject_once`, else `reject_always`; with no such option the request is cancelled. It fails closed: a judge that does not start, exits non-zero, takes over `judge_secs` (default 30) or prints no verdict is a `deny` with that reason. The `approved` event records `by: judge`, the `decision` and the `reason`. `sandbox` runs the program (ACP: the agent, each time the bridge starts it) inside `srt` with rules shed writes on that machine: the caller's `read`, `write`, `deny`, `hosts`, `sockets` and `mach`, the agent record's `[sandbox]`, and shed's own denies; a `write` that holds shed's state, its config or the folder `srt` or shed is in is `INVALID_PARAMS`, `keep` or `warm` with it is `INVALID_PARAMS`, and no `srt` there is `SANDBOX_MISSING` (`docs/hosts/sandbox.md`).",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2169,7 +2722,7 @@
               "string",
               "null"
             ],
-            "description": "ACP: continue this session (`$SHED_ACP_RESUME` to the bridge): shed's transcript of it is replayed, then\nthe agent loads it (`session/load`)."
+            "description": "ACP: continue this session: shed's transcript of it is replayed, then\nthe agent loads it (`session/load`)."
           }
         },
         {
@@ -2349,7 +2902,7 @@
     },
     {
       "name": "script",
-      "description": "Run a program in shed's JavaScript subset (the body of an async function, at most 256 KiB) beside the terminals: `shed.<method>(params)` calls a method by its wire name through the same path a request takes, and what the program returns is `result`. A read (`ls`, `get`, `read`, `wait`, `machine.stats`, `machine.links`, `agents`, `agents.match`, `rpc.discover`, `terminal.procs`) is called as it is; any other method that acts is first shown to the guard of `[script]` in the server's config file (one process for the run, one JSON line each way per call, or with `guard_per = \"call\"` a process per call), and with none configured it is refused; streams, a person's input and the connection's own methods are refused (`NOT_IN_SCRIPT`). `caller` goes to the guard unchanged. Steps, live memory, calls, logs and the deadline (`timeout`, 60 s, at most 600) bound a run. The reply is `{result, logs, calls, acting, ms}` or, when the program failed, `{error, …}`; `acting` lists every guarded call with its params and its result or error. With `check` it is parsed and compiled only. Closing the connection cancels the calls in flight; `machine` runs it there, over the held link.",
+      "description": "Run a program in shed's JavaScript subset (the body of an async function, at most 256 KiB) beside the terminals: `shed.<method>(params)` calls a method by its wire name through the same path a request takes, and what the program returns is `result`. A read (`ls`, `get`, `read`, `wait`, `machine.stats`, `machine.links`, `agents`, `agents.match`, `rpc.discover`, `sessions.ls`, `doctor`, `terminal.procs`) is called as it is; any other method that acts is first shown to the guard of `[script]` in the server's config file (one process for the run, one JSON line each way per call, or with `guard_per = \"call\"` a process per call), and with none configured it is refused; streams, a person's input and the connection's own methods are refused (`NOT_IN_SCRIPT`). `caller` goes to the guard unchanged. Steps, live memory, calls, logs and the deadline (`timeout`, 60 s, at most 600) bound a run. The reply is `{result, logs, calls, acting, ms}` or, when the program failed, `{error, …}`; `acting` lists every guarded call with its params and its result or error. With `check` it is parsed and compiled only. Closing the connection cancels the calls in flight; `machine` runs it there, over the held link.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2481,7 +3034,7 @@
     },
     {
       "name": "send",
-      "description": "Paste text into the terminal, then press enter: bracketed when the program has turned bracketed paste on, unless `no_paste`; no enter with `no_enter`. While a person has an unsent line (typed through `terminal.input`), the send waits until they press enter or clear it (`ctrl+u`, `ctrl+c`), or `DRAFT_HELD` once `draft_wait` seconds (default 60, 0 off) pass after their last key, writing nothing. Sends go in one at a time, each whole. ACP: the text goes to the bridge as it is.",
+      "description": "Paste text into the terminal, then press enter: bracketed when the program has turned bracketed paste on, unless `no_paste`; no enter with `no_enter`. While a person has an unsent line (typed through `terminal.input`), the send waits until they press enter or clear it (`ctrl+u`, `ctrl+c`), or `DRAFT_HELD` once `draft_wait` seconds (default 60, 0 off) pass after their last key, writing nothing. Sends go in one at a time, each whole. ACP: the text goes to the bridge as it is. `attachments` (`upload` handles) go with the text: a PTY terminal gets each file's path after the text, space-separated; an ACP bridge sends each with the next prompt as a block the agent declared (`promptCapabilities`): an image or audio file up to 5 MB as an `image` or `audio` block, a UTF-8 text file under 1 MB as an embedded `resource`, anything else as a `resource_link` to the saved file. An unknown handle is `INVALID_PARAMS`.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2528,12 +3081,72 @@
             "minimum": 0,
             "description": "`send`: seconds after a person's last key that their unsent line holds the send (default 60, 0 off)."
           }
+        },
+        {
+          "name": "attachments",
+          "required": false,
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Files `upload` saved for this terminal, by `handle`, sent with the text."
+          }
         }
       ],
       "result": {
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "name": "sessions.ls",
+      "description": "The sessions shed ran and still keeps (see Session records), newest first, as `shed agents sessions --json` prints them; `agent`, `labels` (every one) and `source` filter them. A record written before labels and source were kept has neither.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only sessions of this agent id."
+          }
+        },
+        {
+          "name": "labels",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Only sessions carrying every one of these labels."
+          }
+        },
+        {
+          "name": "source",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only sessions of this `source`."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SessionRecord"
+          }
         }
       }
     },
@@ -2670,20 +3283,18 @@
     },
     {
       "name": "terminal.input",
-      "description": "Type text into the terminal as a person: written as it is, and a line left unsent holds `send`s until enter, `ctrl+u` or `ctrl+c`.",
+      "description": "Type text into the terminal as a person: written as it is, and a line left unsent holds `send`s until enter, `ctrl+u` or `ctrl+c`. `attachments` go with the text as in `send`.",
       "paramStructure": "by-name",
       "params": [
         {
-          "name": "draft_wait",
+          "name": "attachments",
           "required": false,
           "schema": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint64",
-            "minimum": 0,
-            "description": "`send`: seconds after a person's last key that their unsent line holds the send (default 60, 0 off)."
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Files `upload` saved for this terminal, by `handle`, sent with the text."
           }
         },
         {
@@ -2708,6 +3319,19 @@
           "schema": {
             "type": "boolean",
             "description": "`send`: the text as typed keys even when the program has turned bracketed paste on."
+          }
+        },
+        {
+          "name": "draft_wait",
+          "required": false,
+          "schema": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "`send`: seconds after a person's last key that their unsent line holds the send (default 60, 0 off)."
           }
         },
         {
@@ -2846,6 +3470,74 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "name": "upload",
+      "description": "Save a file for a terminal's prompts, one chunk a call: a `file` starts a new upload in the terminal's own folder, named `<n>-<file>`; a `handle` continues it at `offset`, which must be the bytes saved so far. A file past the server's `$SHED_UPLOAD_MAX` (`200M`, `4G`; default `1G`) is `LIMIT` and deleted. `send`'s `attachments` names it by `handle`; `rm` deletes the folder.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The terminal's name."
+          }
+        },
+        {
+          "name": "file",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new upload: the file's name, which its `handle` ends with."
+          }
+        },
+        {
+          "name": "handle",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The upload this chunk continues: an earlier chunk's `handle`."
+          }
+        },
+        {
+          "name": "offset",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Where the chunk starts: the bytes saved so far (0 for a new upload).",
+            "default": 0
+          }
+        },
+        {
+          "name": "data",
+          "required": true,
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "description": "The chunk's bytes."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Upload"
         }
       }
     },
@@ -3076,6 +3768,17 @@
           "preferred": {
             "type": "boolean",
             "description": "`auto` picks it first while it is ready (`account.use`)."
+          },
+          "ends": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountEnd"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its end date (`account.set`); `auto` skips it from the day before."
           }
         },
         "required": [
@@ -3145,6 +3848,13 @@
             "format": "uint64",
             "minimum": 0,
             "description": "When it was read."
+          },
+          "extra": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the account draws paid extra usage now; none when its source does not say."
           }
         },
         "required": [
@@ -3222,6 +3932,11 @@
           "cost": {
             "$ref": "#/components/schemas/Cost",
             "description": "What they cost."
+          },
+          "source": {
+            "$ref": "#/components/schemas/SpendSource",
+            "description": "Where `cost` comes from.",
+            "default": "usage"
           }
         },
         "required": [
@@ -3309,6 +4024,21 @@
         ],
         "description": "The `\"unknown\"` cost."
       },
+      "SpendSource": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "usage",
+            "description": "The lanes' usage: their own cost, else their tokens by the record's `[price]`."
+          },
+          {
+            "type": "string",
+            "const": "balance",
+            "description": "The balance's drops between readings, when the lanes reported no tokens."
+          }
+        ],
+        "description": "Where a month's cost comes from."
+      },
       "TokenInfo": {
         "type": "object",
         "properties": {
@@ -3338,12 +4068,79 @@
         ],
         "description": "A setup token's dates."
       },
+      "AccountEnd": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "string",
+            "description": "`YYYY-MM-DD`, in UTC."
+          },
+          "phase": {
+            "$ref": "#/components/schemas/EndPhase",
+            "description": "`ends` before the day before it, `ending` on that last day, `ended` from the date on."
+          }
+        },
+        "required": [
+          "on",
+          "phase"
+        ],
+        "description": "An account's end date and where now stands against it."
+      },
+      "EndPhase": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "ends",
+            "description": "More than a day before it."
+          },
+          {
+            "type": "string",
+            "const": "ending",
+            "description": "Within a day of it: `auto` skips the account."
+          },
+          {
+            "type": "string",
+            "const": "ended",
+            "description": "It has passed."
+          }
+        ],
+        "description": "Where now stands against an account's end date."
+      },
+      "Empty": {
+        "type": "object",
+        "additionalProperties": false
+      },
       "Login": {
         "type": "object",
         "properties": {
           "terminal": {
             "type": "string",
             "description": "The redacted terminal the login runs in."
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`remote`: the sign-in link, unredacted, once the login printed it."
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`remote`: the one-time code the link's page asks for."
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoginAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`remote`: how the answer comes back (`account.answer`)."
           }
         },
         "required": [
@@ -3351,9 +4148,63 @@
         ],
         "description": "`account.login`'s result."
       },
-      "Empty": {
+      "LoginAnswer": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "paste",
+            "description": "The code the link's page shows, typed into the waiting login."
+          },
+          {
+            "type": "string",
+            "const": "callback",
+            "description": "The localhost address the browser could not open, fetched on the host for the waiting login."
+          },
+          {
+            "type": "string",
+            "const": "none",
+            "description": "None: the login finishes once the link's page is done."
+          }
+        ],
+        "description": "How the answer to a remote login comes back."
+      },
+      "UsageDay": {
         "type": "object",
-        "additionalProperties": false
+        "properties": {
+          "day": {
+            "type": "string",
+            "description": "`YYYY-MM-DD`, in the machine's local time."
+          },
+          "provider": {
+            "type": "string",
+            "description": "The account's provider: the record's `agent` name."
+          },
+          "account": {
+            "type": "string",
+            "description": "The account's name."
+          },
+          "agent": {
+            "type": "string",
+            "description": "The ACP agent id whose lanes used it."
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/Tokens",
+            "description": "The tokens they used."
+          },
+          "cost": {
+            "$ref": "#/components/schemas/Cost",
+            "description": "What they cost."
+          }
+        },
+        "required": [
+          "day",
+          "provider",
+          "account",
+          "agent",
+          "tokens",
+          "cost"
+        ],
+        "description": "One account's tokens and cost on one day from one agent's lanes on this machine (`account.usage`)."
       },
       "AccountMoves": {
         "type": "object",
@@ -3397,12 +4248,71 @@
         ],
         "description": "A terminal `account.use` leaves where it is."
       },
+      "Policy": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "allow",
+            "description": "Pick the first `allow_once` (else `allow_always`) option."
+          },
+          {
+            "type": "string",
+            "const": "deny",
+            "description": "Pick the first `reject_once` (else `reject_always`) option."
+          },
+          {
+            "type": "string",
+            "const": "ask",
+            "description": "Report `blocked` and wait for `shed approve`."
+          },
+          {
+            "type": "string",
+            "const": "judge",
+            "description": "Run `judge` for each request and pick by its `allow` or `deny`; it fails closed."
+          }
+        ],
+        "description": "How an ACP bridge answers the agent's permission requests."
+      },
+      "Applied": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "live",
+            "description": "Changed on the running agent."
+          },
+          {
+            "type": "string",
+            "const": "restart_needed",
+            "description": "Nothing changed: a change needs a restart; call again with `confirm`."
+          },
+          {
+            "type": "string",
+            "const": "restarted",
+            "description": "The agent restarts with the change and loads the same session."
+          }
+        ],
+        "description": "How `acp.set` made its change."
+      },
       "AgentInfo": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string",
             "description": "The ACP agent id."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name to show: the record's, else the registry's; none means show the id."
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The icon to show, as its source gives it: the record's, else the registry's."
           },
           "source": {
             "type": [
@@ -3454,14 +4364,9 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "id": {
-            "type": "string",
-            "description": "The ACP agent id (`shed agents add <id>`).",
-            "default": ""
-          },
           "agent": {
             "type": "string",
-            "description": "The agent program's own name.",
+            "description": "the agent program's own name; a record whose `agent` is another record's runs on that record's accounts",
             "default": ""
           },
           "auth_failures": {
@@ -3469,23 +4374,146 @@
             "items": {
               "type": "string"
             },
-            "description": "Text in a line that says the login expired.",
+            "description": "text in a line that says the login expired",
             "default": []
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BalanceProbe"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the balance probe: the API's `url`, the `auth` header (`{token}` stands for the key), the keys and indexes down to the answer's `currency` and `total`, and how long a reading is `fresh`. See [Balance](../accounts/balance.md)",
+            "default": null
+          },
+          "cache": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cache"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`plan` and `api`, the prompt cache's lifetime in seconds on each login, and `api_vars`, the variables that mean an API key; see [Prompt cache](prompt-cache.md)",
+            "default": null
+          },
+          "caller": {
+            "type": "boolean",
+            "description": "with `caller = true` a lane's adapter or stream driver starts with `caller_var` set to `shed`, or to the record's `env` value for it, a run's own `--env` winning over both; off, shed sets nothing and the adapter's own value stands",
+            "default": false
+          },
+          "caller_var": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the variable that names the program calling the agent",
+            "default": null
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/Capabilities",
+            "description": "what a session of the agent can do where its driver does not say: each flag of a session's `capabilities` in [the protocol](../protocol.md#events), `true` or `false`, a flag left out unknown; a stream session takes them as they are, an ACP session's handshake overrides each it states",
+            "default": {}
+          },
+          "config_dir_var": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the variable that points the agent at its config folder, where its login lives",
+            "default": null
+          },
+          "credentials": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialsRecord"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the drift check: the credentials `file` in the config folder, the `default_dir` under the home folder, the keychain `service` for `default` and the `folder_hash` digits of the folder path's sha256 a named folder's service ends in, the `keychain` command that prints an item (`{service}`) and the exit status it gives when the item is `missing`. Without it, no drift check; see [Drift](../accounts/drift.md)",
+            "default": null
+          },
+          "default_folder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the CLI's own config folder, `~/` for home: where `default`'s sessions are copied from, never to; see [Persona folders](persona-folders.md)",
+            "default": null
+          },
+          "driver": {
+            "$ref": "#/components/schemas/DriverKind",
+            "description": "which driver runs its lanes: `acp` (its ACP adapter) or `stream` (its own JSON-lines mode)",
+            "default": "acp"
+          },
+          "effort_args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the adapter's arguments that set the effort, `{effort}` standing for the level",
+            "default": []
+          },
+          "efforts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the effort levels it takes",
+            "default": []
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "variables its logins, status checks and runs on an account get",
+            "default": {}
+          },
+          "execute": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExecuteKeys"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`command_keys` and `cwd_keys`, the `rawInput` keys of an `execute` tool call that carry its shell command and its working folder, in the order a client tries them; each list needs one key or more, none empty, and a user file's `[execute]` replaces both lists"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the icon a client shows for the agent, over the registry's, passed on as written: a URL, a data URI or a file path",
+            "default": null
+          },
+          "id": {
+            "type": "string",
+            "description": "the ACP agent id; a record without one takes its file's name",
+            "default": ""
+          },
+          "install": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the command that installs the program",
+            "default": null
           },
           "limit": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Text in a line that says a usage limit was hit.",
-            "default": []
-          },
-          "resets": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Markers in a limit line that the reset time follows.",
+            "description": "text in a line that says a usage limit was hit",
             "default": []
           },
           "login": {
@@ -3493,15 +4521,19 @@
               "string",
               "null"
             ],
-            "description": "The command that logs in.",
+            "description": "the agent's own command to sign in",
             "default": null
           },
-          "status": {
-            "type": [
-              "string",
-              "null"
+          "login_share": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoginShare"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "description": "The command that shows whether it is logged in.",
+            "description": "the sign-in a persona's config folder takes from `default_folder`; see [Persona folders](persona-folders.md)",
             "default": null
           },
           "logout": {
@@ -3509,39 +4541,23 @@
               "string",
               "null"
             ],
-            "description": "The command that logs out.",
+            "description": "the agent's own command to sign out",
             "default": null
           },
-          "config_dir_var": {
+          "model_args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the adapter's arguments that set the model, `{model}` standing for the pick",
+            "default": []
+          },
+          "model_env": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The variable that moves its config folder.",
-            "default": null
-          },
-          "settings_var": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The variable that names its settings.",
-            "default": null
-          },
-          "install": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The command that installs the program.",
-            "default": null
-          },
-          "token_var": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The variable that carries a login token.",
+            "description": "the variable that sets the model, where the adapter takes one",
             "default": null
           },
           "models": {
@@ -3554,156 +4570,15 @@
               "minItems": 2,
               "maxItems": 2
             },
-            "description": "The models a start may name: id and name.",
+            "description": "the models a start may name, `[id, name]` pairs",
             "default": []
           },
-          "model_args": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The adapter's arguments that set the model, `{model}` standing for the pick.",
-            "default": []
-          },
-          "model_env": {
+          "name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The variable that sets the model, where the adapter takes one.",
-            "default": null
-          },
-          "env": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Variables its logins, status checks and runs on an account get.",
-            "default": {}
-          },
-          "effort_args": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The adapter's arguments that set the effort, `{effort}` standing for one of `efforts`.",
-            "default": []
-          },
-          "efforts": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The effort levels it takes.",
-            "default": []
-          },
-          "quota": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Quota"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Where its prompt responses' `_meta` carries the turn's tokens.",
-            "default": null
-          },
-          "cache": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Cache"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How long its prompt cache lives on each login.",
-            "default": null
-          },
-          "driver": {
-            "$ref": "#/components/schemas/DriverKind",
-            "description": "Which driver runs its lanes.",
-            "default": "acp"
-          },
-          "stream": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Stream"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The stream driver's data: the agent's own JSON-lines mode.",
-            "default": null
-          },
-          "setup_files": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The files and folders that make a config folder a setup: an account's folder holds none of them.",
-            "default": []
-          },
-          "session_files": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "A session's files under the config folder, `{session}` standing for its id.",
-            "default": []
-          },
-          "default_folder": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The CLI's own config folder, `~/` for home: where `default`'s sessions are copied from, never to.",
-            "default": null
-          },
-          "scrub": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Variables, besides `cache.api_vars`, a run on an account never inherits.",
-            "default": []
-          },
-          "status_read": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/StatusRead"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How the status command's output reads.",
-            "default": null
-          },
-          "usage": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/UsageProbe"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The usage probe.",
-            "default": null
-          },
-          "balance": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/BalanceProbe"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The balance probe.",
+            "description": "the name a client shows for the agent, over the registry's",
             "default": null
           },
           "price": {
@@ -3715,19 +4590,7 @@
                 "type": "null"
               }
             ],
-            "description": "The price per million tokens, for an API-key account's cost when the agent reports none.",
-            "default": null
-          },
-          "token": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TokenSetup"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The setup token.",
+            "description": "the price per million tokens (`currency`, `input`, `cache_read`, `cache_write`, `output`), for an API-key account's cost when the agent reports none; see [Spend](../accounts/spend.md)",
             "default": null
           },
           "proxy": {
@@ -3739,20 +4602,40 @@
                 "type": "null"
               }
             ],
-            "description": "The token proxy.",
+            "description": "the upstream, the allowed `paths`, the variables a run gets (`base_url_var`, `key_var`), the `auth` header and headers to `append`",
             "default": null
           },
-          "credentials": {
+          "quota": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/CredentialsRecord"
+                "$ref": "#/components/schemas/Quota"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Where the login lives, for the drift check.",
+            "description": "`path`, the keys from a prompt response's `_meta` down to the turn's counters, and the `input`, `cache_read`, `cache_write` and `output` keys in it; see [Run one](run.md)",
             "default": null
+          },
+          "remote_login": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RemoteLogin"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the login finished on another device: its `command` (the record's `login` when unset), the text the sign-in `link` starts with, the `code` text on the line above a one-time code the link's page asks for, and the `answer`: `paste` (typed into the login), `callback` (a localhost address, fetched on the host) or `none` (the login finishes by itself). See [Remote login](../accounts/remote-login.md)",
+            "default": null
+          },
+          "resets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "markers in a limit line that the reset time follows",
+            "default": []
           },
           "sandbox": {
             "anyOf": [
@@ -3763,11 +4646,475 @@
                 "type": "null"
               }
             ],
-            "description": "What it needs inside a sandbox.",
+            "description": "what it needs inside a sandbox",
+            "default": null
+          },
+          "scrub": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "variables, besides `[cache] api_vars`, a run on an account never inherits",
+            "default": []
+          },
+          "session_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "where a session's transcript lives in the config folder; `{session}` is its id",
+            "default": []
+          },
+          "settings_var": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the variable that names its settings",
+            "default": null
+          },
+          "setup_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the entries of the config folder that are a setup (instructions, settings, hooks, skills), not a login",
+            "default": []
+          },
+          "setup_ignore": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "paths under `setup_files` the agent writes itself (Claude: `skills/synced`, `plugins/synced`, `plugins/store`, `plugins/.last_inuse_sweep`); a `setup_files` folder holding only these is no setup",
+            "default": []
+          },
+          "stale_lock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaleLock"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a lock a killed agent leaves in its config folder: its `file` and the `secs` after which an empty one unchanged is stale, cleared before a start",
+            "default": null
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the agent's own command to print who is signed in",
+            "default": null
+          },
+          "status_read": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "how to read `status`: its `format` (`json`), the `signed_in` key whose `true` means signed in, the `who` keys (the first one set wins) and the `how` key (how it signed in); see [Reading the status](../accounts/status-read.md)",
+            "default": null
+          },
+          "stream": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stream"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the stream driver's data, the agent's own JSON-lines mode, with its `model` and `effort` arguments (`Provider::pick` places a model and an effort for the driver that runs)",
+            "default": null
+          },
+          "token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TokenSetup"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the setup-token command, the token's `prefix` and how many `days` it is good for",
+            "default": null
+          },
+          "token_var": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the variable that carries a login token",
+            "default": null
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageProbe"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the usage probe: its `command`, `env` and `unset`, how long a reading is `fresh` and how long a limit is `hold`, and one `[[usage.windows]]` per window: its `id`, the `line` it starts with, the `used` marker after the percentage and the `resets` marker before the reset time. See [Usage limits](../accounts/limits.md)",
             "default": null
           }
         },
         "description": "What shed knows about one agent, as data: a built-in file, overridden key by key, or added, by a file of\nthe same name in `<config>/providers/` (`docs/acp/provider-records.md`)."
+      },
+      "BalanceProbe": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The URL."
+          },
+          "auth": {
+            "type": "string",
+            "description": "The header that carries the key, `{token}` standing for it."
+          },
+          "currency": {
+            "type": "array",
+            "items": true,
+            "description": "The keys and indexes down to the currency."
+          },
+          "total": {
+            "type": "array",
+            "items": true,
+            "description": "The keys and indexes down to the total, a number or a numeric string."
+          },
+          "fresh": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds a reading stands."
+          }
+        },
+        "required": [
+          "url",
+          "auth",
+          "currency",
+          "total",
+          "fresh"
+        ],
+        "description": "The balance probe: the API that answers an account's balance for its key, and where the answer holds it."
+      },
+      "Cache": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "plan": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds on a subscription plan, the login without an API variable."
+          },
+          "api": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds on an API key."
+          },
+          "api_vars": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Variables that, set and not empty in the agent's environment, mean an API key."
+          }
+        },
+        "required": [
+          "plan",
+          "api",
+          "api_vars"
+        ],
+        "description": "The prompt cache's lifetime on a plan and on an API key, and the variables that mean an API key."
+      },
+      "Capabilities": {
+        "type": "object",
+        "properties": {
+          "images": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A prompt takes images (ACP `promptCapabilities.image`)."
+          },
+          "audio": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A prompt takes audio (ACP `promptCapabilities.audio`)."
+          },
+          "embedded_context": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A prompt takes embedded resources (ACP `promptCapabilities.embeddedContext`)."
+          },
+          "resume": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`run`'s `resume` and a restart load the session (ACP `agentCapabilities.loadSession`)."
+          },
+          "fork": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The session can be forked."
+          },
+          "close": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`rm` closes the session at the agent (ACP `sessionCapabilities.close`)."
+          },
+          "steer": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A message sent during a turn joins the running turn."
+          },
+          "mode": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The session has modes to switch between (ACP `modes` in the session's answer)."
+          },
+          "effort": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`acp.set` changes the effort."
+          },
+          "model": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`acp.model` switches the model."
+          },
+          "compact": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The agent compacts its context on `/compact`."
+          }
+        },
+        "description": "What a session's agent can do. Each flag is `true` or `false` where the ACP handshake, the session or the\nprovider record's `[capabilities]` states it, and absent where none does: absent is unknown, never `false`."
+      },
+      "CredentialsRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "The file under the config folder."
+          },
+          "default_dir": {
+            "type": "string",
+            "description": "The default config folder, under the home folder."
+          },
+          "service": {
+            "type": "string",
+            "description": "The keychain item's service for the default folder."
+          },
+          "folder_hash": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "description": "A named folder's service: `service`, `-`, then this many hex digits of the folder path's sha256."
+          },
+          "keychain": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The command that prints an item's secret, `{service}` standing for its service."
+          },
+          "missing": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The command's exit status when the item is missing."
+          }
+        },
+        "required": [
+          "file",
+          "default_dir",
+          "service",
+          "folder_hash",
+          "keychain",
+          "missing"
+        ],
+        "description": "Where a login lives besides its status command: a file in the config folder and a keychain item, whose\nsha256 are compared for drift."
+      },
+      "DriverKind": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "acp",
+            "description": "Its ACP adapter."
+          },
+          {
+            "type": "string",
+            "const": "stream",
+            "description": "Its own JSON-lines mode, by the record's `stream` table, when a lane can be served whole."
+          }
+        ],
+        "description": "The driver a provider's lanes run on."
+      },
+      "ExecuteKeys": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The keys that carry the shell command."
+          },
+          "cwd_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The keys that carry the working folder."
+          }
+        },
+        "required": [
+          "command_keys",
+          "cwd_keys"
+        ],
+        "description": "The `rawInput` keys of an agent's `execute` tool call, each list in the order a client tries them."
+      },
+      "LoginShare": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "link": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths symlinked to the owner's: the agent rewrites them in place, so a refresh reaches both.",
+            "default": []
+          },
+          "copy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths copied from the owner's: the agent replaces them whole, which would break a link.",
+            "default": []
+          },
+          "keychain_token": {
+            "type": "boolean",
+            "description": "Whether, on a host where `credentials.folder_hash` names the keychain item by folder, the login\nreaches a persona only as the owner's setup token in `token_var`, no file carrying it.",
+            "default": false
+          }
+        },
+        "description": "The sign-in a persona's config folder shares from the owner's `default_folder`: paths under the config\nfolder, sign-in only, never settings, MCP config, connectors, instructions, skills or plugins."
+      },
+      "Price": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Its currency."
+          },
+          "input": {
+            "type": "number",
+            "format": "double",
+            "description": "Input tokens neither read from nor written to the prompt cache."
+          },
+          "cache_read": {
+            "type": "number",
+            "format": "double",
+            "description": "Input tokens read from the prompt cache."
+          },
+          "cache_write": {
+            "type": "number",
+            "format": "double",
+            "description": "Input tokens written to the prompt cache."
+          },
+          "output": {
+            "type": "number",
+            "format": "double",
+            "description": "Output tokens."
+          }
+        },
+        "required": [
+          "currency",
+          "input",
+          "cache_read",
+          "cache_write",
+          "output"
+        ],
+        "description": "What a million tokens of each kind cost, for agents whose usage carries no cost."
+      },
+      "ProxyRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "upstream": {
+            "type": "string",
+            "description": "The provider's API."
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The path prefixes it signs; a request outside them is refused."
+          },
+          "base_url_var": {
+            "type": "string",
+            "description": "The variable that points the agent at the proxy."
+          },
+          "key_var": {
+            "type": "string",
+            "description": "The variable that carries the run's key."
+          },
+          "auth": {
+            "type": "string",
+            "description": "The header that carries the token, `{token}` standing for it."
+          },
+          "append": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Values added to a header's list when the request lacks them.",
+            "default": {}
+          }
+        },
+        "required": [
+          "upstream",
+          "paths",
+          "base_url_var",
+          "key_var",
+          "auth"
+        ],
+        "description": "The token proxy: where a run on another machine's calls go, and how they are signed."
       },
       "Quota": {
         "type": "object",
@@ -3806,51 +5153,145 @@
         ],
         "description": "The keys of a turn's tokens in a prompt response's `_meta`."
       },
-      "Cache": {
+      "RemoteLogin": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "plan": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "Seconds on a subscription plan, the login without an API variable."
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The command that logs in this way; the record's `login` when unset.",
+            "default": null
           },
-          "api": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "Seconds on an API key."
+          "link": {
+            "type": "string",
+            "description": "The text the sign-in link starts with."
           },
-          "api_vars": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Text on the line before the one-time code the link's page asks for.",
+            "default": null
+          },
+          "answer": {
+            "$ref": "#/components/schemas/LoginAnswer",
+            "description": "How the answer comes back."
+          }
+        },
+        "required": [
+          "link",
+          "answer"
+        ],
+        "description": "A login the owner finishes on another device: the sign-in link it prints, and how the answer comes back."
+      },
+      "SandboxNeeds": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tmp_var": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The variable `srt` takes the run's temp folder from.",
+            "default": null
+          },
+          "read": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Variables that, set and not empty in the agent's environment, mean an API key."
+            "description": "Folders and files it reads.",
+            "default": []
+          },
+          "write": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Folders and files it writes.",
+            "default": []
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Domains it reaches.",
+            "default": []
+          }
+        },
+        "description": "An agent record's `[sandbox]`: what the agent itself needs inside, `~` for home and `{config}` for the run's\nconfig folder (its account's, else the record's `default_folder`)."
+      },
+      "StaleLock": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Its name in the config folder."
+          },
+          "secs": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds since its last change after which an empty one is stale."
           }
         },
         "required": [
-          "plan",
-          "api",
-          "api_vars"
+          "file",
+          "secs"
         ],
-        "description": "The prompt cache's lifetime on a plan and on an API key, and the variables that mean an API key."
+        "description": "A lock file in the config folder that an agent killed mid-write leaves behind: an empty one unchanged for\nlonger than `secs` is stale."
       },
-      "DriverKind": {
+      "StatusRead": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "$ref": "#/components/schemas/StatusFormat",
+            "description": "The output's format."
+          },
+          "signed_in": {
+            "type": "string",
+            "description": "The key whose `true` means signed in."
+          },
+          "who": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The keys that name who it is signed in as, the first one set wins.",
+            "default": []
+          },
+          "how": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key that names how it signed in.",
+            "default": null
+          }
+        },
+        "required": [
+          "format",
+          "signed_in"
+        ],
+        "description": "How the status command's output reads; without it, exit 0 is signed in and the output is the status."
+      },
+      "StatusFormat": {
         "oneOf": [
           {
             "type": "string",
-            "const": "acp",
-            "description": "Its ACP adapter."
-          },
-          {
-            "type": "string",
-            "const": "stream",
-            "description": "Its own JSON-lines mode, by the record's `stream` table, when a lane can be served whole."
+            "const": "json",
+            "description": "One JSON object."
           }
         ],
-        "description": "The driver a provider's lanes run on."
+        "description": "A status command's output format."
       },
       "Stream": {
         "type": "object",
@@ -3973,50 +5414,31 @@
         },
         "description": "How the stream driver starts an agent in its own JSON-lines mode."
       },
-      "StatusRead": {
+      "TokenSetup": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "format": {
-            "$ref": "#/components/schemas/StatusFormat",
-            "description": "The output's format."
-          },
-          "signed_in": {
+          "command": {
             "type": "string",
-            "description": "The key whose `true` means signed in."
+            "description": "The command that prints a new token."
           },
-          "who": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The keys that name who it is signed in as, the first one set wins.",
-            "default": []
+          "prefix": {
+            "type": "string",
+            "description": "The text the token on the screen starts with."
           },
-          "how": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The key that names how it signed in.",
-            "default": null
+          "days": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "The days it lasts."
           }
         },
         "required": [
-          "format",
-          "signed_in"
+          "command",
+          "prefix",
+          "days"
         ],
-        "description": "How the status command's output reads; without it, exit 0 is signed in and the output is the status."
-      },
-      "StatusFormat": {
-        "oneOf": [
-          {
-            "type": "string",
-            "const": "json",
-            "description": "One JSON object."
-          }
-        ],
-        "description": "A status command's output format."
+        "description": "The setup token: the command that makes one, how it starts and how long it lasts."
       },
       "UsageProbe": {
         "type": "object",
@@ -4060,6 +5482,14 @@
               "$ref": "#/components/schemas/WindowRead"
             },
             "description": "The windows it reads."
+          },
+          "extra": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The text the line that says paid extra usage is in use starts with; none: the probe does not say.",
+            "default": null
           }
         },
         "required": [
@@ -4099,237 +5529,6 @@
         ],
         "description": "How one usage window's line reads."
       },
-      "BalanceProbe": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "url": {
-            "type": "string",
-            "description": "The URL."
-          },
-          "auth": {
-            "type": "string",
-            "description": "The header that carries the key, `{token}` standing for it."
-          },
-          "currency": {
-            "type": "array",
-            "items": true,
-            "description": "The keys and indexes down to the currency."
-          },
-          "total": {
-            "type": "array",
-            "items": true,
-            "description": "The keys and indexes down to the total, a number or a numeric string."
-          },
-          "fresh": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "Seconds a reading stands."
-          }
-        },
-        "required": [
-          "url",
-          "auth",
-          "currency",
-          "total",
-          "fresh"
-        ],
-        "description": "The balance probe: the API that answers an account's balance for its key, and where the answer holds it."
-      },
-      "Price": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "currency": {
-            "type": "string",
-            "description": "Its currency."
-          },
-          "input": {
-            "type": "number",
-            "format": "double",
-            "description": "Input tokens neither read from nor written to the prompt cache."
-          },
-          "cache_read": {
-            "type": "number",
-            "format": "double",
-            "description": "Input tokens read from the prompt cache."
-          },
-          "cache_write": {
-            "type": "number",
-            "format": "double",
-            "description": "Input tokens written to the prompt cache."
-          },
-          "output": {
-            "type": "number",
-            "format": "double",
-            "description": "Output tokens."
-          }
-        },
-        "required": [
-          "currency",
-          "input",
-          "cache_read",
-          "cache_write",
-          "output"
-        ],
-        "description": "What a million tokens of each kind cost, for agents whose usage carries no cost."
-      },
-      "TokenSetup": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "command": {
-            "type": "string",
-            "description": "The command that prints a new token."
-          },
-          "prefix": {
-            "type": "string",
-            "description": "The text the token on the screen starts with."
-          },
-          "days": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "The days it lasts."
-          }
-        },
-        "required": [
-          "command",
-          "prefix",
-          "days"
-        ],
-        "description": "The setup token: the command that makes one, how it starts and how long it lasts."
-      },
-      "ProxyRecord": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "upstream": {
-            "type": "string",
-            "description": "The provider's API."
-          },
-          "paths": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The path prefixes it signs; a request outside them is refused."
-          },
-          "base_url_var": {
-            "type": "string",
-            "description": "The variable that points the agent at the proxy."
-          },
-          "key_var": {
-            "type": "string",
-            "description": "The variable that carries the run's key."
-          },
-          "auth": {
-            "type": "string",
-            "description": "The header that carries the token, `{token}` standing for it."
-          },
-          "append": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Values added to a header's list when the request lacks them.",
-            "default": {}
-          }
-        },
-        "required": [
-          "upstream",
-          "paths",
-          "base_url_var",
-          "key_var",
-          "auth"
-        ],
-        "description": "The token proxy: where a run on another machine's calls go, and how they are signed."
-      },
-      "CredentialsRecord": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "file": {
-            "type": "string",
-            "description": "The file under the config folder."
-          },
-          "default_dir": {
-            "type": "string",
-            "description": "The default config folder, under the home folder."
-          },
-          "service": {
-            "type": "string",
-            "description": "The keychain item's service for the default folder."
-          },
-          "folder_hash": {
-            "type": "integer",
-            "format": "uint",
-            "minimum": 0,
-            "description": "A named folder's service: `service`, `-`, then this many hex digits of the folder path's sha256."
-          },
-          "keychain": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The command that prints an item's secret, `{service}` standing for its service."
-          },
-          "missing": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The command's exit status when the item is missing."
-          }
-        },
-        "required": [
-          "file",
-          "default_dir",
-          "service",
-          "folder_hash",
-          "keychain",
-          "missing"
-        ],
-        "description": "Where a login lives besides its status command: a file in the config folder and a keychain item, whose\nsha256 are compared for drift."
-      },
-      "SandboxNeeds": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "tmp_var": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The variable `srt` takes the run's temp folder from.",
-            "default": null
-          },
-          "read": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Folders and files it reads.",
-            "default": []
-          },
-          "write": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Folders and files it writes.",
-            "default": []
-          },
-          "hosts": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Domains it reaches.",
-            "default": []
-          }
-        },
-        "description": "An agent record's `[sandbox]`: what the agent itself needs inside, `~` for home and `{config}` for the run's\nconfig folder (its account's, else the record's `default_folder`)."
-      },
       "Agent": {
         "type": "object",
         "additionalProperties": false,
@@ -4352,6 +5551,20 @@
               "type": "string"
             },
             "description": "The ACP adapter's command line (`env K=V …` first when the registry sets variables)."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The registry's display name."
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The registry's icon, as it gives it."
           }
         },
         "required": [
@@ -4390,33 +5603,6 @@
           "first_token_ms"
         ],
         "description": "An agent's medians over its last `$SHED_MEDIAN_OF` (default 20) ACP sessions that got a first token."
-      },
-      "Matched": {
-        "type": "object",
-        "properties": {
-          "limit": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The first line that says a usage limit was hit (the state `rate-limited`)."
-          },
-          "resets": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The reset time that line gives."
-          },
-          "auth": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The first line that says the login expired."
-          }
-        },
-        "description": "`agents.match` result: the lines the agent's rules find."
       },
       "TerminalInfo": {
         "type": "object",
@@ -4561,6 +5747,13 @@
           "sandboxed": {
             "type": "boolean",
             "description": "It runs inside `srt` (`run`'s `sandbox`)."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client that ran it, as the server stamped it from that connection's `hello`; no client sets or changes it."
           }
         },
         "required": [
@@ -4737,6 +5930,32 @@
             },
             "description": "The models `acp.model` switches to: id and name."
           },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The current effort: the agent's `thought_level` option, else `run`'s `effort`."
+          },
+          "effort_live": {
+            "type": "boolean",
+            "description": "Whether `acp.set` changes the effort live (the agent offers a `thought_level` option), not by a restart."
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Policy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The current policy, how the lane answers permission requests."
+          },
+          "policy_live": {
+            "type": "boolean",
+            "description": "Whether `acp.set` changes the policy live (the ACP driver: the bridge answers), not by a restart."
+          },
           "mcp_servers": {
             "type": "array",
             "items": true,
@@ -4807,6 +6026,21 @@
             "format": "uint64",
             "minimum": 0,
             "description": "Milliseconds from the first prompt to the first chunk of its reply."
+          },
+          "stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AcpStats"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The turns shed counted and timed from the session's stream, once a turn has ended."
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/Capabilities",
+            "description": "What the session's agent can do; a flag neither the agent nor its provider record states is absent."
           }
         },
         "required": [
@@ -4861,6 +6095,69 @@
         ],
         "description": "An ACP session's context window use and cost, as the agent last reported it."
       },
+      "AcpStats": {
+        "type": "object",
+        "properties": {
+          "turns": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Prompt turns completed this session."
+          },
+          "turn": {
+            "$ref": "#/components/schemas/TurnTime",
+            "description": "The last turn's time."
+          },
+          "total": {
+            "$ref": "#/components/schemas/TurnTime",
+            "description": "The time over the session's turns."
+          }
+        },
+        "required": [
+          "turns",
+          "turn",
+          "total"
+        ],
+        "description": "An ACP session's completed turns and where their time went, measured by shed from the agent's stream."
+      },
+      "TurnTime": {
+        "type": "object",
+        "properties": {
+          "generating_ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "The agent generating: streaming its reply and thoughts, with no tool call running and nothing waiting."
+          },
+          "tools_ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "A tool call running, from its start to its end."
+          },
+          "waiting_ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "A permission request or a usage limit holding the turn."
+          },
+          "output_rate": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Output tokens per generating second, when the turns carry token counts and generating time."
+          }
+        },
+        "required": [
+          "generating_ms",
+          "tools_ms",
+          "waiting_ms"
+        ],
+        "description": "Where a turn's time went, in milliseconds, and how fast the agent wrote."
+      },
       "Parent": {
         "type": "object",
         "properties": {
@@ -4881,6 +6178,237 @@
           "name"
         ],
         "description": "A child's link to the terminal that started it."
+      },
+      "Matched": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first line that says a usage limit was hit (the state `rate-limited`)."
+          },
+          "resets": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reset time that line gives."
+          },
+          "auth": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first line that says the login expired."
+          }
+        },
+        "description": "`agents.match` result: the lines the agent's rules find."
+      },
+      "Change": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "account_added"
+              },
+              "provider": {
+                "type": "string",
+                "description": "The record's `agent` name."
+              },
+              "name": {
+                "type": "string",
+                "description": "The account's name."
+              },
+              "state": {
+                "$ref": "#/components/schemas/AccountState",
+                "description": "Its state."
+              }
+            },
+            "required": [
+              "kind",
+              "provider",
+              "name",
+              "state"
+            ],
+            "description": "An account appeared."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "account_state"
+              },
+              "provider": {
+                "type": "string",
+                "description": "The record's `agent` name."
+              },
+              "name": {
+                "type": "string",
+                "description": "The account's name."
+              },
+              "state": {
+                "$ref": "#/components/schemas/AccountState",
+                "description": "Its new state."
+              }
+            },
+            "required": [
+              "kind",
+              "provider",
+              "name",
+              "state"
+            ],
+            "description": "An account's state changed: signed in or out, ready, limited or drifted."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "account_removed"
+              },
+              "provider": {
+                "type": "string",
+                "description": "The record's `agent` name."
+              },
+              "name": {
+                "type": "string",
+                "description": "The account's name."
+              }
+            },
+            "required": [
+              "kind",
+              "provider",
+              "name"
+            ],
+            "description": "An account went."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "link_added"
+              },
+              "machine": {
+                "type": "string",
+                "description": "The machine."
+              },
+              "state": {
+                "$ref": "#/components/schemas/LinkState",
+                "description": "Its link's state."
+              }
+            },
+            "required": [
+              "kind",
+              "machine",
+              "state"
+            ],
+            "description": "A machine's link was added (`machine.add`, or the config read again)."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "link_state"
+              },
+              "machine": {
+                "type": "string",
+                "description": "The machine."
+              },
+              "state": {
+                "$ref": "#/components/schemas/LinkState",
+                "description": "Its link's new state."
+              }
+            },
+            "required": [
+              "kind",
+              "machine",
+              "state"
+            ],
+            "description": "A link went up, down or reconnecting."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "link_removed"
+              },
+              "machine": {
+                "type": "string",
+                "description": "The machine."
+              }
+            },
+            "required": [
+              "kind",
+              "machine"
+            ],
+            "description": "A machine's link was removed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "secret_set"
+              },
+              "name": {
+                "type": "string",
+                "description": "The secret's name."
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ],
+            "description": "One of shed's own secrets was saved."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "secret_removed"
+              },
+              "name": {
+                "type": "string",
+                "description": "The secret's name."
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ],
+            "description": "One of shed's own secrets was removed."
+          }
+        ],
+        "description": "One server-wide change; it names what changed and never carries a token, key or secret value."
+      },
+      "LinkState": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "up",
+            "description": "Connected."
+          },
+          {
+            "type": "string",
+            "const": "reconnecting",
+            "description": "Dropped or silent; dialed again."
+          },
+          {
+            "type": "string",
+            "const": "down",
+            "description": "Never connected, refused (another version), or three dials failed; dialed every 60 s."
+          }
+        ],
+        "description": "A held link's state."
       },
       "FindResult": {
         "type": "object",
@@ -5262,6 +6790,49 @@
         ],
         "description": "`code.outline` result."
       },
+      "DoctorCheck": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "type": "string",
+            "description": "What it checks: `job`, `socket`, `version`, `provider`, …."
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckStatus",
+            "description": "How it came out."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What it found, with the fix when it is not `ok`."
+          }
+        },
+        "required": [
+          "check",
+          "status",
+          "detail"
+        ],
+        "description": "One `doctor` check, as `shed doctor` prints it."
+      },
+      "CheckStatus": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "ok",
+            "description": "It passed."
+          },
+          {
+            "type": "string",
+            "const": "warn",
+            "description": "Worth a look; `shed doctor` still exits 0."
+          },
+          {
+            "type": "string",
+            "const": "fail",
+            "description": "It failed; `shed doctor` exits 1."
+          }
+        ],
+        "description": "How one `doctor` check came out."
+      },
       "ApprovalOption": {
         "type": "object",
         "properties": {
@@ -5284,6 +6855,31 @@
           "kind"
         ],
         "description": "One choice of an [`EventKind::ApprovalRequest`]."
+      },
+      "Phase": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "spawned",
+            "description": "The agent process started."
+          },
+          {
+            "type": "string",
+            "const": "ready",
+            "description": "The session takes a prompt."
+          },
+          {
+            "type": "string",
+            "const": "prompted",
+            "description": "The prompt was delivered."
+          },
+          {
+            "type": "string",
+            "const": "first_token",
+            "description": "The turn's first output arrived."
+          }
+        ],
+        "description": "A start phase of a [`EventKind::Phase`] event."
       },
       "Event": {
         "type": "object",
@@ -5328,27 +6924,30 @@
             "properties": {
               "event": {
                 "type": "string",
-                "const": "started"
-              }
-            },
-            "required": [
-              "event"
-            ],
-            "description": "The program started (`run`, or a kept terminal back after a server restart)."
-          },
-          {
-            "$ref": "#/components/schemas/Reported",
-            "type": "object",
-            "properties": {
-              "event": {
+                "const": "account"
+              },
+              "account": {
                 "type": "string",
-                "const": "state"
+                "description": "The account it runs on now."
+              },
+              "was": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The account it ran on before."
+              },
+              "why": {
+                "type": "string",
+                "description": "`start`, `limit` or `owner`."
               }
             },
             "required": [
-              "event"
+              "event",
+              "account",
+              "why"
             ],
-            "description": "The reported state changed."
+            "description": "The terminal runs on an account: from `start`, or after a `limit` on the account it `was` on or the owner's\n`account.use`."
           },
           {
             "type": "object",
@@ -5385,18 +6984,49 @@
             "description": "`kill` ended the process tree."
           },
           {
-            "$ref": "#/components/schemas/Resources",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "resources"
+                "const": "labels"
               }
             },
             "required": [
               "event"
             ],
-            "description": "The tree's memory or CPU moved by more than 10 % since the last such event."
+            "description": "`label.set` changed the labels; the event's `labels` are the new ones."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "lock_cleared"
+              },
+              "path": {
+                "type": "string",
+                "description": "The lock's path."
+              },
+              "size": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Its size in bytes."
+              },
+              "age_secs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Seconds since its last change."
+              }
+            },
+            "required": [
+              "event",
+              "path",
+              "size",
+              "age_secs"
+            ],
+            "description": "Before the start, the record's stale lock was removed from the agent's config folder."
           },
           {
             "type": "object",
@@ -5436,130 +7066,45 @@
             "description": "The process tree passed its memory limit."
           },
           {
+            "$ref": "#/components/schemas/Resources",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "turn"
-              },
-              "prompt": {
-                "type": "string",
-                "description": "The prompt text."
-              },
-              "agent": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32"
-                },
-                "description": "The bridge's to the server: the agent's own pids as the turn began; never in the event stream."
+                "const": "resources"
               }
             },
             "required": [
-              "event",
-              "prompt"
+              "event"
             ],
-            "description": "ACP: a prompt started a turn."
+            "description": "The tree's memory or CPU moved by more than 10 % since the last such event."
           },
           {
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "text"
-              },
-              "text": {
-                "type": "string",
-                "description": "The chunk."
+                "const": "started"
               }
             },
             "required": [
-              "event",
-              "text"
+              "event"
             ],
-            "description": "ACP: a chunk of the agent's reply."
+            "description": "The program started (`run`, or a kept terminal back after a server restart)."
           },
           {
+            "$ref": "#/components/schemas/Reported",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "tool_call"
-              },
-              "id": {
-                "type": "string",
-                "description": "The agent's tool call id."
-              },
-              "title": {
-                "type": "string",
-                "description": "What the tool does, in the agent's words."
-              },
-              "status": {
-                "type": "string",
-                "description": "`pending`, `in_progress`, `completed` or `failed`."
-              },
-              "kind": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "ACP's tool kind (`read`, `edit`, `execute`, …), when the agent sends one."
-              },
-              "locations": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "The paths ACP's `locations` name in this update."
-              },
-              "raw_input": {
-                "description": "ACP's `rawInput` in this update, left out over 4 KiB."
+                "const": "state"
               }
             },
             "required": [
-              "event",
-              "id",
-              "title",
-              "status"
+              "event"
             ],
-            "description": "ACP: a tool call started or changed."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "plan"
-              },
-              "entries": {
-                "type": "array",
-                "items": true,
-                "description": "The entries (`content`, `priority`, `status`)."
-              }
-            },
-            "required": [
-              "event",
-              "entries"
-            ],
-            "description": "ACP: the agent's plan, as it sent it."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "mode"
-              },
-              "mode": {
-                "type": "string",
-                "description": "The mode id."
-              }
-            },
-            "required": [
-              "event",
-              "mode"
-            ],
-            "description": "ACP: the session's mode changed."
+            "description": "The reported state changed."
           },
           {
             "type": "object",
@@ -5586,6 +7131,13 @@
               },
               "call": {
                 "description": "ACP's `toolCall` as the agent sent it, without `content`."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
               }
             },
             "required": [
@@ -5639,6 +7191,89 @@
             "properties": {
               "event": {
                 "type": "string",
+                "const": "mode"
+              },
+              "mode": {
+                "type": "string",
+                "description": "The mode id."
+              }
+            },
+            "required": [
+              "event",
+              "mode"
+            ],
+            "description": "ACP: the session's mode changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "phase"
+              },
+              "phase": {
+                "$ref": "#/components/schemas/Phase",
+                "description": "Which phase."
+              },
+              "at_ms": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "When shed saw it, in milliseconds since the Unix epoch."
+              }
+            },
+            "required": [
+              "event",
+              "phase",
+              "at_ms"
+            ],
+            "description": "A start phase of the terminal's session, sent only when its driver observes it.\n\nOn ACP and stream terminals: `spawned` (the agent process started), `ready` (it takes a prompt: ACP once\nthe handshake and session are done, stream at the agent's init line), then in each turn `prompted` (ACP\nwhen the prompt is sent, stream when the agent echoes it) and `first_token` (ACP and stream: the turn's\nfirst text, tool call or plan). A phase its driver does not observe is never sent, nor guessed: a PTY\nterminal sends none, its spawn being its `started` event, as shed sees no prompt or turn there."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "plan"
+              },
+              "entries": {
+                "type": "array",
+                "items": true,
+                "description": "The entries (`content`, `priority`, `status`)."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "entries"
+            ],
+            "description": "ACP: the agent's plan, as it sent it."
+          },
+          {
+            "$ref": "#/components/schemas/Usage",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "quota"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the account's plan usage, as the agent's own rate-limit report gave it."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
                 "const": "reply"
               },
               "text": {
@@ -5669,7 +7304,110 @@
             "required": [
               "event"
             ],
-            "description": "ACP: the session is ready, or its model or slash commands changed."
+            "description": "ACP: the session is ready, or its model or slash commands changed.\n\nIts `capabilities` says what its agent can do, each flag `true` or `false` where something states it and\nabsent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (the record); `close`: `rm` closes the session\nat the agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the\nrecord); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:\n`acp.model` switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash\ncommands once the agent sends them, else the record). A method refused for a missing capability names its\nflag."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "text"
+              },
+              "text": {
+                "type": "string",
+                "description": "The chunk."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "text"
+            ],
+            "description": "ACP: a chunk of the agent's reply."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "tool_call"
+              },
+              "id": {
+                "type": "string",
+                "description": "The agent's tool call id."
+              },
+              "title": {
+                "type": "string",
+                "description": "What the tool does, in the agent's words."
+              },
+              "status": {
+                "type": "string",
+                "description": "`pending`, `in_progress`, `completed` or `failed`."
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "ACP's tool kind (`read`, `edit`, `execute`, …), when the agent sends one."
+              },
+              "locations": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The paths ACP's `locations` name in this update."
+              },
+              "raw_input": {
+                "description": "ACP's `rawInput` in this update, left out over 4 KiB."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "id",
+              "title",
+              "status"
+            ],
+            "description": "ACP: a tool call started or changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "turn"
+              },
+              "prompt": {
+                "type": "string",
+                "description": "The prompt text."
+              },
+              "agent": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "description": "The bridge's to the server: the agent's own pids as the turn began; never in the event stream."
+              }
+            },
+            "required": [
+              "event",
+              "prompt"
+            ],
+            "description": "ACP: a prompt started a turn."
           },
           {
             "$ref": "#/components/schemas/AcpUsage",
@@ -5684,39 +7422,9 @@
               "event"
             ],
             "description": "ACP: the agent's context window use and cost changed (`usage_update`)."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "account"
-              },
-              "account": {
-                "type": "string",
-                "description": "The account it runs on now."
-              },
-              "was": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The account it ran on before."
-              },
-              "why": {
-                "type": "string",
-                "description": "`start`, `limit` or `owner`."
-              }
-            },
-            "required": [
-              "event",
-              "account",
-              "why"
-            ],
-            "description": "The terminal runs on an account: from `start`, or after a `limit` on the account it `was` on or the owner's\n`account.use`."
           }
         ],
-        "description": "An event names its terminal, carries its labels and its `parent` (absent without one) and counts up in\n`seq`; `event` is `started`, `state` (the reported state changed), `exited` (by itself, with its `code`),\n`killed` (by `kill`), `resources` (memory or CPU moved by more than 10 % since the last one) or `mem-limit`\n(the tree passed `mem_max_mb`; `ended_by` is `kernel`, `shed` or `none`).\n\nAn ACP terminal (`shed run --acp`) adds its agent's events, emitted by its bridge: `turn` (a prompt), `text`\n(a reply chunk), `tool_call` (started or changed), `plan`, `mode`, `approval_request` (answer with\n`shed approve`), `approved`, `reply` (the turn's whole reply and its `stop_reason`), `session` (the session\nis ready, or its model or slash commands changed) and `usage` (the agent's `usage_update`: tokens `used` of\nthe context window's `size`, and its `cost`). A resumed session's history (`run` with `resume`) comes first, from\nshed's own transcript, its events marked `\"replay\": true` so a client does not count them as new; what the\nagent replays is dropped. An idle agent hibernates (state `hibernated`, its processes stopped); the next\nsend wakes it on the same session."
+        "description": "An event names its terminal, carries its labels and its `parent` (absent without one) and counts up in\n`seq`; `event` names its kind, each described in `EventKind`.\n\nAn ACP terminal (`shed run --acp`) adds its agent's events, emitted by its bridge. A resumed session's history\n(`run` with `resume`) comes first, from shed's own transcript, its events marked `\"replay\": true` so a client\ndoes not count them as new; what the agent replays is dropped. An idle agent hibernates (state `hibernated`,\nits processes stopped); the next send wakes it on the same session."
       },
       "Sandbox": {
         "type": "object",
@@ -6136,6 +7844,24 @@
               }
             ],
             "description": "A client's own tool, which the `install` methods may move besides shed."
+          },
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A client's own name, which the server stamps as the `source` of each terminal the connection runs."
+          },
+          "exe": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A server's binary, the one it was started from and hands over to."
+          },
+          "link": {
+            "type": "boolean",
+            "description": "Set by a machine link's own connection: the server serves it only its own terminals and events, one hop."
           }
         },
         "required": [
@@ -6221,6 +7947,17 @@
             "$ref": "#/components/schemas/LinkState",
             "description": "Up, reconnecting or down."
           },
+          "flow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Flow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its place in the link flow: down, reconnecting, up, slow or hung, since when and by which row."
+          },
           "since": {
             "type": "integer",
             "format": "uint64",
@@ -6232,7 +7969,7 @@
               "string",
               "null"
             ],
-            "description": "Why it is down: the last connect's error."
+            "description": "Why it is not up: the cut's cause, the event stream's end or the last dial's error; cleared once up."
           },
           "down_since": {
             "type": [
@@ -6292,25 +8029,96 @@
         ],
         "description": "One machine's held link, as `machine.links` reports it."
       },
-      "LinkState": {
+      "Flow": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/State2",
+            "description": "Its state."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it entered `state`, unix seconds."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row that put it there."
+          },
+          "stuck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stuck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an escalation stands; cleared when the state moves."
+          }
+        },
+        "required": [
+          "state",
+          "since",
+          "row"
+        ],
+        "description": "A subject's place in its flow, as every listing shows it."
+      },
+      "State2": {
         "oneOf": [
           {
             "type": "string",
-            "const": "up",
-            "description": "Connected."
+            "const": "down",
+            "description": "`down`"
           },
           {
             "type": "string",
             "const": "reconnecting",
-            "description": "Dropped, retried with backoff."
+            "description": "`reconnecting`"
           },
           {
             "type": "string",
-            "const": "down",
-            "description": "Never connected, or refused (another version); retried with backoff."
+            "const": "up",
+            "description": "`up`"
+          },
+          {
+            "type": "string",
+            "const": "slow",
+            "description": "`slow`"
+          },
+          {
+            "type": "string",
+            "const": "hung",
+            "description": "`hung`"
           }
         ],
-        "description": "A held link's state."
+        "description": "A state of the link flow; the wire value is its name."
+      },
+      "Stuck": {
+        "type": "object",
+        "properties": {
+          "why": {
+            "type": "string",
+            "description": "The row's `or`."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row whose time ran out."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it gave up, unix seconds."
+          }
+        },
+        "required": [
+          "why",
+          "row",
+          "since"
+        ],
+        "description": "An escalation that stands."
       },
       "MachineStats": {
         "type": "object",
@@ -6795,27 +8603,30 @@
             "properties": {
               "event": {
                 "type": "string",
-                "const": "started"
-              }
-            },
-            "required": [
-              "event"
-            ],
-            "description": "The program started (`run`, or a kept terminal back after a server restart)."
-          },
-          {
-            "$ref": "#/components/schemas/Reported",
-            "type": "object",
-            "properties": {
-              "event": {
+                "const": "account"
+              },
+              "account": {
                 "type": "string",
-                "const": "state"
+                "description": "The account it runs on now."
+              },
+              "was": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The account it ran on before."
+              },
+              "why": {
+                "type": "string",
+                "description": "`start`, `limit` or `owner`."
               }
             },
             "required": [
-              "event"
+              "event",
+              "account",
+              "why"
             ],
-            "description": "The reported state changed."
+            "description": "The terminal runs on an account: from `start`, or after a `limit` on the account it `was` on or the owner's\n`account.use`."
           },
           {
             "type": "object",
@@ -6852,18 +8663,49 @@
             "description": "`kill` ended the process tree."
           },
           {
-            "$ref": "#/components/schemas/Resources",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "resources"
+                "const": "labels"
               }
             },
             "required": [
               "event"
             ],
-            "description": "The tree's memory or CPU moved by more than 10 % since the last such event."
+            "description": "`label.set` changed the labels; the event's `labels` are the new ones."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "lock_cleared"
+              },
+              "path": {
+                "type": "string",
+                "description": "The lock's path."
+              },
+              "size": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Its size in bytes."
+              },
+              "age_secs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Seconds since its last change."
+              }
+            },
+            "required": [
+              "event",
+              "path",
+              "size",
+              "age_secs"
+            ],
+            "description": "Before the start, the record's stale lock was removed from the agent's config folder."
           },
           {
             "type": "object",
@@ -6903,130 +8745,45 @@
             "description": "The process tree passed its memory limit."
           },
           {
+            "$ref": "#/components/schemas/Resources",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "turn"
-              },
-              "prompt": {
-                "type": "string",
-                "description": "The prompt text."
-              },
-              "agent": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32"
-                },
-                "description": "The bridge's to the server: the agent's own pids as the turn began; never in the event stream."
+                "const": "resources"
               }
             },
             "required": [
-              "event",
-              "prompt"
+              "event"
             ],
-            "description": "ACP: a prompt started a turn."
+            "description": "The tree's memory or CPU moved by more than 10 % since the last such event."
           },
           {
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "text"
-              },
-              "text": {
-                "type": "string",
-                "description": "The chunk."
+                "const": "started"
               }
             },
             "required": [
-              "event",
-              "text"
+              "event"
             ],
-            "description": "ACP: a chunk of the agent's reply."
+            "description": "The program started (`run`, or a kept terminal back after a server restart)."
           },
           {
+            "$ref": "#/components/schemas/Reported",
             "type": "object",
             "properties": {
               "event": {
                 "type": "string",
-                "const": "tool_call"
-              },
-              "id": {
-                "type": "string",
-                "description": "The agent's tool call id."
-              },
-              "title": {
-                "type": "string",
-                "description": "What the tool does, in the agent's words."
-              },
-              "status": {
-                "type": "string",
-                "description": "`pending`, `in_progress`, `completed` or `failed`."
-              },
-              "kind": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "ACP's tool kind (`read`, `edit`, `execute`, …), when the agent sends one."
-              },
-              "locations": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "The paths ACP's `locations` name in this update."
-              },
-              "raw_input": {
-                "description": "ACP's `rawInput` in this update, left out over 4 KiB."
+                "const": "state"
               }
             },
             "required": [
-              "event",
-              "id",
-              "title",
-              "status"
+              "event"
             ],
-            "description": "ACP: a tool call started or changed."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "plan"
-              },
-              "entries": {
-                "type": "array",
-                "items": true,
-                "description": "The entries (`content`, `priority`, `status`)."
-              }
-            },
-            "required": [
-              "event",
-              "entries"
-            ],
-            "description": "ACP: the agent's plan, as it sent it."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "mode"
-              },
-              "mode": {
-                "type": "string",
-                "description": "The mode id."
-              }
-            },
-            "required": [
-              "event",
-              "mode"
-            ],
-            "description": "ACP: the session's mode changed."
+            "description": "The reported state changed."
           },
           {
             "type": "object",
@@ -7053,6 +8810,13 @@
               },
               "call": {
                 "description": "ACP's `toolCall` as the agent sent it, without `content`."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
               }
             },
             "required": [
@@ -7106,6 +8870,89 @@
             "properties": {
               "event": {
                 "type": "string",
+                "const": "mode"
+              },
+              "mode": {
+                "type": "string",
+                "description": "The mode id."
+              }
+            },
+            "required": [
+              "event",
+              "mode"
+            ],
+            "description": "ACP: the session's mode changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "phase"
+              },
+              "phase": {
+                "$ref": "#/components/schemas/Phase",
+                "description": "Which phase."
+              },
+              "at_ms": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "When shed saw it, in milliseconds since the Unix epoch."
+              }
+            },
+            "required": [
+              "event",
+              "phase",
+              "at_ms"
+            ],
+            "description": "A start phase of the terminal's session, sent only when its driver observes it.\n\nOn ACP and stream terminals: `spawned` (the agent process started), `ready` (it takes a prompt: ACP once\nthe handshake and session are done, stream at the agent's init line), then in each turn `prompted` (ACP\nwhen the prompt is sent, stream when the agent echoes it) and `first_token` (ACP and stream: the turn's\nfirst text, tool call or plan). A phase its driver does not observe is never sent, nor guessed: a PTY\nterminal sends none, its spawn being its `started` event, as shed sees no prompt or turn there."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "plan"
+              },
+              "entries": {
+                "type": "array",
+                "items": true,
+                "description": "The entries (`content`, `priority`, `status`)."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "entries"
+            ],
+            "description": "ACP: the agent's plan, as it sent it."
+          },
+          {
+            "$ref": "#/components/schemas/Usage",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "quota"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the account's plan usage, as the agent's own rate-limit report gave it."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
                 "const": "reply"
               },
               "text": {
@@ -7136,7 +8983,110 @@
             "required": [
               "event"
             ],
-            "description": "ACP: the session is ready, or its model or slash commands changed."
+            "description": "ACP: the session is ready, or its model or slash commands changed.\n\nIts `capabilities` says what its agent can do, each flag `true` or `false` where something states it and\nabsent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (the record); `close`: `rm` closes the session\nat the agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the\nrecord); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:\n`acp.model` switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash\ncommands once the agent sends them, else the record). A method refused for a missing capability names its\nflag."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "text"
+              },
+              "text": {
+                "type": "string",
+                "description": "The chunk."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "text"
+            ],
+            "description": "ACP: a chunk of the agent's reply."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "tool_call"
+              },
+              "id": {
+                "type": "string",
+                "description": "The agent's tool call id."
+              },
+              "title": {
+                "type": "string",
+                "description": "What the tool does, in the agent's words."
+              },
+              "status": {
+                "type": "string",
+                "description": "`pending`, `in_progress`, `completed` or `failed`."
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "ACP's tool kind (`read`, `edit`, `execute`, …), when the agent sends one."
+              },
+              "locations": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The paths ACP's `locations` name in this update."
+              },
+              "raw_input": {
+                "description": "ACP's `rawInput` in this update, left out over 4 KiB."
+              },
+              "parent_call": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              }
+            },
+            "required": [
+              "event",
+              "id",
+              "title",
+              "status"
+            ],
+            "description": "ACP: a tool call started or changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "turn"
+              },
+              "prompt": {
+                "type": "string",
+                "description": "The prompt text."
+              },
+              "agent": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "description": "The bridge's to the server: the agent's own pids as the turn began; never in the event stream."
+              }
+            },
+            "required": [
+              "event",
+              "prompt"
+            ],
+            "description": "ACP: a prompt started a turn."
           },
           {
             "$ref": "#/components/schemas/AcpUsage",
@@ -7151,64 +9101,9 @@
               "event"
             ],
             "description": "ACP: the agent's context window use and cost changed (`usage_update`)."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "account"
-              },
-              "account": {
-                "type": "string",
-                "description": "The account it runs on now."
-              },
-              "was": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The account it ran on before."
-              },
-              "why": {
-                "type": "string",
-                "description": "`start`, `limit` or `owner`."
-              }
-            },
-            "required": [
-              "event",
-              "account",
-              "why"
-            ],
-            "description": "The terminal runs on an account: from `start`, or after a `limit` on the account it `was` on or the owner's\n`account.use`."
           }
         ],
         "description": "One event of an ACP terminal's transcript."
-      },
-      "Policy": {
-        "oneOf": [
-          {
-            "type": "string",
-            "const": "allow",
-            "description": "Pick the first `allow_once` (else `allow_always`) option."
-          },
-          {
-            "type": "string",
-            "const": "deny",
-            "description": "Pick the first `reject_once` (else `reject_always`) option."
-          },
-          {
-            "type": "string",
-            "const": "ask",
-            "description": "Report `blocked` and wait for `shed approve`."
-          },
-          {
-            "type": "string",
-            "const": "judge",
-            "description": "Run `judge` for each request and pick by its `allow` or `deny`; it fails closed."
-          }
-        ],
-        "description": "How an ACP bridge answers the agent's permission requests."
       },
       "ScreenUpdate": {
         "type": "object",
@@ -7572,6 +9467,89 @@
         ],
         "description": "One of shed's own secrets in `secret.ls`: its name, never its value."
       },
+      "SessionRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The agent's session id."
+          },
+          "agent": {
+            "type": "string",
+            "description": "The agent id of `run --acp`."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "The folder it ran in."
+          },
+          "title": {
+            "type": "string",
+            "description": "The first prompt's first line, at most 80 characters."
+          },
+          "updated": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When its last turn ended, else when it started, unix seconds."
+          },
+          "turns": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "How many turns it has had."
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Its terminal's labels: those of `run`, then each `label.set`."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its terminal's `source`, the server's stamp at `run`."
+          },
+          "transcript": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The transcript's path; filled in by `agents sessions`, not stored."
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "cwd",
+          "title",
+          "updated",
+          "turns"
+        ],
+        "description": "A session shed ran, `sessions/<id>.json` beside the state file: `agents sessions` lists these, `run\n--resume <id>` continues one. Its transcript is `sessions/<id>.jsonl`; in a file name each byte of `id`\noutside `[A-Za-z0-9._-]` is `%XX`. Kept `keep_days` of `[sessions]` in the config file days (else\n`$SHED_SESSIONS_KEEP`, else 30) after its last turn; `rm` of its terminal deletes both at once."
+      },
+      "Upload": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "description": "The upload's handle: the next chunk's `handle` and an entry of `send`'s `attachments`."
+          },
+          "size": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "The bytes saved so far."
+          }
+        },
+        "required": [
+          "handle",
+          "size"
+        ],
+        "description": "`upload` result."
+      },
       "Children": {
         "oneOf": [
           {
@@ -7624,55 +9602,6 @@
           }
         ],
         "description": "How a `wait` ended."
-      },
-      "SessionRecord": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "The agent's session id."
-          },
-          "agent": {
-            "type": "string",
-            "description": "The agent id of `run --acp`."
-          },
-          "cwd": {
-            "type": "string",
-            "description": "The folder it ran in."
-          },
-          "title": {
-            "type": "string",
-            "description": "The first prompt's first line, at most 80 characters."
-          },
-          "updated": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "When its last turn ended, else when it started, unix seconds."
-          },
-          "turns": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "How many turns it has had."
-          },
-          "transcript": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The transcript's path; filled in by `agents sessions`, not stored."
-          }
-        },
-        "required": [
-          "id",
-          "agent",
-          "cwd",
-          "title",
-          "updated",
-          "turns"
-        ],
-        "description": "A session shed ran, `sessions/<id>.json` beside the state file: `agents sessions` lists these, `run\n--resume <id>` continues one. Its transcript is `sessions/<id>.jsonl`; in a file name each byte of `id`\noutside `[A-Za-z0-9._-]` is `%XX`. Kept `$SHED_SESSIONS_KEEP` days (default 30) after its last turn; `rm`\nof its terminal deletes both at once."
       }
     },
     "errors": {
@@ -7767,6 +9696,10 @@
       "SANDBOX_MISSING": {
         "code": -32023,
         "message": "SANDBOX_MISSING"
+      },
+      "LOCAL_ONLY": {
+        "code": -32024,
+        "message": "LOCAL_ONLY"
       },
       "INVALID_REQUEST": {
         "code": -32600,

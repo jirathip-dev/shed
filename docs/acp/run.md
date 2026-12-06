@@ -49,14 +49,25 @@ follows others means the prompt cache was lost: a model switch, a changed system
 past the cache's lifetime (minutes) before a hibernated lane woke. The first turn of a session is always low,
 since it writes the cache. Codex reports cache reads but no cache writes, and has no `[quota]` record yet.
 
+shed also times each turn from the stream it already reads, with no extra calls: `session.stats` (sent in a
+`session` event as each turn ends) holds `turns`, the prompt turns completed this session, and for the last
+`turn` and the session's `total` where the time went: `generating_ms` (the agent streaming, no tool call open
+and nothing waiting), `tools_ms` (a tool call open, from its start to its end) and `waiting_ms` (a permission
+request or a usage limit holding the turn), plus `output_rate`, output tokens per generating second, when the
+turns carry token counts. A cancelled or failed turn is not counted. `shed ls` shows the session's rate as
+`TOK/S`.
+
 shed owns sessions, whatever the agent offers. Each session shed runs has a record `sessions/<id>.json` (a
 `SessionRecord` in [protocol.md](../protocol.md): `id`, `agent`, `cwd`, `title`, the first prompt's first line,
-`updated`, the last turn's end, and `turns`) and a transcript `sessions/<id>.jsonl`, beside the state file (0600
+`updated`, the last turn's end, `turns`, and its terminal's `labels` and `source`, copied at `run` and
+updated by each `label.set`) and a transcript `sessions/<id>.jsonl`, beside the state file (0600
 in a 0700 folder; in a file name each byte of the id outside `[A-Za-z0-9._-]` is written `%XX`). `read` finds a
 terminal's transcript by its `session.id`, and `session.driver` says how the lane talks to its agent (`acp`, or
 `stream`: [The stream driver](stream-driver.md)).
 `shed agents sessions <id>` lists shed's own sessions of that agent, newest first, from the records alone: it
-starts no agent and needs none installed; `--json` gives the records, each with its `transcript` path. It no
+starts no agent and needs none installed; `--json` gives the records, each with its `transcript` path. The
+`sessions.ls` method returns the same records, filtered by `agent`, `labels` and `source`; a record written
+before labels and source were kept has neither. It no
 longer asks the agent (`session/list`): a session shed never ran is not listed.
 
 `--resume <id>` (the `run` method's `resume`) needs an agent that advertises `loadSession`, else the terminal
@@ -65,7 +76,8 @@ so `read` shows the whole conversation, and then the agent loads the session (`s
 agent replays during the load is dropped. A session shed never ran resumes with no earlier history shown,
 gets its record then and is listed from then on. `shed rm` of the terminal deletes the session's record and
 transcript at once (and still sends `session/close` when the agent offers it); otherwise the server deletes a
-session `$SHED_SESSIONS_KEEP` days (default 30) after its last turn. Transcripts written by an older build as
+session `keep_days` days after its last turn: `keep_days` of `[sessions]` in the config file, else
+`$SHED_SESSIONS_KEEP`, else 30. Transcripts written by an older build as
 `acp/<name>.jsonl` are renamed to `sessions/<id>.jsonl` when the server loads its state, so a lane still
 running under the old bridge across a handover keeps writing the same file. The session id survives a server restart in the lost
 terminal's `shed get`; a running ACP terminal itself survives one, its `read` and state up to date. `shed model` (the `acp.model` method) sets the agent's `model` config option

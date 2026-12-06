@@ -1,5 +1,3 @@
-//! The stream driver end to end: `tests/fake_stream.py` speaks the `plain` wire, its record turns the
-//! driver on, and lanes are driven through the CLI against a real server.
 #![cfg(test)]
 
 mod common;
@@ -64,7 +62,8 @@ impl Lab {
              new = [\"--session-id\", \"{{session}}\"]\nresume = [\"--resume\", \"{{session}}\"]\n\
              model = [\"--model\", \"{{model}}\"]\nmcp = [\"--mcp-config\", \"{{file}}\"]\n\
              [stream.policy]\nallow = [\"--allow\"]\ndeny = [\"--deny\"]\n\
-             [stream.meta]\n\"opts.strict\" = \"--strict\"\n"
+             [stream.meta]\n\"opts.strict\" = \"--strict\"\n\
+             [capabilities]\nimages = false\nresume = true\nsteer = false\ncompact = true\n"
         );
         std::fs::write(providers.join("fake.toml"), record).expect("write the record");
         let server = if env.is_empty() {
@@ -273,6 +272,12 @@ fn policy_ask_and_an_unmapped_meta_option_stay_on_acp_and_say_why() {
             &["wait", name, "--output", &why, "--timeout", "10"],
         );
         assert_eq!(lab.session(name).0, "acp");
+        assert_eq!(
+            get(&lab.dir, name)["session"]["capabilities"],
+            json!({"images": false, "audio": false, "embedded_context": false, "resume": false,
+                "close": false, "steer": false, "mode": false, "model": true, "compact": true}),
+            "the handshake's flags over the record's"
+        );
         lab.turn(name, "hi");
         assert_eq!(ok(&lab.dir, &["read", name]), "> hi\nyou said: hi\n");
     }
@@ -287,6 +292,11 @@ fn policy_ask_and_an_unmapped_meta_option_stay_on_acp_and_say_why() {
         ],
     );
     assert_eq!(lab.session("c").0, "stream");
+    assert_eq!(
+        get(&lab.dir, "c")["session"]["capabilities"],
+        json!({"images": false, "resume": true, "steer": false, "compact": true}),
+        "the record's flags"
+    );
     eventually("the start", || lab.starts().len() == 1);
     let flags = lab.starts().pop().map(|a| a[..2].to_vec());
     assert_eq!(flags, Some(strings(&["--allow", "--strict"])));
@@ -368,4 +378,60 @@ fn run_s_model_takes_the_stream_record_s_words() {
     lab.turn("m", "hi");
     let want = ["--allow", "--model", "smart", "--session-id", &id];
     assert_eq!(lab.starts(), [strings(&want)]);
+}
+
+#[test]
+fn caller_on_names_shed_to_the_stream_agent_unless_the_record_s_env_names_another() {
+    let lab = Lab::new("stream-caller", &[]);
+    let file = Paths::in_dir(&lab.dir).providers().join("fake.toml");
+    let record = std::fs::read_to_string(&file).expect("read the record");
+    let said = |name: &str, keys: &str| {
+        std::fs::write(&file, format!("{keys}\n{record}")).expect("write the record");
+        lab.run(name, &["--policy", "allow"]);
+        assert_eq!(lab.session(name).0, "stream");
+        lab.turn(name, "env FAKE_CALLER");
+        ok(&lab.dir, &["read", name, "--lines", "1"])
+    };
+    let on = "caller_var = \"FAKE_CALLER\"\ncaller = true";
+    let off = "caller_var = \"FAKE_CALLER\"";
+    assert_eq!(said("off", off), "FAKE_CALLER=None\n");
+    assert_eq!(said("on", on), "FAKE_CALLER=shed\n");
+    let own = format!("{on}\nenv = {{ FAKE_CALLER = \"own-caller\" }}");
+    assert_eq!(said("own", &own), "FAKE_CALLER=own-caller\n");
+}
+
+#[test]
+fn a_session_sends_its_start_phases_in_order_and_each_turn_its_own() {
+    let lab = Lab::new("stream-phases", &[]);
+    lab.run("p", &["--policy", "allow"]);
+    lab.turn("p", "hi");
+    lab.turn("p", "tool");
+    let mut client = shed_client::Conn::connect(&Paths::in_dir(&lab.dir).socket).expect("connect");
+    let since = shed_server::proto::EventsParams {
+        since: Some(0),
+        ..Default::default()
+    };
+    let _: Value = client
+        .call(shed_server::proto::Method::Events, &since)
+        .expect("events");
+    let (reader, _writer) = client.split();
+    let mut phases = Vec::new();
+    let mut replies = 0;
+    for line in std::io::BufRead::lines(reader) {
+        let event: Value = serde_json::from_str(&line.expect("an event")).expect("JSON");
+        replies += usize::from(event["event"] == "reply");
+        if event["event"] == "phase" {
+            phases.push(event);
+        }
+        if replies == 2 {
+            break;
+        }
+    }
+    let names: Vec<&str> = phases.iter().filter_map(|e| e["phase"].as_str()).collect();
+    let turn = ["prompted", "first_token"];
+    let want = [&["spawned", "ready"][..], &turn, &turn].concat();
+    assert_eq!(names, want, "{phases:?}");
+    let at: Vec<u64> = phases.iter().filter_map(|e| e["at_ms"].as_u64()).collect();
+    assert_eq!(at.len(), phases.len());
+    assert!(at.is_sorted(), "{at:?}");
 }

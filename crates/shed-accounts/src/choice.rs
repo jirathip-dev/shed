@@ -1,9 +1,6 @@
-//! What a run's `account` asks for, and the account `auto` picks: a provider's signed-in named account that is
-//! not limited, the preferred one first, then the most headroom, then fewer runs, then by name. It does no I/O.
-
 use std::cmp::Reverse;
 
-use shed_proto::{Account, AccountState, ErrorCode, RpcError, Usage};
+use shed_proto::{Account, AccountState, EndPhase, ErrorCode, RpcError, Usage};
 
 use crate::store::DEFAULT;
 
@@ -13,9 +10,7 @@ pub const AUTO: &str = "auto";
 /// What a run's `account` asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
-    /// That account.
     Named(String),
-    /// The account with the most headroom, never `default`.
     Auto,
 }
 
@@ -46,7 +41,8 @@ fn headroom(a: &Account, now: u64) -> u32 {
 }
 
 fn candidate(a: &Account) -> bool {
-    a.name != DEFAULT && a.state == AccountState::Ready && a.setup.is_empty()
+    let ending = a.ends.as_ref().is_some_and(|e| e.phase != EndPhase::Ends);
+    a.name != DEFAULT && a.state == AccountState::Ready && a.setup.is_empty() && !ending
 }
 
 fn key(a: &Account, now: u64) -> (bool, bool, bool, Reverse<u32>, u32, &str) {
@@ -61,10 +57,6 @@ fn key(a: &Account, now: u64) -> (bool, bool, bool, Reverse<u32>, u32, &str) {
     )
 }
 
-/// Whether `account.use` may make `a` current: a named account that is ready and holds no setup.
-///
-/// # Errors
-/// `INVALID_PARAMS` for `default`, `ACCOUNT_LIMITED`, `ACCOUNT_SIGNED_OUT` or `ACCOUNT_SETUP`.
 pub fn usable(a: &Account) -> Result<(), RpcError> {
     let named = format!("{}/{}", a.provider, a.name);
     let (code, why) = match a.state {
@@ -83,11 +75,6 @@ pub fn rank(accounts: &mut [Account], now: u64) {
     accounts.sort_by(|a, b| key(a, now).cmp(&key(b, now)));
 }
 
-/// The account `auto` picks among one provider's `accounts`, never `except`.
-///
-/// # Errors
-/// `NO_ACCOUNT` without a named account, `ACCOUNT_LIMITED` with the first reset when one is limited, else
-/// `ACCOUNT_SIGNED_OUT`.
 pub fn pick(accounts: &[Account], except: Option<&str>, now: u64) -> Result<String, RpcError> {
     let named =
         || (accounts.iter()).filter(|a| a.name != DEFAULT && Some(a.name.as_str()) != except);
@@ -129,26 +116,16 @@ mod tests {
                 resets_at: Some(2_000),
             }],
             read_at: 900,
+            extra: None,
         });
         Account {
             provider: "fake".into(),
             name: name.into(),
-            folder: None,
-            adopted: false,
             state,
-            who: None,
-            line: String::new(),
-            drift: None,
-            checked_at: None,
             limited_until: (state == AccountState::Limited).then_some(1_500),
             usage,
-            balance: None,
-            spend: None,
-            token: None,
-            setup: Vec::new(),
             runs,
-            login: None,
-            preferred: false,
+            ..Account::default()
         }
     }
 

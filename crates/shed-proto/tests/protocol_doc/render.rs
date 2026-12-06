@@ -7,6 +7,7 @@ use shed_proto::{
 };
 
 use crate::acp::{events, session_record};
+use crate::machine::changes;
 use crate::screen::screen_updates;
 use crate::{example, peer};
 
@@ -73,6 +74,11 @@ fn markdown() -> String {
         writeln!(md, "{}", line(&event)).unwrap();
     }
     md.push_str("```\n");
+    write!(md, "\n## Changes\n\n{}\n\n```json\n", prose(&doc, "Change")).unwrap();
+    for change in changes() {
+        writeln!(md, "{}", line(&change)).unwrap();
+    }
+    md.push_str("```\n");
     let record = prose(&doc, "SessionRecord");
     let record = format!("{record}\n\n```json\n{}\n```\n", line(&session_record()));
     write!(md, "\n## Session records\n\n{record}").unwrap();
@@ -113,6 +119,49 @@ fn bless(file: &str, want: &str) -> String {
         std::fs::write(&path, want).unwrap();
     }
     std::fs::read_to_string(&path).unwrap_or_default()
+}
+
+fn table(doc: &Value, schema: &Value) -> bool {
+    let schema = schema["anyOf"].get(0).unwrap_or(schema);
+    let named = schema["$ref"].as_str().and_then(|r| r.rsplit('/').next());
+    let schema = named.map_or(schema, |n| &doc["components"]["schemas"][n]);
+    schema["type"] == "object" || schema.get("properties").is_some()
+}
+
+fn record_keys() -> String {
+    let doc = openrpc();
+    let mut md = String::from(
+        "# Record keys\n\n\
+         <!-- Generated from crates/shed-proto/record/ by `just generate`; do not edit. -->\n\n\
+         Every key of a [provider record](provider-records.md), in name order; a table key is written `[key]`. Every key is\n\
+         optional. The accounts' design is [docs/architecture/accounts/](../architecture/accounts/README.md).\n\n\
+         | key | what it says |\n|---|---|\n",
+    );
+    let keys = doc["components"]["schemas"]["Provider"]["properties"]
+        .as_object()
+        .unwrap();
+    let mut keys: Vec<_> = keys.iter().collect();
+    keys.sort_by_key(|(key, _)| *key);
+    for (key, schema) in keys {
+        let key = if table(&doc, schema) {
+            format!("[{key}]")
+        } else {
+            key.clone()
+        };
+        let what = schema["description"].as_str().unwrap();
+        writeln!(md, "| `{key}` | {what} |").unwrap();
+    }
+    md
+}
+
+#[test]
+fn record_keys_md_matches_the_record() {
+    let want = record_keys();
+    let have = bless("acp/record-keys.md", &want);
+    assert!(
+        have == want,
+        "docs/acp/record-keys.md is stale; run `just generate`"
+    );
 }
 
 #[test]

@@ -1,12 +1,15 @@
 [package]
 name = "shed-client"
 description = "The one client for shed's socket: the handshake, a pool, typed calls and streams."
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+publish = true
+readme = "README.md"
+keywords = ["shed", "json-rpc", "client", "terminal", "agents"]
+categories = ["api-bindings", "development-tools"]
 
 [dependencies]
 shed-proto.workspace = true

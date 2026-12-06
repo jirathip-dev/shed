@@ -7,13 +7,14 @@ has it already), `--resume ID` one DIR has (else exit 1 at once, nothing on stdo
 model the replies name. `--mcp-config FILE` is read at the start; its mode and text are kept.
 
 Like the agents it stands for it prints nothing before the first prompt, except that a resumed start
-first prints a turn end that is nobody's (an agent tidying up what its stopped process left).
+first prints a turn end that is nobody's (an agent tidying up what its stopped process left). The first
+prompt is met by `"ready"` (its init line).
 
 Each prompt line `{"prompt": P}` is echoed (`"prompted"`), then:
 - "tool": the tool call Build, in progress, then completed, and the reply "built".
 - "slow": the tool call Sleep, in progress, the text "thinking", then nothing until it is stopped.
 - "mcp": the reply "<mode> <text>" of the MCP file.
-- "env": the reply "WRAPPED=<$WRAPPED>".
+- "env NAME": the reply "NAME=<$NAME>" (NAME is WRAPPED when absent).
 - anything else: the reply "[<model>] you said: <P>".
 """
 import json
@@ -49,12 +50,16 @@ MODEL = arg("--model") or "default"
 if arg("--resume"):
     say({"turn_end": {"stop": "tidied"}})
 
+READY = False
 while True:
     line = sys.stdin.readline()
     if not line:
         break
     prompt = json.loads(line)["prompt"]
     open(saved, "a").close()
+    if not READY:
+        READY = True
+        say("ready")
     say("prompted")
     if prompt == "tool":
         say({"tool": {"id": "t1", "title": "Build", "kind": "execute", "status": "in_progress"}})
@@ -62,13 +67,14 @@ while True:
         reply = "built"
     elif prompt == "slow":
         say({"tool": {"id": "t2", "title": "Sleep", "kind": "execute", "status": "in_progress"}})
-        say({"text": "thinking"})
+        say({"text": {"text": "thinking"}})
         time.sleep(600)
     elif prompt == "mcp":
         reply = MCP
-    elif prompt == "env":
-        reply = f"WRAPPED={os.environ.get('WRAPPED')}"
+    elif prompt.split()[:1] == ["env"]:
+        name = (prompt.split()[1:] or ["WRAPPED"])[0]
+        reply = f"{name}={os.environ.get(name)}"
     else:
         reply = f"[{MODEL}] you said: {prompt}"
-    say({"text": reply})
+    say({"text": {"text": reply}})
     say({"turn_end": {"stop": "end_turn"}})

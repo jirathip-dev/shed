@@ -13,6 +13,9 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     let Ok(Value::Array(mut list)) = list else {
         return list;
     };
+    if cx.session.link {
+        return Ok(Value::Array(list));
+    }
     let links = &cx.session.links;
     let params = &cx.request.params;
     let up = links.up();

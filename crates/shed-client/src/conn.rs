@@ -1,5 +1,3 @@
-//! One connection past the handshake, the one error type, and a call over a one-exchange transport.
-
 use std::cell::RefCell;
 use std::io::{self, BufRead as _, BufReader, BufWriter, Write as _};
 use std::os::unix::net::UnixStream;
@@ -17,30 +15,17 @@ use crate::{Calls, MIN_PROTOCOL};
 /// Why a call failed.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// Nothing listens on the socket, or the connection broke.
     #[error("{}", io_text(socket, source))]
-    Io {
-        /// The socket; empty for a connection the caller made.
-        socket: PathBuf,
-        /// What failed.
-        source: io::Error,
-    },
-    /// Not shed, a server under [`MIN_PROTOCOL`], a refused hello, or a call this server is too old for.
+    Io { socket: PathBuf, source: io::Error },
     #[error("{}", version_text(ours, theirs.as_deref(), refusal.as_ref(), needs.as_deref()))]
     Version {
-        /// This client's hello.
         ours: Box<Hello>,
-        /// The server's, when it answered with one.
         theirs: Option<Box<Hello>>,
-        /// The server's refusal of ours.
         refusal: Option<RpcError>,
-        /// The method or field (`run.env`) the call used that this server does not know.
         needs: Option<String>,
     },
-    /// The server's own error.
     #[error("{0}")]
     Rpc(RpcError),
-    /// An answer that could not be read.
     #[error("bad response from the server: {0}")]
     Bad(String),
 }
@@ -195,33 +180,40 @@ struct Wire {
 }
 
 impl Conn {
-    /// Dials the server on `socket` and shakes hands.
-    ///
-    /// # Errors
-    /// [`Error::Io`] when nothing listens; [`Error::Version`] when the server is not one this client speaks to.
     pub fn connect(socket: &Path) -> Result<Self, Error> {
-        let stream = UnixStream::connect(socket).map_err(io_at(socket))?;
-        Self::on(socket.to_owned(), stream, None)
+        Self::introduced(socket, None, None)
     }
 
-    /// As [`Conn::connect`], naming the caller's own `tool`: the one binary besides shed's the `install` calls move.
-    ///
-    /// # Errors
-    /// As [`Conn::connect`].
     pub fn connect_as(socket: &Path, tool: Tool) -> Result<Self, Error> {
+        Self::introduced(socket, Some(tool), None)
+    }
+
+    /// A connection whose hello names the caller's own `tool` and `client` (the `source` its terminals get).
+    pub fn introduced(
+        socket: &Path,
+        tool: Option<Tool>,
+        client: Option<String>,
+    ) -> Result<Self, Error> {
         let stream = UnixStream::connect(socket).map_err(io_at(socket))?;
-        Self::on(socket.to_owned(), stream, Some(tool))
+        let hello = Hello {
+            tool,
+            client,
+            ..ours()
+        };
+        Self::on(socket.to_owned(), stream, &hello)
     }
 
-    /// Shakes hands over `stream`: a socket, or one end of a socketpair to `ssh … shed connect`.
-    ///
-    /// # Errors
-    /// As [`Conn::connect`].
     pub fn over(stream: UnixStream) -> Result<Self, Error> {
-        Self::on(PathBuf::new(), stream, None)
+        Self::on(PathBuf::new(), stream, &ours())
     }
 
-    fn on(socket: PathBuf, stream: UnixStream, tool: Option<Tool>) -> Result<Self, Error> {
+    /// A machine link's connection over `stream`: its hello says so, and the server answers it one hop only.
+    pub fn over_link(stream: UnixStream) -> Result<Self, Error> {
+        let link = true;
+        Self::on(PathBuf::new(), stream, &Hello { link, ..ours() })
+    }
+
+    fn on(socket: PathBuf, stream: UnixStream, hello: &Hello) -> Result<Self, Error> {
         let reader = BufReader::new(stream.try_clone().map_err(io_at(&socket))?);
         let writer = BufWriter::new(stream);
         let wire = RefCell::new(Wire {
@@ -234,7 +226,7 @@ impl Conn {
             wire,
             server: ours(),
         };
-        let hello = encode(&Hello { tool, ..ours() })?;
+        let hello = encode(hello)?;
         conn.server = shaken(conn.exchange(Method::Hello, hello))?;
         Ok(conn)
     }
@@ -245,11 +237,6 @@ impl Conn {
         &self.server
     }
 
-    /// Calls `method` with `params` and decodes its result.
-    ///
-    /// # Errors
-    /// [`Error::Rpc`] when the server answers with an error; [`Error::Io`] or [`Error::Bad`] when the
-    /// exchange fails.
     pub fn call<P: Serialize, R: DeserializeOwned>(
         &mut self,
         method: Method,
@@ -295,10 +282,6 @@ impl Conn {
         reader.get_ref().set_nonblocking(false).is_ok() && idle
     }
 
-    /// Calls `method` (`events`, `screen.watch`) and reads the stream that follows it.
-    ///
-    /// # Errors
-    /// As [`Conn::call`].
     pub fn stream<P: Serialize, T>(
         mut self,
         method: Method,
@@ -308,10 +291,6 @@ impl Conn {
         Ok(Stream::new(self.wire.into_inner().reader))
     }
 
-    /// Attaches to terminal `name`: the reader carries its output, the writer takes [`notification`]s.
-    ///
-    /// # Errors
-    /// As [`Conn::call`].
     pub fn attach(mut self, name: &str) -> Result<(BufReader<UnixStream>, UnixStream), Error> {
         let target = Target { name: name.into() };
         self.call::<_, IgnoredAny>(Method::Attach, &target)?;
@@ -347,11 +326,6 @@ fn late(socket: &UnixStream, e: io::Error) -> io::Error {
     }
 }
 
-/// One call on a transport that carries one exchange: `exchange` gets the lines to send and gives back
-/// every line that came out.
-///
-/// # Errors
-/// [`Error::Io`] when `exchange` fails, else as [`Conn::call`].
 pub fn once<P: Serialize, R: DeserializeOwned>(
     method: Method,
     params: &P,
@@ -371,10 +345,6 @@ pub fn once<P: Serialize, R: DeserializeOwned>(
     decode(answer.map_err(|e| too_old(&server, method, e))?)
 }
 
-/// One notification line (a request without an id, so no response) for `method` with `params`.
-///
-/// # Errors
-/// [`Error::Bad`] when `params` cannot be serialised.
 pub fn notification<P: Serialize>(method: Method, params: &P) -> Result<Vec<u8>, Error> {
     let name = method.name();
     let mut line = format!(r#"{{"jsonrpc":"2.0","method":"{name}","params":"#).into_bytes();

@@ -1,7 +1,4 @@
-use serde_json::{Value, json, to_value};
-use shed_proto::{
-    Color, Line, Method, Run, ScreenUpdate, TerminalParams, TerminalResizeParams, WatchParams,
-};
+use shed_proto::{Color, Line, Run, ScreenUpdate};
 
 pub(crate) fn screen_updates() -> [ScreenUpdate; 2] {
     let plain = |text: &str| Run {
@@ -51,27 +48,4 @@ pub(crate) fn screen_updates() -> [ScreenUpdate; 2] {
         ..first.clone()
     };
     [first, next]
-}
-
-pub(crate) fn example(method: Method) -> Option<(Value, Value)> {
-    let params = match method {
-        Method::ScreenWatch => to_value(WatchParams {
-            terminal: "build".into(),
-            since: Some(41),
-        }),
-        Method::Input => Ok(json!({"terminal": "build", "text": "make lint"})),
-        Method::TerminalKeys => {
-            Ok(json!({"terminal": "build", "keys": ["esc", "ctrl-c", "up", "enter"]}))
-        }
-        Method::TerminalResize => to_value(TerminalResizeParams {
-            terminal: None,
-            cols: 60,
-            rows: 30,
-        }),
-        Method::ReadOnly => to_value(TerminalParams {
-            terminal: "agent".into(),
-        }),
-        _ => return None,
-    };
-    Some((params.unwrap(), json!({})))
 }

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT OR Apache-2.0"
@@ -11,8 +11,8 @@ repository = "https://github.com/jirathip-dev/shed"
 publish = false
 
 [workspace.dependencies]
-shed-proto = { path = "crates/shed-proto" }
-shed-client = { path = "crates/shed-client" }
+shed-proto = { path = "crates/shed-proto", version = "0.1.0" }
+shed-client = { path = "crates/shed-client", version = "0.1.0" }
 shed-catalog = { path = "crates/shed-catalog" }
 shed-accounts = { path = "crates/shed-accounts" }
 shed-core = { path = "crates/shed-core" }
@@ -22,7 +22,7 @@ shed-script = { path = "crates/shed-script" }
 shed-secrets = { path = "crates/shed-secrets" }
 shed-server = { path = "crates/shed-server" }
 agent-client-protocol = "=5.0.0"
-farrier-service = { git = "https://github.com/jirathip-dev/farrier", rev = "d34a7bb8388ef183c981dc01483634a87f0d3495" }
+farrier-service = "0.1"
 anyhow = "=1.0.104"
 clap = { version = "=4.6.7", features = ["derive"] }
 futures = { version = "=0.3.34", default-features = false, features = ["std"] }
@@ -41,7 +41,6 @@ vte = { version = "=0.15.0", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
-missing_docs = "warn"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -58,6 +57,7 @@ print_stdout = "deny"
 print_stderr = "deny"
 let_underscore_must_use = "deny"
 too_many_lines = "allow"
+missing_errors_doc = "allow"
 
 [profile.release]
 lto = "fat"

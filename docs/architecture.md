@@ -1,6 +1,6 @@
 # Architecture
 
-shed is one binary built from four crates. The core holds all the logic and knows nothing about sockets
+shed is one binary built from eleven crates; the four main ones are drawn below. The core holds all the logic and knows nothing about sockets
 or the CLI; the server puts it behind a socket; the binary only parses arguments and wires the rest.
 
 ```
@@ -19,8 +19,9 @@ or the CLI; the server puts it behind a socket; the binary only parses arguments
   persistence, process trees; no sockets
 ```
 
-Arrows point at dependencies. `shed-core` depends on no other workspace crate; CI checks it
-(`just deps`). See [decisions/0001-workspace-layout.md](decisions/0001-workspace-layout.md). ACP agents run
+Arrows point at dependencies. `shed-core` depends on no other workspace crate; CI checks it (core/arch's
+`[[layer]]` rules in `.drover/arch.toml`). The other crates (client, catalog, pattern, search, script, accounts,
+secrets) and the layers each may use are listed in `.drover/rules.md`. See [decisions/0001-workspace-layout.md](decisions/0001-workspace-layout.md). ACP agents run
 through a bridge inside an ordinary terminal ([decisions/0003-acp-bridge.md](decisions/0003-acp-bridge.md)).
 
 `shed serve` runs on one tokio runtime (at most 4 workers): connections, streams, terminal watchers and the

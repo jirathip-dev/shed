@@ -1,0 +1,21 @@
+# OpenCode (`opencode acp`) on a DeepSeek key: its accounts are the `deepseek` record's. OpenCode reads the key
+# from DEEPSEEK_API_KEY and its model from its config, which `{env:OPENCODE_MODEL}` fills with shed's model
+# (`deepseek/<model>`); with none, OpenCode drops the empty setting and picks its own.
+# A file <config>/providers/<this folder>.toml overrides keys of this record.
+id = "opencode"
+agent = "deepseek"
+token_var = "DEEPSEEK_API_KEY"
+model_env = "OPENCODE_MODEL"
+
+[env]
+OPENCODE_CONFIG_CONTENT = '{"model":"{env:OPENCODE_MODEL}"}'
+
+# The rawInput keys of its execute tool calls that carry the command and the folder.
+[execute]
+command_keys = ["command", "cmd", "script"]
+cwd_keys = ["cwd", "workdir"]
+
+# What a session can do beyond what its ACP handshake states.
+[capabilities]
+effort = false
+compact = true

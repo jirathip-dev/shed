@@ -32,7 +32,7 @@ pub fn table(list: &[TerminalInfo], top: bool) -> String {
     let head = if top {
         "NAME STATE EXIT PID AGENT WORK CPU TOKENS CACHE CACHE-LIKELY LIMIT LABELS CMD"
     } else {
-        "NAME STATE EXIT PID RSS CPU LABELS CMD"
+        "NAME STATE EXIT PID RSS CPU TOK/S LABELS CMD"
     };
     let mut rows = vec![head.split(' ').map(str::to_owned).collect::<Vec<_>>()];
     for t in list {
@@ -52,6 +52,14 @@ pub fn table(list: &[TerminalInfo], top: bool) -> String {
             row.push(mb(r.map(|r| r.rss_mb)));
         }
         row.push(dash(r.map(|r| format!("{}%", r.cpu_pct))));
+        if !top {
+            let stats = t.session.as_ref().and_then(|s| s.stats);
+            row.push(dash(
+                stats
+                    .and_then(|s| s.total.output_rate)
+                    .map(|r| r.to_string()),
+            ));
+        }
         if top {
             row.push(dash(
                 usage.map(|u| format!("{}k/{}k", u.used / 1000, u.size / 1000)),

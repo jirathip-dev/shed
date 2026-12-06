@@ -1,0 +1,7 @@
+[proxy]
+upstream = "https://api.anthropic.com"
+paths = ["/v1/"]
+base_url_var = "ANTHROPIC_BASE_URL"
+key_var = "ANTHROPIC_AUTH_TOKEN"
+auth = "authorization: Bearer {token}"
+append = { "anthropic-beta" = "oauth-2025-04-20" }

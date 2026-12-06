@@ -1,6 +1,3 @@
-//! The idle-connections report (`scripts/bench-fanout.sh` runs it at a PR's base and head, report only):
-//! 500 `events` clients on one server, then one state change: the time until every client has it, and
-//! the server's thread count.
 #![cfg(test)]
 
 use std::io::BufRead as _;

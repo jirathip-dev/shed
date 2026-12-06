@@ -150,7 +150,11 @@ impl Registry {
         counts
     }
 
-    pub(crate) fn record(&mut self, mut sample: Sample) -> impl FnOnce() + Send + use<> {
+    pub(crate) fn record(
+        &mut self,
+        mut sample: Sample,
+        config: PathBuf,
+    ) -> impl FnOnce() + Send + use<> {
         self.refresh().ok();
         let now = shed_core::clock::unix_now();
         self.prune(now);
@@ -165,7 +169,10 @@ impl Registry {
         let (state, live) = (self.path.clone(), live.collect());
         move || {
             saving();
-            sessions::prune(&state, now, crate::config::sessions_keep(), &live);
+            sessions::prune(&state, now, crate::config::sessions_keep(&config), &live);
+            let keep = crate::config::usage_keep_days(&config);
+            let today = shed_accounts::check::today();
+            shed_accounts::Store::beside(&state).age(&today, keep).ok();
         }
     }
 
@@ -210,7 +217,7 @@ mod tests {
         };
         let mut terms = Vec::new();
         for (name, limit) in [("free", None), ("capped", Some(100))] {
-            registry.run(run(name, limit)).unwrap();
+            registry.run(run(name, limit), "test").unwrap();
             terms.push(Arc::clone(registry.live(name).unwrap()));
         }
         let pid = |n: usize| terms[n].pid();

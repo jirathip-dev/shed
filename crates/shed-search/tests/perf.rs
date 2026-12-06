@@ -1,6 +1,3 @@
-//! The perf gate: the ADR's grep and find queries over `tests/golden`, each one's files read, bytes read, rows and
-//! output bytes, against `tests/perf-baseline.txt`. `SHED_BLESS=1` rewrites the baseline.
-
 #![cfg(test)]
 
 use std::path::Path;

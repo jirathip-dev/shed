@@ -1,12 +1,10 @@
-//! shed's session index: a record and a transcript per session, in `sessions/` beside the state file.
-
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
-use shed_proto::SessionRecord;
+use shed_proto::{SessionRecord, SessionsLsParams};
 
 fn file(state: &Path, id: &str, ext: &str) -> PathBuf {
     let name: String = (id.bytes())
@@ -72,10 +70,6 @@ pub(super) fn title(prompt: &str) -> String {
         .collect()
 }
 
-/// The sessions shed ran, newest first, each with its transcript's path.
-///
-/// # Errors
-/// When the folder exists but cannot be read.
 pub fn list(state: &Path) -> io::Result<Vec<SessionRecord>> {
     let dir = state.with_file_name("sessions");
     let entries = match fs::read_dir(dir) {
@@ -94,6 +88,25 @@ pub fn list(state: &Path) -> io::Result<Vec<SessionRecord>> {
     Ok(all)
 }
 
+/// The sessions `list` gives that pass every filter of `p`.
+pub fn find(state: &Path, p: &SessionsLsParams) -> io::Result<Vec<SessionRecord>> {
+    let mut all = list(state)?;
+    all.retain(|r| p.keeps(r));
+    Ok(all)
+}
+
+pub(crate) fn stamp(
+    state: &Path,
+    id: &str,
+    labels: &BTreeMap<String, String>,
+    source: Option<&str>,
+) {
+    if let Some(mut record) = read(state, id) {
+        (record.labels, record.source) = (labels.clone(), source.map(str::to_owned));
+        write(state, &record).ok();
+    }
+}
+
 pub(crate) fn remove(state: &Path, id: &str) {
     for ext in ["json", "jsonl"] {
         fs::remove_file(file(state, id, ext)).ok();
@@ -110,6 +123,55 @@ pub(crate) fn prune(state: &Path, now: u64, keep: u64, live: &BTreeSet<String>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_past_the_configured_keep_is_pruned_and_one_inside_it_stays() {
+        let root = crate::temp_dir("sessions-keep");
+        let (state, config) = (root.join("state.json"), root.join("config.toml"));
+        fs::write(&config, "[sessions]\nkeep_days = 7\n").unwrap();
+        assert_eq!(crate::config::usage_keep_days(&config), 90);
+        fs::write(
+            &config,
+            "[sessions]\nkeep_days = 7\n[usage]\nkeep_days = 400\n",
+        )
+        .unwrap();
+        assert_eq!(crate::config::usage_keep_days(&config), 400);
+        let keep = crate::config::sessions_keep(&config);
+        assert_eq!(keep, 7 * 86_400);
+        let now = 1_800_000_000;
+        for (id, days) in [("old", 8), ("young", 6)] {
+            let updated = now - days * 86_400;
+            let record = SessionRecord {
+                id: id.into(),
+                updated,
+                ..SessionRecord::default()
+            };
+            write(&state, &record).unwrap();
+        }
+        prune(&state, now, keep, &BTreeSet::new());
+        let left: Vec<String> = list(&state).unwrap().into_iter().map(|r| r.id).collect();
+        assert_eq!(left, ["young"]);
+    }
+
+    #[test]
+    fn a_record_written_before_labels_and_source_loads_with_neither() {
+        let root = crate::temp_dir("sessions-old");
+        let state = root.join("state.json");
+        let old = r#"{"id":"s1","agent":"fake","cwd":"/w","title":"hi","updated":5,"turns":1}"#;
+        create(&file(&state, "s1", "json"), false)
+            .and_then(|mut f| f.write_all(old.as_bytes()))
+            .unwrap();
+        let all = find(&state, &SessionsLsParams::default()).unwrap();
+        let record = all.first().unwrap();
+        assert_eq!((record.id.as_str(), record.turns), ("s1", 1));
+        assert!(record.labels.is_empty());
+        assert_eq!(record.source, None);
+        let labelled = SessionsLsParams {
+            labels: [("issue".into(), "7".into())].into(),
+            ..SessionsLsParams::default()
+        };
+        assert!(find(&state, &labelled).unwrap().is_empty());
+    }
 
     #[test]
     fn an_id_with_a_slash_or_dots_stays_in_the_folder() {

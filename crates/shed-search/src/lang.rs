@@ -1,5 +1,3 @@
-//! Outlines by line rules: one header rule per language, one shared rule for a symbol's range.
-
 mod markdown;
 mod python;
 mod rust;

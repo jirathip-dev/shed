@@ -9,6 +9,7 @@ use tokio::sync::mpsc::Receiver;
 pub(crate) enum Stream {
     Output(Vec<u8>, Receiver<Arc<[u8]>>),
     Events(Subscriber),
+    Changes(tokio::sync::broadcast::Receiver<crate::events::Line>),
     Screen(Arc<Terminal>, Option<u64>, bool),
 }
 
@@ -17,6 +18,7 @@ impl Stream {
         match self {
             Self::Output(first, rx) => pump(&mut out, first, rx).await,
             Self::Events(sub) => sub.stream(&mut out, beats).await,
+            Self::Changes(changes) => crate::changes::stream(changes, &mut out, beats).await,
             Self::Screen(term, since, redacted) => {
                 crate::screen::watch(&term, since, redacted, &mut out).await;
             }
@@ -33,14 +35,10 @@ async fn pump(out: &mut OwnedWriteHalf, mut bytes: Vec<u8>, mut rx: Receiver<Arc
 }
 
 impl Registry {
-    pub(crate) fn mark_redacted(&mut self, name: &str) {
-        if let Some(e) = self.entries.get_mut(name) {
-            e.info.redacted = true;
-        }
-    }
-
-    pub(crate) fn subscribe(&mut self, p: EventsParams) -> Stream {
-        Stream::Events(self.events.subscribe(p))
+    pub(crate) fn subscribe(&mut self, p: EventsParams, own: bool) -> Stream {
+        let mut events = self.events.subscribe(p);
+        events.own = own;
+        Stream::Events(events)
     }
 
     pub(crate) fn attach(&self, name: &str) -> Result<(TerminalInfo, Stream), RpcError> {

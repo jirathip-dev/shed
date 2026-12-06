@@ -1,7 +1,3 @@
-//! `run --account`: the account's folder and token reach the agent and the scrubbed variables do not, the
-//! session's `_meta` and the command are those of a run without it, a caller `env` that sets an account
-//! variable is refused, and the token is in no `get`, event, log, state file or hibernated session, before
-//! and after a wake and a server restart.
 #![cfg(test)]
 
 mod common;

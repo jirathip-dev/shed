@@ -100,7 +100,7 @@ fn resume_is_refused_without_load_session() {
     ok(&dir, &["wait", "n", "--until", "error", "--timeout", "10"]);
     assert_eq!(
         reported(&dir, "n"),
-        json!({"state": "error", "note": "acp: the agent cannot resume a session (no loadSession)", "from": "reported"})
+        json!({"state": "error", "note": "acp: the agent cannot resume a session (capability resume: no loadSession)", "from": "reported"})
     );
 }
 
@@ -222,5 +222,81 @@ fn rm_closes_the_session_once_and_only_when_the_agent_can() {
             want,
             "{name}"
         );
+    }
+}
+
+fn as_desktop(dir: &Path, method: &str, params: &Value) -> Value {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    let socket = shed_server::Paths::in_dir(dir).socket;
+    let mut writer = std::os::unix::net::UnixStream::connect(socket).expect("connect");
+    let mut reader = BufReader::new(writer.try_clone().expect("clone"));
+    let mut hello = serde_json::to_value(shed_server::proto::Hello::ours()).expect("hello");
+    hello["client"] = json!("desktop");
+    let mut answer = |method: &str, params: &Value| {
+        let request = json!({"jsonrpc": "2.0", "id": 0, "method": method, "params": params});
+        writeln!(writer, "{request}").expect("write");
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read");
+        let response: Value = serde_json::from_str(&line).expect("JSON");
+        let result = response.get("result").cloned();
+        result.unwrap_or_else(|| panic!("{method} failed: {line}"))
+    };
+    answer("hello", &hello);
+    answer(method, params)
+}
+
+#[test]
+fn a_session_record_keeps_its_terminal_s_labels_and_source_and_sessions_ls_filters_them() {
+    let dir = temp_dir("acp-session-labels");
+    let _server = Server::start(&dir);
+    let agent = fake_agent();
+    let cmd = ["python3", agent.to_str().expect("utf-8")];
+    let labels = json!({"issue": "7"});
+    let run = json!({"name": "s", "labels": labels, "cwd": dir, "acp": "fake", "cmd": cmd});
+    as_desktop(&dir, "run", &run);
+    ok(
+        &dir,
+        &[
+            "wait",
+            "s",
+            "--output",
+            "ACP session ready",
+            "--timeout",
+            "10",
+        ],
+    );
+    let ls = |params: Value| as_desktop(&dir, "sessions.ls", &params);
+    let all = ls(json!({}));
+    assert_eq!(
+        (&all[0]["labels"], &all[0]["source"]),
+        (&json!({"issue": "7"}), &json!("desktop")),
+        "copied at run"
+    );
+    let set = json!({"name": "s", "labels": ["title=a"]});
+    as_desktop(&dir, "label.set", &set);
+    let both = json!({"issue": "7", "title": "a"});
+    assert_eq!(ls(json!({}))[0]["labels"], both, "label.set updates it");
+    ok(&dir, &["send", "s", "hi"]);
+    ok(&dir, &["wait", "s", "--until", "done", "--timeout", "10"]);
+    let all = ls(json!({}));
+    assert_eq!(
+        (&all[0]["labels"], &all[0]["source"], &all[0]["turns"]),
+        (&both, &json!("desktop"), &json!(1)),
+        "a turn keeps them"
+    );
+    let cli = ok(&dir, &["--json", "agents", "sessions", "fake"]);
+    let cli: Value = serde_json::from_str(&cli).expect("JSON");
+    assert_eq!(ls(json!({"agent": "fake"})), cli);
+    for (filter, n) in [
+        (
+            json!({"agent": "fake", "labels": {"title": "a"}, "source": "desktop"}),
+            1,
+        ),
+        (json!({"agent": "other"}), 0),
+        (json!({"labels": {"title": "b"}}), 0),
+        (json!({"source": "cooee"}), 0),
+    ] {
+        let found = ls(filter.clone());
+        assert_eq!(found.as_array().map(Vec::len), Some(n), "{filter}");
     }
 }

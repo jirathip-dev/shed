@@ -48,7 +48,7 @@ The v0.1 commands:
 <!-- commands -->
 | Command | What it does |
 |---|---|
-| `shed account add\|ls\|login\|status\|rm\|use` | The accounts shed keeps on this host: `add <provider> <name> [--folder DIR] [--token-file FILE]` makes one (or adopts a folder), `login` runs its login on a redacted screen (type the code), `login --token` its setup-token command, saving the token it prints for runs on other machines, `status` reads it now, `ls` lists them (the preferred one marked) and `rm` signs one out and removes it (docs/accounts/store.md). `use <provider> <name>` makes a ready named account the one `auto` picks first and moves every live `auto` and `default` lane to it; `use <provider> --clear` drops the preference (docs/accounts/accounts.md). |
+| `shed account add\|ls\|login\|answer\|status\|rm\|use\|set` | The accounts shed keeps on this host: `add <provider> <name> [--folder DIR] [--token-file FILE]` makes one (or adopts a folder), `login` runs its login on a redacted screen (type the code), `login --token` its setup-token command, saving the token it prints for runs on other machines, `login --remote` signs in from any device (no browser on the host: it prints the sign-in link and asks for the code or callback address), `answer <provider> <name> <answer>` hands a running remote login its answer (docs/accounts/remote-login.md), `status` reads it now, `ls` lists them (the preferred one marked) and `rm` signs one out and removes it (docs/accounts/store.md). `use <provider> <name>` makes a ready named account the one `auto` picks first and moves every live `auto` and `default` lane to it; `use <provider> --clear` drops the preference (docs/accounts/accounts.md). `set <provider> <name> --ends YYYY-MM-DD` gives an account an end date, from the day before which `auto` skips it; `--clear-ends` drops it (docs/accounts/choice.md). `--on <machine>` runs any of them on a linked machine, against its accounts (docs/accounts/accounts.md). |
 | `shed run --acp <agent>`, `shed agents`, `shed approve`, `shed cancel` | ACP agents as structured terminals; see below. |
 | `shed attach <t>` | Take over the terminal interactively; `Ctrl+\` detaches. |
 | `shed events [--label k=v] [--since N]` | Stream starts, state changes, exits, kills and resource moves as JSON lines; `--since` replays those still kept (the last 4,096 besides agent text chunks); a client too far behind is dropped with a `lagged` line. |
@@ -58,8 +58,8 @@ The v0.1 commands:
 | `shed install [--force]` / `shed uninstall` / `shed doctor` | Write that job's file and (re)start the server under it, so the running server is this binary (uninstall prints how to unload it); check the job, socket, log, and that the server runs this binary's build. |
 | `shed kill <t>` / `shed rm <t>` | End the process tree; remove a finished terminal. |
 | `shed ls [--label k=v] [--json]` | List terminals: name, labels, cwd, state, pid tree, RSS/CPU, age. |
-| `shed --on <machine> …` / `shed machine add\|ls\|rm` | The same commands on another host over SSH (key login only). The server holds a link to each machine, so its terminals also show as `<machine>/<name>` in `ls` and `events` and take `get`, `read`, `send`, `keys`, `kill`, `wait`, `approve` and `cancel`, and `--on <machine> run --acp` starts an agent installed there; `machine ls --json` shows each link. |
-| `shed machine stats [--on M] [--since T]` | Load per CPU, memory pressure, swap, free disk, uptime and terminals by state; one sample a minute kept 24 h. An unreachable machine answers offline (last seen) within 5 s. |
+| `shed --on <machine> …` / `shed machine add\|ls\|rm` | The same commands on another host over SSH (key login only). The server holds a link to each machine, so its terminals also show as `<machine>/<name>` in `ls` and `events` and take `get`, `read`, `send`, `keys`, `kill`, `wait`, `approve` and `cancel`, and `--on <machine> run --acp` starts an agent installed there; `machine ls --json` shows each link. Links go one hop: a server answers another's link with its own terminals and events only, never what it holds from its links, and routes no call on, so two machines may link each other and each sees only the other's own. |
+| `shed machine stats [--on M] [--since T]` | Load per CPU, memory pressure, swap, free disk, uptime and terminals by state; one sample a minute kept 24 h. With `--on`, it asks over the held link: a machine whose link is not up answers `NO_LINK` at once. |
 | `shed proxy keys\|revoke` | The token proxy's per-run keys: `keys` lists them, newest first, with their terminal, account and state (never a key); `revoke <id>` stops one signing at once (docs/accounts/token-proxy.md). |
 | `shed read <t> [--lines N] [--screen\|--history]` | The current screen, or scrollback, as plain text. |
 | `shed run [--name N] [--label k=v…] [--cwd D] [--keep] [--size RxC] [--mem-max SIZE] -- <cmd…>` | Start a terminal. `--keep`: a lost program is replaced by a shell. `--size`: rows by columns, default `$SHED_SIZE` of `shed serve`, else 50x200. `--mem-max` (`200M`, `4G`; default `$SHED_MEM_MAX` of `shed serve`, else none): on Linux with a user systemd that has the memory controller the program gets its own scope with `MemoryMax`; elsewhere the sampler ends the largest process the agent started after two samples over, a guard against sustained use that a fast allocation can pass between samples. Either is a `mem-limit` event; `shed doctor` says which. |
@@ -98,11 +98,11 @@ Also out of scope:
 - No host setup. A shed machine is only a place shed can run an agent: the link, processes, and their CPU and
   memory. shed installs no toolchain, manages no build cache (sccache, pnpm's store, cargo targets) and cleans no
   disk beyond its own state folder, where its pruning of exited terminals and ACP sessions stays. Host setup is
-  shed-cloud's recipe; a lane's cache env is drover's.
+  the runners repo's, for build and CI machines; a lane's cache env is drover's.
 
 ## Constraints
 
-- **Rust, ≤ 6,700 non-test lines in `src/`** (CI-enforced, like herdsman).
+- **Rust**, with per-file and per-function size rules (see Size below).
 - **Few dependencies:** a PTY crate, a VT parser for the screen, serde/serde_json, clap. tokio for the server
   and the ACP bridge ([decision 0004](docs/decisions/0004-tokio.md)).
 - **Fast:** every CLI call that doesn't wait is < 20 ms locally.
@@ -128,9 +128,9 @@ shed runs them as a second kind of terminal, through the same API:
 `shed wait --until done` is exact. The PTY mode stays for agents without ACP. `run --account` runs an agent on one of
 shed's accounts; see [docs/accounts/accounts.md](docs/accounts/accounts.md).
 
-## Integration with herdsman
+## Integration with drover
 
-herdsman gets a `runtime = "herdr" | "shed"` setting (see herdsman's runtime spike). Lanes then:
+drover, the workflow driver, runs its lanes on shed. Lanes:
 - run with `shed run --label fleet=… --label issue=… --label role=…`;
 - report state through the harness hook (`shed state … working|done|blocked`);
 - are read with `shed read`;
@@ -146,39 +146,40 @@ shed/
 │   ├── shed-proto/    # the API types (serde) + JSON-RPC method list; the generated docs/protocol.md comes from here
 │   ├── shed-core/     # terminals, screen model (VT parser), state machine, persistence, process trees; no sockets
 │   ├── shed-server/   # the per-user server: socket, JSON-RPC, events stream, machines over SSH
-│   └── shed/          # the CLI binary (thin client + `shed serve`)
-├── tests/              # end-to-end: real PTYs, a fake agent that reports state
-├── docs/               # architecture.md, protocol.md, decisions/, cap-history/
-└── xtask/ or justfile  # `just check` runs every CI gate locally
+│   ├── shed/          # the CLI binary (thin client + `shed serve`)
+│   └── shed-accounts/, shed-catalog/, shed-client/, shed-pattern/, shed-script/, shed-search/, shed-secrets/
+├── docs/              # architecture.md, protocol.md, decisions/
+└── justfile           # `just check` runs every CI gate locally
 ```
 
+Each crate's tests sit in its own `tests/` folder. The layers each crate may use are in `.drover/rules.md`.
+
 - **Shipping:** one binary, with a library-first core. The binary crate holds only argument parsing and wiring.
-- **Dependency direction** is enforced in CI (a small `cargo metadata` check): `shed-core` never depends on the server or
-  CLI crates.
+- **Dependency direction** is enforced in CI by core/arch's `[[layer]]` rules in `.drover/arch.toml`: `shed-core` uses
+  no other workspace crate.
 - `docs/` holds `architecture.md` (one page, with a diagram), `protocol.md` (generated from the types), `decisions/`
-  (short ADRs, one per real choice) and `cap-history/`.
+  (short ADRs, one per real choice).
 
 ### Code quality gates (CI blocks a merge on any failure)
 
 - **Formatting:** `cargo fmt --check`.
 - **Lints:** `cargo clippy --all-targets -- -D warnings` with `clippy::pedantic` on. Every `allow` carries a reason,
   at most 10 in the workspace.
-- **No unsafe:** `#![forbid(unsafe_code)]` in every crate, except a single, reviewed PTY module
-  (shed) with a `// SAFETY:` note per block.
+- **No unsafe:** `unsafe_code = "forbid"` for the whole workspace in `Cargo.toml`, with no exception.
 - **Tests:** `cargo test --workspace` (unit tests next to the code; integration tests in `tests/`; golden files for every
   protocol message and CLI output). New behaviour comes with a test that fails without it.
 - **Dependencies:** `cargo deny check` (licences: MIT/Apache/BSD/ISC only; advisories; no duplicate major versions) and
   a lockfile committed; Dependabot weekly, grouped.
 - **Docs:** `cargo doc --no-deps -D warnings` (every public item documented).
-- **Size:** the line cap check (`≤ 6,700` non-test lines across `crates/*/src`), plus a soft per-PR line budget stated in
-  the PR.
+- **Size:** per-file and per-function size rules in `.drover/arch.toml`, plus a soft per-PR line budget stated in the
+  PR.
 - **MSRV:** pinned in `rust-toolchain.toml` and the workspace `rust-version`; CI tests MSRV and stable.
 - **Platforms:** macOS (arm64) and Linux (x86_64, arm64) in the CI matrix.
 
 ### Error handling and style
 
 - **Errors:** `thiserror` error enums in library crates, and `anyhow` only in the binary.
-- **No panics:** no `unwrap()`/`expect()` outside tests and proven invariants (each with a comment).
+- **No panics:** no `unwrap`, `expect`, `panic!` or indexing outside tests (`.drover/rules.md`).
 - **No async by default:** add it only for a measured need, and write that down as an ADR.
 - **Logging:** structured logs with a level (`--log json|text`); secrets are never logged (redaction tested).
 - **Configuration:** one TOML file with a documented schema and defaults; unknown keys are an error with a hint.
@@ -192,13 +193,16 @@ shed/
 - **Versioning:** SemVer, with a `CHANGELOG.md` (Keep a Changelog). Releases are tagged builds with checksums (GitHub
   Actions); `cargo install` works from the repo.
 - **Install:** `scripts/install.sh [BIN_DIR]` (`just install`) builds shed and, on macOS, signs every build with the
-  self-signed identity `herdsman-local` that herdsman and cooee share (herdsman's `scripts/signing-identity.sh`
+  self-signed identity `herdsman-local` that herdsman and cooee share (herdsman's signing-identity script
   creates it once), so a Keychain item that trusts one shed build trusts the next; with no identity it keeps the
   installed binary and exits 1. When the service job is installed, an install restarts the server (`shed install`
   stops and starts `dev.shed.serve`, ending its terminals), so the binary and the running server are the same build.
   `shed --version` prints the build's git sha; a client and server of different protocols refuse each other at once.
+  `shed install` also adds the self-update job, which follows signed `v<semver>` releases only: `[update]` in shed's
+  config file sets the `source` (http(s) or `file://`), `enabled = false` turns it off (no job is written; for
+  packagers) and `pin = "<x.y.z>"` holds it at a version ([docs/self-update.md](docs/self-update.md)).
 - **Repo files:** `LICENSE` (MIT OR Apache-2.0), `SECURITY.md` (private reporting), `CONTRIBUTING.md` (how to run the
-  gates locally: `just check`), and issue templates for bug and feature.
+  gates locally), and issue templates for bug and feature.
 - **Public-repo hygiene:** placeholders only in docs, tests and fixtures; a CI check bans setup-specific names; secret
   scanning on push; secret-shaped test fixtures are built at runtime.
 
@@ -209,4 +213,4 @@ shed/
    the socket API, persistence.
 2. **M2, state:** `state`, `wait`, `events`, OSC reporting, the per-terminal resource report.
 3. **M3, machines:** `--on`, `machine add/ls/rm`, `connect`, the same-version check.
-4. **M4, herdsman integration:** the `runtime = "shed"` adapter in herdsman, tried on one fleet.
+4. **M4, drover integration:** drover runs its lanes on shed, tried on one fleet.

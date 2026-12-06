@@ -1,5 +1,3 @@
-//! Bounded history under load.
-
 use shed_core::history::{BYTES, LINES};
 use shed_core::{History, Screen, Size, Terminal, clock};
 

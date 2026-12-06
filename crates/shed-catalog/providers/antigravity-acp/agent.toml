@@ -1,0 +1,18 @@
+# Antigravity's ACP server. It has no login command: the login line, given the installed agent's command as
+# its arguments, sends it ACP `initialize` and `authenticate` (Google sign-in in the browser, the link on
+# screen). Its server outlives its stdin, so the line stops it once `authenticate` answers.
+# With file storage forced the token is <GEMINI_HOME>/antigravity-acp/acp_token.json, one per account.
+# It has no [usage]: its ACP server has no quota call, and `agy -p /usage` reads agy's own login, not the account's.
+# A file <config>/providers/<this folder>.toml overrides keys of this record.
+id = "antigravity-acp"
+agent = "antigravity-acp"
+limit = ["You have reached your current quota for this period."]
+resets = ["Your limit will reset in ", "Your limit will reset on "]
+config_dir_var = "GEMINI_HOME"
+default_folder = "~/.gemini"
+install = "shed agents add antigravity-acp"
+model_env = "AGY_ACP_DEFAULT_MODEL"
+
+# What a session can do beyond what its ACP handshake states.
+[capabilities]
+effort = false

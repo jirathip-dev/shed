@@ -1,6 +1,3 @@
-//! `run --account auto`: it starts on the named account `auto` picks, never `default`; when the lane hits a
-//! limit shed marks that account, copies the session's files to the next account's folder, starts the agent
-//! there on the same session and sends one prompt to go on; `account.ls` shows the mark and the runs.
 #![cfg(test)]
 
 mod common;
@@ -17,7 +14,8 @@ use shed_server::proto::{EventsParams, Method};
 
 const SHED: &str = env!("CARGO_BIN_EXE_shed");
 const RECORD: &str = "id = \"fake\"\nagent = \"fake\"\nconfig_dir_var = \"FAKE_HOME\"\n\
-                      status = \"echo in\"\nlimit = [\"hit your limit\"]\nresets = [\"resets \"]\n\
+                      status = \"echo in\"\nlimit = [\"hit your limit\"]\n\
+                      auth_failures = [\"Authentication required\"]\nresets = [\"resets \"]\n\
                       session_files = [\"projects/*/{session}.jsonl\"]\n";
 
 fn shed(dir: &Path, args: &[&str]) -> Output {
@@ -130,4 +128,60 @@ fn a_lane_on_auto_moves_to_the_next_account_on_a_limit_and_goes_on() {
         note.is_some_and(|n| n.contains("every account is limited; the first resets at"))
     });
     assert_eq!(get(&dir)["account"], json!("b"));
+}
+
+fn start(dir: &Path, name: &str, account: &str) {
+    let agent = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_acp.py");
+    let agent = agent.to_str().expect("utf-8");
+    let run = ["run", "--name", name, "--acp", "fake", "--account", account];
+    ok(
+        dir,
+        &[&run[..], &["--", "python3", agent, "--unique"]].concat(),
+    );
+    let ready = [
+        "wait",
+        name,
+        "--output",
+        "ACP session ready",
+        "--timeout",
+        "10",
+    ];
+    ok(dir, &ready);
+}
+
+#[test]
+fn a_session_s_auth_error_marks_its_account_signed_out_and_auto_skips_it() {
+    let dir = temp_dir("account-auth");
+    let providers = Paths::in_dir(&dir).providers();
+    std::fs::create_dir_all(&providers).expect("providers dir");
+    std::fs::write(providers.join("fake.toml"), RECORD).expect("write the record");
+    let _server = Server::start(&dir);
+    for name in ["a", "b"] {
+        ok(&dir, &["account", "add", "fake", name]);
+        ok(&dir, &["account", "status", "fake", name]);
+    }
+    ok(&dir, &["account", "use", "fake", "a"]);
+    start(&dir, "l", "auto");
+    start(&dir, "x", "a");
+    assert_eq!(json_of(&dir, &["get", "l"])["account"], json!("a"));
+    ok(&dir, &["send", "l", "unauth"]);
+    ok(&dir, &["wait", "l", "--until", "error", "--timeout", "10"]);
+    let a = || {
+        let listed = json_of(&dir, &["account", "ls", "fake", "--json"]);
+        let all = listed.as_array().expect("a list").clone();
+        all.into_iter()
+            .find(|a| a["name"] == "a")
+            .expect("a listed")
+    };
+    common::eventually("a marked signed out", || a()["state"] == "signed-out");
+    let line = a()["line"].as_str().unwrap_or_default().to_owned();
+    assert!(line.starts_with("auth required (session l, "), "{line}");
+    start(&dir, "m", "auto");
+    assert_eq!(json_of(&dir, &["get", "m"])["account"], json!("b"));
+    let x = json_of(&dir, &["get", "x"]);
+    assert_eq!(
+        (&x["account"], &x["state"]),
+        (&json!("a"), &json!("running"))
+    );
+    assert_ne!(x["reported"]["state"], json!("error"), "{x}");
 }

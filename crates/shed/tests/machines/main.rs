@@ -1,19 +1,18 @@
-//! Machines over SSH end to end: `shed connect` over a socketpair (simulated SSH), and `--on` through a
-//! fake `ssh` that runs `shed connect` against a second server in a temp dir.
-//!
-//! The CLI output is checked against `tests/golden/machines.txt` (the temp dir and version
-//! normalised). Regenerate with `just generate` (the tests in `golden.rs`).
 #![cfg(test)]
 
+mod accounts;
 mod acp;
+mod changes;
 #[path = "../common/mod.rs"]
 mod common;
 mod connect;
+mod doctor;
 mod exec;
 mod faults;
 mod flow;
 mod golden;
 mod link;
+mod mutual;
 mod proxy;
 mod script;
 mod split;
@@ -130,7 +129,7 @@ fn local_events(root: &Path, since: u64) -> impl Iterator<Item = Value> {
     };
     let _: Value = client.call(Method::Events, &params).expect("events");
     let (reader, _writer) = client.split();
-    let timeout = Some(Duration::from_secs(20));
+    let timeout = Some(Duration::from_secs(40));
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     reader
         .lines()

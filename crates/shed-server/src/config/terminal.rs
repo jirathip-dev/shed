@@ -1,5 +1,3 @@
-//! Terminal size, memory and lifetime settings.
-
 use super::var;
 
 /// `RxC` (rows by columns, each at least 1) as `(rows, cols)`.
@@ -52,4 +50,10 @@ pub fn mem_mb(s: &str) -> Option<u64> {
 #[must_use]
 pub fn mem_max() -> Option<u64> {
     var("SHED_MEM_MAX").as_deref().and_then(mem_mb)
+}
+
+#[must_use]
+pub(crate) fn upload_max() -> u64 {
+    let mb = var("SHED_UPLOAD_MAX").as_deref().and_then(mem_mb);
+    mb.unwrap_or(1024).saturating_mul(1 << 20)
 }

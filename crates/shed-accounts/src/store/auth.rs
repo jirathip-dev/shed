@@ -1,0 +1,111 @@
+use serde::{Deserialize, Serialize};
+use shed_proto::{AccountState, EndPhase, Provider, RpcError, TokenInfo, day_start};
+
+use super::{Reading, Store};
+
+/// A live session on the account said its login is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unauthed {
+    /// The session that said it.
+    pub session: String,
+    /// When, in unix seconds.
+    pub at: u64,
+}
+
+impl Unauthed {
+    pub(super) fn cleared(&self, reading: &Reading, token: Option<&TokenInfo>) -> bool {
+        let signed_in =
+            reading.state == AccountState::Ready && reading.checked_at.is_some_and(|t| t > self.at);
+        signed_in || token.is_some_and(|t| t.saved_at > self.at)
+    }
+}
+
+impl Store {
+    /// Marks the account signed out: `session` said its login is gone at `at`.
+    pub fn unauthed(
+        &self,
+        provider: &Provider,
+        name: &str,
+        session: &str,
+        at: u64,
+    ) -> Result<(), RpcError> {
+        self.folder(provider, name)?;
+        let key = format!("{}/{name}", provider.agent);
+        let session = session.to_owned();
+        self.update(|all| all.entry(key).or_default().unauthed = Some(Unauthed { session, at }))
+    }
+
+    /// A sign-in at `at`: it clears an end date whose last day has begun.
+    pub fn signed_in(&self, provider: &Provider, name: &str, at: u64) -> Result<(), RpcError> {
+        let key = format!("{}/{name}", provider.agent);
+        self.update(|all| {
+            let Some(reading) = all.get_mut(&key) else {
+                return;
+            };
+            let day = reading.ends.as_ref().and_then(|e| day_start(&e.on));
+            if day.is_some_and(|d| EndPhase::of(d, at) != EndPhase::Ends) {
+                reading.ends = None;
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use shed_proto::AccountState;
+
+    use crate::store::tests::{add, provider, temp};
+    use crate::store::{Reading, Store};
+
+    #[test]
+    fn a_session_s_auth_failure_holds_until_a_later_sign_in() {
+        let dir = temp("store-unauthed");
+        let store = Store::beside(&dir.path().join("state.json"));
+        let p = provider();
+        let ready = |checked_at| Reading {
+            state: AccountState::Ready,
+            checked_at: Some(checked_at),
+            line: "in".into(),
+            ..Reading::default()
+        };
+        for name in ["a", "b"] {
+            store.add(&p, &add(name, None)).expect("added");
+            store.keep(&p, name, ready(100)).expect("kept");
+        }
+        store.prefer(&p, Some("a")).expect("preferred");
+        let pick = || crate::choice::pick(&store.ls(&p), None, 0).expect("picked");
+        assert_eq!(pick(), "a");
+        store.unauthed(&p, "a", "l", 200).expect("marked");
+        let a = || store.account(&p, "a").expect("read");
+        assert_eq!(a().state, AccountState::SignedOut);
+        assert_eq!(a().line, "auth required (session l, at 200)");
+        assert_eq!(pick(), "b");
+        assert_eq!(
+            store.account(&p, "b").expect("b").state,
+            AccountState::Ready
+        );
+        store.keep(&p, "a", ready(150)).expect("an earlier reading");
+        assert_eq!(a().state, AccountState::SignedOut);
+        let token = store.token_file(&p, "a");
+        let saved = |at| {
+            fs::write(&token, "t").expect("token");
+            let file = fs::File::options().write(true).open(&token).expect("open");
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at);
+            file.set_modified(at).expect("mtime");
+        };
+        saved(190);
+        assert_eq!(a().state, AccountState::SignedOut, "a token already there");
+        saved(250);
+        assert_eq!(a().state, AccountState::Ready, "a new token");
+        fs::remove_file(&token).expect("rm");
+        assert_eq!(a().state, AccountState::SignedOut);
+        store.keep(&p, "a", ready(201)).expect("a later reading");
+        assert_eq!(
+            (a().state, a().line),
+            (AccountState::Ready, "in".to_owned())
+        );
+        assert_eq!(pick(), "a");
+    }
+}

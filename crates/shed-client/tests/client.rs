@@ -1,5 +1,3 @@
-//! The client against fake servers: the handshake and its refusals, the pool, `once`, the typed calls
-//! and the streams.
 #![cfg(test)]
 
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -405,4 +403,26 @@ fn a_ticking_stream_says_quiet_while_the_server_is_silent() {
         .tick(Duration::from_millis(1));
     let quiet = screen.next();
     assert!(matches!(quiet, Some(Streamed::Quiet)), "{quiet:?}");
+}
+
+#[test]
+fn check_protocol_takes_only_the_clients_range() {
+    use shed_client::{ProtocolError, check_protocol};
+    let below = MIN_PROTOCOL - 1;
+    assert_eq!(check_protocol(below), Err(ProtocolError { server: below }));
+    assert_eq!(
+        check_protocol(below).map_err(|e| e.to_string()),
+        Err(format!(
+            "server protocol {below}, this client speaks {MIN_PROTOCOL}-{PROTOCOL}"
+        ))
+    );
+    for server in MIN_PROTOCOL..=PROTOCOL {
+        assert_eq!(check_protocol(server), Ok(()));
+    }
+    assert_eq!(
+        check_protocol(PROTOCOL + 1),
+        Err(ProtocolError {
+            server: PROTOCOL + 1
+        })
+    );
 }

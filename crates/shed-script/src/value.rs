@@ -1,5 +1,3 @@
-//! What a script holds: `Copy` values, and the cells in the heap that everything which can grow lives in.
-
 use std::sync::Arc;
 
 /// A cell's place in the heap; only the heap makes one.
@@ -9,19 +7,12 @@ pub struct Handle(pub(crate) usize);
 /// One value. `Copy`: everything that can grow lives in the heap, behind a handle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Value {
-    /// `undefined`.
     Undefined,
-    /// `null`.
     Null,
-    /// `true` or `false`.
     Bool(bool),
-    /// A number, an f64.
     Number(f64),
-    /// A cell in the heap.
     Ref(Handle),
-    /// A built-in: a global, or a function of one.
     Native(Builtin),
-    /// A built-in method bound to the string or array it was read from.
     Method(Builtin, Handle),
 }
 
@@ -46,38 +37,23 @@ impl Value {
 /// What a handle points at.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cell {
-    /// A string.
     Str(Box<str>),
-    /// An array.
     Array(Vec<Value>),
-    /// An object: string keys in insertion order, no prototype.
     Object(Vec<(Arc<str>, Value)>),
-    /// A scope: its variables, and the scope it is inside.
     Scope {
-        /// The enclosing scope.
         parent: Option<Handle>,
-        /// Its variables, by slot.
         slots: Vec<Value>,
     },
-    /// A function with the scope it was made in.
     Closure {
-        /// Its code, by index in the program.
         function: usize,
-        /// The scope it closes over.
         scope: Option<Handle>,
     },
-    /// A promise: how it settled, or what waits for it.
     Promise {
-        /// Pending, fulfilled or rejected.
         state: Settled,
-        /// What runs when it settles.
         waiters: Vec<Waiter>,
-        /// The items a `Promise.all` still waits for.
         left: usize,
     },
-    /// A path under `shed` on its way to a call: `shed.file` before `shed.file.read(…)`.
     HostPath(Box<str>),
-    /// An async call waiting to go on: its frames, operand stack and handlers.
     Task(Box<Task>),
 }
 
@@ -109,24 +85,17 @@ pub(crate) struct Handler {
 /// How a promise stands.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Settled {
-    /// Not yet settled.
     Pending,
-    /// Settled with a value.
     Fulfilled(Value),
-    /// Settled with a thrown value.
     Rejected(Value),
 }
 
 /// What waits for a promise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Waiter {
-    /// A suspended task, resumed with the outcome.
     Task(Handle),
-    /// A promise that settles the same way.
     Adopt(Handle),
-    /// A `Promise.all`: its promise, its array and the item's place in it.
     All(Handle, Handle, usize),
-    /// A `Promise.race`: its promise.
     Race(Handle),
 }
 

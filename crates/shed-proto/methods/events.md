@@ -1,6 +1,7 @@
 wire: events
 params: EventsParams
 stream: Event
+script: refused
 
 Stream events.
 After the response the server writes one event per line (see Events) for the terminals carrying every one of `labels`, first those after `since` still kept (the last 4,096 events, and each terminal's last 256 `text` chunks before them), and never closes the connection; closing it unsubscribes.

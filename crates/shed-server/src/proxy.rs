@@ -19,8 +19,8 @@ use crate::call::{io_error, json};
 use crate::links::{Held, Links};
 use crate::machines::Machine;
 use crate::proto::{
-    Account, ErrorCode, Event, EventKind, Input, KeyState, LinkState, Method, Provider, RpcError,
-    RunParams, State, TerminalInfo,
+    Account, ErrorCode, Event, EventKind, Input, KeyState, Method, Provider, RpcError, RunParams,
+    State, TerminalInfo,
 };
 use crate::{Shared, accounts, lock, providers};
 
@@ -257,7 +257,7 @@ pub(crate) fn forward(
     local: &Path,
     mut relay: Option<crate::proto::Relay>,
 ) {
-    let up = || lock(&held.link).state == LinkState::Up;
+    let up = || held.up();
     while let Some(r) = relay.take().filter(|_| up()) {
         let spec = format!("{}:{}", r.socket.display(), local.display());
         let mut args = vec![];
@@ -274,7 +274,7 @@ pub(crate) fn forward(
         let Ok((ours, theirs)) = UnixStream::pair() else {
             return;
         };
-        let Ok(mut ssh) = shed_core::runner::over("ssh", args, OwnedFd::from(theirs)) else {
+        let Ok(mut ssh) = shed_core::runner::over("ssh", args, OwnedFd::from(theirs), None) else {
             return;
         };
         lock(&held.link).proxy = Some(r.port);
@@ -285,7 +285,7 @@ pub(crate) fn forward(
         ssh.wait().ok();
         drop(ours);
         lock(&held.link).proxy = None;
-        shed_core::clock::sleep(crate::machines::backoff(0));
+        shed_core::clock::sleep(Duration::from_secs(5));
         let mut calls = lock(&held.calls);
         relay =
             (calls.as_mut()).and_then(|c| c.call(Method::ProxyRelay, &serde_json::json!({})).ok());

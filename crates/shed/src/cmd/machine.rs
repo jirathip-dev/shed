@@ -1,5 +1,4 @@
 use std::fmt::Write as _;
-use std::path::Path;
 
 use clap::Subcommand;
 use serde::Serialize;
@@ -62,7 +61,10 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
                 let mut out = format!("{:<width$}  TARGET\n", "NAME");
                 for Listed { machine: m, link } in &list {
                     let link = link.as_ref().map_or_else(String::new, |l| {
-                        format!("  {:?} since {}", l.state, l.since).to_lowercase()
+                        let state = l.flow.as_ref().map_or(format!("{:?}", l.state), |f| {
+                            format!("{:?}", f.state)
+                        });
+                        format!("  {state} since {}", l.since).to_lowercase()
                     });
                     writeln!(out, "{:<width$}  {}{link}", m.name, m.target).ok();
                 }
@@ -74,10 +76,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             cx.print(&m, || format!("{} removed\n", m.name))
         }
         Action::Stats { since } => {
-            return stats(cx, StatsParams {
-                    since,
-                    ..StatsParams::default()
-                });
+            return stats(cx, since);
         }
     }?;
     Ok(ExitCode::SUCCESS)
@@ -91,25 +90,14 @@ struct Listed {
     link: Option<Link>,
 }
 
-fn stats(cx: &Cx<'_>, params: StatsParams) -> anyhow::Result<ExitCode> {
+fn stats(cx: &Cx<'_>, since: Option<u64>) -> anyhow::Result<ExitCode> {
     let server = &cx.server;
-    let stats: MachineStats = match &server.on {
-        None => server.connect(None)?.stats(&params)?,
-        Some(m) => {
-            let control = server.paths.socket.parent().unwrap_or(Path::new("."));
-            let seen = server.paths.state.with_file_name("seen");
-            match machines::stats(m, control, &seen, params)? {
-                Ok(stats) => stats,
-                Err(offline) => {
-                    cx.print(&offline, || match offline.last_seen {
-                        Some(t) => format!("{} offline, last seen {t}\n", m.name),
-                        None => format!("{} offline, never seen\n", m.name),
-                    })?;
-                    return Ok(ExitCode::FAILURE);
-                }
-            }
-        }
+    let params = StatsParams {
+        since,
+        machine: server.on.as_ref().map(|m| m.name.clone()),
+        ..StatsParams::default()
     };
+    let stats: MachineStats = crate::cx::connect(server.paths, None, None, None)?.stats(&params)?;
     let s = &stats.now;
     let terminals: Vec<String> = s
         .terminals

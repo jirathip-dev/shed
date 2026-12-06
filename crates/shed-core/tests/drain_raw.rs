@@ -1,5 +1,3 @@
-//! The drain bench's raw-read ceiling (`scripts/bench-drain.sh`): each stream `cat` into a PTY whose
-//! output is read in 64 KiB chunks and dropped, timed until the PTY closes.
 #![cfg(test)]
 
 #[path = "../../shed/tests/drain/fixture.rs"]

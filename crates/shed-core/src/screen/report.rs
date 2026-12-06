@@ -1,5 +1,3 @@
-//! The states a program reports, read from its OSC 7501 escape or another agent's.
-
 /// The states a program can report (`shed state`, or the OSC 7501 escape).
 pub const STATES: [&str; 4] = ["working", "blocked", "done", "error"];
 

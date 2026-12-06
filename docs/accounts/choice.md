@@ -9,12 +9,20 @@ as 0 % used, and an account never read has all of it. `account.ls` lists each pr
 order, after `default`. With no candidate the run is refused: `NO_ACCOUNT` without a named account,
 `ACCOUNT_LIMITED` (the first reset in the message) when one is limited, else `ACCOUNT_SIGNED_OUT`.
 
+An account may carry an end date (`shed account set <provider> <name> --ends YYYY-MM-DD`, UTC; `--clear-ends`
+drops it), kept in `accounts.json` with the readings. From 00:00 UTC the day before it, `auto` skips the account
+for new runs (lanes already on it stay), `shed account ls` shows `ending <date>`, then `ended <date>` from the
+date on (`ends <date>` before), and the server warns once per account and date on its log (`shed serve: account
+<provider>/<name> ends <date>: …`). A sign-in from then on clears the date: a `shed account login` whose status
+check says signed in, or a token saved from the day before on. A later date moves it; it warns again when that
+one nears.
+
 `get` shows the account the lane is on now, and the `account` event (`why: start`) says which one it started
 on.
 
 When a lane on `auto` hits a limit (the record's limit line, or the stream driver's limit event):
 
-1. it reports `rate-limited`, and shed marks its account limited ([usage.md](usage.md));
+1. it reports `rate-limited`, and shed marks its account limited ([limits.md](limits.md));
 2. shed picks again among the other accounts; with none left the lane stays `rate-limited`, its note the first
    reset when every account is limited;
 3. otherwise, once the turn has ended, the bridge stops the agent, copies the session's files (the record's

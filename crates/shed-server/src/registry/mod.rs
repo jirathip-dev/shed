@@ -2,13 +2,16 @@ use crate::events::Events;
 use crate::input::Draft;
 use crate::stats::Stats;
 use shed_core::Terminal;
-use shed_proto::{ErrorCode, LsParams, PROTOCOL, Resources, RpcError, State, TerminalInfo};
+use shed_proto::{
+    ErrorCode, EventKind, LsParams, PROTOCOL, Resources, RpcError, SOURCE, State, TerminalInfo,
+};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod acp;
+mod emit;
 mod exit;
 mod family;
 mod guard;
@@ -59,6 +62,24 @@ pub(crate) struct Registry {
     pub(crate) stats: Stats,
     handed: Option<Handed>,
     pub(crate) control: Option<Arc<crate::handover::Control>>,
+    pub(crate) doctor: Option<(crate::serve::Doctor, crate::Paths)>,
+}
+
+impl Registry {
+    fn new(path: &Path, socket: &Path) -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            path: path.to_owned(),
+            providers: path.with_file_name("providers"),
+            socket: socket.to_owned(),
+            saver: Saver::default(),
+            events: Events::default(),
+            stats: Stats::load(&path.with_file_name("stats.json")),
+            handed: None,
+            control: None,
+            doctor: None,
+        }
+    }
 }
 
 fn not_found(name: &str) -> RpcError {
@@ -172,6 +193,43 @@ impl Registry {
     pub(crate) fn get(&self, name: &str) -> Result<TerminalInfo, RpcError> {
         Ok(self.entry(name)?.view())
     }
+
+    pub(crate) fn set_labels(
+        &mut self,
+        name: &str,
+        changes: &[String],
+    ) -> Result<TerminalInfo, RpcError> {
+        let bad = |what: String| RpcError::new(ErrorCode::InvalidParams, what);
+        let mut labels = self.entry(name)?.info.labels.clone();
+        for change in changes {
+            let (key, value) = change
+                .split_once('=')
+                .map_or((change.as_str(), None), |(k, v)| (k, Some(v)));
+            if key.is_empty() {
+                return Err(bad(format!("{change}: label keys must be non-empty")));
+            }
+            if key == SOURCE {
+                return Err(bad(format!("{SOURCE} is the server's stamp, not a label")));
+            }
+            match value {
+                Some(value) => labels.insert(key.to_owned(), value.to_owned()),
+                None => labels.remove(key),
+            };
+        }
+        let entry = self.entries.get_mut(name).ok_or_else(|| not_found(name))?;
+        entry.info.labels = labels;
+        let info = entry.view();
+        self.events.emit(&entry.info, EventKind::Labels);
+        self.stamp_session(&info);
+        Ok(self.saved(info))
+    }
+
+    fn stamp_session(&self, info: &TerminalInfo) {
+        if let Some(session) = info.session.as_ref().filter(|_| info.acp.is_some()) {
+            let source = info.source.as_deref();
+            crate::lane::sessions::stamp(&self.path, &session.id, &info.labels, source);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -191,7 +249,9 @@ mod tests {
 
     pub(super) fn sleeper(registry: &mut Registry, name: &str) -> Arc<Terminal> {
         let run = serde_json::json!({"name": name, "cwd": "/", "cmd": ["sleep", "100"]});
-        registry.run(serde_json::from_value(run).unwrap()).unwrap();
+        registry
+            .run(serde_json::from_value(run).unwrap(), "test")
+            .unwrap();
         Arc::clone(registry.live(name).unwrap())
     }
 

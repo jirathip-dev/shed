@@ -17,7 +17,7 @@ type Labels = BTreeMap<String, String>;
 
 pub(crate) type Line = Arc<[u8]>;
 
-type Ring = VecDeque<(Event, Line)>;
+type Ring = VecDeque<(Event, Line, bool)>;
 
 #[derive(Default)]
 struct Log {
@@ -46,7 +46,7 @@ fn line(event: &Event) -> Line {
 
 fn mask(v: &mut Value) {
     match v {
-        Value::String(s) => *s = shed_core::redact(s),
+        Value::String(s) => *s = shed_core::redact(s, None),
         Value::Array(a) => a.iter_mut().for_each(mask),
         Value::Object(o) => o.values_mut().for_each(mask),
         _ => {}
@@ -60,7 +60,7 @@ pub(crate) fn redacted<T: serde::Serialize + serde::de::DeserializeOwned>(t: &T)
 }
 
 fn trim(ring: &mut Ring, floor: u64) {
-    while ring.len() > TEXT_RING && ring.front().is_some_and(|(e, _)| e.seq <= floor) {
+    while ring.len() > TEXT_RING && ring.front().is_some_and(|(e, ..)| e.seq <= floor) {
         ring.pop_front();
     }
 }
@@ -94,7 +94,15 @@ impl Events {
         });
     }
 
-    pub(crate) fn push(&mut self, mut event: Event) {
+    pub(crate) fn push(&mut self, event: Event) {
+        self.log(event, false);
+    }
+
+    pub(crate) fn push_linked(&mut self, event: Event) {
+        self.log(event, true);
+    }
+
+    fn log(&mut self, mut event: Event, linked: bool) {
         self.seq += 1;
         event.seq = self.seq;
         let bytes = line(&event);
@@ -103,16 +111,16 @@ impl Events {
         log.seq = self.seq;
         if matches!(event.kind, EventKind::Text { .. }) {
             let ring = log.texts.entry(event.name.clone()).or_default();
-            ring.push_back((event, bytes));
+            ring.push_back((event, bytes, linked));
         } else {
             if u64::try_from(log.events.len()).unwrap_or(u64::MAX) >= RING
-                && let Some((gone, _)) = log.events.pop_front()
+                && let Some((gone, ..)) = log.events.pop_front()
             {
                 log.evicted = gone.seq;
                 let evicted = log.evicted;
-                (log.texts).retain(|_, ring| ring.back().is_some_and(|(e, _)| e.seq > evicted));
+                (log.texts).retain(|_, ring| ring.back().is_some_and(|(e, ..)| e.seq > evicted));
             }
-            log.events.push_back((event, bytes));
+            log.events.push_back((event, bytes, linked));
         }
         if self.seq.is_multiple_of(SWEEP) {
             let floor = self.seq.saturating_sub(RING);
@@ -136,6 +144,7 @@ impl Events {
             cursor: p.since.map_or(self.seq, |s| s.min(self.seq)),
             filter: p.labels,
             last: self.last.subscribe(),
+            own: false,
         }
     }
 }
@@ -145,15 +154,16 @@ pub(crate) struct Subscriber {
     cursor: u64,
     filter: Labels,
     last: watch::Receiver<u64>,
+    pub(crate) own: bool,
 }
 
 impl Subscriber {
     pub(crate) fn take(&mut self) -> Vec<Line> {
-        self.take_with(|(_, line)| Arc::clone(line))
+        self.take_with(|(_, line, _)| Arc::clone(line))
     }
 
     pub(crate) fn events(&mut self) -> Vec<Event> {
-        self.take_with(|(event, _)| event.clone())
+        self.take_with(|(event, ..)| event.clone())
     }
 
     pub(crate) async fn changed(&mut self) -> bool {
@@ -165,15 +175,15 @@ impl Subscriber {
         (evicted > self.cursor).then_some(evicted)
     }
 
-    fn take_with<T>(&mut self, f: impl FnMut(&(Event, Line)) -> T) -> Vec<T> {
+    fn take_with<T>(&mut self, f: impl FnMut(&(Event, Line, bool)) -> T) -> Vec<T> {
         let log = lock(&self.log);
         let cursor = self.cursor;
         let rings = std::iter::once(&log.events).chain(log.texts.values());
         let mut kept: Vec<_> = rings
-            .flat_map(|ring| ring.range(ring.partition_point(|(e, _)| e.seq <= cursor)..))
-            .filter(|(e, _)| matches(&self.filter, e))
+            .flat_map(|ring| ring.range(ring.partition_point(|(e, ..)| e.seq <= cursor)..))
+            .filter(|(e, _, linked)| !(self.own && *linked) && matches(&self.filter, e))
             .collect();
-        kept.sort_unstable_by_key(|(e, _)| e.seq);
+        kept.sort_unstable_by_key(|(e, ..)| e.seq);
         self.cursor = self.cursor.max(log.seq);
         kept.into_iter().map(f).collect()
     }
@@ -243,6 +253,7 @@ mod tests {
     fn text() -> EventKind {
         EventKind::Text {
             text: "chunk".to_owned(),
+            parent_call: None,
         }
     }
 
@@ -388,7 +399,13 @@ mod tests {
         let sub = events.subscribe(EventsParams::default());
         tokio::spawn(async move { sub.stream(&mut out, false).await });
         let text = "x".repeat(1 << 20);
-        events.emit(&named("big"), EventKind::Text { text });
+        events.emit(
+            &named("big"),
+            EventKind::Text {
+                text,
+                parent_call: None,
+            },
+        );
         tokio::task::yield_now().await;
         events.emit(&named("after"), EventKind::Killed);
         let mut lines = tokio::io::BufReader::new(client).lines();

@@ -1,10 +1,7 @@
-//! ACP client mode end to end: `tests/fake_acp.py`, a scripted ACP agent, installed from a fixture
-//! registry and driven through the CLI against a real server.
-//!
-//! The turn with an approval is checked against `tests/golden/acp.txt` (commands, output and the event
-//! log). Regenerate with `just generate` (the tests in `golden.rs`).
 #![cfg(test)]
 
+mod attach;
+mod capabilities;
 #[path = "../common/mod.rs"]
 mod common;
 mod golden;
@@ -14,8 +11,10 @@ mod login;
 mod mcp;
 mod memory;
 mod model;
+mod replay;
 mod restart;
 mod resume;
+mod set;
 mod turn;
 mod usage;
 mod warm;
@@ -131,8 +130,10 @@ fn registry(dir: &Path) -> PathBuf {
     );
     let missing = dir.join("missing.tgz");
     let registry = json!({"version": "1.0.0", "agents": [
-        {"id": "fake", "version": "0.1.0", "distribution": {"binary": binary(&sum)}},
-        {"id": "lister", "version": "0.1.0", "distribution": {"binary": lister}},
+        {"id": "fake", "version": "0.1.0", "name": "Fake Agent", "icon": "https://example.com/fake.svg",
+            "distribution": {"binary": binary(&sum)}},
+        {"id": "lister", "version": "0.1.0", "name": "Lister", "icon": "https://example.com/lister.svg",
+            "distribution": {"binary": lister}},
         {"id": "npx-agent", "version": "1.2.3", "distribution": {"npx": {
             "package": npx, "args": ["--acp"], "env": {"NO_UPDATE": "1"}}}},
         {"id": "no-bin", "version": "1.0.0", "distribution": {"npx": {"package": no_bin}}},

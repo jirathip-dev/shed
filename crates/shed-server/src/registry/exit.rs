@@ -150,6 +150,7 @@ impl Registry {
         let named = name.to_owned();
         Ok((self.saved(entry.info), move || {
             crate::sandbox::remove(&state, &named);
+            crate::uploads::remove(&state, &named);
             for file in files.into_iter().flatten() {
                 fs::remove_file(file).ok();
             }

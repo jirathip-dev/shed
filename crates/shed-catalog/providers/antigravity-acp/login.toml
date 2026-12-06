@@ -1,0 +1,33 @@
+login = '''
+[ $# -gt 0 ] || { echo 'antigravity-acp is not installed; fix: shed agents add antigravity-acp' >&2; exit 1; }
+d=$(mktemp -d) || exit 1
+trap 'rm -rf "$d"' EXIT
+trap 'exit 1' HUP INT TERM
+mkfifo "$d/in" "$d/o" || exit 1
+cat "$d/o" > "$d/out" &
+"$@" < "$d/in" > "$d/o" &
+s=$!
+exec 3> "$d/in"
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":"oauth-personal"}}' >&3
+while kill -0 $s 2>/dev/null && ! grep -Eq '"id": ?2[,}]' "$d/out"; do sleep 1; done
+exec 3>&-
+kill $s 2>/dev/null
+wait
+r=$(grep -E '"id": ?2[,}]' "$d/out")
+case $r in
+  *'"result"'*) echo signed in with Google ;;
+  *) echo "sign-in failed: ${r:-antigravity-acp exited}" >&2; exit 1 ;;
+esac
+'''
+status = 'test -s "${GEMINI_HOME:-$HOME/.gemini}/antigravity-acp/acp_token.json" && echo signed in with Google'
+
+# The login finished on another device (`shed account login --remote`): Google redirects to the host's localhost,
+# so the owner pastes the address the browser could not open and shed fetches it on the host.
+[remote_login]
+link = "https://accounts.google.com/"
+answer = "callback"
+
+# The sign-in a persona's own GEMINI_HOME shares from default_folder: the forced file storage's token.
+[login_share]
+link = ["antigravity-acp/acp_token.json"]

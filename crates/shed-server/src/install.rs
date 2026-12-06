@@ -1,5 +1,3 @@
-//! Installs of shed's own binary and the calling tool's on the main host: find, stage, swap, back and ls.
-
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
@@ -33,10 +31,6 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> RpcError + '_ {
     move |e| RpcError::new(ErrorCode::Io, format!("{}: {e}", path.display()))
 }
 
-/// Refuses unless `tool` and `dest`, each where given, are shed's own binary or `caller`'s named one.
-///
-/// # Errors
-/// `NOT_OWN_BINARY`.
 pub fn own(caller: Option<&Tool>, tool: Option<&str>, dest: Option<&Path>) -> Result<(), RpcError> {
     let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
     let shed = std::env::current_exe().ok().map(|exe| ("shed", exe));
@@ -63,15 +57,22 @@ fn curl(url: &str) -> Result<Vec<u8>, String> {
     ran.status.success().then_some(ran.stdout).ok_or(err)
 }
 
-/// The release's assets from its `SHA256SUMS`.
-///
-/// # Errors
-/// `NO_RELEASE` when it cannot be read.
-pub fn find(src: &Source) -> Result<Release, RpcError> {
-    let sums = curl(&format!("{}/{}/SHA256SUMS", src.releases, src.tag));
-    let sums =
-        sums.map_err(|why| RpcError::new(ErrorCode::NoRelease, format!("{}: {why}", src.tag)))?;
-    let assets = (String::from_utf8_lossy(&sums).lines())
+fn url(src: &Source, file: &str) -> String {
+    let (releases, tag) = (&src.releases, &src.tag);
+    if releases.ends_with("/-/releases") {
+        format!("{releases}/{tag}/downloads/{file}")
+    } else {
+        format!("{releases}/{tag}/{file}")
+    }
+}
+
+fn sums(src: &Source) -> Result<Vec<u8>, RpcError> {
+    let sums = curl(&url(src, "SHA256SUMS"));
+    sums.map_err(|why| RpcError::new(ErrorCode::NoRelease, format!("{}: {why}", src.tag)))
+}
+
+fn release(tag: &str, sums: &[u8]) -> Release {
+    let assets = (String::from_utf8_lossy(sums).lines())
         .filter_map(|l| {
             let (sum, name) = l.split_once(char::is_whitespace)?;
             Some((
@@ -80,10 +81,41 @@ pub fn find(src: &Source) -> Result<Release, RpcError> {
             ))
         })
         .collect();
-    Ok(Release {
-        tag: src.tag.clone(),
+    Release {
+        tag: tag.to_owned(),
         assets,
-    })
+    }
+}
+
+pub fn find(src: &Source) -> Result<Release, RpcError> {
+    Ok(release(&src.tag, &sums(src)?))
+}
+
+fn verify(signers: &Path, sums: &Path, sig: &Path) -> Result<(), String> {
+    let script =
+        "ssh-keygen -Y verify -f \"$1\" -I shed-release -n shed-release -s \"$2\" < \"$3\"";
+    let args = [OsString::from("-c"), script.into(), "sh".into()];
+    let args = args
+        .into_iter()
+        .chain([signers, sig, sums].map(OsString::from));
+    let ran = runner::output("sh", args, &[]).map_err(|e| e.to_string())?;
+    let said = String::from_utf8_lossy(&ran.stderr).trim().to_owned();
+    ran.status.success().then_some(()).ok_or(said)
+}
+
+fn signed(src: &Source, signers: &Path, dest: &Path) -> Result<Release, RpcError> {
+    let text = sums(src)?;
+    let sig = curl(&url(src, "SHA256SUMS.sig"))
+        .map_err(|e| unstaged("signature", format!("SHA256SUMS.sig: {e}")))?;
+    let (sums_at, sig_at) = (beside(dest, ".sums"), beside(dest, ".sig"));
+    let checked = fs::write(&sums_at, &text)
+        .and_then(|()| fs::write(&sig_at, sig))
+        .map_err(|e| e.to_string())
+        .and_then(|()| verify(signers, &sums_at, &sig_at));
+    fs::remove_file(&sums_at).ok();
+    fs::remove_file(&sig_at).ok();
+    checked.map_err(|e| unstaged("signature", e))?;
+    Ok(release(&src.tag, &text))
 }
 
 fn version(exe: &Path) -> Option<String> {
@@ -129,13 +161,15 @@ fn sha256(file: &Path) -> Result<String, String> {
         .to_owned())
 }
 
-fn fetch(p: &Stage, part: &Path) -> Result<(), RpcError> {
+fn fetch(p: &Stage, signers: Option<&Path>, part: &Path) -> Result<(), RpcError> {
     let asset = asset(&p.source.tool);
-    let release = find(&p.source)?;
+    let release = match signers {
+        Some(signers) => signed(&p.source, signers, &p.dest)?,
+        None => find(&p.source)?,
+    };
     let want = release.assets.get(&asset);
     let want = want.ok_or_else(|| unstaged("asset", format!("SHA256SUMS names no {asset}")))?;
-    let url = format!("{}/{}/{asset}", p.source.releases, p.source.tag);
-    let bytes = curl(&url).map_err(|e| unstaged("download", e))?;
+    let bytes = curl(&url(&p.source, &asset)).map_err(|e| unstaged("download", e))?;
     fs::write(part, bytes).map_err(|e| unstaged("download", e))?;
     let got = sha256(part).map_err(|e| unstaged("checksum", e))?;
     if got != *want {
@@ -146,15 +180,21 @@ fn fetch(p: &Stage, part: &Path) -> Result<(), RpcError> {
     is(part, &p.build).map_err(|e| unstaged("version", e))
 }
 
-/// Fetches and checks the release into `dest.new`, leaving the live binary alone.
-///
-/// # Errors
-/// `NO_RELEASE`, `UNSTAGED` naming the failed check (the part file removed), `IO`.
 pub fn stage(p: &Stage) -> Result<Install, RpcError> {
+    stage_with(p, None)
+}
+
+/// [`stage`] with `SHA256SUMS` first checked against its `SHA256SUMS.sig` by `signers`, an `ssh-keygen` allowed-signers file.
+pub fn stage_signed(p: &Stage, signers: &Path) -> Result<Install, RpcError> {
+    stage_with(p, Some(signers))
+}
+
+fn stage_with(p: &Stage, signers: Option<&Path>) -> Result<Install, RpcError> {
     let new = beside(&p.dest, ".new");
     if is(&new, &p.build).is_err() {
         let part = beside(&p.dest, ".new.part");
-        let fetched = fetch(p, &part).and_then(|()| fs::rename(&part, &new).map_err(io(&new)));
+        let fetched =
+            fetch(p, signers, &part).and_then(|()| fs::rename(&part, &new).map_err(io(&new)));
         if fetched.is_err() {
             fs::remove_file(&part).ok();
         }
@@ -163,10 +203,6 @@ pub fn stage(p: &Stage) -> Result<Install, RpcError> {
     Ok(ls(&p.dest))
 }
 
-/// Keeps the live binary as `dest.prev` and renames `dest.new` over it, once `dest.new` answers as `build`.
-///
-/// # Errors
-/// `UNSTAGED` when `dest.new` is not `build`, `IO`.
 pub fn swap(p: &Swap) -> Result<Install, RpcError> {
     if is(&p.dest, &p.build).is_ok() {
         return Ok(ls(&p.dest));
@@ -180,10 +216,6 @@ pub fn swap(p: &Swap) -> Result<Install, RpcError> {
     Ok(ls(&p.dest))
 }
 
-/// Renames `dest.prev` over the live binary, once `dest.prev` answers.
-///
-/// # Errors
-/// `UNSTAGED` when `dest.prev` does not answer, `IO`.
 pub fn back(dest: &Path) -> Result<Install, RpcError> {
     let prev = beside(dest, ".prev");
     if version(&prev).is_none() {
