@@ -20,8 +20,8 @@ or the CLI; the server puts it behind a socket; the binary only parses arguments
 ```
 
 Arrows point at dependencies. `shed-core` depends on no other workspace crate; CI checks it (core/arch's
-`[[layer]]` rules in `.drover/arch.toml`). The other crates (client, catalog, pattern, search, script, accounts,
-secrets) and the layers each may use are listed in `.drover/rules.md`. See [decisions/0001-workspace-layout.md](decisions/0001-workspace-layout.md). ACP agents run
+`[[layer]]` rules in the repo's `arch.toml`). The other crates (client, catalog, pattern, search, script, accounts,
+secrets) and the layers each may use are listed in the repo's `rules.md`. See [decisions/0001-workspace-layout.md](decisions/0001-workspace-layout.md). ACP agents run
 through a bridge inside an ordinary terminal ([decisions/0003-acp-bridge.md](decisions/0003-acp-bridge.md)).
 
 `shed serve` runs on one tokio runtime (at most 4 workers): connections, streams, terminal watchers and the

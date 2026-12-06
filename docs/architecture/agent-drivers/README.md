@@ -4,7 +4,7 @@
 
 Decision: the bridge gets one driver interface. Everything that is not an agent's wire format moves into a lane core shed owns (history, the session list, resume, cancel, model, policy, usage, limits, hibernation, states). ACP becomes one driver; a second one runs an agent's own JSON-lines mode, with Claude as its first provider (a record plus one 130-line file). It is off until a host writes one line in its own `providers/claude.toml`. Anthropic's terms allow it and the three checks pass ([adr.md](adr.md)).
 Slices: (1) split `acp.rs` into the lane core and the ACP driver, no behaviour change, +90; (2) shed's session index, history and resume for every driver, +95; (3) the stream driver with the test fake, +330; (4) the Claude provider, measured and smoke-tested live, +135. Total about +650 lines, so one cap raise from 12,612 to 12,850 (q2159) before slice 1.
-Open questions, answered by the owner in q2159 (all three accepted as recommended): (1) drover and cooee pass shed their own adapter command, so "no drover or cooee change" needs the driver to keep their wrapper and swap only the adapter's part for `claude`: accept (recommended), or change both callers instead? (2) Policy `allow` becomes Claude's bypass mode, which drover's lane settings already ask for, with the lane's hook as the guard: accept (recommended), or auto mode with every prompt refused? (3) shed keeps a session's record and history 30 days after its last turn, and `shed rm` deletes them at once: accept (recommended)?
+Open questions, answered by the owner in q2159 (all three accepted as recommended): (1) the orchestrator and cooee pass shed their own adapter command, so "no orchestrator or cooee change" needs the driver to keep their wrapper and swap only the adapter's part for `claude`: accept (recommended), or change both callers instead? (2) Policy `allow` becomes Claude's bypass mode, which the orchestrator's lane settings already ask for, with the lane's hook as the guard: accept (recommended), or auto mode with every prompt refused? (3) shed keeps a session's record and history 30 days after its last turn, and `shed rm` deletes them at once: accept (recommended)?
 
 The question, the options, the terms and the three checks are in [adr.md](adr.md); the checks' script is
 [check.py](check.py). This file has how it reads, the shapes, the boundaries, the statechart, the map from
@@ -12,7 +12,7 @@ Claude's lines to shed's events, and the slices.
 
 ## How it reads
 
-The owner, on the one host that runs it first. Nothing else changes: not the `run` call, not drover, not
+The owner, on the one host that runs it first. Nothing else changes: not the `run` call, not the orchestrator, not
 cooee.
 
 ```console
@@ -194,7 +194,7 @@ WebSearch = ["fetch", "query"]
 Task = ["think", "description"]
 ```
 
-That table covers every option drover (`settingSources`, `settings`, `strictMcpConfig`) and cooee (those,
+That table covers every option the orchestrator (`settingSources`, `settings`, `strictMcpConfig`) and cooee (those,
 `tools`, `systemPrompt.append`, `systemPrompt.excludeDynamicSections`) pass today. A meta value becomes
 arguments by its JSON type, in the driver, the same for every provider: a string or number is
 `flag value`, `true` is `flag`, `false` and `null` are nothing, a list is `flag a,b,c`, an object is
@@ -204,7 +204,7 @@ One start's command line is `command + (new | resume) + model + policy[p] + mcp 
 caller's wrapper in front. `choose` looks at the last argument of a caller's command only: when it holds
 `adapter` and no white space, it and the `launchers` words right before it are replaced by `command`.
 Anything else (another program, arguments after the adapter, the adapter named inside a script) stays on
-ACP. drover's lane today, and the same lane on the driver:
+ACP. The orchestrator's lane today, and the same lane on the driver:
 
 ```text
 sh -c '<exports, settings copy> && exec "$@"' sh npx -y @agentclientprotocol/claude-agent-acp@0.101.0
@@ -437,7 +437,7 @@ Acceptance of the build, on slice 4:
 - An awake Claude lane on the driver, measured with `scripts/measure-claude-direct.py`'s method (the
   process tree's RSS 2 s after the first turn ends, median of 3), is **at least 100 MB under the adapter
   run with `node`** on the same machine and day. 0006 measured 114 MB.
-- The live smoke, through `shed` with drover's lane command and `--meta`: drover's hook blocks a call
+- The live smoke, through `shed` with the orchestrator's lane command and `--meta`: the orchestrator's hook blocks a call
   under policy `allow`; `shed cancel` mid tool call, then `shed send`, answers on the same session id;
   `shed top`'s `CACHE` on the turn after a hibernation is over 80%; a lane run with `--policy ask` shows
   `session.driver` `acp`.

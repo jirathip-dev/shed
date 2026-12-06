@@ -2743,7 +2743,7 @@
               "null"
             ],
             "additionalProperties": true,
-            "description": "ACP: the session's options, sent unchanged as `_meta` on `session/new` and `session/load`;\nwhich keys exist is the agent's business. Callers: drover (herdsman#923) and cooee."
+            "description": "ACP: the session's options, sent unchanged as `_meta` on `session/new` and `session/load`;\nwhich keys exist is the agent's business. Callers set it per run."
           }
         },
         {
@@ -7788,7 +7788,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "Its name, as its release assets start (`drover`); the last part of `exe`."
+            "description": "Its name, as its release assets start (`orch`); the last part of `exe`."
           },
           "exe": {
             "type": "string",

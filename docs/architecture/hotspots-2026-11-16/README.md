@@ -2,11 +2,11 @@
 
 ## Summary
 
-Decision: most of the 36 files are hot because each holds a table that every feature adds a row to: API methods, error codes, server handlers, commands, doctor rows, tests, fake-agent prompts, doc sections. Each table becomes a folder with one file per row, and the build collects the folder. Three kinds of file are regenerated instead of merged (the dependency lock, the test goldens, the README command table). Large single-purpose files are split by concern. What cannot be split (package manifests, the justfile, drover's own two files) stays whole under a size limit.
+Decision: most of the 36 files are hot because each holds a table that every feature adds a row to: API methods, error codes, server handlers, commands, doctor rows, tests, fake-agent prompts, doc sections. Each table becomes a folder with one file per row, and the build collects the folder. Three kinds of file are regenerated instead of merged (the dependency lock, the test goldens, the README command table). Large single-purpose files are split by concern. What cannot be split (package manifests, the justfile, the orchestrator's own two files) stays whole under a size limit.
 Slices: (0) marks, the bench jobs and the ACP doc split, no code moved: 18 files leave the list; (1) API methods and error codes as files, API types by area; (2) server: one handler file per method, registry and settings by concern; (3) commands and doctor rows as files, README table generated; (4) tests by topic, fake-agent prompts as files, goldens regenerated; (5) terminal and screen by concern.
 Open questions: (1) run slices 1 to 3 before the queued issues that add a method or a command (#209, #217, #218) start (recommended), or after them? (2) Lists come out in file-name order, so the methods in the protocol doc, the commands in the help text and the README table become alphabetical: accept (recommended), or number the files to keep today's order?
 
-Status: proposed (architect lane, 2026-11-21), read on staging `5eb5a7b`. The decision and the `.drover/arch.toml`
+Status: proposed (architect lane, 2026-11-21), read on staging `5eb5a7b`. The decision and the repo's `arch.toml`
 lines: [adr.md](adr.md). File formats and generated code: [shapes.md](shapes.md). Who may call whom:
 [boundaries.md](boundaries.md). #116's slices 3 to 5 (proto, server and CLI by domain) were never built; this
 plan replaces them.
@@ -44,7 +44,7 @@ a fake-agent prompt is `crates/shed/tests/fake_acp/<word>.py`; a test goes in it
 
 ## The 36 files
 
-PRs and update rounds are the issue's (83 merged PRs, 14 days). "shared ≤ N" is drover's mark for a file many
+PRs and update rounds are the issue's (83 merged PRs, 14 days). "shared ≤ N" is the orchestrator's mark for a file many
 PRs touch by nature, held under N lines.
 
 | file | PRs / rounds | why it is hot | after | slice |
@@ -76,7 +76,7 @@ PRs touch by nature, held under N lines.
 | `crates/shed-proto/tests/protocol_doc/terminal.rs` | 6 / 0 | the terminal types' examples | shared ≤ 230 | 0 |
 | `crates/shed/tests/machines.rs` | 6 / 6 | 10 tests in one file | `tests/machines/<topic>.rs` | 4 |
 | `crates/shed/tests/reliability.rs` | 6 / 3 | 16 tests in one file | `tests/reliability/<topic>.rs` | 4 |
-| `.drover/rules.md` | 5 / 1 | drover's file, 30 lines at most by its own rule | shared ≤ 30 | 0 |
+| `rules.md` | 5 / 1 | the orchestrator's file, 30 lines at most by its own rule | shared ≤ 30 | 0 |
 | `crates/shed-core/src/lib.rs` | 5 / 4 | modules and `Error`, 37 lines | shared ≤ 45 | 0 |
 | `crates/shed-server/src/links.rs` | 5 / 4 | one concern; its list of methods moves to the method files in slice 2 | shared ≤ 250 | 0 |
 | `crates/shed-server/src/providers.rs` | 5 / 0 | one concern | shared ≤ 230 | 0 |

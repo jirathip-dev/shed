@@ -86,7 +86,7 @@ Read on staging `a72b30fc`; each file's history read hunk by hunk since 2026-11-
 - 7 files leave the list when this slice merges, 10 when the four open PRs do.
 - `docs/shed.openrpc.json` and `docs/protocol.md` do not change: the types keep their names and text.
   `just generate` writing a difference means the move changed something, and the PR is wrong. `PROTOCOL` stays;
-  drover and cooee build unchanged.
+  the orchestrator and cooee build unchanged.
 - A feature that adds a registry field edits `registry/mod.rs` (shared ≤ 350, 243 lines today, about 25 more
   after this) and no longer `load.rs`.
 - `link.rs` at 100 lines has room for about eight more link facts, `stats.rs` for about ten more measures. At
@@ -94,12 +94,12 @@ Read on staging `a72b30fc`; each file's history read hunk by hunk since 2026-11-
   next feature to a new file when they reach theirs.
 - An open PR that edits `shed-proto/src/machine.rs` takes one update round. Today none does: the branches of
   #638 and #640 touch none of this slice's files, and #645 has no branch yet.
-- `.drover/arch.toml` is 646 lines; the four open slices add 77 and this one 44. Its own limit goes from 760
+- The repo's `arch.toml` is 646 lines; the four open slices add 77 and this one 44. Its own limit goes from 760
   to 820.
 - If `serve.rs` or `load.rs` lands over its limit, the PR sets the limit to the landed size rounded up to the
   next ten and says so in its body, as #491's slices did.
 
-Run here: `drover arch-check --config <today's arch.toml plus the lines below>` on today's tree; see
+Run here: the arch check with `--config <today's arch.toml plus the lines below>` on today's tree; see
 [the result](#check). Not run: the slice itself.
 
 ## Open questions for the owner
@@ -107,13 +107,13 @@ Run here: `drover arch-check --config <today's arch.toml plus the lines below>` 
 1. **The weekly report** (question 2 of #491's ADR; this lane found no answer to it). A report filed while slices of an
    approved plan are open lists their files again and starts an architect lane that can only repeat the plan:
    10 of 17 files today. Should the report leave out a file that an open PR deletes or marks in
-   `.drover/arch.toml`, or the lane be skipped when every listed file is such a file? That is drover's to
+   the repo's `arch.toml`, or the lane be skipped when every listed file is such a file? That is the orchestrator's to
    change, not this repo's. Until then, each such report costs one architect lane.
 
-## The `.drover/arch.toml` lines
+## The `arch.toml` lines
 
 Top-level keys go before the first table: the `shared` list is appended to today's. Tables go below the
-existing ones. The last `[[size]]` table replaces today's limit of 760 for `.drover/arch.toml`. The existing
+existing ones. The last `[[size]]` table replaces today's limit of 760 for the repo's `arch.toml`. The existing
 `[[collect]]` tables for `crates/shed-server/src/registry` and `crates/shed/tests` already cover `load.rs`,
 `io.rs` and `faults.rs`.
 
@@ -166,16 +166,16 @@ paths = ["crates/shed-server/src/events.rs"]
 max_file_lines = 580
 
 [[size]]
-paths = [".drover/arch.toml"]
+paths = ["arch.toml"]
 max_file_lines = 820
 ```
 
 ## Check
 
-`drover arch-check --config <file>` on staging `a72b30fc`, the file being today's `.drover/arch.toml` with the
+The arch check with `--config <file>` on staging `a72b30fc`, the file being today's `arch.toml` with the
 `shared` entries, the `[[collect]]` table and the `[[size]]` tables above added: `arch-check: 2644 files, 0
 violations`, exit 0. That run had four limits tighter than the ones above (`link.rs` 80, `stats.rs` 140,
-`serve.rs` 360, `load.rs` 400) and `.drover/arch.toml`'s own at 860 on a file of 691 lines; it was not run again
+`serve.rs` 360, `load.rs` 400) and the repo's `arch.toml`'s own at 860 on a file of 691 lines; it was not run again
 with the final numbers, since a looser limit adds no violation and the run regenerates every golden (12 minutes
 of builds). So on today's tree every file to be marked is under its limit, a `shared` file may also sit in a
 collected folder, and a `[[collect]]` on a folder that does not exist yet is not a violation.

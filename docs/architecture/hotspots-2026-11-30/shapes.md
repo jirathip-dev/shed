@@ -179,7 +179,7 @@ The two spend tests move here with it.
 | `built_in.rs` | the list of built-in ids and their sources |
 | `host_file.rs`, `app_row.rs` | a host file over a built-in record and a bad one skipped; an app's row over a served record |
 | `pick.rs` | a model and an effort placed for the driver that runs |
-| `probe.rs` | a probe loads no settings, hooks, MCP or session (the test `.drover/rules.md` names) |
+| `probe.rs` | a probe loads no settings, hooks, MCP or session (the test the repo's `rules.md` names) |
 | `status.rs`, `usage.rs`, `balance.rs` | the readers, from each record's own output |
 | `stale_lock.rs`, `execute.rs`, `login_share.rs` | one key each, as today's tests |
 | `limit.rs`, `setup.rs`, `token.rs`, `proxy.rs`, `config_dir.rs`, `env.rs` | the asserts of the three catch-all tests, cut by key |

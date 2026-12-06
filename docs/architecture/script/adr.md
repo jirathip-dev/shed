@@ -14,7 +14,7 @@ the errors, the guard's tables, the limits, the measuring, the tests and the sli
 
 ## The question
 
-A client that drives many terminals pays one round trip per step: drover opens a connection and sends
+A client that drives many terminals pays one round trip per step: the orchestrator opens a connection and sends
 `hello` for every call, a remote call is a whole `shed connect` over SSH, and a lane pays one Bash call per
 step and reads every result in full. The server answers requests one per line but cannot run steps that
 depend on each other, or filter, inside one trip. So: what does a caller send so that N dependent calls and
@@ -46,7 +46,7 @@ engine (the wire shapes, the server's method and loop, the guard, the CLI); the 
   (100). It does the three examples. It does not branch on a result, retry, catch one lane's failure and go
   on, or reshape text, and each of those is a new operation with its own syntax: a language grown by
   accident, in JSON. A model has seen none of it; a wrong path is `null`, not an error with a line. Its
-  natural user is drover, which generates text; the owner's first users are lanes, which write it.
+  natural user is the orchestrator, which generates text; the owner's first users are lanes, which write it.
 - **(c1) an own language** saves a third of (a) by dropping destructuring, template strings and promises.
   The saving is paid in the thing this issue exists to remove: a lane's mistake in a language it met ten
   lines ago is one more round trip.
@@ -97,7 +97,7 @@ engine (the wire shapes, the server's method and loop, the guard, the CLI); the 
   `shed serve`: changing it means editing the service and restarting. The config file's `[script]` table,
   read when a run starts, as `machine.links` reads `[machines]` again.
 - **What the guard is given** is shed's own JSON (method, params, machine, caller), not an agent's hook
-  format: shed names no agent outside `providers/`. drover adapts its lane hook to it.
+  format: shed names no agent outside `providers/`. The orchestrator adapts its lane hook to it.
 - **One guard process for a run, not one for a call.** A process a call is tens of milliseconds (46 ms for
   a Python hook here), so a script of a few hundred guarded calls would spend its deadline in the guard.
   The guard is started at the run's first guarded call and answers one line for each call's line (0.02 ms
@@ -107,7 +107,7 @@ engine (the wire shapes, the server's method and loop, the guard, the CLI); the 
 - **A process a call stays, as a setting, never as a silent fallback.** A guard that is a plain hook (read
   the call, exit 0 or not) is set `guard_per = "call"`. The server never falls back by itself: a per-run
   guard that fails refuses, and each kind under the other's setting refuses too.
-- **What cancels a run.** Not the end of input: drover's remote call runs `shed connect` with the request
+- **What cancels a run.** Not the end of input: the orchestrator's remote call runs `shed connect` with the request
   on stdin, which stops writing at once and then reads the reply. The signal is the peer closing its whole
   socket, which the server can tell apart (below) and asks for once a second while a script runs.
 - **A call starts when called, and a run that returns waits for its calls.** As in JavaScript, and so that
@@ -173,14 +173,14 @@ engine (the wire shapes, the server's method and loop, the guard, the CLI); the 
   for Python here, less for a compiled one), then well under a millisecond a call; reads cost none. Only a
   `guard_per = "call"` guard still costs a process a call.
 - **A guard is a loop now, not a hook.** It must answer every line with that line's id and keep nothing on
-  stdout but answers. drover's guard command is written to that; an existing hook is used with
+  stdout but answers. The orchestrator's guard command is written to that; an existing hook is used with
   `guard_per = "call"`, slowly.
 - **An engine change that moves a count shows in the PR.** `counts.json` is generated and CI fails when it
   is stale, so the cost of every fixed script is reviewed like code. The times are a reviewer's, on a fleet
   host: CI never fails on a clock.
 - **Fail closed is the default everywhere.** Until a host's config names a guard, scripts there read and
   cannot act. That already covers two of the three examples. Writing the `[script]` line on each host is a
-  host change, the owner's or drover's.
+  host change, the owner's or the orchestrator's.
 - **Nothing is rolled back.** What a script did before an error, a limit, the deadline or a cancel stays
   done; a call dropped in flight may or may not have landed. The error names the methods in flight.
 - **Cancelling is prompt on a local socket** (within a second) and over a held link (slice 7 ends the
@@ -193,7 +193,7 @@ engine (the wire shapes, the server's method and loop, the guard, the CLI); the 
   `finally` fails with a message; strings count code points. The skill doc carries the list.
 - **The protocol gains a method**, an addition: an older server answers `NO_SUCH_METHOD`, and
   `shed --on` says to update the shed there.
-- **Later, each its own issue:** drover's guard command and generated scripts; arguments passed beside the
+- **Later, each its own issue:** the orchestrator's guard command and generated scripts; arguments passed beside the
   code; `finally` and `switch` if lanes keep reaching for them.
 
 ## Performance
@@ -243,7 +243,7 @@ ok   refused.js
 0
 ```
 
-**A server can tell a peer that stopped writing from one that is gone.** drover's remote call
+**A server can tell a peer that stopped writing from one that is gone.** The orchestrator's remote call
 (`crates/core/src/shed.rs`, `exchange` and `connect`) passes the request as the stdin of `shed connect`,
 whose relay then shuts down the writing side of its socket, so the end of input must not cancel.
 [peer-closed.py](peer-closed.py) watches a Unix socket as tokio does (macOS 27.2, kqueue; its epoll branch
@@ -302,7 +302,7 @@ None. Decided by the owner on 2026-11-20 (q2649, and the two amendments in the i
 4. **The cap.** 20,300, in PR #205. This revision's 270 more lines leave 215 of its 485 to spare; the sum
    is in README.md, "Slices".
 
-## `.drover/arch.toml`
+## `arch.toml`
 
 This PR adds the layer, lets the server use it, and adds the bans that make "pure" a check; slice 1 adds
 the fixture (`ci/fixtures/arch-script-pure`) that breaks them. The bans on processes, sleeping, the clock

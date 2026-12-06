@@ -24,7 +24,7 @@ key: 3 states x 7 facts = 21 pairs, 10 rows, no gap
 | `fact` | one fact, or several named one by one |
 | `next` | the state after it; `=` stays |
 | `do` | `-` nothing; an action of the flow; `refuse CODE` answers the call with that error; `never` cannot happen, and is logged `unexpected` if it does |
-| `owner` | who owes the next fact: `shed` (this server), `program` (the program in the terminal), `caller` (whoever uses shed: drover, cooee, a person) |
+| `owner` | who owes the next fact: `shed` (this server), `program` (the program in the terminal), `caller` (whoever uses shed: the orchestrator, cooee, a person) |
 | `within` | seconds until the next fact is owed; `every N` runs the action again each N seconds for as long as it stays, with no count; `rest` nothing is owed |
 | `or` | the reason of the `stuck` event when the time runs out; `-` with `rest` and `every` |
 

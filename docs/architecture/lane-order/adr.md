@@ -38,7 +38,7 @@ field in one place? And what happens to the lanes and saved terminals of the rel
   variables once, at its start; hibernating and waking happen inside that process.
 - **One variable is two things.** `$SHED_ACP_HIBERNATE_AFTER` is a host setting in serve's environment, which
   the lane inherits, and `no_hibernate` is sent by overwriting it with `0`.
-- **Neither drover nor cooee reads the lane's command line or these variables**: a grep of one checkout of
+- **Neither the orchestrator nor cooee reads the lane's command line or these variables**: a grep of one checkout of
   each on this host for `acp-bridge` and `SHED_ACP_` finds nothing.
 
 ## Options
@@ -123,7 +123,7 @@ The lanes of the release before:
   first: whichever lands second makes the same edits in the files it finds, in one update round.
 - `machines/acp.rs` asserts the old arguments of a remote lane and changes with them.
 
-Run here: `drover arch-check` on a copy of staging `9dde3ea` with the `[[ban]]` below and a
+Run here: the arch check on a copy of staging `9dde3ea` with the `[[ban]]` below and a
 `HIBERNATE_VAR` line added to `config/mod.rs` exits 1 with 15 findings, all in `launch.rs`, `lane.rs`,
 `drivers/acp.rs` and `drivers/stream.rs`, none in `config/`; without the ban it exits 0. The scratch script
 above. Not run: any of the change itself, the socket script on Linux, and which path a Linux serve names for
@@ -139,7 +139,7 @@ its own binary after a swap.
    once. The other way keeps the seven arguments and six variables readable for one release and needs an
    issue to delete them afterwards.
 
-## The `.drover/arch.toml` lines
+## The repo's `arch.toml` lines
 
 A new table, below the existing `[[ban]]` tables:
 

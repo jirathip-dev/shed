@@ -12,7 +12,7 @@ pub(crate) fn example() -> (Value, Value) {
         }),
         ..ScriptParams::default()
     };
-    let message = "kill refused by the guard: lanes are stopped with drover kill";
+    let message = "kill refused by the guard: lanes are stopped with orch kill";
     let result = ScriptResult {
         error: Some(ScriptError {
             name: "GuardError".into(),

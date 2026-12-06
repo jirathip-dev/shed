@@ -6,7 +6,7 @@ Decision: 10 of the 17 files are already being converted: the last four slices o
 Slices: one, built on this issue: the marks for all 7 files, the API types as a folder, the two functions cut into steps. No behaviour, wire name or test changes.
 Open questions: (1) asked on #491 and still open: should the report leave out a file that an open PR of an approved plan already converts? This lane was started for 10 such files, and will be again next Monday if any of the four PRs is still open.
 
-Status: proposed (architect lane, 2026-12-05), read on staging `a72b30fc`. The decision and the `.drover/arch.toml`
+Status: proposed (architect lane, 2026-12-05), read on staging `a72b30fc`. The decision and the repo's `arch.toml`
 lines: [adr.md](adr.md). File maps, signatures and who may call whom: [shapes.md](shapes.md). It continues
 [the plan of #491](../hotspots-2026-11-30/README.md), which is not repeated here.
 
@@ -81,7 +81,7 @@ resolve as today.
 ## The 17 files
 
 Counts are the issue's: merged PRs / conflict-predicted / update rounds, of 117 merged PRs in 14 days.
-"shared ≤ N" is drover's mark for a file many PRs touch by nature, held under N lines.
+"shared ≤ N" is the orchestrator's mark for a file many PRs touch by nature, held under N lines.
 
 | file | counts | why it is hot | after | by |
 |---|---|---|---|---|
@@ -146,6 +146,6 @@ a shared file at its limit sends the next feature to a new file, and only an ADR
 | 10 | marks for 7 files; `shed-proto`: `machine/` by concern; `shed-server`: `listen` and `Registry::load` in steps | 7 | `--refactor`, on this issue |
 
 It moves about 275 lines and changes the body of two functions. It edits no file the four open slices edit
-except `.drover/arch.toml`, so it waits for none of them (#629 adds one line to `.gatekeeper/config.toml`, which
+except the repo's `arch.toml`, so it waits for none of them (#629 adds one line to `.gatekeeper/config.toml`, which
 this slice only marks). No test is edited, moved or added: the tests of `load.rs` stay where they are and pass
 unchanged, which is the proof that the cut kept behaviour.

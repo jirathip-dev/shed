@@ -2,8 +2,8 @@
 
 ## Summary
 
-Decision: shed gets two crates beside shed-proto. shed-client is the one socket client, blocking and with no async runtime: connect and version check, typed calls for terminals, ACP sessions, streams, agents and machines, one error type. shed-catalog holds the agent records (program, commands, models, model and effort words, limit and sign-in lines), built in and overridable per host and per app. shed's own CLI and server use both first; cooee and drover then delete their copies. One minimum protocol lives in the client, and from protocol 3 a server refuses a request field it does not know, so an old server fails loudly instead of dropping it.
-Slices: (1) the client crate, with shed's CLI and server moved onto it; (2) protocol 3 and the one minimum; (3) the catalog crate and the records' new keys; (4) run takes a model, an effort and an environment; (5) a test server and the skill. Then four adoption issues: cooee client, cooee catalog, drover client, drover catalog. About +690 lines in shed; about 1,050 fewer in cooee and drover, and 424 fewer test lines.
+Decision: shed gets two crates beside shed-proto. shed-client is the one socket client, blocking and with no async runtime: connect and version check, typed calls for terminals, ACP sessions, streams, agents and machines, one error type. shed-catalog holds the agent records (program, commands, models, model and effort words, limit and sign-in lines), built in and overridable per host and per app. shed's own CLI and server use both first; cooee and the orchestrator then delete their copies. One minimum protocol lives in the client, and from protocol 3 a server refuses a request field it does not know, so an old server fails loudly instead of dropping it.
+Slices: (1) the client crate, with shed's CLI and server moved onto it; (2) protocol 3 and the one minimum; (3) the catalog crate and the records' new keys; (4) run takes a model, an effort and an environment; (5) a test server and the skill. Then four adoption issues: cooee client, cooee catalog, orchestrator client, orchestrator catalog. About +690 lines in shed; about 1,050 fewer in cooee and the orchestrator, and 424 fewer test lines.
 Open questions, answered by the owner in q2648 (approved, with the 2026-11-20 amendment): (1) run takes a model, an effort and an environment, so shed builds the agent's command, and the environment's values never leave the server's memory (not in get, agents, events, logs or a hibernated session, each proven by a test). (2) One cap raise to 14,300, in its own cap issue, sized for these slices and the open PR already over. (3) The shed fleet's done check becomes just check.
 
 **Status:** accepted by the owner (q2648: open questions 1, 2 and 3 accepted as recommended, the cap at 14,300
@@ -13,21 +13,21 @@ and the slices: [README.md](README.md).
 ## The question
 
 Three programs speak shed's socket protocol and each wrote its own client: shed's CLI and server
-(`shed_server::Client`, 95 lines), cooee (`shed/`, 887 lines) and drover (`shed.rs`, 349 lines, plus a
+(`shed_server::Client`, 95 lines), cooee (`shed/`, 887 lines) and the orchestrator (`shed.rs`, 349 lines, plus a
 424-line fake server in its tests). Three repos also keep facts about the same agent programs: shed's
-provider records, cooee's `provider.rs` and `providers/` (903 lines), drover's `providers/` (1,165 lines).
+provider records, cooee's `provider.rs` and `providers/` (903 lines), the orchestrator's `providers/` (1,165 lines).
 
 What the copies cost today, all found in the code on 2026-11-20:
 
 - The handshake and its refusal text exist three times (`fn side(hello)` twice, printing the same text), with two
   hand-kept minimum protocols (`SHED_MIN_PROTOCOL`, `shed::MIN_PROTOCOL`, both 1) that no test holds true.
 - The framing of an ACP prompt (`RS`, JSON, newline, after a `working` report) exists in shed's CLI and in
-  cooee; drover starts the `shed` CLI for every prompt and cancel to avoid a third copy.
+  cooee; the orchestrator starts the `shed` CLI for every prompt and cancel to avoid a third copy.
 - Both apps start ACP lanes through the CLI, not the socket, so MCP servers and secrets pass through temp
-  files and a command line. drover finds out whether a host's shed takes `--meta` by reading
+  files and a command line. The orchestrator finds out whether a host's shed takes `--meta` by reading
   `shed help run`, and reads `shed agents --json` in two shapes.
 - The facts disagree: the login command of one agent (`claude auth login` in shed and cooee, `claude /login`
-  in drover), the id of another (`gemini` in cooee, `gemini-acp` in drover), its install command, the
+  in the orchestrator), the id of another (`gemini` in cooee, `gemini-acp` in the orchestrator), its install command, the
   effort lists. Each app also has its own way to turn a model and an effort into words, and neither can
   know which driver the host's record picked, so neither can place them right for the stream driver.
 - Every `RunParams` field shed adds breaks both apps' builds: each writes out every field.
@@ -69,7 +69,7 @@ So: what is the one client, what is the one catalog, where does each sit, and wh
    `Conn` is one connection past the handshake. `Shed` is a server: its socket, a pool of at most four idle
    connections and a call timeout. The typed calls are provided methods of one trait, `Calls`, over one
    required method, so they are written once for a pooled socket and for a transport that carries one
-   exchange per connection (`once`: drover's `ssh host shed connect`). Streams (`events`, `screen.watch`,
+   exchange per connection (`once`: the orchestrator's `ssh host shed connect`). Streams (`events`, `screen.watch`,
    `attach`) are blocking iterators, each on a connection of its own. The crate reads no clock, no
    environment and starts no process: retry loops, autostart and the socket's default path take what they
    need from the caller.
@@ -101,7 +101,7 @@ So: what is the one client, what is the one catalog, where does each sit, and wh
    `model_env`, and `effort` in the stream table. New record: gemini, with one id for both apps.
    `Provider::pick` turns a model and an effort into variables and words for the driver that runs.
    What an app does with an agent stays in the app, keyed by the record's id: cooee's persona setup and its
-   status and usage readers, drover's hook dialects, profile sync, sandbox needs and token proxy. A fact
+   status and usage readers, the orchestrator's hook dialects, profile sync, sandbox needs and token proxy. A fact
    moves into the record when a second repo needs it.
 7. **`run` takes `model`, `effort` and `env`** (open question 1, accepted). The server applies `pick` for the driver
    it chose and gives `env` to the program; `env` stays in memory, like `mcp_servers`: its values are in no `get`, `agents`, `events`, log or hibernated session, and slice 4 proves each with a test. `cmd` stays for a
@@ -135,12 +135,12 @@ So: what is the one client, what is the one catalog, where does each sit, and wh
 - **The cap.** shed is at 13,215 of 13,250. The slices add about 690 (README), so one raise to 14,300
   before slice 1, in its own cap issue, also covering the open PR already over (open question 2, as amended). The fake server is 150 of those; it is test support that ships in
   `src/` because two repos link it.
-- **Left to the apps, each its own issue later:** drover's lane prologue (its variables can go to `env`,
+- **Left to the apps, each its own issue later:** the orchestrator's lane prologue (its variables can go to `env`,
   its two file copies to `exec`, and then it needs no wrapper and no adapter lookup); a `[terminal]` table
-  for drover's terminal launch words, when a second app runs terminal lanes; cooee's status and usage
-  readers as record data, when drover reads them too.
+  for the orchestrator's terminal launch words, when a second app runs terminal lanes; cooee's status and usage
+  readers as record data, when the orchestrator reads them too.
 
-## `.drover/arch.toml`
+## The repo's `arch.toml`
 
 No central list is added, so nothing is frozen. The one list this design touches, the records, stays a
 folder collected by a build script (`crates/shed-catalog/build.rs` globs `providers/*.toml`; the server's

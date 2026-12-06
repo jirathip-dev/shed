@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Tool {
-    /// Its name, as its release assets start (`drover`); the last part of `exe`.
+    /// Its name, as its release assets start (`orch`); the last part of `exe`.
     pub name: String,
     /// Its live binary's absolute path.
     pub exe: PathBuf,

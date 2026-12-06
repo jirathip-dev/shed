@@ -330,4 +330,4 @@ Tests drive the real binary:
   `build.rs` takes `SHED_BUILD` from the environment when set, and `just test` builds it once.
 
 The cap has 490 lines of headroom today (11,155 of 11,645) and this is about +530: the impl lane should
-expect the standard `drover cap` ask. Moving the job texts out of `service.rs` gives about 25 back and is counted (since #238 farrier renders them).
+expect the orchestrator's standard cap ask. Moving the job texts out of `service.rs` gives about 25 back and is counted (since #238 farrier renders them).

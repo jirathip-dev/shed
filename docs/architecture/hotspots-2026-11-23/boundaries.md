@@ -1,7 +1,7 @@
 # Boundaries: who may call whom (#424)
 
 For [adr.md](adr.md). No crate is added and no `[[layer]]` changes: every `may_use` stays as it is. The rules
-below are inside crates. "arch" is `drover arch-check` on `.drover/arch.toml`; "build" is a build script or the
+below are inside crates. "arch" is the arch check on the repo's `arch.toml`; "build" is a build script or the
 compiler.
 
 ## Rows

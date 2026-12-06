@@ -16,17 +16,16 @@ body { background: var(--bg); }
 @media (max-width: 600px) { .file { margin: 0; border-radius: 0; border-width: 1px 0; } .md { padding: 16px; } .md h1 { font-size: 26px; } .top { padding: 10px 16px; } }
 </style>
 <body>
-<div class="top"><span>jirathip-dev / <b>shed</b></span></div>
+<div class="top"><span>guyjrt / <b>shed</b></span></div>
 <article class="file">
   <header>README.md</header>
   <div class="md">
     <h1><img src="shed.svg" alt="">shed</h1>
-    <p>A small runtime that keeps coding-agent terminals alive, reads their screens and reports their state.
-    Every lane docks in a shed and keeps running there, across restarts and machines.</p>
-    <blockquote><b>Status: experimental, unreleased (0.0.0).</b> The v0.1 commands below work; build and install from source with
-    <code>scripts/install.sh</code>. Built to be one runtime option for drover next to herdr.</blockquote>
-    <h2>Why</h2>
-    <p>herdsman drives a fleet of coding agents. It needs only a few things from a terminal runtime:</p>
+    <p><b>A shed out back where your agents work: no UI, just a quiet place to run them side by side over ACP, with any harness. Build your own app on top, as cooee does.</b></p>
+    <p>shed is a headless engine for running many agents side by side (any agent, not only coding ones) and a runtime
+    to build apps on.</p>
+    <blockquote><b>0.x:</b> the CLI and protocol may break between minors; client and server must match.</blockquote>
+    <h2>Why shed</h2>
   </div>
 </article>
 <script>if (location.hash === '#dark') document.documentElement.classList.add('dark');</script>

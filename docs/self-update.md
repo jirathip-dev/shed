@@ -1,7 +1,7 @@
 # Self-update (#161, #638)
 
 shed keeps itself on the newest signed `v<semver>` release of its channel, never a branch head. Nothing else
-installs, upgrades or restarts it: cooee and drover only check that the running build is compatible. The one other
+installs, upgrades or restarts it: cooee and an orchestrator only check that the running build is compatible. The one other
 install path is the manual first install of a release in [releases/install.md](releases/install.md), followed once
 by `shed install`.
 

@@ -2,9 +2,9 @@
 
 ## Summary
 
-Decision: shed keeps the accounts on the main host: one config folder per account, an optional setup token beside it, and what it last read of each account's sign-in and usage. A run names an account or `auto`; shed sets the account's variables itself, picks the account with the most headroom on `auto`, and moves a lane to the next account when it hits a limit. A run on another machine never gets a token: it gets a key made for that one run, and shed's proxy on the main host signs its calls. Every provider fact is a key of the provider's record. This reverses three earlier decisions: shed's "never handles provider credentials", drover #923 and cooee #470.
-Slices: in shed, after the hotspots slices #248 to #250: (1) record keys, readers and redaction; (2) the account store, login, status and remove; (3) a run on a named account; (4) usage, `auto` and the switch on a limit; (5) the token proxy; (6) the machine, file and process APIs drover's split needs; (7) tagged client releases. Then cooee moves its accounts in, then drover. About 2,050 lines added in shed, about 2,200 removed from cooee and drover.
-Open questions: (1) shed switches between accounts of one agent; a chain that crosses agents (Claude, then Codex) stays a cooee card: accept (recommended)? (2) `auto` never picks the `default` login, which is the owner's own config folder: accept (recommended)? (3) the keys need SHA-256: add the `sha2` crate (recommended, drover uses it) or write it in shed? (4) one cap raise of about 2,100 lines in its own cap issue, sized by `drover cap shed` when filed. (5) `account login --token` reads the setup token off the screen and saves it, so nobody pastes one (recommended), or the hand-saved file only?
+Decision: shed keeps the accounts on the main host: one config folder per account, an optional setup token beside it, and what it last read of each account's sign-in and usage. A run names an account or `auto`; shed sets the account's variables itself, picks the account with the most headroom on `auto`, and moves a lane to the next account when it hits a limit. A run on another machine never gets a token: it gets a key made for that one run, and shed's proxy on the main host signs its calls. Every provider fact is a key of the provider's record. This reverses three earlier decisions: shed's "never handles provider credentials", an orchestrator issue and cooee #470.
+Slices: in shed, after the hotspots slices #248 to #250: (1) record keys, readers and redaction; (2) the account store, login, status and remove; (3) a run on a named account; (4) usage, `auto` and the switch on a limit; (5) the token proxy; (6) the machine, file and process APIs the orchestrator's split needs; (7) tagged client releases. Then cooee moves its accounts in, then the orchestrator. About 2,050 lines added in shed, about 2,200 removed from cooee and the orchestrator.
+Open questions: (1) shed switches between accounts of one agent; a chain that crosses agents (Claude, then Codex) stays a cooee card: accept (recommended)? (2) `auto` never picks the `default` login, which is the owner's own config folder: accept (recommended)? (3) the keys need SHA-256: add the `sha2` crate (recommended, the orchestrator uses it) or write it in shed? (4) one cap raise of about 2,100 lines in its own cap issue, sized by the orchestrator's cap check when filed. (5) `account login --token` reads the setup token off the screen and saves it, so nobody pastes one (recommended), or the hand-saved file only?
 
 The question, the options, the decision, what it reverses, its consequences and the `arch.toml` lines:
 [adr.md](adr.md). Types, methods, error codes and record keys: [shapes.md](shapes.md). The security model:
@@ -49,7 +49,7 @@ match event.kind {
 }
 ```
 
-### drover: a lane, on this host or another
+### The orchestrator: a lane, on this host or another
 
 ```toml
 [fleet.shed.role.impl]
@@ -72,13 +72,13 @@ for k in shed.proxy_keys()? { row(&k.id, k.state, &k.terminal, &k.account) }
 shed.proxy_revoke(&id)?;
 ```
 
-### drover: its hosts as shed machines
+### The orchestrator: its hosts as shed machines
 
 ```rust
 shed.machine_add("box", "user@box.example")?;                     // from [hosts.box] machine = "…"; twice is once
 let link = &shed.links()?["box"];
 let offline = link.down_since.is_some_and(|t| now - t > cfg.limits.host_offline_minutes * 60);
-let tags = [link.os.clone(), link.arch.clone()];                  // xcode, docker, webkit stay drover's, by `exec`
+let tags = [link.os.clone(), link.arch.clone()];                  // xcode, docker, webkit stay the orchestrator's, by `exec`
 
 let s = shed.stats(&StatsParams { machine: Some("box".into()), top: Some(3), since })?;
 admit(s.now.mem_free_mb, s.now.load_per_cpu, swap_rate(&s.history), &s.top_cpu);
@@ -187,7 +187,7 @@ over the link no longer shows is ended.
       ▼              ▼
   shed-client ───────────────────────────────────▶ shed-proto
       ▲
-  cooee, drover: shed-client and shed-catalog at one tag; no account, login, usage or proxy code of their own
+  cooee, the orchestrator: shed-client and shed-catalog at one tag; no account, login, usage or proxy code of their own
 ```
 
 | crate | file | holds | may call |
@@ -231,11 +231,11 @@ Nothing below needs a flag day: each step leaves all three programs working.
 | 4 | shed | slice 4: usage, `auto`, the switch | 2 |
 | 5 | cooee | a thread may be on `auto`; the fallback card keeps only its cross-agent options | 3, 4 |
 | 6 | shed | slice 5: the token proxy | 2 |
-| 7 | drover | client on a tag; `[hosts]` become shed machines; probes, `ps` and the secrets file go through shed | 1 |
-| 8 | drover | accounts: the role key, LOGIN_NEEDED from shed, `shed account add --token-file` takes `[proxy] token-file` over, `proxy.rs` and the tunnel are deleted, `hosts keys` reads shed | 4, 6, 7 |
+| 7 | orchestrator | client on a tag; `[hosts]` become shed machines; probes, `ps` and the secrets file go through shed | 1 |
+| 8 | orchestrator | accounts: the role key, LOGIN_NEEDED from shed, `shed account add --token-file` takes `[proxy] token-file` over, `proxy.rs` and the tunnel are deleted, `hosts keys` reads shed | 4, 6, 7 |
 
-Between steps 6 and 8 two proxies exist, drover's and shed's, each with its own token file and port; they do
-not meet. Step 8 deletes drover's in the same PR that switches its lanes, and its docs say #923 is reversed.
+Between steps 6 and 8 two proxies exist, the orchestrator's and shed's, each with its own token file and port; they do
+not meet. Step 8 deletes the orchestrator's in the same PR that switches its lanes, and its docs say its no-accounts decision is reversed.
 
 ## The issues to file
 
@@ -243,14 +243,14 @@ In shed, each blocked on #248 to #250:
 
 | # | title | scope | src lines |
 |---|---|---|---|
-| S1 | accounts 1: record keys, the status and usage readers, `redact` in core | the keys and tables of [shapes.md](shapes.md) in `Provider` and the three records, from cooee's and drover's facts; `read_status`, `read_usage`, `when` with cooee's test cases; `redact` with cooee's tests; `TerminalInfo::redacted` and every read path through it; `docs/accounts/login.md` | +300 |
+| S1 | accounts 1: record keys, the status and usage readers, `redact` in core | the keys and tables of [shapes.md](shapes.md) in `Provider` and the three records, from cooee's and the orchestrator's facts; `read_status`, `read_usage`, `when` with cooee's test cases; `redact` with cooee's tests; `TerminalInfo::redacted` and every read path through it; `docs/accounts/login.md` | +300 |
 | S2 | accounts 2: the store and the lifecycle | crate `shed-accounts` (`store`, `token`, `check`); `account.add`, `ls`, `login`, `status`, `rm`; `shed account`; doctor rows (a token file's mode and age, a signed-out account, setup files); the `accounts` layer and the `.expose()` ban | +500 |
 | S3 | accounts 3: a run on a named account | `RunParams::account`, `env.rs`, the scrub, the refused `env` keys, `TerminalInfo::account`, the `account` event, a wake and a server restart that set the account again; `docs/acp/accounts.md` deleted for `docs/accounts/accounts.md`, which states the reversal; `PROTOCOL` 5 | +200 |
 | S4 | accounts 4: usage, `auto` and the switch on a limit | first a live test that a session copied between two folders loads; the probe's beat, `choice.rs`, limit marks, `session.rs`, the switch in `lane.rs`, the go-on prompt; `docs/acp/lane-states.md` loses "nor switches its account" | +350 |
-| S5 | accounts 5: the token proxy | `keys`, `proxy`, `relay`; `proxy.keys`, `revoke`, `relay`; the forward in `links.rs`; a run on a machine; the key re-pointed on a switch; `account login --token`; the `TcpListener` ban; drover's proxy tests moved | +450 |
-| S6 | shed APIs for drover's split | `file.write` `mode`; `exec` `env`; `Link::down_since`, `hello`, `os`, `arch`, `home`; `Sample`'s new fields, `top`, `machine`; `terminal.procs`; `machine.add`, `machine.rm` | +250 |
+| S5 | accounts 5: the token proxy | `keys`, `proxy`, `relay`; `proxy.keys`, `revoke`, `relay`; the forward in `links.rs`; a run on a machine; the key re-pointed on a switch; `account login --token`; the `TcpListener` ban; the orchestrator's proxy tests moved | +450 |
+| S6 | shed APIs for the orchestrator's split | `file.write` `mode`; `exec` `env`; `Link::down_since`, `hello`, `os`, `arch`, `home`; `Sample`'s new fields, `top`, `machine`; `terminal.procs`; `machine.add`, `machine.rm` | +250 |
 | S7 | release: a tag per client change | the release workflow tags main `client-v<PROTOCOL>.<n>` when `shed-proto`, `shed-client` or `shed-catalog` changed since the last tag; `docs/releases/client.md` | 0 |
-| cap | cap: raise for the accounts slices | one raise, sized by `drover cap shed` on the day | 0 |
+| cap | cap: raise for the accounts slices | one raise, sized by the orchestrator's cap check on the day | 0 |
 
 In cooee:
 
@@ -259,7 +259,7 @@ In cooee:
 | C1 | accounts are shed's | adopt the folders; the sheet, picker and `Logins::home` on `account.*`; a profile's settings go in `meta`, never in the folder variable; delete `accounts.rs`, the login runner and checks, `read_status`, `read_usage`, `cooee accounts`; `docs/accounts.md` and `docs/logins.md` say #470 is reversed |
 | C2 | a thread on `auto` | the thread's account may be `auto`; the `account` event as a thread line; `fallback.rs` keeps the cross-agent card for a `rate-limited` lane and drops the same-agent seats |
 
-In drover:
+In the orchestrator:
 
 | # | title | scope |
 |---|---|---|

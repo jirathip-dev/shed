@@ -165,7 +165,7 @@ Take over the terminal. After the response the server writes a redraw (clear, th
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"attach","params":{"name":"build"}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"drover","state":"running"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
 ```
 
 ### `changes`
@@ -273,7 +273,7 @@ One terminal.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"get","params":{"name":"build"}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"drover","state":"running"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
 ```
 
 ### `handover`
@@ -317,8 +317,8 @@ The handshake; must come first on every connection. Another product, or a protoc
 Renames `<dest>.prev` over the live binary, once `<dest>.prev --version` answers; else `UNSTAGED` and nothing moves. Only shed's own binary or the client's tool, else `NOT_OWN_BINARY`.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"install.back","params":{"dest":"/home/user/.cargo/bin/drover"}}
-{"jsonrpc":"2.0","id":1,"result":{"live":"drover 0.4.0 (4254d78)","prev":null,"staged":null}}
+{"jsonrpc":"2.0","id":1,"method":"install.back","params":{"dest":"/home/user/.cargo/bin/orch"}}
+{"jsonrpc":"2.0","id":1,"result":{"live":"orch 0.4.0 (4254d78)","prev":null,"staged":null}}
 ```
 
 ### `install.find`
@@ -326,8 +326,8 @@ Renames `<dest>.prev` over the live binary, once `<dest>.prev --version` answers
 A release's `SHA256SUMS`, read on the main host; none there yet is `NO_RELEASE`. `tool` must be `shed` or the tool the client named at `hello`, else `NOT_OWN_BINARY`.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"install.find","params":{"releases":"https://github.com/o/drover/releases/download","tag":"build-1a2b3c4","tool":"drover"}}
-{"jsonrpc":"2.0","id":1,"result":{"assets":{"drover-aarch64-apple-darwin":"9f86d081884c7d65"},"tag":"build-1a2b3c4"}}
+{"jsonrpc":"2.0","id":1,"method":"install.find","params":{"releases":"https://example.com/orch/releases/download","tag":"build-1a2b3c4","tool":"orch"}}
+{"jsonrpc":"2.0","id":1,"result":{"assets":{"orch-aarch64-apple-darwin":"9f86d081884c7d65"},"tag":"build-1a2b3c4"}}
 ```
 
 ### `install.ls`
@@ -335,8 +335,8 @@ A release's `SHA256SUMS`, read on the main host; none there yet is `NO_RELEASE`.
 The `--version` line of `<dest>`, `<dest>.new` and `<dest>.prev`. `dest` must be shed's own binary or the tool's the client named at `hello`, else `NOT_OWN_BINARY`.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"install.ls","params":{"dest":"/home/user/.cargo/bin/drover"}}
-{"jsonrpc":"2.0","id":1,"result":{"live":"drover 0.4.0 (4254d78)","prev":null,"staged":null}}
+{"jsonrpc":"2.0","id":1,"method":"install.ls","params":{"dest":"/home/user/.cargo/bin/orch"}}
+{"jsonrpc":"2.0","id":1,"result":{"live":"orch 0.4.0 (4254d78)","prev":null,"staged":null}}
 ```
 
 ### `install.stage`
@@ -344,8 +344,8 @@ The `--version` line of `<dest>`, `<dest>.new` and `<dest>.prev`. `dest` must be
 Downloads `<tool>-<arch>-<os>` to `<dest>.new.part`, checks its sha256 against `SHA256SUMS`, makes it 755, checks that its `--version` contains `build` and renames it to `<dest>.new`; the live binary is untouched. A failed check removes the file and is `UNSTAGED`, naming it (`asset`, `download`, `checksum`, `version`); `build` already staged fetches nothing. Only shed's own binary or the client's tool, else `NOT_OWN_BINARY`.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"install.stage","params":{"build":"1a2b3c4","dest":"/home/user/.cargo/bin/drover","source":{"releases":"https://github.com/o/drover/releases/download","tag":"build-1a2b3c4","tool":"drover"}}}
-{"jsonrpc":"2.0","id":1,"result":{"live":"drover 0.4.0 (4254d78)","prev":null,"staged":"drover 0.4.0 (1a2b3c4)"}}
+{"jsonrpc":"2.0","id":1,"method":"install.stage","params":{"build":"1a2b3c4","dest":"/home/user/.cargo/bin/orch","source":{"releases":"https://example.com/orch/releases/download","tag":"build-1a2b3c4","tool":"orch"}}}
+{"jsonrpc":"2.0","id":1,"result":{"live":"orch 0.4.0 (4254d78)","prev":null,"staged":"orch 0.4.0 (1a2b3c4)"}}
 ```
 
 ### `install.swap`
@@ -353,8 +353,8 @@ Downloads `<tool>-<arch>-<os>` to `<dest>.new.part`, checks its sha256 against `
 Keeps the live binary as `<dest>.prev` (a hard link) and renames `<dest>.new` over it, once `<dest>.new --version` answers with `build`; else `UNSTAGED` and nothing moves. Live already `build`: nothing. Only shed's own binary or the client's tool, else `NOT_OWN_BINARY`.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"install.swap","params":{"build":"1a2b3c4","dest":"/home/user/.cargo/bin/drover"}}
-{"jsonrpc":"2.0","id":1,"result":{"live":"drover 0.4.0 (4254d78)","prev":null,"staged":null}}
+{"jsonrpc":"2.0","id":1,"method":"install.swap","params":{"build":"1a2b3c4","dest":"/home/user/.cargo/bin/orch"}}
+{"jsonrpc":"2.0","id":1,"result":{"live":"orch 0.4.0 (4254d78)","prev":null,"staged":null}}
 ```
 
 ### `keys`
@@ -372,7 +372,7 @@ End the terminal's whole process tree (SIGTERM, then SIGKILL); returns the exite
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"kill","params":{"name":"build"}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":0,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":null,"source":"drover","state":"exited"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":0,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":null,"source":"orch","state":"exited"}}
 ```
 
 ### `label.set`
@@ -381,7 +381,7 @@ Change a terminal's labels, in order: `k=v` sets `k` to `v` and a bare `k` remov
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"label.set","params":{"labels":["title=Fix the flaky test","role"],"name":"build"}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","title":"Fix the flaky test"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"drover","state":"running"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","title":"Fix the flaky test"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
 ```
 
 ### `ls`
@@ -390,7 +390,7 @@ List terminals, by name; `labels` keeps those that carry every given label, `par
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"ls","params":{"labels":{"issue":"7"},"parent":"lead"}}
-{"jsonrpc":"2.0","id":1,"result":[{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"drover","state":"running"}]}
+{"jsonrpc":"2.0","id":1,"result":[{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}]}
 ```
 
 ### `machine.add`
@@ -480,7 +480,7 @@ Remove an exited terminal, its ACP session closed; returns it as it was.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"rm","params":{"name":"build"}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":0,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":null,"source":"drover","state":"exited"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":0,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":null,"source":"orch","state":"exited"}}
 ```
 
 ### `rpc.discover`
@@ -498,7 +498,7 @@ Start a terminal. The terminal's `source` is the running client's `hello` `clien
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"run","params":{"cmd":["make","test"],"cwd":"/home/user/project","keep":true,"labels":{"issue":"7","role":"impl"},"mem_max_mb":4096,"name":"build","parent":{"name":"lead","notify":true}}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"drover","state":"running"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
 ```
 
 ### `screen.watch`
@@ -516,7 +516,7 @@ Run a program in shed's JavaScript subset (the body of an async function, at mos
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"script","params":{"caller":{"role":"orchestrator","terminal":"orchestrator-7"},"code":"await shed.kill({ name: \"impl-190\" });\nreturn \"killed\";","timeout":120.0}}
-{"jsonrpc":"2.0","id":1,"result":{"acting":[{"error":{"code":"GUARD_REFUSED","message":"kill refused by the guard: lanes are stopped with drover kill"},"method":"kill","params":{"name":"impl-190"}}],"calls":1,"error":{"code":"GUARD_REFUSED","column":12,"line":1,"message":"kill refused by the guard: lanes are stopped with drover kill","method":"kill","name":"GuardError"},"logs":[],"ms":21}}
+{"jsonrpc":"2.0","id":1,"result":{"acting":[{"error":{"code":"GUARD_REFUSED","message":"kill refused by the guard: lanes are stopped with orch kill"},"method":"kill","params":{"name":"impl-190"}}],"calls":1,"error":{"code":"GUARD_REFUSED","column":12,"line":1,"message":"kill refused by the guard: lanes are stopped with orch kill","method":"kill","name":"GuardError"},"logs":[],"ms":21}}
 ```
 
 ### `secret.ls`
@@ -570,7 +570,7 @@ Report the terminal's state (`working`, `blocked`, `done` or `error`) with an op
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"state","params":{"name":"build","note":"tests pass","state":"done"}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"reported":{"note":"tests pass","state":"done"},"resources":{"cpu_pct":3,"rss_mb":52},"source":"drover","state":"running"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"reported":{"note":"tests pass","state":"done"},"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
 ```
 
 ### `terminal.input`
@@ -633,7 +633,7 @@ Answer once the reported state is one of `until` (`idle` too, from the `idle_aft
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"wait","params":{"kind":"question","name":"build","output":"^ok \\d+ tests$","timeout":600.0,"until":["done","blocked"]}}
-{"jsonrpc":"2.0","id":1,"result":{"outcome":"matched","terminal":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"records":[{"id":"build/tests","state":"working"}],"reported":{"app":"make","kind":"question","msg":"Overwrite config.toml?","progress":40,"state":"blocked","title":"Docs"},"resources":{"cpu_pct":3,"rss_mb":52},"source":"drover","state":"running"}}}
+{"jsonrpc":"2.0","id":1,"result":{"outcome":"matched","terminal":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"records":[{"id":"build/tests","state":"working"}],"reported":{"app":"make","kind":"question","msg":"Overwrite config.toml?","progress":40,"state":"blocked","title":"Docs"},"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}}
 ```
 
 ## Events

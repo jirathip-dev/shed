@@ -2,13 +2,13 @@
 
 ## Summary
 
-Decision: shed keeps the accounts on the main host: one config folder per account, an optional setup token beside it, and what it last read of each account's sign-in and usage. A run names an account or `auto`; shed sets the account's variables itself, picks the account with the most headroom on `auto`, and moves a lane to the next account when it hits a limit. A run on another machine never gets a token: it gets a key made for that one run, and shed's proxy on the main host signs its calls. Every provider fact is a key of the provider's record. This reverses three earlier decisions: shed's "never handles provider credentials", drover #923 and cooee #470.
-Slices: in shed, after the hotspots slices #248 to #250: (1) record keys, readers and redaction; (2) the account store, login, status and remove; (3) a run on a named account; (4) usage, `auto` and the switch on a limit; (5) the token proxy; (6) the machine, file and process APIs drover's split needs; (7) tagged client releases. Then cooee moves its accounts in, then drover. About 2,050 lines added in shed, about 2,200 removed from cooee and drover.
-Open questions: (1) shed switches between accounts of one agent; a chain that crosses agents (Claude, then Codex) stays a cooee card: accept (recommended)? (2) `auto` never picks the `default` login, which is the owner's own config folder: accept (recommended)? (3) the keys need SHA-256: add the `sha2` crate (recommended, drover uses it) or write it in shed? (4) one cap raise of about 2,100 lines in its own cap issue, sized by `drover cap shed` when filed. (5) `account login --token` reads the setup token off the screen and saves it, so nobody pastes one (recommended), or the hand-saved file only?
+Decision: shed keeps the accounts on the main host: one config folder per account, an optional setup token beside it, and what it last read of each account's sign-in and usage. A run names an account or `auto`; shed sets the account's variables itself, picks the account with the most headroom on `auto`, and moves a lane to the next account when it hits a limit. A run on another machine never gets a token: it gets a key made for that one run, and shed's proxy on the main host signs its calls. Every provider fact is a key of the provider's record. This reverses three earlier decisions: shed's "never handles provider credentials", an orchestrator issue and cooee #470.
+Slices: in shed, after the hotspots slices #248 to #250: (1) record keys, readers and redaction; (2) the account store, login, status and remove; (3) a run on a named account; (4) usage, `auto` and the switch on a limit; (5) the token proxy; (6) the machine, file and process APIs the orchestrator's split needs; (7) tagged client releases. Then cooee moves its accounts in, then the orchestrator. About 2,050 lines added in shed, about 2,200 removed from cooee and the orchestrator.
+Open questions: (1) shed switches between accounts of one agent; a chain that crosses agents (Claude, then Codex) stays a cooee card: accept (recommended)? (2) `auto` never picks the `default` login, which is the owner's own config folder: accept (recommended)? (3) the keys need SHA-256: add the `sha2` crate (recommended, the orchestrator uses it) or write it in shed? (4) one cap raise of about 2,100 lines in its own cap issue, sized by the orchestrator's cap check when filed. (5) `account login --token` reads the setup token off the screen and saves it, so nobody pastes one (recommended), or the hand-saved file only?
 
 **Status:** accepted by the owner (#256); the five open questions take the recommendations above (the issue's
 amendment of 2026-11-21: `sha2` for the key hashes, `--token` reads the token off the redacted screen).
-Proposed by the architect lane, 2026-11-22, read on shed `a1f3716`, drover staging `0dcf23a0f` and cooee
+Proposed by the architect lane, 2026-11-22, read on shed `a1f3716`, the orchestrator's staging `0dcf23a0f` and cooee
 staging `08e6fd2ad`. How the callers read, the API, the statecharts, the boundaries, the migration and the
 issues: [README.md](README.md). Types and record keys: [shapes.md](shapes.md). The security model:
 [security.md](security.md).
@@ -21,7 +21,7 @@ Three repos each own a part of "which login does this agent run on", and each wr
   terminal with a redacted screen (`login.rs` and `login/`, about 1,200 lines), the usage probe and its parser
   (`claude -p /usage`, read in `providers/claude.rs`), and the fallback card (`hub/fallback.rs`, 212 lines). A
   fleet engine was to get an account through `cooee accounts env` (#470).
-- **drover** has no accounts (#923): a lane runs on the host's own login, and a usage limit or a sign-out holds
+- **The orchestrator** has no accounts: a lane runs on the host's own login, and a usage limit or a sign-out holds
   the whole host until the owner signs in and turns it back on. For other hosts it has a token proxy
   (`proxy.rs`, 492 lines): `hsk-` keys kept as sha256, `[proxy] token-file`, the OAuth beta header, an `ssh -R`
   tunnel per host on a fixed port, and a script that kills whatever holds that port on the far side.
@@ -39,8 +39,8 @@ another machine sign in without holding a token?
 
 | | option | verdict |
 |---|---|---|
-| A | Leave it: cooee's accounts, drover's host login | two programs, two answers to "is this account capped"; a drover lane cannot use a second account |
-| B | cooee serves accounts to drover (`cooee accounts env`, #470) | drover would need cooee running to start a lane; shed still cannot switch a lane it runs |
+| A | Leave it: cooee's accounts, the orchestrator's host login | two programs, two answers to "is this account capped"; an orchestrator lane cannot use a second account |
+| B | cooee serves accounts to the orchestrator (`cooee accounts env`, #470) | the orchestrator would need cooee running to start a lane; shed still cannot switch a lane it runs |
 | C | **shed owns them: folders, login, status, usage, choice** | chosen (the owner's decision 1, 2, 4, 5) |
 
 **What an account is**
@@ -63,7 +63,7 @@ another machine sign in without holding a token?
 
 | | option | verdict |
 |---|---|---|
-| J | drover's way: `ssh -R` of one fixed TCP port on both sides | after a dropped link the far port is often still held; drover kills its holder, with `sudo` when needed |
+| J | the orchestrator's way: `ssh -R` of one fixed TCP port on both sides | after a dropped link the far port is often still held; the orchestrator kills its holder, with `sudo` when needed |
 | K | The proxy listens on the network | a token-signing port open to the network |
 | L | **The shed on the machine owns a loopback port and relays it to a socket that `ssh` forwards to the main host's proxy socket** | chosen: the port agents were given outlives a dropped link, the forward gets a fresh socket path each time, and the main host opens no TCP port |
 
@@ -78,7 +78,7 @@ another machine sign in without holding a token?
 
 | | option | verdict |
 |---|---|---|
-| O | The caller picks from `account.ls` and restarts its lane on a limit | cooee and drover would each write the ranking and the restart |
+| O | The caller picks from `account.ls` and restarts its lane on a limit | cooee and the orchestrator would each write the ranking and the restart |
 | P | **shed picks on `auto` and switches the lane itself** | chosen (decision 4): it already stops and reloads a session for hibernation |
 | Q | Switch by starting a new session with a summary of the old one | what cooee's card does across agents; inside one agent the session itself can move |
 
@@ -111,8 +111,8 @@ another machine sign in without holding a token?
 7. **Provider facts are record keys**: login, status and how to read it, the usage command and its markers,
    the limit and reset markers, the token command, the config folder variable, the proxy table, the files of a
    setup and of a session. A provider is one `.toml` file as long as its usage times are in a form `when`
-   reads. cooee and drover keep policy: drover its guard `meta` and hooks, cooee its asks.
-8. **The APIs drover's split needs** ship beside it: `file.write`'s `mode`, `Link::down_since` and the
+   reads. cooee and the orchestrator keep policy: the orchestrator its guard `meta` and hooks, cooee its asks.
+8. **The APIs the orchestrator's split needs** ship beside it: `file.write`'s `mode`, `Link::down_since` and the
    machine's facts, the new `machine.stats` fields with `top` and `machine`, `terminal.procs`, `machine.add`
    and `machine.rm`, `exec`'s `env`, and a tag on every client change.
 
@@ -123,10 +123,10 @@ What this reverses, said plainly:
   shed stores no OAuth credential of its own, refreshes nothing, and never reads inside an account folder
   except the record's `setup_files` and `session_files`, and its `credentials.file`, read only to hash it for
   the drift check against the keychain item. The file is rewritten in slice 3.
-- **drover #923: "drover has no account layer. Lanes run on the host's own login."** Reversed. A role or a
+- **An orchestrator issue: "the orchestrator has no account layer. Lanes run on the host's own login."** Reversed. A role or a
   fleet sets `account = "<name>"` or `"auto"`, and a limit or a sign-out is an account's state, read from shed,
   not a hold on the host. The role key `account` comes back; `accounts`, `fallback` and `[accounts]` stay
-  retired. drover's `proxy.rs` is deleted.
+  retired. The orchestrator's `proxy.rs` is deleted.
 - **cooee #470: "cooee owns its accounts"**, with `cooee accounts env` as the helper for a fleet engine.
   Reversed. shed adopts cooee's folders in place, cooee's sheet and picker call shed, and the helper, the
   account store, the login runner, the usage parser and the same-agent part of the fallback chain are deleted.
@@ -150,7 +150,7 @@ What this reverses, said plainly:
   account names it.
 - The `default` account is still the owner's own folder, so a lane on it is guarded by the caller's `meta`
   alone, exactly as now. A named account's folder cannot hold a setup at all.
-- drover's rule "no rest timers" goes: an account has `limited_until`, and drover waits on it.
+- The orchestrator's rule "no rest timers" goes: an account has `limited_until`, and the orchestrator waits on it.
 - The usage probe starts the CLI once per account per five minutes while that account has a run.
 
 ## Hot files
@@ -170,7 +170,7 @@ What this ADR adds:
 - **Records** stay one file per provider in `crates/shed-catalog/providers/`, collected by `build.rs` as today.
 - **The new crate** has one file per concern, listed in [README.md](README.md), so the slices do not share one.
 
-The `.drover/arch.toml` lines. Slice 1 adds:
+The repo's `arch.toml` lines. Slice 1 adds:
 
 ```toml
 [[collect]]

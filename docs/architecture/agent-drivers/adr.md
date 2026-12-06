@@ -4,7 +4,7 @@
 
 Decision: the bridge gets one driver interface. Everything that is not an agent's wire format moves into a lane core shed owns (history, the session list, resume, cancel, model, policy, usage, limits, hibernation, states). ACP becomes one driver; a second one runs an agent's own JSON-lines mode, with Claude as its first provider (a record plus one 130-line file). It is off until a host writes one line in its own `providers/claude.toml`. Anthropic's terms allow it and the three checks pass (below).
 Slices: (1) split `acp.rs` into the lane core and the ACP driver, no behaviour change, +90; (2) shed's session index, history and resume for every driver, +95; (3) the stream driver with the test fake, +330; (4) the Claude provider, measured and smoke-tested live, +135. Total about +650 lines, so one cap raise from 12,612 to 12,850 (q2159) before slice 1.
-Open questions, answered by the owner in q2159 (all three accepted as recommended): (1) drover and cooee pass shed their own adapter command, so "no drover or cooee change" needs the driver to keep their wrapper and swap only the adapter's part for `claude`: accept (recommended), or change both callers instead? (2) Policy `allow` becomes Claude's bypass mode, which drover's lane settings already ask for, with the lane's hook as the guard: accept (recommended), or auto mode with every prompt refused? (3) shed keeps a session's record and history 30 days after its last turn, and `shed rm` deletes them at once: accept (recommended)?
+Open questions, answered by the owner in q2159 (all three accepted as recommended): (1) the orchestrator and cooee pass shed their own adapter command, so "no orchestrator or cooee change" needs the driver to keep their wrapper and swap only the adapter's part for `claude`: accept (recommended), or change both callers instead? (2) Policy `allow` becomes Claude's bypass mode, which the orchestrator's lane settings already ask for, with the lane's hook as the guard: accept (recommended), or auto mode with every prompt refused? (3) shed keeps a session's record and history 30 days after its last turn, and `shed rm` deletes them at once: accept (recommended)?
 
 **Status:** accepted by the owner (q2159: open questions 1, 2 and 3 accepted as recommended; cap 12,850). Supersedes [0006](../../decisions/0006-claude-direct.md)'s "stay on the adapter".
 Usage, shapes, boundaries, the statechart, the event map and the slices: [README.md](README.md).
@@ -19,7 +19,7 @@ client uses, and do it in a shape where the next agent is one record and one sma
 bridge?
 
 What changed since 0006: shed already writes each lane's history itself (`acp/<name>.jsonl`); no client
-passes `resume` or calls `agents sessions` (drover, cooee, 2026-11-19); `claude` 2.1.327 documents every
+passes `resume` or calls `agents sessions` (the orchestrator, cooee, 2026-11-19); `claude` 2.1.327 documents every
 flag a lane without interactive approvals needs; and the owner decided that cancel and a model switch may
 stop the process and resume, as a hibernation wake does.
 
@@ -48,7 +48,7 @@ Inside C:
 - **Whose turn a `result` ends.** A resumed process can print a `result` before it reads the prompt (seen:
   a background command of the stopped process being tidied up). `--replay-user-messages` echoes each
   prompt as it is taken, so a turn's end only counts after its echo.
-- **The caller's own adapter command** (open question 1). drover runs
+- **The caller's own adapter command** (open question 1). The orchestrator runs
   `run --acp claude-acp -- sh -c '<exports, settings copy> && exec "$@"' sh npx -y …claude-agent-acp@…`
   and cooee `-- env K=V … <the installed adapter>`. Ignoring the command loses their environment;
   honouring it keeps the adapter. Chosen: the record names the adapter (`adapter`, `launchers`); when a
@@ -164,7 +164,7 @@ below is the script's, with the session ids shortened. Each run starts with
 stopped as `kill_tree` does (SIGTERM, SIGHUP after 100 ms, SIGKILL at 2 s).
 
 **A lane's hooks run under both policies' flags.** The scratch folder's `.claude/settings.local.json`
-(where drover puts its hook) has `PreToolUse`, `PostToolUse` (both on Bash), `UserPromptSubmit` and
+(where the orchestrator puts its hook) has `PreToolUse`, `PostToolUse` (both on Bash), `UserPromptSubmit` and
 `Stop`; the hook logs each call and exits 2 on a command holding `forbidden`. The prompt asks for
 `touch allowed.txt`, then `touch forbidden.txt` (deny: `touch denied.txt`).
 
@@ -228,7 +228,7 @@ ID", exit 1) and starts with `--session-id` again; and SIGINT mid tool call ends
 Turn 5 is the model switch: `init.model` is `claude-haiku-5-5` and the conversation is written to the
 cache again, as Claude's docs say of any model switch. It costs the same under the adapter.
 
-## `.drover/arch.toml`
+## The repo's `arch.toml`
 
 No lines to add. The one list this design could have grown, the table of parsers by name, is collected by
 the build step that already collects the records (`crates/shed-server/build.rs` globs

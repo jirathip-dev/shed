@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
-use crate::machine::{DROVER, install};
+use crate::machine::{ORCH, install};
 
 pub(crate) fn example() -> (Value, Value) {
-    (json!({"dest": DROVER}), install(None))
+    (json!({"dest": ORCH}), install(None))
 }

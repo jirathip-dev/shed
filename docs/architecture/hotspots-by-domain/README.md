@@ -2,7 +2,7 @@
 
 ## Summary
 
-Decision: the three append-only docs (changelog, protocol doc, OpenRPC file) become fragment-fed generated files that drover regenerates instead of merging; the protocol prose gets one source, the API types' own docs; then the four per-layer monoliths (proto types, server entry, registry, CLI entry) are split into per-domain modules behind unchanged public paths.
+Decision: the three append-only docs (changelog, protocol doc, OpenRPC file) become fragment-fed generated files that the orchestrator regenerates instead of merging; the protocol prose gets one source, the API types' own docs; then the four per-layer monoliths (proto types, server entry, registry, CLI entry) are split into per-domain modules behind unchanged public paths.
 Slices: (1) changelog fragments, generated marks, CI base ref; (2) protocol doc rendered from the type docs, its test split by domain; (3) shed-proto by domain; (4) shed-server: serve loop, handlers, client, registry by concern; (5) the CLI by domain.
 Open questions: should slices 3 to 5 be three follow-up issues, one per crate, queued refactor and serial (recommended), or built in this PR after slices 1 and 2?
 
@@ -75,7 +75,7 @@ and the next `## [` with the fragments grouped by kind in that order and sorted 
 name does not match the grammar fails it. With `--release <version>` it writes `## [<version>] - <date>`
 instead and removes the fragments. Both are idempotent.
 
-The arch config, `.drover/arch.toml`, top-level keys before the first table:
+The arch config, the repo's `arch.toml`, top-level keys before the first table:
 
 ```toml
 generated = ["CHANGELOG.md", "docs/protocol.md", "docs/shed.openrpc.json"]
@@ -140,13 +140,13 @@ submodule. `files.rs` is the only server handler with no registry; it keeps `Com
 ```
 
 The generated docs have one state: equal to what `generate` writes. A PR that leaves them stale fails
-`drover arch-check`, which restores the file; an update round reruns `generate` instead of merging.
+the arch check, which restores the file; an update round reruns `generate` instead of merging.
 
 ## Slices
 
 | # | what | files | src lines | mark |
 |---|---|---|---|---|
-| 1 | fragments, generated marks, CI base ref | `changelog.d/`, `scripts/changelog.py`, `justfile`, `.drover/arch.toml`, `ci.yml`, `CONTRIBUTING.md` | 0 | this PR |
+| 1 | fragments, generated marks, CI base ref | `changelog.d/`, `scripts/changelog.py`, `justfile`, the repo's `arch.toml`, `ci.yml`, `CONTRIBUTING.md` | 0 | this PR |
 | 2 | prose into `///`, doc test by domain | `shed-proto/src/lib.rs`, `tests/protocol_doc/{main,terminal,acp,machine,screen,render}.rs`, the two generated docs | about +30 | this PR |
 | 3 | shed-proto by domain | `shed-proto/src/{lib,terminal,events,acp,screen,machine}.rs` | about +45 | follow-up, `--refactor --serial` |
 | 4 | shed-server by concern | `shed-server/src/{lib,serve,terminal,files,client}.rs`, `registry/` | about +75 | follow-up, `--refactor --serial` |
@@ -156,7 +156,7 @@ Order matters: 1 and 2 first, because they end the three biggest conflict source
 because the generated marks make the later moves' doc churn free. Each of 3 to 5 is one mechanical move
 reviewed with `git diff --color-moved=dimmed-zebra`; its PR body states that `cargo test --workspace` lists
 the same tests passing before and after. The cap has 233 lines of headroom today; the last move may need
-the standard `drover cap` ask, and nothing here adds behaviour.
+the standard `orch cap` ask, and nothing here adds behaviour.
 
 Existing fixtures that break the arch check (`ci/fixtures/arch-*`) need no change; slice 1 adds one
 fixture, a stale generated file, so `just arch` proves the new check bites, as the other gates do.

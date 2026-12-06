@@ -73,7 +73,7 @@ pub struct RunParams {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_servers: Vec<Value>,
     /// ACP: the session's options, sent unchanged as `_meta` on `session/new` and `session/load`;
-    /// which keys exist is the agent's business. Callers: drover (herdsman#923) and cooee.
+    /// which keys exist is the agent's business. Callers set it per run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<serde_json::Map<String, Value>>,
     /// ACP: never hibernate the agent when idle.

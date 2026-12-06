@@ -247,7 +247,7 @@ shed (cli) ──► shed-server ──► shed-core
 | `shed::code` | the `code` subcommands | `shed-server` (its `search` re-export for `text`) |
 
 `shed-search` and `shed-pattern` never use `shed-core` or `shed-server`, start no process, read no clock and
-no environment, and write nothing. `.drover/arch.toml` holds that (the ADR ends with the lines); their
+no environment, and write nothing. The repo's `arch.toml` holds that (the ADR ends with the lines); their
 `Cargo.toml` files hold the rest, since neither depends on tokio.
 
 ## One query's run

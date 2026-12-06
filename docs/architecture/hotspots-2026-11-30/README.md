@@ -6,7 +6,7 @@ Decision: 15 of the 26 files were decided by the plan approved on 2026-11-29 (#4
 Slices: (0) docs, tests and marks, no product code: 7 files leave the list; then the lists: (1) event kinds, (2) record keys, (3) record parts, (4) each method's script class and example, (5) client calls, (6) account actions; then the large files by concern: (7) API types, (8) accounts, (9) the run path.
 Open questions: (1) slices 1 to 9 each need their own issue, as #246's had and #424's did not: file all nine now, in this order (recommended), or name the ones to drop? (2) the weekly report will list these files until their slice merges: should a report whose files this plan covers skip its architect lane?
 
-Status: proposed (architect lane, 2026-12-04), read on staging `a10e7870`. The decision and the `.drover/arch.toml`
+Status: proposed (architect lane, 2026-12-04), read on staging `a10e7870`. The decision and the repo's `arch.toml`
 lines: [adr.md](adr.md). File formats and file maps: [shapes.md](shapes.md). Who may call whom:
 [boundaries.md](boundaries.md). It continues [the plan of 2026-11-23](../hotspots-2026-11-23/README.md): what that
 plan decided is not repeated here, only what changed since.
@@ -70,7 +70,7 @@ record part, a run option, a probe.
 
 Counts are the issue's: merged PRs / conflict-predicted / update rounds, of 114 merged PRs in 14 days. "#424" in
 the last column but one means the plan of 2026-11-23 decided it and today's code agrees; what changed is named.
-"shared ≤ N" is drover's mark for a file many PRs touch by nature, held under N lines.
+"shared ≤ N" is the orchestrator's mark for a file many PRs touch by nature, held under N lines.
 
 | file | counts | why it is hot | after | slice |
 |---|---|---|---|---|

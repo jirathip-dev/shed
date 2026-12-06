@@ -9,14 +9,14 @@ mirror replacement, re-tag and the public flip are **Owner steps** at the end.
 Scanned on 2026-12-05, forge `staging` at `0abbe46`, forge `main` and GitLab `main` at `a38e161`, GitLab `staging` at
 `99c370e`.
 
-- `drover hygiene scan shed` and `drover hygiene check shed --base <root>` (both roots, `6c436af` and the notes root
-  `5983b53`) print `jirathip-dev/shed is private: nothing to check` and exit 0: drover skips a private repo, so they
+- The orchestrator's hygiene scan and hygiene check (both roots, `6c436af` and the notes root
+  `5983b53`) print that the repo is private, nothing to check, and exit 0: they skip a private repo, so they
   cannot be the evidence until the repo is public.
 - So every ref of both remotes was fetched into one scratch bare repo (forge: 18 heads, 109 tags, 242 `refs/pull/*`,
   `refs/notes/why`; GitLab: 2 heads, 108 tags; 1099 commits, 14604 objects) and every commit message and text blob was
-  run through a line-by-line copy of drover's `PUBLIC_LEAK` rule (the hygiene module in drover's core crate, `Check::find`):
-  home paths (`/Users/<x>`, `/home/<x>` except the `/home/user` placeholder), drover's state and orchestrator folders,
-  session ids (a UUID that names a file in a session folder or sits in drover's event log, and is not already on
+  run through a line-by-line copy of the orchestrator's `PUBLIC_LEAK` rule (its hygiene module, `Check::find`):
+  home paths (`/Users/<x>`, `/home/<x>` except the `/home/user` placeholder), the orchestrator's state and thread folders,
+  session ids (a UUID that names a file in a session folder or sits in the orchestrator's event log, and is not already on
   staging), fleet host names in host context, and the fleet's 8 `private_names` (a whole word, any case).
 - Issue, comment and PR text: the fleet's local tracker (32 issues, 21 comments, 27 PRs, from #600 on) through the same
   rule. The issues and PRs from before #600 live on the private GitHub repo, which the lane cannot read (no `gh`) and
@@ -28,7 +28,7 @@ Scanned on 2026-12-05, forge `staging` at `0abbe46`, forge `main` and GitLab `ma
 |---|---|---|---|---|
 | 1 | `home-path` (a placeholder home folder other than `/home/user`, in the fake provider record's `source`) | `crates/shed-proto/tests/protocol_doc/examples/agents.rs:49` (moved there from `acp.rs` by #621) and its generated copy `docs/protocol.md:141` on forge `staging`; `acp.rs:242`, `protocol.md:105` on `main`; `acp.rs:278`, `protocol.md:132` on GitLab `staging` | `88af179` / `73af884` (#129, #142, 2026-11-17); 73 commits change `acp.rs` and 203 change `protocol.md` with it in | every head on the forge (18) and GitLab (2), all 109 tags on the forge and all 108 on GitLab, 178 of the 242 `refs/pull/*` |
 | 2 | `home-path` (the owner's own home folder: absolute worktree and build-folder paths in a gatekeeper baseline) | lines 1-3 of the rust-complexity baseline file in the gatekeeper baseline folder | `dfae228` (#413, 2026-11-28); the next commit, `7eedbd4`, deleted the file | forge `refs/pull/414/head` only: on no branch, tag or GitLab ref |
-| 3 | `session-path` (drover's state folder, in a Python snippet that opens its `state.db`) | `docs/decisions/seed-session-count.md:170` | `a923978` (#609, 2026-12-04) | forge `staging`, `issue-618`, `issue-619`, `issue-621`, `issue-622`, `issue-625`, `issue-626`, `wip/shed-impl-484-*`, tag `build-staging-c75cca1` (forge only); not on GitLab yet |
+| 3 | `session-path` (the orchestrator's state folder, in a Python snippet that opens its `state.db`) | `docs/decisions/seed-session-count.md:170` | `a923978` (#609, 2026-12-04) | forge `staging`, `issue-618`, `issue-619`, `issue-621`, `issue-622`, `issue-625`, `issue-626`, `wip/shed-impl-484-*`, tag `build-staging-c75cca1` (forge only); not on GitLab yet |
 
 Commit `16713b3` (#610), the one the mirror refused (`home-path at commit 16713b3: nothing pushed`), is leak 1: it
 rewrites both `acp.rs` (the line is `:284` there) and `docs/protocol.md` (`:141`), and the mirror checks every file a
@@ -41,7 +41,7 @@ No hits, said plainly:
 - `host`: none (the fleet's host names never appear in host context: `@`, `ssh `, `--host`, `hosts.`, `<name>:`,
   `<name>.<x>`).
 - `session-id`: none. The 132 distinct UUIDs in the history and messages name no file in the session folders and none
-  is in drover's databases.
+  is in the orchestrator's databases.
 - Commit messages: none of any pattern. Author and committer addresses are GitHub `noreply` and `@localhost` ones.
 - Notes (`refs/notes/why`, 152 notes): none; the ref is forge-only and the mirror does not push it.
 
@@ -53,9 +53,9 @@ pattern from matching itself, so this page passes the hygiene check.
 
 ```text
 regex:/hom[e]/me/==>/home/user/
-regex:/User[s]/[^/\s]+/\.local/share/drover/work/shed/[^/\s]+/==>
+regex:/User[s]/[^/\s]+/\.local/share/[^/\s]+/work/shed/[^/\s]+/==>
 regex:/User[s]/[^/\s]+/==>/home/user/
-regex:\.local/state/drover[/]state\.db==><drover-state>/state.db
+regex:\.local/state/[^/\s]+[/]state\.db==><orchestrator-state>/state.db
 ```
 
 - Line 1 fixes leak 1 and 1a: `/home/user` is the placeholder `CONTRIBUTING.md` asks for. `docs/protocol.md` is
@@ -215,7 +215,7 @@ nothing (macOS `grep` has no `-P`, so messages go through `git log -P --grep`). 
 ```sh
 cd shed-rewrite.git
 HOME_RE='/(users|home)/(?!user(?!\w))\w'
-STATE_RE='\.local/state/drover/\w'
+STATE_RE='\.local/state/\w+/state\.db'
 H=$(paste -sd'|' ../hosts.txt)
 HOST_RE="(@|ssh |--host[ =]|hosts\.)($H)\b|\b($H)(:\S|\.[a-z0-9])"
 
@@ -228,18 +228,18 @@ UUID_RE='\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b'
 { git grep -h -o -i -P "$UUID_RE" $(git rev-list --all) --; git log --all --format=%B | perl -lne "print for /$UUID_RE/gi"; } \
   | tr A-F a-f | sort -u > ../uuids.txt
 find ~/.claude/projects "$HOME/Library/Application Support/shed/accounts" -maxdepth 6 | LC_ALL=C grep -i -F -f ../uuids.txt
-DROVER_STATE=~/.local/state/drover
-sqlite3 -readonly "$DROVER_STATE"/state.db \
+ORCH_STATE="<the orchestrator's state folder>"
+sqlite3 -readonly "$ORCH_STATE"/state.db \
   "select json_extract(json, '$.session') from events where json_extract(json, '$.session') is not null" \
   | tr A-F a-f | sort -u | comm -12 - ../uuids.txt
 
 git worktree add --detach ../verify-staging staging
-(cd ../verify-staging && DROVER_PRIVATE_NAMES="$(cat ../names.txt)" drover hygiene check --base 6c436af)
+(cd ../verify-staging && ORCH_PRIVATE_NAMES="$(cat ../names.txt)" orch hygiene check --base 6c436af)
 ```
 
 The last command must print `0 hit(s) of 8 private name(s)` and exit 0. Run it from the owner's shell, not a lane:
-inside a lane drover takes the fleet from the lane and skips the private repo. Once the mirror is public,
-`drover hygiene scan shed` and `drover hygiene check shed --base 6c436af` check it for real; both must come back clean.
+inside a lane the orchestrator takes the fleet from the lane and skips the private repo. Once the mirror is public,
+the orchestrator's hygiene scan and hygiene check (`--base 6c436af`) check it for real; both must come back clean.
 
 After the push, the same `git grep` / `git log` lines run on a fresh `git clone --mirror` of the forge and of GitLab.
 
@@ -249,8 +249,8 @@ The owner runs these; no lane does. Run them when no shed PR is open and no lane
 every branch head, so an open PR's head and its review verdicts no longer match, and a lane's local commits sit on old
 history.
 
-1. **Quiet the fleet.** `drover pause shed`; land or close the open PRs; `drover status shed` shows no live lane;
-   `drover clean shed --yes` saves any unsaved work to `wip/` first.
+1. **Quiet the fleet.** Pause the fleet in the orchestrator; land or close the open PRs; its status shows no live lane;
+   its clean step saves any unsaved work to `wip/` first.
 2. **Back up the forge.** `git -C ~/forge/shed.git bundle create ~/forge/shed-pre-rewrite-<date>.bundle --all` and
    `cp -R ~/forge/shed.git ~/forge/shed-pre-rewrite-<date>.git`. Keep both until the mirror is public and checked.
 3. **Fresh clone.** `git clone --mirror --no-local ~/forge/shed.git shed-rewrite.git` (filter-repo refuses a local
@@ -277,21 +277,21 @@ history.
    on the forge too). Then drop the old objects there:
    `git -C ~/forge/shed.git reflog expire --expire=now --all && git -C ~/forge/shed.git gc --prune=now`, and delete
    `~/forge/releases/shed/build-staging-c75cca1/`.
-10. **Re-point every clone and worktree** of shed (drover's own clone of the fleet, each lane worktree, any checkout
+10. **Re-point every clone and worktree** of shed (the orchestrator's own clone of the fleet, each lane worktree, any checkout
     on another host): `git fetch origin --force --prune --prune-tags --tags`, then on a branch with nothing unpushed
     `git reset --hard origin/<branch>`. A branch with local commits: `git rebase --onto origin/<branch>
     origin/<branch>@{1} <branch>` (the old remote head is in the reflog). Delete old local tags the fetch left. A lane
     that cannot do this is cleaned and spawned again from its rewritten branch.
 11. **Replace the GitLab mirror.** Delete the `guyjrt/shed` project and create it again, private and empty (this also
     drops the old objects GitLab keeps reachable by sha, which a force-push would not). Then
-    `drover mirror push shed`; `drover mirror status shed` must show `main` and `staging` `same`. Run the verify
+    push the mirror from the orchestrator; its mirror status must show `main` and `staging` `same`. Run the verify
     `git grep` / `git log` lines on a fresh `git clone --mirror git@gitlab.com:guyjrt/shed.git`.
-12. **Re-tag the releases.** `drover resume shed`, then `drover pipeline start shed release` on the new `main` head
+12. **Re-tag the releases.** Resume the fleet, then start the `release` pipeline on the new `main` head
     (approve its run card): it makes `build-<new sha7>`, and `client-v*` stays put as no client crate changed. Each
     client that pins a `client-v*` tag refreshes its lock (`cargo update -p shed-client -p shed-secrets`, plus any
     other shed crate it pins) in an ordinary PR in that repo.
 13. **Flip public.** GitLab project → Settings → General → Visibility: Public. Then
-    `drover hygiene scan shed` and `drover hygiene check shed --base 6c436af` must come back clean.
+    the orchestrator's hygiene scan and hygiene check (`--base 6c436af`) must come back clean.
 
 The private GitHub repo keeps the old history; this plan does not touch it.
 

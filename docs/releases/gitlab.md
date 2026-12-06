@@ -2,7 +2,7 @@
 
 A `v*` tag (`v` then a digit) becomes a GitLab release on the GitLab mirror through GitLab CI, with no access token:
 
-1. drover's release-tag run builds and signs the tag and puts the files (the binaries, `SHA256SUMS`,
+1. The [`release-tag` pipeline](pipeline.md) builds and signs the tag and puts the files (the binaries, `SHA256SUMS`,
    `SHA256SUMS.sig`) in `~/forge/releases/shed/<tag>/` on the Mac mini.
 2. The mirror push carries the tag to GitLab, which starts `.gitlab-ci.yml`'s `release` job on the runner tagged
    `mini`. No branch or merge request runs it.
