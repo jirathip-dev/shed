@@ -13,12 +13,12 @@ target=${BENCH_TARGET:-$head/target}
 for f in crates/shed/tests/acp_bench.rs crates/shed/tests/fake_acp.py crates/shed/tests/fake_acp; do
   [ "$base" = "$head" ] || cp -R "$head/$f" "$(dirname "$base/$f")"
 done
-if [ "$base" != "$head" ] && ! (cd "$base" && CARGO_TARGET_DIR="$target/acp-base" cargo test -q -p shed --release \
+if [ "$base" != "$head" ] && ! (cd "$base" && CARGO_TARGET_DIR="$target/acp-base" cargo test -q --manifest-path crates/shed/Cargo.toml --release \
   --locked --test acp_bench --no-run); then
   git -C "$base" checkout -- crates/shed/tests/acp_bench.rs
 fi
 run() {
-  (cd "$1" && CARGO_TARGET_DIR="$target/acp-$2" cargo test -q -p shed --release --locked --test acp_bench \
+  (cd "$1" && CARGO_TARGET_DIR="$target/acp-$2" cargo test -q --manifest-path crates/shed/Cargo.toml --release --locked --test acp_bench \
     "$3" -- --ignored --exact --nocapture)
 }
 median() { printf '%s\n' "${@:2}" | sort -n | sed -n "$(($1 / 2 + 1))p"; }

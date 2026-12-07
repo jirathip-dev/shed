@@ -10,7 +10,7 @@ python3 -I scripts/changelog.py
 SHED_BLESS=1 cargo test -p shed-proto --features schema --locked --test protocol_doc
 SHED_BLESS=1 cargo test -p shed-proto --locked --test flows flows_md
 SHED_BLESS=1 cargo test -p shed-script --locked --test perf counts
-SHED_BLESS=1 cargo test -p shed --locked --test cli --test acp --test server --test machines -- golden:: replay::
+SHED_BLESS=1 cargo test -p shed-cli --locked --test cli --test acp --test server --test machines -- golden:: replay::
 cargo metadata --format-version 1 > /dev/null
 python3 -I scripts/commands.py
 python3 -I scripts/docs-index.py

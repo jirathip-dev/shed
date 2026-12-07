@@ -1,0 +1,1 @@
+../../../../skill/shed-client/examples/fake.rs

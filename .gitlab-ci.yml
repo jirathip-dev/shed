@@ -1,5 +1,5 @@
 # The GitLab.com mirror's jobs, both on a v tag only; build and test stay on the local pipeline.
-# publish-crates (#640, docs/releases/crates.md): shed-proto and shed-client to crates.io with trusted publishing
+# publish-crates (#640, #691, docs/releases/crates.md): the 12 shed crates to crates.io with trusted publishing
 # (OIDC, no stored token).
 publish-crates:
   image: rust:1.97

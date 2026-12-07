@@ -1,4 +1,4 @@
-#[path = "../shed-proto/build/collect.rs"]
+#[path = "build/collect.rs"]
 mod collect;
 
 fn main() -> std::io::Result<()> {

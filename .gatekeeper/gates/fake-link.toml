@@ -3,4 +3,4 @@ fix = "fix the fault the log names: a call to a machine answers or fails within 
 budget_secs = 300
 setup = ["rust"]
 paths = ["crates/shed-server/src/links.rs", "crates/shed-server/src/machines.rs", "crates/shed-server/src/proxy.rs", "crates/shed-server/src/methods/**", "crates/shed-accounts/**", "crates/shed-client/**", "crates/shed/src/cx.rs", "crates/shed/tests/machines/**", "scripts/fake-link.py"]
-run = "cargo test --locked -p shed --test machines"
+run = "cargo test --locked -p shed-cli --test machines"

@@ -7,7 +7,7 @@ setup = ["rust"]
 paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/bench-idle.sh"]
 run = """
 set -eu
-cargo build --release --locked -p shed
+cargo build --release --locked -p shed-cli
 ulimit -Sn 256
 scripts/bench-idle.sh "${CARGO_TARGET_DIR:-target}/release/shed" 200
 """

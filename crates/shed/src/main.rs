@@ -24,7 +24,7 @@ use shed_server::runner::ExitCode;
 use crate::cx::{Cx, Server};
 
 #[derive(Parser)]
-#[command(version = shed_server::proto::LONG_VERSION)]
+#[command(name = "shed", version = shed_server::proto::LONG_VERSION)]
 struct Cli {
     #[arg(long, global = true)]
     dir: Option<PathBuf>,

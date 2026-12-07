@@ -1099,22 +1099,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "shed"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "clap",
- "farrier-service",
- "rustix",
- "serde",
- "serde_json",
- "shed-client",
- "shed-core",
- "shed-server",
- "shed-skills",
-]
-
-[[package]]
 name = "shed-accounts"
 version = "0.2.0"
 dependencies = [
@@ -1133,6 +1117,22 @@ dependencies = [
  "serde_json",
  "shed-proto",
  "toml",
+]
+
+[[package]]
+name = "shed-cli"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "farrier-service",
+ "rustix",
+ "serde",
+ "serde_json",
+ "shed-client",
+ "shed-core",
+ "shed-server",
+ "shed-skills",
 ]
 
 [[package]]

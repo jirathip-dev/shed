@@ -7,7 +7,7 @@ branch = ["staging", "main"]
 
 [[step]]
 name = "build-macos"
-run = "cargo build --release --locked -p shed && mkdir -p dist && cp \"${CARGO_TARGET_DIR:-target}/release/shed\" dist/shed-aarch64-apple-darwin && dist/shed-aarch64-apple-darwin --version | grep -qF \"($(git rev-parse HEAD | cut -c1-7)\" && cp scripts/fake-link.py dist/shed-fake-link.py"
+run = "cargo build --release --locked -p shed-cli && mkdir -p dist && cp \"${CARGO_TARGET_DIR:-target}/release/shed\" dist/shed-aarch64-apple-darwin && dist/shed-aarch64-apple-darwin --version | grep -qF \"($(git rev-parse HEAD | cut -c1-7)\" && cp scripts/fake-link.py dist/shed-fake-link.py"
 keep = ["dist/shed-fake-link.py"]
 
 [[step]]
@@ -22,7 +22,7 @@ keep = ["dist/shed-aarch64-apple-darwin"]
 name = "build-linux"
 needs = ["linux"]
 optional = true
-run = "cargo build --release --locked -p shed && mkdir -p dist && cp \"${CARGO_TARGET_DIR:-target}/release/shed\" dist/shed-x86_64-unknown-linux-gnu && dist/shed-x86_64-unknown-linux-gnu --version | grep -qF \"($(git rev-parse HEAD | cut -c1-7)\""
+run = "cargo build --release --locked -p shed-cli && mkdir -p dist && cp \"${CARGO_TARGET_DIR:-target}/release/shed\" dist/shed-x86_64-unknown-linux-gnu && dist/shed-x86_64-unknown-linux-gnu --version | grep -qF \"($(git rev-parse HEAD | cut -c1-7)\""
 keep = ["dist/shed-x86_64-unknown-linux-gnu"]
 
 [[step]]
