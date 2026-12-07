@@ -2349,6 +2349,44 @@
       }
     },
     {
+      "name": "models.ls",
+      "description": "The models each ACP agent last reported on each account, kept in the state folder with no session running: per agent and account, in that order, the `[id, name]` pairs in the agent's order as `session.models` gave them, when (`seen`, unix ms) and `age_secs`; `agent` and `account` filter them. Each `session` event of an ACP lane that carries models replaces its agent and account's row (a lane on no account counts as `default`); a stream lane's models are its record's and are not kept. Once a day `shed serve` starts each installed ACP agent on each ready account whose row is missing or 24 h old or more in a scratch folder, keeps the models it reports, and closes it without a prompt; a failed start keeps the old row and is tried on the next day's pass. `probe = false` under `[models]` in the config file turns it off.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only this ACP agent id's."
+          }
+        },
+        {
+          "name": "account",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only this account's (by name)."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SeenModels"
+          }
+        }
+      }
+    },
+    {
       "name": "proxy.keys",
       "description": "The token proxy's per-run keys, newest first: each one's id, terminal, account and state; never a key.",
       "paramStructure": "by-name",
@@ -8822,6 +8860,51 @@
           "command"
         ],
         "description": "One process, as `terminal.procs` and `machine.stats`'s `top` report it."
+      },
+      "SeenModels": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "The ACP agent id."
+          },
+          "account": {
+            "type": "string",
+            "description": "The account's name; `default` for a lane run on none."
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "description": "The models as the session reported them, in the agent's order: id and name."
+          },
+          "seen": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When they were reported, unix milliseconds."
+          },
+          "age_secs": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds since `seen`.",
+            "default": 0
+          }
+        },
+        "required": [
+          "agent",
+          "account",
+          "models",
+          "seen"
+        ],
+        "description": "The models an ACP agent last reported on an account, kept with no session running."
       },
       "ProxyKey": {
         "type": "object",

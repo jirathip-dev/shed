@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
   `Provider::session` for the options to start a session with and the gaps the harness cannot be told, and
   `Provider::class` to class a tool call. Claude, Codex and Antigravity have both tables; a host file replaces
   either. A client before protocol 7 gets the records without them (docs/acp/session-setup.md).
+- shed remembers the models each ACP agent reported on each account (`models.ls`, `shed models ls [--agent]
+  [--account]`), kept in the state folder across restarts, and refreshes a missing or day-old entry once a day
+  by starting the agent on each ready account without a prompt (`probe = false` under `[models]` turns it off).
 
 ## [0.2.0] - 2026-12-07
 

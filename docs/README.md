@@ -117,6 +117,7 @@ One page per command; [All commands](commands.md) is the table built from these.
 - [`shed ls [--label k=v] [--parent T] [--json]`](commands/ls.md)
 - [`shed --on <machine> …` / `shed machine add|ls|rm`](commands/machine.md)
 - [`shed machine stats [--on M] [--since T]`](commands/machine-stats.md)
+- [`shed models ls [--agent <id>] [--account <name>]`](commands/models.md)
 - [`shed proxy keys|revoke`](commands/proxy.md)
 - [`shed read <t> [--lines N] [--screen|--history] [--events] [--before N]`](commands/read.md)
 - [`shed run [--name N] [--label k=v…] [--cwd D] [--keep] [--size RxC] [--mem-max SIZE] -- <cmd…>`](commands/run.md)

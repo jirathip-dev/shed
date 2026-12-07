@@ -223,6 +223,10 @@ async fn start(
     let changes = Arc::clone(&links.changes);
     crate::accounts::noted(registry, &changes).await;
     tokio::spawn(crate::accounts::beat(Arc::clone(registry), changes));
+    tokio::spawn(crate::models::daily(
+        Arc::clone(registry),
+        paths.config.clone(),
+    ));
     links.sync(registry);
     tokio::spawn(crate::flows::run(Arc::clone(registry), Arc::clone(&links)));
     crate::proxy::start(

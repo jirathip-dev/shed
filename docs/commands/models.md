@@ -1,0 +1,3 @@
+`shed models ls [--agent <id>] [--account <name>]`
+
+`shed models` has one action, `ls`: the models each ACP agent last reported on each account, kept with no session running. On the wire it is `models.ls`, a read that `shed script` may call too. It prints one row per agent and account with its age and the model ids in the agent's order; `--json` gives each `[id, name]` pair, `seen` (unix ms) and `age_secs`. shed keeps them from every ACP lane's session and refreshes a missing or day-old row once a day by starting the agent on the account without a prompt; `probe = false` under `[models]` in the config file turns that off.
