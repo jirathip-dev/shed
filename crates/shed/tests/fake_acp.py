@@ -25,6 +25,8 @@ those `mcpCapabilities`.
 
 `--prompt-caps image,audio,embeddedContext` advertises those `promptCapabilities`; session/prompt must
 start with a text block and carry no block of a kind not advertised. The prompt's blocks are in `BLOCKS`.
+`--modes` offers the modes "default" (at first), "plan" and "auto" (no description) in session/new and
+session/load, and session/set_mode to one of them; without it session/set_mode exits.
 
 `--meta FILE` is the JSON object session/new and session/load must get as `_meta`; without it they
 must carry no `_meta` and no key shed did not send before.
@@ -41,6 +43,10 @@ SESSION = f"sess-{os.getpid()}" if UNIQUE else "sess-1"
 HISTORY = sys.argv[sys.argv.index("--history") + 1] if "--history" in sys.argv else None
 MODEL = "fast"
 EFFORT = "low"
+MODE = "default"
+MODES = [{"id": "default", "name": "Default", "description": "Ask before edits"}, {"id": "plan", "name": "Plan",
+         "description": "Plan only, no edits"}, {"id": "auto", "name": "Auto"}] if "--modes" in sys.argv else []
+session = lambda result: dict(result, modes={"currentModeId": MODE, "availableModes": MODES}) if MODES else result
 PROMPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_acp")
 
 
@@ -163,7 +169,7 @@ def prompt(text):
 
 
 def main():
-    global BLOCKS, EFFORT, MODEL, SESSION
+    global BLOCKS, EFFORT, MODE, MODEL, SESSION
     while True:
         msg = read()
         method, params, rid = msg.get("method"), msg.get("params", {}), msg.get("id")
@@ -195,7 +201,7 @@ def main():
             check(str(params.get("cwd", "")).startswith("/"), "session/new: absolute cwd")
             check_mcp("session/new", params.get("mcpServers"))
             check_keys("session/new", params, ["cwd", "mcpServers"])
-            send({"id": rid, "result": {"sessionId": SESSION, "configOptions": options()}})
+            send({"id": rid, "result": session({"sessionId": SESSION, "configOptions": options()})})
         elif method == "session/load":
             check(HISTORY is not None or SESSIONS, "session/load without loadSession")
             ids = [s["sessionId"] for s in LISTED] if SESSIONS else [SESSION]
@@ -209,7 +215,11 @@ def main():
                 for line in f:
                     send({"method": "session/update",
                           "params": {"sessionId": SESSION, "update": json.loads(line)}})
-            send({"id": rid, "result": {"configOptions": options()}})
+            send({"id": rid, "result": session({"configOptions": options()})})
+        elif method == "session/set_mode":
+            check(params.get("sessionId") == SESSION and params.get("modeId") in [m["id"] for m in MODES], f"set_mode: {params}")
+            MODE = params["modeId"]
+            send({"id": rid, "result": {}})
         elif method == "session/set_config_option":
             check(params.get("sessionId") == SESSION, "set_config_option: sessionId")
             if params.get("configId") == "model" and params.get("value") in ("fast", "smart"):

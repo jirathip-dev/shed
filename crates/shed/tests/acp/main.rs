@@ -10,6 +10,7 @@ mod install;
 mod login;
 mod mcp;
 mod memory;
+mod mode;
 mod model;
 mod models;
 mod replay;

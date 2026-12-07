@@ -18,6 +18,8 @@ pub enum Input {
     Cancel,
     /// Switch to this model (`session/set_config_option`, the `model` option).
     Model(String),
+    /// Switch to this mode (`session/set_mode`).
+    Mode(String),
     /// Report under this terminal name from now on: a spare session taken by `run --warm`.
     Name(String),
     /// Change the effort or the policy: live, else (`restart`) by restarting the agent on the same session.

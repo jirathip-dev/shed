@@ -1,7 +1,9 @@
 use super::Registry;
 use crate::input::Input;
 use shed_accounts::store::DEFAULT;
-use shed_proto::{Applied, ErrorCode, ModelParams, Provider, RpcError, SetParams, Setting, State};
+use shed_proto::{
+    Applied, ErrorCode, ModeParams, ModelParams, Provider, RpcError, SetParams, Setting, State,
+};
 use std::sync::Arc;
 
 impl Registry {
@@ -16,6 +18,30 @@ impl Registry {
             return Err(bad(why));
         }
         let text = shed_proto::frame(&shed_proto::Input::Model(p.model));
+        Ok(Input::Now(
+            Arc::clone(self.live(&p.name)?),
+            text.into_bytes(),
+        ))
+    }
+
+    pub(crate) fn mode(&self, p: ModeParams) -> Result<Input, RpcError> {
+        let bad = |why: String| RpcError::new(ErrorCode::InvalidParams, why);
+        let info = &self.entry(&p.name)?.info;
+        let not = || bad(format!("{} is not an ACP terminal", p.name));
+        info.acp.as_ref().ok_or_else(not)?;
+        let modes = info.session.as_ref().map(|s| s.modes.as_slice());
+        let ids: Vec<&str> = (modes.unwrap_or_default().iter())
+            .map(|[id, ..]| id.as_str())
+            .collect();
+        if ids.is_empty() {
+            let why = format!("{}'s agent offers no modes (capability mode)", p.name);
+            return Err(bad(why));
+        }
+        if !ids.contains(&p.mode.as_str()) {
+            let why = format!("{} offers no mode {}: {}", p.name, p.mode, ids.join(", "));
+            return Err(bad(why));
+        }
+        let text = shed_proto::frame(&shed_proto::Input::Mode(p.mode));
         Ok(Input::Now(
             Arc::clone(self.live(&p.name)?),
             text.into_bytes(),

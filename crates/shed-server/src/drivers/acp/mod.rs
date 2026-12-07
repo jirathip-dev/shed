@@ -7,7 +7,7 @@ use agent_client_protocol::Agent;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, LoadSessionRequest, McpServer, NewSessionRequest,
     PromptCapabilities, PromptRequest, RequestPermissionResponse, SessionConfigOptionValue,
-    SessionId, SetSessionConfigOptionRequest, TextContent,
+    SessionId, SetSessionConfigOptionRequest, SetSessionModeRequest, TextContent,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use shed_proto::Capabilities;
@@ -112,17 +112,18 @@ impl Driver for Acp {
                     };
                     self.notes.extend(held.filter(|h| !history(h)));
                 }
-                (loaded.config_options, loaded.modes.is_some())
+                (loaded.config_options, loaded.modes)
             }
             Start { .. } => {
                 let new = NewSessionRequest::new(cwd).mcp_servers(mcp).meta(meta);
                 let new = cx.send_request(new).block_task().await.map_err(refused)?;
                 self.id = new.session_id;
-                (new.config_options, new.modes.is_some())
+                (new.config_options, new.modes)
             }
         };
         let (options, modes) = options;
         let session = self.models(&options.unwrap_or_default());
+        self.notes.extend(modes.as_ref().map(wire::modes));
         let prompts = &agent.prompt_capabilities;
         let capabilities = Capabilities {
             images: Some(prompts.image),
@@ -130,7 +131,7 @@ impl Driver for Acp {
             embedded_context: Some(prompts.embedded_context),
             resume: Some(agent.load_session),
             close: Some(agent.session_capabilities.close.is_some()),
-            mode: Some(modes),
+            mode: Some(modes.is_some()),
             model: Some(self.launch.model.is_some()),
             effort: self.launch.effort.is_some().then_some(true),
             ..Capabilities::default()
@@ -200,6 +201,18 @@ impl Driver for Acp {
             return Ok(Stop::No);
         };
         self.config(option, model).map(|()| Stop::No)
+    }
+
+    fn mode(&mut self, mode: &str) -> Result<(), String> {
+        let set = SetSessionModeRequest::new(self.id.clone(), mode.to_owned());
+        let (back, mode) = (self.back.clone(), mode.to_owned());
+        self.cx
+            .send_request(set)
+            .on_receiving_result(async move |r| {
+                back.send(FromAgent::Mode(r.map(|_| mode))).ok();
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
     }
 
     fn effort(&mut self, effort: &str) -> Result<(), String> {

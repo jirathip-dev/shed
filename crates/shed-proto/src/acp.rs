@@ -25,6 +25,12 @@ pub struct AcpSession {
     /// The models `acp.model` switches to: id and name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<[String; 2]>,
+    /// The current mode, when the agent offers modes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// The modes `acp.mode` switches to, in the agent's order: id, name and description.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<[String; 3]>,
     /// The current effort: the agent's `thought_level` option, else `run`'s `effort`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
@@ -300,6 +306,16 @@ pub struct ModelParams {
     pub name: String,
     /// The model id, one of the session's `models`.
     pub model: String,
+}
+
+/// `acp.mode` params.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct ModeParams {
+    /// The terminal's name.
+    pub name: String,
+    /// The mode id, one of the session's `modes`.
+    pub mode: String,
 }
 
 /// An effort and a policy to change to; each left out stays.

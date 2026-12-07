@@ -113,6 +113,12 @@ fn note(entry: &mut Entry, p: &mut EmitParams, now: Instant) -> Noted {
         EventKind::Session(s) => session(entry, s, replay, now),
         EventKind::Reply { .. } if !replay => reply(entry),
         EventKind::Account { account: to, .. } if !replay => account(entry, to),
+        EventKind::Mode { mode } => {
+            let session = entry.info.session.get_or_insert_default();
+            let save = session.mode.as_ref() != Some(mode);
+            session.mode = Some(mode.clone());
+            Noted { save, after: None }
+        }
         EventKind::Usage(u) => usage(entry, u, replay),
         EventKind::Quota(u) => quota(entry, u, replay),
         EventKind::Text { .. } if !replay => text(entry, now),

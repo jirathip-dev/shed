@@ -114,6 +114,15 @@ Make a named, ready account the provider's preferred one, which `auto` picks fir
 {"jsonrpc":"2.0","id":1,"result":{"moved":["lane-1"],"stayed":[{"terminal":"lane-2","why":"on named account home"}]}}
 ```
 
+### `acp.mode`
+
+Switch an ACP terminal's mode to one of its `session.modes`: its bridge asks the agent (`session/set_mode`) and emits `mode` with the new mode, kept as `session.mode`. An id the session does not offer, or a session with no modes, is refused with `INVALID_PARAMS` and nothing is sent.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"acp.mode","params":{"mode":"plan","name":"agent"}}
+{"jsonrpc":"2.0","id":1,"result":{}}
+```
+
 ### `acp.model`
 
 Switch an ACP terminal's model to one of its `session.models`: its bridge asks the agent (`session/set_config_option`, the `model` option) and emits `session` with the new `model`.
@@ -671,7 +680,7 @@ its processes stopped); the next send wakes it on the same session.
 {"seq":13,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approval_request","id":"7","tool":"Edit src/lib.rs","options":[{"id":"allow","name":"Allow","kind":"allow_once"},{"id":"reject","name":"Reject","kind":"reject_once"}],"call":{"toolCallId":"call_1","kind":"edit","locations":[{"path":"/work/src/lib.rs"}]}}
 {"seq":14,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approved","option":"allow","by":"judge","decision":"allow","reason":"an edit inside the worktree"}
 {"seq":15,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"reply","text":"Fixed; all 12 tests pass.","stop_reason":"end_turn"}
-{"seq":16,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"session","id":"sess_1","driver":"acp","model":"opus","models":[["opus","Opus"],["haiku","Haiku"]],"effort":"high","policy":"ask","policy_live":true,"mcp_servers":[{"headers":[{"name":"Authorization","value":"***"}],"name":"web","type":"http","url":"https://mcp.example/"}],"commands":[["review","Review the diff","files"]],"usage":{"used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}},"turn_ended":1763337600,"cache_lifetime":3600,"cache_likely":"warm","ready_ms":2400,"first_token_ms":1800,"stats":{"turns":3,"turn":{"generating_ms":2500,"tools_ms":6000,"waiting_ms":3000,"output_rate":20},"total":{"generating_ms":9000,"tools_ms":21000,"waiting_ms":3000,"output_rate":25}},"capabilities":{"images":true,"resume":true,"model":true}}
+{"seq":16,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"session","id":"sess_1","driver":"acp","model":"opus","models":[["opus","Opus"],["haiku","Haiku"]],"mode":"default","modes":[["default","Default","Ask before edits"],["plan","Plan","Plan only, no edits"]],"effort":"high","policy":"ask","policy_live":true,"mcp_servers":[{"headers":[{"name":"Authorization","value":"***"}],"name":"web","type":"http","url":"https://mcp.example/"}],"commands":[["review","Review the diff","files"]],"usage":{"used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}},"turn_ended":1763337600,"cache_lifetime":3600,"cache_likely":"warm","ready_ms":2400,"first_token_ms":1800,"stats":{"turns":3,"turn":{"generating_ms":2500,"tools_ms":6000,"waiting_ms":3000,"output_rate":20},"total":{"generating_ms":9000,"tools_ms":21000,"waiting_ms":3000,"output_rate":25}},"capabilities":{"images":true,"resume":true,"model":true}}
 {"seq":17,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"usage","used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}}
 ```
 

@@ -8,7 +8,8 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome, SessionConfigKind as Kind, SessionConfigOption,
     SessionConfigOptionCategory as Category, SessionConfigSelectOption,
-    SessionConfigSelectOptions as Choices, SessionNotification, SessionUpdate,
+    SessionConfigSelectOptions as Choices, SessionMode, SessionModeState, SessionNotification,
+    SessionUpdate,
 };
 use agent_client_protocol::{Agent, JsonRpcMessage as _};
 use serde::Serialize;
@@ -50,6 +51,18 @@ pub(super) enum FromAgent {
     Permission(Box<RequestPermissionRequest>, Asked),
     Prompt(u64, AcpResult<PromptResponse>),
     Config(AcpResult<Vec<SessionConfigOption>>),
+    Mode(AcpResult<String>),
+}
+
+pub(super) fn modes(state: &SessionModeState) -> Heard {
+    let row = |m: &SessionMode| {
+        let about = m.description.clone().unwrap_or_default();
+        [m.id.to_string(), m.name.clone(), about]
+    };
+    Heard::Modes {
+        mode: state.current_mode_id.to_string(),
+        modes: state.available_modes.iter().map(row).collect(),
+    }
 }
 
 pub(super) fn update(params: &Value) -> Result<Box<SessionUpdate>, String> {
@@ -113,6 +126,8 @@ impl Acp {
             FromAgent::Prompt(..) => return None,
             FromAgent::Config(Ok(options)) => self.models(&options),
             FromAgent::Config(Err(e)) => Heard::Note(format!("shed: config: {e}")),
+            FromAgent::Mode(Ok(mode)) => Heard::Mode(mode),
+            FromAgent::Mode(Err(e)) => Heard::Note(format!("shed: set_mode: {e}")),
         })
     }
 

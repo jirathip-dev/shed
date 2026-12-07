@@ -28,6 +28,7 @@ pub(super) fn show(heard: &Heard, provider: &Provider) -> String {
         ),
         Heard::Plan { entries, .. } => format!("plan {entries:?}"),
         Heard::Mode(m) => format!("mode {m}"),
+        Heard::Modes { mode, modes } => format!("modes {mode} {}", modes.len()),
         Heard::Effort(e) => format!("effort {e}"),
         Heard::Usage(u) => format!("usage {}", serde_json::to_string(u).unwrap_or_default()),
         Heard::Limit(at) => format!("limit {at:?}"),

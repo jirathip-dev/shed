@@ -27,6 +27,10 @@ pub(crate) enum Heard {
         parent: Option<String>,
     },
     Mode(String),
+    Modes {
+        mode: String,
+        modes: Vec<[String; 3]>,
+    },
     Effort(String),
     Usage(Option<AcpUsage>),
     Quota(Usage),
@@ -95,6 +99,7 @@ pub(crate) trait Driver {
     fn prompt(&mut self, text: &str, files: &[PathBuf]) -> Result<(), String>;
     fn cancel(&mut self) -> Result<Stop, String>;
     fn model(&mut self, model: &str) -> Result<Stop, String>;
+    fn mode(&mut self, mode: &str) -> Result<(), String>;
     fn effort(&mut self, effort: &str) -> Result<(), String>;
     fn approve(&mut self, request: &str, option: Option<&str>) -> Result<(), String>;
     fn forget(&mut self);
