@@ -1,24 +1,32 @@
-#[path = "../shed-proto/build/collect.rs"]
-mod collect;
+use std::path::{Path, PathBuf};
+use std::{env, fs, io};
 
-use std::fs;
-
-fn main() -> std::io::Result<()> {
-    let dir = fs::canonicalize("providers")?;
+fn sorted(dir: &Path, keep: impl Fn(&Path) -> bool) -> io::Result<Vec<PathBuf>> {
     println!("cargo:rerun-if-changed={}", dir.display());
-    let mut agents: Vec<_> = fs::read_dir(&dir)?
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)?
         .map(|e| e.map(|e| e.path()))
         .collect::<Result<_, _>>()?;
-    agents.retain(|p| p.is_dir());
-    agents.sort();
+    paths.retain(|p| keep(p));
+    paths.sort();
+    Ok(paths)
+}
+
+fn main() -> io::Result<()> {
     let mut records = Vec::new();
-    for agent in agents {
-        let parts: Vec<String> = collect::rows(&agent.display().to_string(), "toml")?
+    for agent in sorted(&fs::canonicalize("providers")?, Path::is_dir)? {
+        let parts: Vec<String> = sorted(&agent, |p| p.extension().is_some_and(|e| e == "toml"))?
             .iter()
-            .map(|r| format!("({:?}, include_str!({:?})), ", r.stem, r.path))
+            .map(|p| {
+                let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+                format!("({stem:?}, include_str!({:?})), ", p.display().to_string())
+            })
             .collect();
         let name = agent.file_name().unwrap_or_default().to_string_lossy();
         records.push(format!("({name:?}, &[{}]), ", parts.concat()));
     }
-    collect::write("providers.rs", &format!("&[{}]\n", records.concat()))
+    let out = env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is unset"))?;
+    fs::write(
+        Path::new(&out).join("providers.rs"),
+        format!("&[{}]\n", records.concat()),
+    )
 }

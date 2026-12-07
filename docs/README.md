@@ -121,7 +121,7 @@ How shed is built, signed and published.
 - [Releases (#160)](releases/README.md)
 - [Publishing a sha by hand (#356)](releases/by-hand.md)
 - [Client releases (#267)](releases/client.md)
-- [crates.io releases (#640)](releases/crates.md)
+- [crates.io releases (#640, #673)](releases/crates.md)
 - [GitLab releases (#658)](releases/gitlab.md)
 - [The release pipeline (#600)](releases/pipeline.md)
 - [Secrets](releases/secrets.md)

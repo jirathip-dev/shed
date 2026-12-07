@@ -1,5 +1,5 @@
 #!/bin/sh
-# Publishes shed-proto, then shed-client, to crates.io (#640, docs/releases/crates.md): the GitLab job on a v<semver> tag.
+# Publishes shed-proto, then shed-client, shed-catalog and shed-skills, to crates.io (#640, #673, docs/releases/crates.md): the GitLab job on a v<semver> tag.
 # A version already on crates.io is skipped, so a re-run publishes nothing twice. The token is crates.io trusted
 # publishing's: the job's OIDC id token (CRATES_IO_ID_TOKEN, audience crates.io) traded for a short-lived token, revoked at exit.
 set -eu
@@ -30,7 +30,7 @@ login() {
   trap revoke EXIT
 }
 
-for crate in shed-proto shed-client; do
+for crate in shed-proto shed-client shed-catalog shed-skills; do
   v=$(version "$crate")
   if on_crates_io "$crate" "$v"; then
     echo "$crate $v is on crates.io already: skipped"

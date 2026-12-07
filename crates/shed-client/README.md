@@ -3,7 +3,7 @@
 The one client for shed's socket: the handshake, a pool, typed calls and streams.
 
 ```toml
-shed-client = "0.1"
+shed-client = "0.2"
 ```
 
 ## Protocol compatibility

@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- `shed skill ls|read`: the skills of a folder of `<name>/SKILL.md` files, for any agent, from the new shed-skills
+  crate.
+- shed-catalog and shed-skills are published to crates.io beside shed-proto and shed-client; all four share the
+  workspace's version, `0.2.0`.
+
+### Changed
+
+- shed has a logo: the shed mark and its PNG set, a start banner shown only on a terminal, and `⌂` as its one-char
+  mark.
+
 ## [0.1.0] - 2026-12-06
 
 ### Added
