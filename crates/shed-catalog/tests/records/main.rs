@@ -1,6 +1,7 @@
 mod app_row;
 mod balance;
 mod built_in;
+mod calls;
 mod config_dir;
 mod env;
 mod execute;
@@ -11,6 +12,7 @@ mod login_share;
 mod pick;
 mod probe;
 mod proxy;
+mod session;
 mod setup;
 mod stale_lock;
 mod status;
@@ -20,7 +22,7 @@ mod usage;
 use std::path::{Path, PathBuf};
 
 use shed_catalog::Catalog;
-use shed_proto::{ExecuteKeys, Provider, Status};
+use shed_proto::{ExecuteKeys, Provider};
 
 fn record(agent: &str) -> Provider {
     Catalog::built_in()
@@ -48,13 +50,5 @@ fn keys(command: &[&str], cwd: &[&str]) -> ExecuteKeys {
     ExecuteKeys {
         command_keys: words(command),
         cwd_keys: words(cwd),
-    }
-}
-
-fn status(signed_in: bool, line: &str, who: Option<&str>) -> Status {
-    Status {
-        signed_in,
-        line: line.to_owned(),
-        who: who.map(str::to_owned),
     }
 }

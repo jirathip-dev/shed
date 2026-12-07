@@ -1,7 +1,7 @@
 [package]
 name = "shed-client"
 description = "The one client for shed's socket: the handshake, a pool, typed calls and streams."
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

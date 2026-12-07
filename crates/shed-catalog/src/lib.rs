@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use shed_proto::{AgentInfo, Provider};
+use shed_proto::{Addr, AgentInfo, Provider, Session, Switch};
 use toml::Table;
 
 const BUILT_IN: &[(&str, &[(&str, &str)])] = include!(concat!(env!("OUT_DIR"), "/providers.rs"));
@@ -63,12 +63,17 @@ impl Catalog {
         (catalog, bad)
     }
 
-    /// The records a server holds, from its answer to `agents`.
+    /// The records a server holds, from its answer to `agents`, the tables an older one leaves out built in.
     #[must_use]
     pub fn served(agents: &[AgentInfo]) -> Self {
         let ids: BTreeSet<&str> = agents.iter().map(|a| a.id.as_str()).collect();
+        let built_in = Self::built_in();
         let entry = |a: &AgentInfo| {
-            let provider = a.provider.clone()?;
+            let mut provider = a.provider.clone()?;
+            if let Some(own) = built_in.by_id(&provider.id) {
+                provider.session = provider.session.or_else(|| own.session.clone());
+                provider.calls = provider.calls.or_else(|| own.calls.clone());
+            }
             let agent = Some(provider.agent.clone())
                 .filter(|n| !n.is_empty() && (*n == a.id || !ids.contains(n.as_str())));
             let source = a.source.clone().unwrap_or_default();
@@ -139,10 +144,81 @@ impl Catalog {
                 provider.id
             ));
         }
+        if let Some(session) = &provider.session {
+            checked(session).map_err(|e| format!("{}: [session] {e}", provider.id))?;
+        }
         let source = source.to_owned();
         self.entries
             .insert(agent.to_owned(), Entry { provider, source });
         Ok(())
+    }
+}
+
+fn checked(session: &Session) -> Result<(), String> {
+    for (builtin, switch) in &session.builtins {
+        let own = |b| {
+            matches!(
+                session.builtins.get(b),
+                Some(Switch::Tools(_) | Switch::Flag(_))
+            )
+        };
+        match switch {
+            Switch::With(other) if !own(other) => {
+                return Err(format!(
+                    "{builtin:?} goes with {other:?}, which has no switch of its own"
+                ));
+            }
+            Switch::Tools(_) if session.tools.is_none() => {
+                return Err(format!(
+                    "{builtin:?} is switched by tools, and there is no [session.tools]"
+                ));
+            }
+            _ => {}
+        }
+    }
+    let mut writes: Vec<(&Addr, bool)> = Vec::new();
+    for set in [
+        session.brief.as_ref().map(|b| &b.set),
+        session.hide.as_ref().map(|h| &h.set),
+    ]
+    .into_iter()
+    .chain([session.ask.as_ref().map(|a| &a.set)])
+    .flatten()
+    {
+        writes.extend(set.iter().map(|(addr, value)| (addr, value.is_string())));
+    }
+    writes.extend(session.brief.as_ref().map(|b| (&b.at, true)));
+    writes.extend(session.tools.as_ref().map(|t| (&t.at, false)));
+    writes.extend(
+        session
+            .ask
+            .as_ref()
+            .and_then(|a| a.list.as_ref())
+            .map(|l| (&l.at, false)),
+    );
+    writes.extend(session.settings.as_ref().map(|at| (at, false)));
+    writes.extend(session.builtins.values().filter_map(|s| match s {
+        Switch::Flag(at) => Some((at, false)),
+        _ => None,
+    }));
+    let (mut plain, mut object) = (BTreeSet::new(), BTreeSet::new());
+    for (addr, is_text) in writes {
+        match addr {
+            Addr::Env { var, path } if path.is_empty() => {
+                if !is_text {
+                    return Err(format!("{addr} is a variable and takes text only"));
+                }
+                plain.insert(var);
+            }
+            Addr::Env { var, .. } => {
+                object.insert(var);
+            }
+            Addr::Meta(_) => {}
+        }
+    }
+    match plain.intersection(&object).next() {
+        Some(var) => Err(format!("env.{var} is set both as text and as an object")),
+        None => Ok(()),
     }
 }
 

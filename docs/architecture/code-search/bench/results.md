@@ -1,3 +1,5 @@
+# Code search bench results
+
 load average 42.9, 15 runs each
 
 | query | flags | lines / files | rg | rg -j1 | prototype | rg bytes | text bytes | json bytes | same lines |

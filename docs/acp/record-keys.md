@@ -13,6 +13,7 @@ optional. The accounts' design is [docs/architecture/accounts/](../architecture/
 | `[cache]` | `plan` and `api`, the prompt cache's lifetime in seconds on each login, and `api_vars`, the variables that mean an API key; see [Prompt cache](prompt-cache.md) |
 | `caller` | with `caller = true` a lane's adapter or stream driver starts with `caller_var` set to `shed`, or to the record's `env` value for it, a run's own `--env` winning over both; off, shed sets nothing and the adapter's own value stands |
 | `caller_var` | the variable that names the program calling the agent |
+| `[calls]` | how its tool calls read: the title of an MCP call (`mcp`, as `<before>{server}<between>{tool}`), whether a command is its title (`run_title`) and whether its calls name their subject reliably (`subjects`); see [Session setup](session-setup.md) |
 | `[capabilities]` | what a session of the agent can do where its driver does not say: each flag of a session's `capabilities` in [the protocol](../protocol.md#events), `true` or `false`, a flag left out unknown; a stream session takes them as they are, an ACP session's handshake overrides each it states |
 | `config_dir_var` | the variable that points the agent at its config folder, where its login lives |
 | `[credentials]` | the drift check: the credentials `file` in the config folder, the `default_dir` under the home folder, the keychain `service` for `default` and the `folder_hash` digits of the folder path's sha256 a named folder's service ends in, the `keychain` command that prints an item (`{service}`) and the exit status it gives when the item is `missing`. Without it, no drift check; see [Drift](../accounts/drift.md) |
@@ -40,6 +41,7 @@ optional. The accounts' design is [docs/architecture/accounts/](../architecture/
 | `resets` | markers in a limit line that the reset time follows |
 | `[sandbox]` | what it needs inside a sandbox |
 | `scrub` | variables, besides `[cache] api_vars`, a run on an account never inherits |
+| `[session]` | how a session is set up: where the brief goes (`brief`), the constants that hide the personal setup (`hide`), the tool list (`tools`) and each built-in's switch (`builtins`), what makes it ask (`ask`) and where an app's settings go (`settings`); each absence is a gap `Provider::session` reports; see [Session setup](session-setup.md) |
 | `session_files` | where a session's transcript lives in the config folder; `{session}` is its id |
 | `settings_var` | the variable that names its settings |
 | `setup_files` | the entries of the config folder that are a setup (instructions, settings, hooks, skills), not a login |

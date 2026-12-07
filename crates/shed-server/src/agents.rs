@@ -288,3 +288,21 @@ pub fn rm(state: &Path, id: &str) -> Result<Agent, Error> {
     }
     Ok(agent)
 }
+
+const RECORD_TABLES_PROTOCOL: u32 = 7;
+
+pub(crate) fn for_client(
+    method: crate::proto::Method,
+    protocol: Option<u32>,
+    mut value: Value,
+) -> Value {
+    if method == crate::proto::Method::Agents && protocol < Some(RECORD_TABLES_PROTOCOL) {
+        for agent in value.as_array_mut().into_iter().flatten() {
+            if let Some(record) = agent.get_mut("provider").and_then(Value::as_object_mut) {
+                record.remove("session");
+                record.remove("calls");
+            }
+        }
+    }
+    value
+}

@@ -15,6 +15,7 @@ generated = [
     "crates/shed/tests/golden/**",
     "docs/commands.md",
     "docs/acp/record-keys.md",
+    "docs/README.md",
 ]
 generate = "sh \"$(git rev-parse --show-toplevel)/scripts/arch-gen.sh\""
 shared = [
@@ -71,6 +72,7 @@ shared = [
     "crates/shed-server/src/serve.rs",
     "crates/shed/tests/machines/faults.rs",
     "crates/shed-client/src/lib.rs",
+    "README.md",
 ]
 
 [[layer]]
@@ -134,9 +136,31 @@ mods = ["shed_secrets"]
 may_use = []
 
 [[layer]]
+name = "skills"
+paths = ["crates/shed-skills/src/**"]
+mods = ["shed_skills"]
+may_use = []
+
+[[layer]]
 name = "cli"
 paths = ["crates/shed/src/**"]
-may_use = ["server", "client"]
+may_use = ["server", "client", "skills"]
+
+[[ban]]
+pattern = "fs::"
+paths = ["crates/shed-skills/src/**"]
+except = [
+    "crates/shed-skills/src/folder.rs",
+    "crates/shed-skills/src/lock.rs",
+    "crates/shed-skills/src/fetch.rs",
+]
+reason = "#671: shed-skills touches files only in folder.rs (the skills and the repo's root), lock.rs (the lock) and fetch.rs (the scratch folder)"
+
+[[ban]]
+pattern = "std::net"
+paths = ["crates/shed-skills/src/**"]
+except = []
+reason = "#671: shed-skills opens no socket; a library fetch is the caller's git"
 
 [[ban]]
 pattern = "Hello::ours"
@@ -765,3 +789,7 @@ pattern = "conn::"
 paths = ["crates/shed-client/src/calls/**"]
 except = []
 reason = "a typed call goes through call_raw, so it works over every transport"
+
+[[size]]
+paths = ["README.md"]
+max_file_lines = 80

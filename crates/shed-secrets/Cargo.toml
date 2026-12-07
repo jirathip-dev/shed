@@ -6,7 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+publish = true
+readme = "README.md"
+keywords = ["shed", "secrets", "keychain", "credentials"]
+categories = ["authentication", "os::macos-apis"]
 
 [dependencies]
 thiserror.workspace = true

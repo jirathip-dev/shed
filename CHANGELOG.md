@@ -6,6 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The agent records carry each harness's session know-how as data (protocol 7): `[session]` says where the
+  brief goes, how each built-in (web, browser, memory, sub-agents, skills) is switched off, how the personal
+  setup is hidden and how the harness is made to ask; `[calls]` says how its tool calls read. An app calls
+  `Provider::session` for the options to start a session with and the gaps the harness cannot be told, and
+  `Provider::class` to class a tool call. Claude, Codex and Antigravity have both tables; a host file replaces
+  either. A client before protocol 7 gets the records without them (docs/acp/session-setup.md).
+
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- `shed skill ls|read`: the skills of a folder of `<name>/SKILL.md` files, for any agent, from the new shed-skills
+  crate.
+- shed-catalog, shed-skills and shed-secrets are published to crates.io beside shed-proto and shed-client; all five
+  share the workspace's version, `0.2.0`.
+
+### Changed
+
+- shed has a logo: the shed mark and its PNG set, a start banner shown only on a terminal, and `⌂` as its one-char
+  mark.
+
 ## [0.1.0] - 2026-12-06
 
 ### Added

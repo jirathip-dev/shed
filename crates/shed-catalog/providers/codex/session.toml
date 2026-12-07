@@ -1,0 +1,17 @@
+# How a session is set up, through the adapter's CODEX_CONFIG (docs/acp/session-setup.md). It has no switch for the personal setup.
+[session.brief]
+at = "env.CODEX_CONFIG.developer_instructions"
+
+[session.builtins]
+web = { flag = "env.CODEX_CONFIG.tools.web_search" }
+sub_agents = { flag = "env.CODEX_CONFIG.features.multi_agent" }
+memory = { flag = "env.CODEX_CONFIG.features.memories" }
+skills = { flag = "env.CODEX_CONFIG.skills.bundled.enabled" }
+browser = "absent"
+
+[session.ask]
+silent = ["read", "search", "run"]
+
+[session.ask.set]
+"env.CODEX_CONFIG.approval_policy" = "on-request"
+"env.INITIAL_AGENT_MODE" = "read-only"

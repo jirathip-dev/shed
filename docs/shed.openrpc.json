@@ -2,8 +2,8 @@
   "openrpc": "1.3.2",
   "info": {
     "title": "shed",
-    "version": "0.1.0",
-    "x-protocol": 6
+    "version": "0.2.0",
+    "x-protocol": 7
   },
   "methods": [
     {
@@ -4414,6 +4414,17 @@
             "description": "the variable that names the program calling the agent",
             "default": null
           },
+          "calls": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Calls"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "how its tool calls read: the title of an MCP call (`mcp`, as `<before>{server}<between>{tool}`), whether a command is its title (`run_title`) and whether its calls name their subject reliably (`subjects`); see [Session setup](session-setup.md)"
+          },
           "capabilities": {
             "$ref": "#/components/schemas/Capabilities",
             "description": "what a session of the agent can do where its driver does not say: each flag of a session's `capabilities` in [the protocol](../protocol.md#events), `true` or `false`, a flag left out unknown; a stream session takes them as they are, an ACP session's handshake overrides each it states",
@@ -4657,6 +4668,17 @@
             "description": "variables, besides `[cache] api_vars`, a run on an account never inherits",
             "default": []
           },
+          "session": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Session"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "how a session is set up: where the brief goes (`brief`), the constants that hide the personal setup (`hide`), the tool list (`tools`) and each built-in's switch (`builtins`), what makes it ask (`ask`) and where an app's settings go (`settings`); each absence is a gap `Provider::session` reports; see [Session setup](session-setup.md)"
+          },
           "session_files": {
             "type": "array",
             "items": {
@@ -4836,6 +4858,35 @@
           "api_vars"
         ],
         "description": "The prompt cache's lifetime on a plan and on an API key, and the variables that mean an API key."
+      },
+      "Calls": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mcp": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/McpTitle"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of an MCP tool call, as `<before>{server}<between>{tool}`."
+          },
+          "run_title": {
+            "type": "boolean",
+            "description": "Whether an execute call's command is its title."
+          },
+          "subjects": {
+            "type": "boolean",
+            "description": "Whether its calls name their path, command or URL reliably enough to judge one."
+          }
+        },
+        "description": "How this harness's tool calls read beyond ACP's own fields."
+      },
+      "McpTitle": {
+        "type": "string"
       },
       "Capabilities": {
         "type": "object",
@@ -5226,6 +5277,335 @@
           }
         },
         "description": "An agent record's `[sandbox]`: what the agent itself needs inside, `~` for home and `{config}` for the run's\nconfig folder (its account's, else the record's `default_folder`)."
+      },
+      "Session": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "brief": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Brief"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the brief goes; none: the first prompt."
+          },
+          "hide": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Hide"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The constants that hide the user's global instructions, settings and MCP servers; none: a gap."
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolList"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tool list that `tools` switches go through."
+          },
+          "builtins": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Switch"
+            },
+            "description": "How each built-in is switched; one with no entry stays on."
+          },
+          "ask": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Ask"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it is made to ask before it acts; none: it acts on every class unasked."
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Addr"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where an app merges its own settings object."
+          }
+        },
+        "description": "How an app sets up a session on this harness: where each wish goes, and by absence what it cannot be told."
+      },
+      "Brief": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/Addr",
+            "description": "Where the brief's text goes."
+          },
+          "set": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "The constants set with it."
+          }
+        },
+        "required": [
+          "at"
+        ],
+        "description": "The brief's address, and the constants set with it."
+      },
+      "Addr": {
+        "type": "string"
+      },
+      "Hide": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "set": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Each constant by its address.",
+            "default": {}
+          }
+        },
+        "description": "The constants that hide the personal setup."
+      },
+      "ToolList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/Addr",
+            "description": "Where the list goes."
+          },
+          "list": {
+            "$ref": "#/components/schemas/Listed",
+            "description": "Whether it names the tools kept or those dropped."
+          },
+          "always": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tools a kept list always holds."
+          }
+        },
+        "required": [
+          "at",
+          "list"
+        ],
+        "description": "A list of tool names the harness takes, kept or dropped."
+      },
+      "Listed": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "kept",
+            "description": "The tools the session keeps."
+          },
+          {
+            "type": "string",
+            "const": "dropped",
+            "description": "The tools the session drops."
+          }
+        ],
+        "description": "What a [`ToolList`] names."
+      },
+      "Switch": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "tools"
+            ],
+            "additionalProperties": false,
+            "description": "By these tool names in the [`ToolList`]."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "flag": {
+                "$ref": "#/components/schemas/Addr"
+              }
+            },
+            "required": [
+              "flag"
+            ],
+            "additionalProperties": false,
+            "description": "By a boolean at this address, true when on."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "with": {
+                "$ref": "#/components/schemas/Builtin"
+              }
+            },
+            "required": [
+              "with"
+            ],
+            "additionalProperties": false,
+            "description": "Off only when this other built-in is."
+          },
+          {
+            "type": "string",
+            "const": "absent",
+            "description": "The harness has none."
+          }
+        ],
+        "description": "How one built-in is switched."
+      },
+      "Builtin": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "web",
+            "description": "Web search and fetch."
+          },
+          {
+            "type": "string",
+            "const": "browser",
+            "description": "A browser."
+          },
+          {
+            "type": "string",
+            "const": "memory",
+            "description": "Memory across sessions."
+          },
+          {
+            "type": "string",
+            "const": "sub_agents",
+            "description": "Sub-agents and workflows."
+          },
+          {
+            "type": "string",
+            "const": "skills",
+            "description": "Skills."
+          }
+        ],
+        "description": "A harness built-in an app may turn off."
+      },
+      "Ask": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "set": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "The constants that make it ask."
+          },
+          "list": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AskList"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tools it is told one by one to ask for."
+          },
+          "silent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Class"
+            },
+            "description": "The classes it acts on unasked whatever it is told."
+          },
+          "silent_with": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Class"
+              }
+            },
+            "description": "The classes it acts on unasked while that built-in stays on."
+          }
+        },
+        "description": "What makes the harness ask before it acts, and what it acts on unasked anyway."
+      },
+      "AskList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/Addr",
+            "description": "Where the list goes."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools, in order; those of a built-in turned off are left out."
+          }
+        },
+        "required": [
+          "at",
+          "tools"
+        ],
+        "description": "The tools a harness is told to ask for, and where the list goes."
+      },
+      "Class": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "read",
+            "description": "Reads a file."
+          },
+          {
+            "type": "string",
+            "const": "edit",
+            "description": "Edits, deletes or moves a file."
+          },
+          {
+            "type": "string",
+            "const": "run",
+            "description": "Runs a command."
+          },
+          {
+            "type": "string",
+            "const": "search",
+            "description": "Searches files."
+          },
+          {
+            "type": "string",
+            "const": "fetch",
+            "description": "Fetches a page."
+          },
+          {
+            "type": "string",
+            "const": "tool",
+            "description": "Calls an MCP tool."
+          },
+          {
+            "type": "string",
+            "const": "other",
+            "description": "Anything else."
+          }
+        ],
+        "description": "The class of a tool call."
       },
       "StaleLock": {
         "type": "object",
@@ -7622,7 +8002,7 @@
           "disagreements": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Class"
+              "$ref": "#/components/schemas/Class2"
             },
             "description": "The shadow lines, by class.",
             "default": []
@@ -7689,7 +8069,7 @@
         ],
         "description": "Whether a flow's table only watches today's code or drives."
       },
-      "Class": {
+      "Class2": {
         "type": "object",
         "properties": {
           "kind": {

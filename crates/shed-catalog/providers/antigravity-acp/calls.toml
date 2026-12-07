@@ -1,0 +1,3 @@
+# How its tool calls read: by ACP's fields; MCP calls are not told apart.
+[calls]
+subjects = true
