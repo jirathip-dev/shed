@@ -2,22 +2,26 @@
 
 This folder is shed's wiki: one source, reviewed in pull requests like the code, and rendered by GitLab and
 GitHub alike. There is no separate wiki. The project lives at [gitlab.com/guyjrt/shed](https://gitlab.com/guyjrt/shed);
-start with the [README](../README.md).
+start with the [README](../README.md). The link lists below are built from each page's first line by `just generate`;
+a new folder of pages needs its own section here.
 
 ## Start here
 
 What shed is, how it is built, and how to run it.
 
+<!-- pages: architecture.md service.md self-update.md releases/install.md logo.md -->
 - [Architecture](architecture.md)
 - [Running shed serve as a user job](service.md)
 - [Self-update (#161, #638)](self-update.md)
 - [A manual install](releases/install.md)
-- [Logo, one-character mark and banner](logo.md)
+- [Logo](logo.md)
+<!-- /pages -->
 
 ## ACP agents
 
 Agents over the Agent Client Protocol: install, run, approve, hibernate, resume.
 
+<!-- pages: acp/README.md acp/*.md -->
 - [ACP agents](acp/README.md)
 - [The agents list and session timings](acp/agents-list.md)
 - [Hibernation](acp/hibernation.md)
@@ -35,17 +39,21 @@ Agents over the Agent Client Protocol: install, run, approve, hibernate, resume.
 - [The stream driver](acp/stream-driver.md)
 - [ACP v2](acp/v2.md)
 - [Warm sessions](acp/warm-sessions.md)
+<!-- /pages -->
 
 ## Reporting state
 
 How a PTY program or its hooks report state.
 
+<!-- pages: hooks.md -->
 - [Reporting state from hooks](hooks.md)
+<!-- /pages -->
 
 ## Accounts
 
 Several accounts per provider, logins, usage limits and the token proxy.
 
+<!-- pages: accounts/*.md -->
 - [A run on an account](accounts/accounts.md)
 - [Balance](accounts/balance.md)
 - [Caller name A/B: `sdk-ts` against `shed`](accounts/caller-ab.md)
@@ -58,33 +66,41 @@ Several accounts per provider, logins, usage limits and the token proxy.
 - [Reading the status and the usage](accounts/status-read.md)
 - [The account store and its lifecycle](accounts/store.md)
 - [The token proxy: a run on another machine with a per-run key](accounts/token-proxy.md)
+<!-- /pages -->
 
 ## Scripting
 
 Many calls in one round trip.
 
+<!-- pages: script.md -->
 - [Scripting: `shed script`](script.md)
+<!-- /pages -->
 
 ## Machines and hosts
 
 Other hosts over SSH, installs, secrets and the sandbox.
 
+<!-- pages: hosts/machines.md hosts/*.md -->
 - [Remote machines](hosts/machines.md)
 - [Installs (#345)](hosts/installs.md)
 - [The sandbox: `run`'s and `exec`'s `sandbox`](hosts/sandbox.md)
 - [Secrets: the shed-secrets crate and shed's own](hosts/secrets.md)
+<!-- /pages -->
 
 ## Protocol
 
 The socket API every client uses, the CLI included.
 
+<!-- pages: protocol.md flows.md -->
 - [shed protocol](protocol.md)
 - [Flows](flows.md)
+<!-- /pages -->
 
 ## Commands
 
 One page per command; [All commands](commands.md) is the table built from these.
 
+<!-- pages: commands.md commands/*.md -->
 - [All commands](commands.md)
 - [`shed account add|ls|login|answer|status|rm|use|set`](commands/account.md)
 - [`shed agents [add|rm|sessions]`, `shed run --acp <agent>`, `shed approve`, `shed cancel`, `shed model`](commands/agents.md)
@@ -113,11 +129,13 @@ One page per command; [All commands](commands.md) is the table built from these.
 - [`shed top [<t> [--full]]`](commands/top.md)
 - [`shed wait [<t>] [--until STATE…] [--kind K] [--children all|any] [--output RE] [--timeout S]`](commands/wait.md)
 - [`shed watch [--label k=v]`](commands/watch.md)
+<!-- /pages -->
 
 ## Releases
 
 How shed is built, signed and published.
 
+<!-- pages: releases/README.md releases/*.md release/*.md -->
 - [Releases (#160)](releases/README.md)
 - [Publishing a sha by hand (#356)](releases/by-hand.md)
 - [Client releases (#267)](releases/client.md)
@@ -126,14 +144,15 @@ How shed is built, signed and published.
 - [The release pipeline (#600)](releases/pipeline.md)
 - [Secrets](releases/secrets.md)
 - [History cleanup before the GitLab mirror goes public (#639)](release/history-cleanup.md)
+<!-- /pages -->
 
 ## Development
 
-CI, benchmarks, and short records of each real choice.
+CI, benchmarks, and short records of each real choice, in [decisions/](decisions/).
 
+<!-- pages: ci.md bench.md decisions/*.md -->
 - [CI](ci.md)
 - [Benches](bench.md)
-- [Decisions](decisions/)
 - [0001: Workspace layout](decisions/0001-workspace-layout.md)
 - [0002: PTY and VT parser crates](decisions/0002-pty-and-vt-crates.md)
 - [0003: ACP agents through a bridge in an ordinary terminal](decisions/0003-acp-bridge.md)
@@ -142,11 +161,13 @@ CI, benchmarks, and short records of each real choice.
 - [0006: Claude stays on the ACP adapter; drop `npx`, no direct bridge](decisions/0006-claude-direct.md)
 - [Idle wakes: cache-read vs cache-write cost, and whether to compact before the cache goes cold](decisions/idle-cache-cost.md)
 - [Seed-session count: how often sessions fill their context and lanes die from context or limits](decisions/seed-session-count.md)
+<!-- /pages -->
 
 ## Architecture records
 
 The design behind each larger change: an overview, its ADR and its shapes.
 
+<!-- pages: architecture/*/README.md architecture/**/*.md design/**/*.md -->
 - [Accounts, login, the token proxy and usage in shed (#256)](architecture/accounts/README.md)
 - [Agent drivers: the lane core shed owns, and what a provider adds (#172)](architecture/agent-drivers/README.md)
 - [Code search: `code.grep`, `code.find`, `code.outline` (#193)](architecture/code-search/README.md)
@@ -155,6 +176,7 @@ The design behind each larger change: an overview, its ADR and its shapes.
 - [Hotspots, week of 2026-11-23: the lists the last split left by hand (#424)](architecture/hotspots-2026-11-23/README.md)
 - [Hotspots, week of 2026-11-30: the approved plan was not built, and 11 new files (#491)](architecture/hotspots-2026-11-30/README.md)
 - [Hotspots, second report of the week of 2026-11-30: 10 files in open PRs, 7 new (#646)](architecture/hotspots-2026-12-05/README.md)
+- [Hotspots, week of 2026-12-07: the README is a front page, the docs index is built (#678)](architecture/hotspots-2026-12-07/README.md)
 - [Hotspots, week of 2026-11-09: one file per domain, not one per layer](architecture/hotspots-by-domain/README.md)
 - [A lane's order: the run reaches the lane as one typed value (#445)](architecture/lane-order/README.md)
 - [Script: shed's own code mode (#192)](architecture/script/README.md)
@@ -167,7 +189,7 @@ The design behind each larger change: an overview, its ADR and its shapes.
 - [Shapes: accounts, tokens, keys, the record's new tables, the changed API types](architecture/accounts/shapes.md)
 - [ADR: shed owns sessions, history and resume; agents plug in as drivers (#172)](architecture/agent-drivers/adr.md)
 - [ADR: shed's own code search, in two leaf crates (#193)](architecture/code-search/adr.md)
-- [load average 42.9, 15 runs each](architecture/code-search/bench/results.md)
+- [Code search bench results](architecture/code-search/bench/results.md)
 - [ADR: hosts, VMs, installs, secrets and process limits are shed's; the policy stays in the orchestrator and cooee (#259)](architecture/hosts/adr.md)
 - [The security model](architecture/hosts/security.md)
 - [Shapes: installs, VMs, secrets, slots, the sandbox, balances](architecture/hosts/shapes.md)
@@ -182,6 +204,8 @@ The design behind each larger change: an overview, its ADR and its shapes.
 - [Shapes: the new rows, the test and doc folders, and what changed in the file maps (#491)](architecture/hotspots-2026-11-30/shapes.md)
 - [ADR: hotspots, second report of the week of 2026-11-30: 10 files in open PRs, 7 new (#646)](architecture/hotspots-2026-12-05/adr.md)
 - [Shapes: file maps, signatures and who may call whom (#646)](architecture/hotspots-2026-12-05/shapes.md)
+- [ADR: hotspots week of 2026-12-07: the README is a front page, the docs index is built (#678)](architecture/hotspots-2026-12-07/adr.md)
+- [Shapes: the index's blocks, the script's contract and who may call whom (#678)](architecture/hotspots-2026-12-07/shapes.md)
 - [ADR: cool the hot files by domain, not by layer](architecture/hotspots-by-domain/adr.md)
 - [ADR: a lane's order: the run reaches the lane as one typed value (#445)](architecture/lane-order/adr.md)
 - [ADR: scripts in a JavaScript subset, on shed's own machine, behind a guard (#192)](architecture/script/adr.md)
@@ -191,15 +215,18 @@ The design behind each larger change: an overview, its ADR and its shapes.
 - [ADR: one transition table drives every shed flow (#309)](architecture/state-table/adr.md)
 - [Shapes (#309)](architecture/state-table/shapes.md)
 - [The facts and every flow's table (#309)](architecture/state-table/tables.md)
-- [shed-server on one tokio runtime (#42)](design/tokio-server/README.md)
 - [The logo mockups (#660)](design/logo/README.md)
+- [shed-server on one tokio runtime (#42)](design/tokio-server/README.md)
+<!-- /pages -->
 
 ## Trials and smoke runs
 
 Dated notes from manual runs.
 
+<!-- pages: trials/*.md acp/smoke/*.md -->
 - [Trial: jcode, Pi and OpenCode as ACP agents on a DeepSeek key (#375)](trials/2026-11-api-agents.md)
 - [Manual smoke (owner's machine)](acp/smoke/2026-11-05-plan-login.md)
 - [Cache share smoke (2026-11-17)](acp/smoke/2026-11-17-cache-share.md)
+<!-- /pages -->
 
 The protocol as a machine-readable schema: [shed.openrpc.json](shed.openrpc.json).

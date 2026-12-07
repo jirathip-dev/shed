@@ -1,3 +1,5 @@
+# The logo mockups (#660)
+
 ## Summary
 
 Decision: shed's mark is a small timber garden shed under a corrugated-iron roof with cooee's kookaburra perched on the ridge, on cooee's navy "Perched" tile, one tile for light and dark backgrounds; 16 and 32 px get their own pixel drawings, the one-character mark is ⌂, and a 5-line ASCII banner shows only on a terminal without NO_COLOR, above the output shed prints today.
