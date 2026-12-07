@@ -200,7 +200,7 @@ pub(crate) async fn dispatch(registry: &Shared, session: &mut Session, request: 
         if method == Method::Rm {
             crate::proxy::removed(registry, request.params.get("name"));
         }
-        return Ok(value);
+        return Ok(crate::agents::for_client(method, session.protocol, value));
     }
     let mut cx = Call {
         method,
@@ -212,7 +212,7 @@ pub(crate) async fn dispatch(registry: &Shared, session: &mut Session, request: 
     if ACCOUNTS.contains(&method) {
         crate::accounts::noted(registry, &session.links.changes).await;
     }
-    reply
+    reply.map(|value| crate::agents::for_client(method, session.protocol, value))
 }
 
 const ACCOUNTS: [Method; 7] = [
@@ -298,6 +298,27 @@ mod tests {
     }
 
     const TOKEN: &str = "sk-ant-oat01-abc123def456ghi789";
+
+    #[tokio::test]
+    async fn a_client_before_protocol_7_gets_records_without_their_session_and_calls() {
+        let shared = Arc::new(Mutex::new(registry("older")));
+        let request = Request::new(2, Method::Agents, empty());
+        let mut tables = Vec::new();
+        for protocol in [6, proto::PROTOCOL] {
+            let mut session = Session {
+                protocol: Some(protocol),
+                ..Session::default()
+            };
+            let answer = dispatch(&shared, &mut session, &request).await;
+            let agents = answer.expect("agents");
+            let records: Vec<&Value> = (agents.as_array().into_iter().flatten())
+                .filter_map(|a| a.get("provider"))
+                .collect();
+            let with = |k: &str| records.iter().filter(|r| r.get(k).is_some()).count();
+            tables.push([with("session") > 0, with("calls") > 0]);
+        }
+        assert_eq!(tables, [[false, false], [true, true]]);
+    }
 
     #[tokio::test]
     async fn a_redacted_terminal_shows_no_token_on_any_read_path() {

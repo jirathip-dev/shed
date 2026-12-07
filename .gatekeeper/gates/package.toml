@@ -5,7 +5,10 @@ setup = ["rust"]
 paths = ["crates/shed-proto/**", "crates/shed-client/**", "crates/shed-catalog/**", "crates/shed-skills/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/crates-publish.sh", ".gitlab-ci.yml"]
 run = """
 set -eu
-cargo package --locked -p shed-proto -p shed-client -p shed-catalog -p shed-skills
+key=$(find crates/shed-proto crates/shed-client crates/shed-catalog crates/shed-skills Cargo.toml Cargo.lock -type f | sort | xargs cksum | cksum | cut -d' ' -f1)
+dir=${CARGO_TARGET_DIR:-target}/package-$key
+trap 'rm -rf "${dir:?}"' EXIT
+cargo package --locked --target-dir "$dir" -p shed-proto -p shed-client -p shed-catalog -p shed-skills
 cargo publish --dry-run --locked --no-verify -p shed-proto -p shed-skills
 id=$(cargo pkgid --locked -p shed-proto)
 v=${id##*[#@]}

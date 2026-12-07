@@ -1,0 +1,5 @@
+# How its tool calls read: MCP tools by title, a command as the call's title.
+[calls]
+mcp = "mcp.{server}.{tool}"
+run_title = true
+subjects = true

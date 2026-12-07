@@ -1,0 +1,34 @@
+# How a session is set up: the brief, the personal setup hidden, the built-ins and the asking (docs/acp/session-setup.md).
+[session]
+settings = "meta.claudeCode.options.settings"
+
+[session.brief]
+at = "meta.systemPrompt.append"
+set = { "meta.systemPrompt.excludeDynamicSections" = true }
+
+[session.hide.set]
+"meta.claudeCode.options.settingSources" = ["project", "local"]
+"meta.claudeCode.options.strictMcpConfig" = true
+"meta.claudeCode.options.settings.claudeMdExcludes" = ["{/Users/*,/home/*,/root}/.claude/{CLAUDE.md,rules/**}"]
+
+[session.tools]
+at = "meta.claudeCode.options.tools"
+list = "kept"
+always = ["Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep", "Bash", "TaskStop", "TodoWrite",
+          "TaskCreate", "TaskGet", "TaskUpdate", "TaskList"]
+
+[session.builtins]
+web = { tools = ["WebSearch", "WebFetch"] }
+sub_agents = { tools = ["Agent", "Workflow"] }
+skills = { tools = ["Skill"] }
+browser = { tools = [] }
+memory = { flag = "meta.claudeCode.options.settings.autoMemoryEnabled" }
+
+[session.ask.set]
+"meta.claudeCode.options.settings.permissions.defaultMode" = "default"
+"meta.claudeCode.options.settings.permissions.disableAutoMode" = "disable"
+"meta.claudeCode.options.settings.permissions.disableBypassPermissionsMode" = "disable"
+
+[session.ask.list]
+at = "meta.claudeCode.options.settings.permissions.ask"
+tools = ["Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch"]

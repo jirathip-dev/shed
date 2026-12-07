@@ -1,4 +1,6 @@
-use crate::{record, status};
+use shed_proto::Status;
+
+use crate::record;
 
 #[test]
 fn claude_status_from_its_json() {
@@ -50,4 +52,12 @@ fn a_record_without_status_read_is_its_exit_and_output() {
 #[test]
 fn codex_reads_its_status_without_a_status_read_table() {
     assert!(record("codex").status_read.is_none());
+}
+
+fn status(signed_in: bool, line: &str, who: Option<&str>) -> Status {
+    Status {
+        signed_in,
+        line: line.to_owned(),
+        who: who.map(str::to_owned),
+    }
 }

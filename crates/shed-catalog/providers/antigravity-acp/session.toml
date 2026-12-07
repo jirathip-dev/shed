@@ -1,0 +1,17 @@
+# How a session is set up, through `_meta.antigravity` (docs/acp/session-setup.md). It has no switch for the
+# personal setup, memory or skills.
+[session.brief]
+at = "meta.antigravity.systemPrompt.append"
+
+[session.tools]
+at = "meta.antigravity.disabledTools"
+list = "dropped"
+
+[session.builtins]
+web = { tools = ["search_web", "read_url_content"] }
+sub_agents = { tools = ["invoke_subagent", "run_workflow"] }
+browser = { with = "sub_agents" }
+
+[session.ask]
+silent = ["read", "search"]
+silent_with = { web = ["fetch"] }
