@@ -13,6 +13,7 @@ anyhow.workspace = true
 farrier-service.workspace = true
 shed-client.workspace = true
 shed-server.workspace = true
+shed-skills.workspace = true
 clap.workspace = true
 rustix = { workspace = true, features = ["termios"] }
 serde.workspace = true

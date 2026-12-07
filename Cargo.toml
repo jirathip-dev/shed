@@ -21,6 +21,7 @@ shed-search = { path = "crates/shed-search" }
 shed-script = { path = "crates/shed-script" }
 shed-secrets = { path = "crates/shed-secrets" }
 shed-server = { path = "crates/shed-server" }
+shed-skills = { path = "crates/shed-skills" }
 agent-client-protocol = "=5.0.0"
 farrier-service = "0.1"
 anyhow = "=1.0.104"

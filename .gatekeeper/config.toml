@@ -35,4 +35,5 @@ watch = ["crates/shed/src/cmd/**", "crates/shed-server/src/config/**", "crates/s
 
 [rust.exported]
 "crates/shed-client/src/**" = "the client library other repos build against; its callers live outside this workspace"
+"crates/shed-skills/src/**" = "#671: the skills library cooee and drover build against; its library callers live outside this workspace"
 "crates/shed-proto/src/accounts/record.rs" = "the types the record keys in crates/shed-proto/record/*.md name: build.rs writes them into Provider, which no .rs source spells out"

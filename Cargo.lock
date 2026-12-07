@@ -1111,6 +1111,7 @@ dependencies = [
  "shed-client",
  "shed-core",
  "shed-server",
+ "shed-skills",
 ]
 
 [[package]]
@@ -1215,6 +1216,17 @@ dependencies = [
  "shed-secrets",
  "thiserror",
  "tokio",
+ "toml",
+]
+
+[[package]]
+name = "shed-skills"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
  "toml",
 ]
 
