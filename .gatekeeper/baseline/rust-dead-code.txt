@@ -5,7 +5,6 @@ crates/shed-core/src/clock.rs: pub const PATIENCE: only tests name it
 crates/shed-core/src/screen/mod.rs: pub fn take_replies: no other crate names it
 crates/shed-core/src/screen/mod.rs: pub fn take_reports: no other crate names it
 crates/shed-core/src/terminal/io.rs: pub fn press: only tests name it
-crates/shed-secrets/src/lib.rs: pub fn adopt_files: only tests name it
 crates/shed-server/src/config/sessions.rs: pub fn median_of: no other crate names it
 crates/shed-server/src/config/sessions.rs: pub fn sessions_keep: no other crate names it
 crates/shed-server/src/config/sessions.rs: pub fn warm_idle: no other crate names it

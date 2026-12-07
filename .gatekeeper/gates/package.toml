@@ -1,15 +1,15 @@
-about = "shed-proto, shed-client, shed-catalog and shed-skills package and build from their tarballs alone, shed-client with its fake feature, and cargo publish --dry-run passes for all four (#640, #673)"
+about = "shed-proto, shed-client, shed-catalog, shed-skills and shed-secrets package and build from their tarballs alone, shed-client with its fake feature, and cargo publish --dry-run passes for all five (#640, #673, #675)"
 fix = "keep every file the crate builds from inside its folder, and give a path dependency between them a version"
 budget_secs = 300
 setup = ["rust"]
-paths = ["crates/shed-proto/**", "crates/shed-client/**", "crates/shed-catalog/**", "crates/shed-skills/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/crates-publish.sh", ".gitlab-ci.yml"]
+paths = ["crates/shed-proto/**", "crates/shed-client/**", "crates/shed-catalog/**", "crates/shed-skills/**", "crates/shed-secrets/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/crates-publish.sh", ".gitlab-ci.yml"]
 run = """
 set -eu
-key=$(find crates/shed-proto crates/shed-client crates/shed-catalog crates/shed-skills Cargo.toml Cargo.lock -type f | sort | xargs cksum | cksum | cut -d' ' -f1)
+key=$(find crates/shed-proto crates/shed-client crates/shed-catalog crates/shed-skills crates/shed-secrets Cargo.toml Cargo.lock -type f | sort | xargs cksum | cksum | cut -d' ' -f1)
 dir=${CARGO_TARGET_DIR:-target}/package-$key
 trap 'rm -rf "${dir:?}"' EXIT
-cargo package --locked --target-dir "$dir" -p shed-proto -p shed-client -p shed-catalog -p shed-skills
-cargo publish --dry-run --locked --no-verify -p shed-proto -p shed-skills
+cargo package --locked --target-dir "$dir" -p shed-proto -p shed-client -p shed-catalog -p shed-skills -p shed-secrets
+cargo publish --dry-run --locked --no-verify -p shed-proto -p shed-skills -p shed-secrets
 id=$(cargo pkgid --locked -p shed-proto)
 v=${id##*[#@]}
 code=$(curl -sS -o /dev/null -w '%{http_code}' -A "shed-package-gate (https://gitlab.com/guyjrt/shed)" "https://crates.io/api/v1/crates/shed-proto/$v")

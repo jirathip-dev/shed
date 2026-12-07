@@ -21,8 +21,8 @@ All notable changes to this project are documented here. The format follows
 
 - `shed skill ls|read`: the skills of a folder of `<name>/SKILL.md` files, for any agent, from the new shed-skills
   crate.
-- shed-catalog and shed-skills are published to crates.io beside shed-proto and shed-client; all four share the
-  workspace's version, `0.2.0`.
+- shed-catalog, shed-skills and shed-secrets are published to crates.io beside shed-proto and shed-client; all five
+  share the workspace's version, `0.2.0`.
 
 ### Changed
 
