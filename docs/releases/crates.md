@@ -43,3 +43,22 @@ stay on the local pipeline. The mirror push carries the tag to the GitLab.com mi
   and project, and the workflow file `.gitlab-ci.yml`.
 - On crates.io, turn off token publishing for all three once the first job has published through the trusted
   publisher.
+
+## Trusted publisher fields
+
+crates.io trades the id token only when one of the crate's GitLab trusted publishers matches the job that made it,
+field for field:
+
+- **Namespace**: the mirror's GitLab group or user, as in its URL (`guyjrt`).
+- **Project**: the mirror's project name, as in its URL (`shed`).
+- **Workflow file**: `.gitlab-ci.yml`, the file at the repository root that defines `publish-crates`.
+- **Environment**: left empty, since `publish-crates` sets no `environment:`. If the job ever sets one, the
+  publisher must name the same environment.
+
+The id token's audience must be `crates.io` (`id_tokens: CRATES_IO_ID_TOKEN: aud: crates.io` in `.gitlab-ci.yml`).
+
+When the exchange fails, the job log shows the line `crates.io refused the token exchange: HTTP <status>: <body>`
+and the job stops before publishing anything. The body is crates.io's JSON error, for example
+`{"errors":[{"detail":"No matching Trusted Publishing config found"}]}`. That error means one of the fields above
+differs from the job, or the publisher is missing on the crate being published. Compare each field with the crate's
+Trusted Publishing settings on crates.io. The log never shows the id token itself.

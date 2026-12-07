@@ -22,8 +22,11 @@ revoke() { curl -fsS -X DELETE -A "$agent" -H "Authorization: Bearer $CARGO_REGI
 login() {
   [ -n "${CARGO_REGISTRY_TOKEN:-}" ] && return 0
   : "${CRATES_IO_ID_TOKEN:?no id token: the job needs id_tokens CRATES_IO_ID_TOKEN with aud crates.io}"
-  answer=$(curl -fsS -X POST -A "$agent" -H 'Content-Type: application/json' \
+  answer=$(curl -sS -w '\n%{http_code}' -X POST -A "$agent" -H 'Content-Type: application/json' \
     -d "{\"jwt\":\"$CRATES_IO_ID_TOKEN\"}" "$api/trusted_publishing/tokens")
+  code=$(printf '%s' "$answer" | tail -n 1)
+  answer=$(printf '%s' "$answer" | sed '$d')
+  [ "$code" = 200 ] || { echo "crates.io refused the token exchange: HTTP $code: $answer" >&2; exit 1; }
   CARGO_REGISTRY_TOKEN=$(printf '%s' "$answer" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
   [ -n "$CARGO_REGISTRY_TOKEN" ] || { echo "crates.io gave no token" >&2; exit 1; }
   export CARGO_REGISTRY_TOKEN
