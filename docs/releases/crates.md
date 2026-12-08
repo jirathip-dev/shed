@@ -56,19 +56,15 @@ stay on the local pipeline. The mirror push carries the tag to the GitLab.com mi
 
 ## Owner steps
 
-A crate's first publish is by hand: crates.io's trusted publishing can only be set up on a crate that exists.
+All 12 crates exist on crates.io (all published by hand at 0.2.1) and each has its GitLab trusted publisher with
+the fields below: namespace `guyjrt`, project `shed`, workflow file `.gitlab-ci.yml`, environment empty. Token
+publishing is still on for every crate.
 
-- shed-proto and shed-client exist on crates.io and have their GitLab trusted publisher; shed-catalog, shed-skills
-  and shed-secrets are published by hand at 0.2.0 and get theirs the same way.
-- shed-core, shed-pattern, shed-search, shed-script, shed-accounts, shed-server and shed-cli are new at 0.2.0. Their
-  first publish is by hand from main with a crates.io token, in the table's order, after the five libraries are on
-  crates.io at 0.2.0: `cargo publish --locked -p shed-core`, then shed-pattern, shed-search, shed-script,
-  shed-accounts, shed-server and shed-cli the same way (or all at once with `cargo publish --locked --workspace
-  --exclude` each crate already there). The job then skips them at 0.2.0.
-- On crates.io, add a GitLab trusted publisher to each new crate: the mirror's namespace and project, and the
-  workflow file `.gitlab-ci.yml` (the fields below).
+- A crate added later is first published by hand, since crates.io's trusted publishing can only be set up on a crate
+  that exists: `cargo publish --locked -p <crate>` with a crates.io token, after every shed crate it depends on. Then,
+  before the next tag, add its GitLab trusted publisher on crates.io with the same fields.
 - On crates.io, turn off token publishing for each crate once the first job has published it through the trusted
-  publisher.
+  publisher. For the current crates that is the next `v` tag's job, expected at v0.2.2.
 
 ## Trusted publisher fields
 
