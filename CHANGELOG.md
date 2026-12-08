@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-08
+
 ### Added
 
 - The agent records carry each harness's session know-how as data (protocol 7): `[session]` says where the
