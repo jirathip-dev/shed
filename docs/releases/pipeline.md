@@ -8,7 +8,7 @@ of the `release-tag` pipeline instead (#650), which does the same build and sign
 | step | host | what |
 |---|---|---|
 | `version` | the fleet's, tag runs only | `scripts/release-version.sh`: a `v` tag at the sha must be `v` plus the workspace `Cargo.toml` version and sit on main, else the run fails and publishes nothing. Any other tag (`build-<sha7>`, `client-v*`) skips every tag step. |
-| `build-macos` | the fleet's (the Mac), heavy slot | `cargo build --release --locked -p shed`, copied to `dist/shed-aarch64-apple-darwin`; its `--version` must name the run's sha7. Keeps `dist/shed-fake-link.py` (#308). |
+| `build-macos` | the fleet's (the Mac), heavy slot | `cargo build --release --locked -p shed-cli` (the `shed` binary), copied to `dist/shed-aarch64-apple-darwin`; its `--version` must name the run's sha7. Keeps `dist/shed-fake-link.py` (#308). |
 | `sign-macos` | the same checkout | `scripts/release-sign.sh` with the five [secrets](secrets.md); keeps the binary only when every check passed. |
 | `sign-sums` | the same checkout, tag runs only | on a `v` tag: `scripts/release-sums.sh dist` writes `SHA256SUMS` over the files in `dist/` and signs it into `SHA256SUMS.sig` with `SHED_RELEASE_KEY`, then checks it against `release/allowed_signers`; any failure keeps neither file, the step fails and the run publishes nothing. |
 | `build-linux` | tagged `linux` | optional: no host has that tag, so it is skipped and the release ships without `shed-x86_64-unknown-linux-gnu`. |

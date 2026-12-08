@@ -25,6 +25,12 @@ pub struct AcpSession {
     /// The models `acp.model` switches to: id and name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<[String; 2]>,
+    /// The current mode, when the agent offers modes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// The modes `acp.mode` switches to, in the agent's order: id, name and description.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<[String; 3]>,
     /// The current effort: the agent's `thought_level` option, else `run`'s `effort`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
@@ -302,6 +308,16 @@ pub struct ModelParams {
     pub model: String,
 }
 
+/// `acp.mode` params.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct ModeParams {
+    /// The terminal's name.
+    pub name: String,
+    /// The mode id, one of the session's `modes`.
+    pub mode: String,
+}
+
 /// An effort and a policy to change to; each left out stays.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -339,4 +355,42 @@ pub enum Applied {
     RestartNeeded,
     /// The agent restarts with the change and loads the same session.
     Restarted,
+}
+
+/// `models.ls` params: every filter given must match.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct ModelsParams {
+    /// Only this ACP agent id's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// Only this account's (by name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+impl ModelsParams {
+    /// Whether `seen` passes every filter.
+    #[must_use]
+    pub fn keeps(&self, seen: &SeenModels) -> bool {
+        self.agent.as_ref().is_none_or(|a| *a == seen.agent)
+            && self.account.as_ref().is_none_or(|a| *a == seen.account)
+    }
+}
+
+/// The models an ACP agent last reported on an account, kept with no session running.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct SeenModels {
+    /// The ACP agent id.
+    pub agent: String,
+    /// The account's name; `default` for a lane run on none.
+    pub account: String,
+    /// The models as the session reported them, in the agent's order: id and name.
+    pub models: Vec<[String; 2]>,
+    /// When they were reported, unix milliseconds.
+    pub seen: u64,
+    /// Seconds since `seen`.
+    #[serde(default)]
+    pub age_secs: u64,
 }

@@ -1,21 +1,24 @@
-about = "shed-proto, shed-client, shed-catalog, shed-skills and shed-secrets package and build from their tarballs alone, shed-client with its fake feature, and cargo publish --dry-run passes for all five (#640, #673, #675)"
-fix = "keep every file the crate builds from inside its folder, and give a path dependency between them a version"
-budget_secs = 300
+about = "all 12 crates package and build from their tarballs alone, cargo publish --dry-run passes for all 12, and scripts/crates-publish.sh lists them all, each after every crate it depends on (#640, #673, #675, #691)"
+fix = "keep every file the crate builds from inside its folder (a symlink to a shared file is fine), give a path dependency between them a version, and list a crate in scripts/crates-publish.sh after its shed dependencies"
+budget_secs = 600
 setup = ["rust"]
-paths = ["crates/shed-proto/**", "crates/shed-client/**", "crates/shed-catalog/**", "crates/shed-skills/**", "crates/shed-secrets/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/crates-publish.sh", ".gitlab-ci.yml"]
+paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "release/allowed_signers", "skill/shed-client/**", "scripts/crates-publish.sh", ".gitlab-ci.yml"]
 run = """
 set -eu
-key=$(find crates/shed-proto crates/shed-client crates/shed-catalog crates/shed-skills crates/shed-secrets Cargo.toml Cargo.lock -type f | sort | xargs cksum | cksum | cut -d' ' -f1)
+rm -rf "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/shed-*-[0-9]*
+key=$(find crates Cargo.toml Cargo.lock -type f | sort | xargs cksum | cksum | cut -d' ' -f1)
 dir=${CARGO_TARGET_DIR:-target}/package-$key
 trap 'rm -rf "${dir:?}"' EXIT
-cargo package --locked --target-dir "$dir" -p shed-proto -p shed-client -p shed-catalog -p shed-skills -p shed-secrets
-cargo publish --dry-run --locked --no-verify -p shed-proto -p shed-skills -p shed-secrets
-id=$(cargo pkgid --locked -p shed-proto)
-v=${id##*[#@]}
-code=$(curl -sS -o /dev/null -w '%{http_code}' -A "shed-package-gate (https://gitlab.com/guyjrt/shed)" "https://crates.io/api/v1/crates/shed-proto/$v")
-case $code in
-  200) cargo publish --dry-run --locked --no-verify -p shed-client -p shed-catalog ;;
-  404) echo "shed-proto $v is not on crates.io yet: shed-client and shed-catalog built above against the packaged shed-proto; their dry-run runs once it is published" ;;
-  *) echo "crates.io answered $code for shed-proto $v" >&2; exit 1 ;;
-esac
+cargo package --locked --target-dir "$dir" --workspace
+cargo publish --dry-run --locked --no-verify --target-dir "$dir" --workspace
+crates=$(sed -n 's/^crates="\\(.*\\)"$/\\1/p' scripts/crates-publish.sh)
+listed=$(($(echo $crates | wc -w))) members=$(($(ls -d crates/*/ | wc -l)))
+[ "$listed" -eq "$members" ] || { echo "scripts/crates-publish.sh lists $listed crates, the workspace has $members" >&2; exit 1; }
+seen=" "
+for c in $crates; do
+  for d in $(cargo tree --locked -p "$c" -e normal,build,dev --depth 1 --prefix none | sed 1d | grep -o '^shed-[a-z-]*' | sort -u); do
+    case "$seen$c " in *" $d "*) ;; *) echo "scripts/crates-publish.sh publishes $c before $d, which it depends on" >&2; exit 1 ;; esac
+  done
+  seen="$seen$c "
+done
 """

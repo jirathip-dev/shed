@@ -74,6 +74,10 @@ impl Driver for Scripted {
         Ok(Stop::No)
     }
 
+    fn mode(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+
     fn effort(&mut self, _: &str) -> Result<(), String> {
         Ok(())
     }

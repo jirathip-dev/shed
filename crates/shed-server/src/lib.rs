@@ -19,6 +19,7 @@ pub mod lane;
 pub mod limit;
 mod links;
 pub mod machines;
+mod models;
 pub mod providers;
 mod proxy;
 mod registry;

@@ -16,6 +16,15 @@ fn session() -> AcpSession {
             ["opus".into(), "Opus".into()],
             ["haiku".into(), "Haiku".into()],
         ],
+        mode: Some("default".into()),
+        modes: vec![
+            [
+                "default".into(),
+                "Default".into(),
+                "Ask before edits".into(),
+            ],
+            ["plan".into(), "Plan".into(), "Plan only, no edits".into()],
+        ],
         effort: Some("high".into()),
         effort_live: false,
         policy: Some(shed_proto::Policy::Ask),

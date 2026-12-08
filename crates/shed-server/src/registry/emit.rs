@@ -1,4 +1,5 @@
 use super::{Entry, Registry, not_found};
+use shed_accounts::store::DEFAULT;
 use shed_proto::{AcpSession, AcpUsage, EmitParams, ErrorCode, EventKind, RpcError, Usage};
 use std::time::Instant;
 
@@ -52,6 +53,13 @@ impl Registry {
             } => {
                 crate::accounts::quota(self, (&acp, &name), usage).ok();
             }
+            After::Models {
+                on: (acp, name),
+                models,
+            } => {
+                let seen = shed_core::clock::unix_ms();
+                crate::models::record(&self.path, (&acp, &name), &models, seen).ok();
+            }
         }
     }
 }
@@ -77,6 +85,10 @@ enum After {
         on: (String, String),
         usage: Usage,
     },
+    Models {
+        on: (String, String),
+        models: Vec<[String; 2]>,
+    },
 }
 
 fn accepted(kind: &EventKind) -> Result<(), RpcError> {
@@ -101,6 +113,12 @@ fn note(entry: &mut Entry, p: &mut EmitParams, now: Instant) -> Noted {
         EventKind::Session(s) => session(entry, s, replay, now),
         EventKind::Reply { .. } if !replay => reply(entry),
         EventKind::Account { account: to, .. } if !replay => account(entry, to),
+        EventKind::Mode { mode } => {
+            let session = entry.info.session.get_or_insert_default();
+            let save = session.mode.as_ref() != Some(mode);
+            session.mode = Some(mode.clone());
+            Noted { save, after: None }
+        }
         EventKind::Usage(u) => usage(entry, u, replay),
         EventKind::Quota(u) => quota(entry, u, replay),
         EventKind::Text { .. } if !replay => text(entry, now),
@@ -128,7 +146,15 @@ fn session(entry: &mut Entry, s: &AcpSession, replay: bool, now: Instant) -> Not
     let save = (entry.info.session)
         .replace(new.clone())
         .is_none_or(|old| old != new);
-    Noted { save, after: None }
+    let reported = (s.driver == "acp" && !s.models.is_empty() && !replay).then_some(());
+    let after = (entry.info.acp.clone()).zip(reported).map(|(acp, ())| {
+        let account = (entry.info.account.clone()).unwrap_or_else(|| DEFAULT.to_owned());
+        After::Models {
+            on: (acp, account),
+            models: s.models.clone(),
+        }
+    });
+    Noted { save, after }
 }
 
 fn reply(entry: &mut Entry) -> Noted {
@@ -211,7 +237,9 @@ mod tests {
     use serde_json::{Value, json};
     use shed_accounts::Store;
     use shed_core::Terminal;
-    use shed_proto::{AccountAdd, AcpUsage, EmitParams, EventKind, Tokens};
+    use shed_proto::{
+        AccountAdd, AcpSession, AcpUsage, EmitParams, EventKind, ModelsParams, Tokens,
+    };
 
     use super::Registry;
     use crate::registry::tests::{dir, sleeper};
@@ -323,6 +351,72 @@ mod tests {
             t.kill(Duration::ZERO).unwrap();
         }
         fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    fn reported(reg: &mut Registry, lane: &str, (driver, models): (&str, &[&str]), replay: bool) {
+        let models = (models.iter())
+            .map(|id| [(*id).to_owned(), id.to_uppercase()])
+            .collect();
+        let session = AcpSession {
+            id: "s".into(),
+            driver: driver.into(),
+            models,
+            ..AcpSession::default()
+        };
+        let kind = EventKind::Session(Box::new(session));
+        let p = EmitParams {
+            name: lane.into(),
+            kind,
+            replay,
+        };
+        reg.emit(p).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_acp_session_s_models_are_kept_per_agent_and_account_and_the_next_report_replaces_them()
+     {
+        let (mut reg, store) = registry("models-kept", PRICED);
+        let lane = account(&mut reg, &store, "a");
+        let bare = sleeper(&mut reg, "bare");
+        reg.entries.get_mut("bare").unwrap().info.acp = Some("key".into());
+        let rows = |reg: &Registry| {
+            let now = shed_core::clock::unix_ms();
+            crate::models::ls(&reg.path, &ModelsParams::default(), now)
+        };
+        let before = shed_core::clock::unix_ms();
+        reported(&mut reg, "lane-a", ("acp", &["fast", "smart"]), false);
+        let first = rows(&reg);
+        let pairs = |ids: &[&str]| -> Vec<[String; 2]> {
+            (ids.iter())
+                .map(|id| [(*id).to_owned(), id.to_uppercase()])
+                .collect()
+        };
+        assert_eq!(first.len(), 1, "{first:?}");
+        let row = first.first().unwrap();
+        assert_eq!((row.agent.as_str(), row.account.as_str()), ("key", "a"));
+        assert_eq!(row.models, pairs(&["fast", "smart"]));
+        assert!(row.seen >= before && row.seen <= shed_core::clock::unix_ms());
+        reported(
+            &mut reg,
+            "lane-a",
+            ("acp", &["smart", "fast", "slow"]),
+            false,
+        );
+        reported(&mut reg, "lane-a", ("acp", &["replayed"]), true);
+        reported(&mut reg, "lane-a", ("stream", &["opus"]), false);
+        reported(&mut reg, "bare", ("acp", &["solo"]), false);
+        let kept: Vec<_> = (rows(&reg).into_iter())
+            .map(|r| (r.agent, r.account, r.models))
+            .collect();
+        let want = [
+            ("key".into(), "a".into(), pairs(&["smart", "fast", "slow"])),
+            ("key".into(), "default".into(), pairs(&["solo"])),
+        ];
+        assert_eq!(kept, want);
+        for t in [lane, bare] {
+            t.kill(Duration::ZERO).unwrap();
+        }
+        fs::remove_dir_all(reg.path.parent().unwrap()).ok();
     }
 
     #[tokio::test]

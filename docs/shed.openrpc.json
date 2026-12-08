@@ -2,7 +2,7 @@
   "openrpc": "1.3.2",
   "info": {
     "title": "shed",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "x-protocol": 7
   },
   "methods": [
@@ -435,6 +435,35 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/AccountMoves"
+        }
+      }
+    },
+    {
+      "name": "acp.mode",
+      "description": "Switch an ACP terminal's mode to one of its `session.modes`: its bridge asks the agent (`session/set_mode`) and emits `mode` with the new mode, kept as `session.mode`. An id the session does not offer, or a session with no modes, is refused with `INVALID_PARAMS` and nothing is sent.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The terminal's name."
+          }
+        },
+        {
+          "name": "mode",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The mode id, one of the session's `modes`."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
         }
       }
     },
@@ -2345,6 +2374,44 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/MachineStats"
+        }
+      }
+    },
+    {
+      "name": "models.ls",
+      "description": "The models each ACP agent last reported on each account, kept in the state folder with no session running: per agent and account, in that order, the `[id, name]` pairs in the agent's order as `session.models` gave them, when (`seen`, unix ms) and `age_secs`; `agent` and `account` filter them. Each `session` event of an ACP lane that carries models replaces its agent and account's row (a lane on no account counts as `default`); a stream lane's models are its record's and are not kept. Once a day `shed serve` starts each installed ACP agent on each ready account whose row is missing or 24 h old or more in a scratch folder, keeps the models it reports, and closes it without a prompt; a failed start keeps the old row and is tried on the next day's pass. `probe = false` under `[models]` in the config file turns it off.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only this ACP agent id's."
+          }
+        },
+        {
+          "name": "account",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only this account's (by name)."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SeenModels"
+          }
         }
       }
     },
@@ -6310,6 +6377,25 @@
             },
             "description": "The models `acp.model` switches to: id and name."
           },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The current mode, when the agent offers modes."
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "description": "The modes `acp.mode` switches to, in the agent's order: id, name and description."
+          },
           "effort": {
             "type": [
               "string",
@@ -8822,6 +8908,51 @@
           "command"
         ],
         "description": "One process, as `terminal.procs` and `machine.stats`'s `top` report it."
+      },
+      "SeenModels": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "The ACP agent id."
+          },
+          "account": {
+            "type": "string",
+            "description": "The account's name; `default` for a lane run on none."
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "description": "The models as the session reported them, in the agent's order: id and name."
+          },
+          "seen": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When they were reported, unix milliseconds."
+          },
+          "age_secs": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds since `seen`.",
+            "default": 0
+          }
+        },
+        "required": [
+          "agent",
+          "account",
+          "models",
+          "seen"
+        ],
+        "description": "The models an ACP agent last reported on an account, kept with no session running."
       },
       "ProxyKey": {
         "type": "object",

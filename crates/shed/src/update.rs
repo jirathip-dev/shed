@@ -11,7 +11,7 @@ use shed_server::proto::{BUILD, Handover, Method, Source, Stage, Swap, VERSION};
 use shed_server::runner;
 use shed_server::{Paths, config};
 
-const SIGNERS: &str = include_str!("../../../release/allowed_signers");
+const SIGNERS: &str = include_str!("../release/allowed_signers");
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Version([u64; 3]);

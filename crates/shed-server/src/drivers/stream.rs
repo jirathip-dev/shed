@@ -292,6 +292,10 @@ impl Driver for Agent {
         Ok(Stop::Yes)
     }
 
+    fn mode(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+
     fn effort(&mut self, _: &str) -> Result<(), String> {
         Ok(())
     }

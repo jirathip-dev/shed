@@ -1099,8 +1099,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "shed"
-version = "0.2.0"
+name = "shed-accounts"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "shed-core",
+ "shed-proto",
+ "tokio",
+]
+
+[[package]]
+name = "shed-catalog"
+version = "0.2.1"
+dependencies = [
+ "serde_json",
+ "shed-proto",
+ "toml",
+]
+
+[[package]]
+name = "shed-cli"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1115,29 +1136,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "shed-accounts"
-version = "0.2.0"
-dependencies = [
- "serde",
- "serde_json",
- "sha2",
- "shed-core",
- "shed-proto",
- "tokio",
-]
-
-[[package]]
-name = "shed-catalog"
-version = "0.2.0"
-dependencies = [
- "serde_json",
- "shed-proto",
- "toml",
-]
-
-[[package]]
 name = "shed-client"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "shed-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "pty-process",
  "rustix",
@@ -1161,11 +1161,11 @@ dependencies = [
 
 [[package]]
 name = "shed-pattern"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "shed-proto"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "schemars 1.2.3",
  "serde",
@@ -1174,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "shed-script"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde_json",
  "shed-pattern",
@@ -1182,7 +1182,7 @@ dependencies = [
 
 [[package]]
 name = "shed-search"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde_json",
  "shed-pattern",
@@ -1191,7 +1191,7 @@ dependencies = [
 
 [[package]]
 name = "shed-secrets"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "security-framework",
  "thiserror",
@@ -1199,7 +1199,7 @@ dependencies = [
 
 [[package]]
 name = "shed-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "agent-client-protocol",
  "futures",
@@ -1222,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "shed-skills"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",

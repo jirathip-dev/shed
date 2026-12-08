@@ -11,7 +11,7 @@ Run every block from the checkout's root in one shell; `V` is the lane's own fol
 
 ```sh
 V="$DROVER_SCRATCH_TARGET/verify"; mkdir -p "$V/state"
-cargo build -p shed > "$V/build.log" 2>&1; echo "build exit=$?"
+cargo build -p shed-cli > "$V/build.log" 2>&1; echo "build exit=$?"
 SHED="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys;print(json.load(sys.stdin)["target_directory"])')/debug/shed"
 D="$V/state"
 "$SHED" --dir "$D" serve > "$V/serve.log" 2>&1 &

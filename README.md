@@ -40,11 +40,13 @@ CLI, a script or your own app drives it. Plain PTY terminals run everything else
 
 ## Install
 
-Download a [release](https://gitlab.com/guyjrt/shed/-/releases)'s signed binary (Apple silicon macOS today; check it as
-[docs/releases/install.md](docs/releases/install.md) shows), or build from source with Rust 1.97 or newer:
+The recommended install is a [release](https://gitlab.com/guyjrt/shed/-/releases)'s signed binary (Apple silicon macOS
+today; check it as [docs/releases/install.md](docs/releases/install.md) shows), kept current by `shed self-update`. Or
+build it from crates.io's source with Rust 1.97 or newer; the package is `shed-cli`, the program `shed`, and nothing
+checks a signature on it:
 
 ```sh
-cargo install --locked --git https://gitlab.com/guyjrt/shed shed
+cargo install --locked shed-cli
 shed install   # run the server as a user job (launchd or systemd), with signed self-update
 ```
 

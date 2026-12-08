@@ -11,6 +11,7 @@ shed read t1 --events             # the same events drawn: › prompt, ✓ kind 
 shed read t1 --events --json      # each event with its seq; page with --before <seq> --lines <n>
 shed cancel t1                    # or: shed keys t1 esc
 shed model t1 opus                # one of `shed get t1`'s session.models
+shed mode t1 plan                 # one of `shed get t1`'s session.modes
 shed run --acp claude-acp --resume <session id>   # continue a session (`agents sessions`, `shed get`'s session.id)
 shed run --acp claude-acp --mcp servers.json      # with MCP servers (mcp.md)
 shed run --acp claude-acp --meta '{"k": 1}'       # with session options (session-options.md)
@@ -33,9 +34,9 @@ usage, tool-call progress), any request, and each line it writes to stderr; a pe
 for minutes on a healthy turn, and the watchdog is off while a tool call is `pending` or `in_progress`; an expired login is caught at once by its reply, so the watchdog is only a
 backstop for an agent that really hangs. `shed events`
 streams `turn`, `text` (reply chunks), `tool_call` (each status change, with ACP's `locations` paths and its
-`raw_input` up to 4 KiB), `plan`, `mode`, `approval_request` (its `id`, the `tool`, the `options` and ACP's
+`raw_input` up to 4 KiB), `plan`, `mode` (the mode changed: `shed mode`'s switch or the agent's own, also kept as `session.mode`), `approval_request` (its `id`, the `tool`, the `options` and ACP's
 `toolCall` as `call`, without `content`), `approved`, `reply` (the whole reply and its `stop_reason`), `session` (its id, the current `model` and the
-`models`, also kept as the terminal's `session`) and `usage` (the agent's `usage_update`: tokens `used` of the
+`models`, the current `mode` and the `modes` (`[id, name, description]` in the agent's order), also kept as the terminal's `session`) and `usage` (the agent's `usage_update`: tokens `used` of the
 context window's `size` and the session's `cost`, also kept as `session.usage`; `shed top` shows it as
 `TOKENS`, e.g. `53k/200k`) next to the usual `started`, `state` and `exited`; see [protocol.md](../protocol.md).
 
@@ -81,4 +82,6 @@ session `keep_days` days after its last turn: `keep_days` of `[sessions]` in the
 `acp/<name>.jsonl` are renamed to `sessions/<id>.jsonl` when the server loads its state, so a lane still
 running under the old bridge across a handover keeps writing the same file. The session id survives a server restart in the lost
 terminal's `shed get`; a running ACP terminal itself survives one, its `read` and state up to date. `shed model` (the `acp.model` method) sets the agent's `model` config option
-(`session/set_config_option`; the SDK shed uses has no `session/set_model`).
+(`session/set_config_option`; the SDK shed uses has no `session/set_model`). `shed mode` (the `acp.mode` method, the `wire` name in `crates/shed-proto/methods/mode.md`)
+sends `session/set_mode` with one of the session's `modes`, ids passed through as the agent names them; an id
+not offered, or an agent with no modes, is refused and nothing is sent.

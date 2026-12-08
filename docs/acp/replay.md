@@ -46,7 +46,7 @@ scripts/record.py stream tools $F/stream-claude-tools.jsonl -- claude -p --input
   --session-id "$(uuidgen | tr A-Z a-z)"
 ```
 
-Then run `SHED_BLESS=1 cargo test -p shed --test acp replay` to rewrite the goldens, and read their diff.
+Then run `SHED_BLESS=1 cargo test -p shed-cli --test acp replay` to rewrite the goldens, and read their diff.
 That diff is what the new CLI changed in shed's events: fix the driver or the provider record if a change
 is wrong, and commit the fixture and golden together.
 

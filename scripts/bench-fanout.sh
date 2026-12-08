@@ -31,7 +31,7 @@ done
 idle=crates/shed/tests/idle_bench.rs
 [ -f "$base/$idle" ] || cp "$head/$idle" "$base/$idle"
 for side in base head; do
-  (cd "${!side}" && ulimit -n 4096 && CARGO_TARGET_DIR="$target/fanout-$side" cargo test -q -p shed --release \
+  (cd "${!side}" && ulimit -n 4096 && CARGO_TARGET_DIR="$target/fanout-$side" cargo test -q --manifest-path crates/shed/Cargo.toml --release \
     --locked --test idle_bench -- --ignored --nocapture | sed -n "s/^idle /$side: idle /p") || echo "$side: idle failed"
 done
 mb=$(median "${b[@]}") mh=$(median "${h[@]}")

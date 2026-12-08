@@ -4,25 +4,22 @@ use std::path::Path;
 use anyhow::Context as _;
 
 const FILES: [(&str, &str); 5] = [
-    (
-        "SKILL.md",
-        include_str!("../../../skill/shed-client/SKILL.md"),
-    ),
+    ("SKILL.md", include_str!("../skill/SKILL.md")),
     (
         "examples/lane.rs",
-        include_str!("../../../skill/shed-client/examples/lane.rs"),
+        include_str!("../skill/examples/lane.rs"),
     ),
     (
         "examples/events.rs",
-        include_str!("../../../skill/shed-client/examples/events.rs"),
+        include_str!("../skill/examples/events.rs"),
     ),
     (
         "examples/catalog.rs",
-        include_str!("../../../skill/shed-client/examples/catalog.rs"),
+        include_str!("../skill/examples/catalog.rs"),
     ),
     (
         "examples/fake.rs",
-        include_str!("../../../skill/shed-client/examples/fake.rs"),
+        include_str!("../skill/examples/fake.rs"),
     ),
 ];
 

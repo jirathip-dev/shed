@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-08
+
 ### Added
 
 - The agent records carry each harness's session know-how as data (protocol 7): `[session]` says where the
@@ -14,6 +16,19 @@ All notable changes to this project are documented here. The format follows
   `Provider::session` for the options to start a session with and the gaps the harness cannot be told, and
   `Provider::class` to class a tool call. Claude, Codex and Antigravity have both tables; a host file replaces
   either. A client before protocol 7 gets the records without them (docs/acp/session-setup.md).
+- shed remembers the models each ACP agent reported on each account (`models.ls`, `shed models ls [--agent]
+  [--account]`), kept in the state folder across restarts, and refreshes a missing or day-old entry once a day
+  by starting the agent on each ready account without a prompt (`probe = false` under `[models]` turns it off).
+- ACP modes: a session keeps the modes its agent offers; `get` and the `session` event show the current `mode`
+  and the `modes` (`[id, name, description]`, in the agent's order). `acp.mode` (`shed mode <name> <id>`) switches
+  to one of them through `session/set_mode` and refuses an id not offered, or a session with no modes, sending
+  nothing. A switch, by shed or by the agent, is a `mode` event and updates `session.mode`.
+
+### Changed
+
+- All 12 shed crates go to crates.io on each release, the program as `shed-cli` (its binary is still `shed`), so
+  `cargo install --locked shed-cli` builds shed from source; the signed release with `shed self-update` stays the
+  recommended install. Build it with `-p shed-cli` where `-p shed` was used (docs/releases/crates.md).
 
 ## [0.2.0] - 2026-12-07
 

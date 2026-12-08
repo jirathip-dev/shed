@@ -1,0 +1,1 @@
+../../shed-proto/build/collect.rs

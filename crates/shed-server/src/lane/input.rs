@@ -75,15 +75,13 @@ impl Lane {
                     self.turns = 0;
                     for id in std::mem::take(&mut self.open) {
                         let (title, kind) = self.titles.get(&id).cloned().unwrap_or_default();
-                        let (status, locations, raw_input) =
-                            ("failed".to_owned(), Vec::new(), None);
                         let call = EventKind::ToolCall {
                             id,
                             title,
-                            status,
+                            status: "failed".to_owned(),
                             kind,
-                            locations,
-                            raw_input,
+                            locations: Vec::new(),
+                            raw_input: None,
                             parent_call: None,
                         };
                         self.emit(call);
@@ -100,6 +98,7 @@ impl Lane {
             Input::Name(name) => return self.send(Out::Name(name)),
             Input::Account(to) => self.moving(to),
             Input::Set { to, restart } => return self.set(to, restart, driver),
+            Input::Mode(mode) => return driver.mode(&mode),
             Input::Model(model) => {
                 if let Stop::Yes = driver.model(&model)? {
                     self.restart = true;

@@ -10,7 +10,7 @@
 set -eu
 dir=${1:-$HOME/.cargo/bin}
 dest="$dir/shed"
-cargo build --release --locked -p shed
+cargo build --release --locked -p shed-cli
 mkdir -p "$dir"
 cp "${CARGO_TARGET_DIR:-target}/release/shed" "$dest.new"
 if command -v codesign >/dev/null; then
