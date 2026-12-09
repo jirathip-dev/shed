@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-09
+
+### Fixed
+
+- The published crates require their dependencies with caret versions (`serde = "1.0.230"`, `anyhow = "1.0.104"`, …)
+  instead of exact `=` pins, so a crate that depends on shed-client can take a newer serde (1.0.229 was yanked).
+  Cargo.lock keeps shed's own builds exact, now on serde 1.0.230; `scripts/pins.py` fails a published crate that
+  requires an exact version.
+
 ## [0.2.1] - 2026-12-08
 
 ### Added
