@@ -1,0 +1,6 @@
+about = "no published crate requires an exact `=` version after workspace inheritance (#697, scripts/pins.py): a yanked pin would hold every downstream crate on it"
+fix = "give the dependency a caret requirement in Cargo.toml's [workspace.dependencies] or the crate's Cargo.toml; Cargo.lock keeps shed's builds exact"
+budget_secs = 10
+setup = ["rust"]
+paths = ["crates/*/Cargo.toml", "Cargo.toml", "Cargo.lock", "scripts/pins.py"]
+run = "scripts/pins.py"
