@@ -82,7 +82,10 @@ fn antigravity_signs_in_over_acp_into_the_account_s_folder_and_doctor_names_the_
     let ready = status(&home);
     assert_eq!(
         (&ready["state"], &ready["line"]),
-        (&json!("ready"), &json!("signed in with Google")),
+        (
+            &json!("ready"),
+            &json!("signed in with Google · usage: not exposed (no project in acp_token.json)")
+        ),
         "{ready}"
     );
     let ls = run(&home, &["account", "ls"]);
@@ -105,4 +108,132 @@ fn a_failed_antigravity_sign_in_exits_non_zero_with_the_error_and_stops_the_acp_
     assert!(login.contains("sign-in failed: "), "{login}");
     assert_server_stopped(&home, &login);
     assert_eq!(status(&home)["state"], "signed-out");
+}
+
+const CURL: &str = "#!/bin/sh\n\
+echo \"$*\" >> \"$GEMINI_HOME/curl-args\"\n\
+cat >> \"$GEMINI_HOME/curl-stdin\"\n\
+case \"$*\" in\n\
+  *oauth2.example*) echo '{\"access_token\": \"ya29.fake\", \"expires_in\": 3599}' ;;\n\
+  *v1internal:fetchAvailableModels*) cat \"$GEMINI_HOME/models.json\" ;;\n\
+esac\n";
+
+const TOKEN: &str = r#"{"client_id": "cid.apps.googleusercontent.com", "client_secret": "GOCSPX-fake",
+"refresh_token": "1//0gFAKErefresh", "token_uri": "https://oauth2.example/token",
+"scopes": ["https://www.googleapis.com/auth/cloud-platform"], "project_id": "fake-project-1"}"#;
+
+fn signed_in(home: &Path, name: &str, token: &str, models: Option<&str>) -> std::path::PathBuf {
+    run(home, &["account", "add", P, name]);
+    let folder = home.join(format!("accounts/antigravity-acp/{name}"));
+    std::fs::create_dir_all(folder.join(P)).expect("token folder");
+    std::fs::write(folder.join(P).join("acp_token.json"), token).expect("token");
+    if let Some(models) = models {
+        std::fs::write(folder.join("models.json"), models).expect("answer");
+    }
+    folder
+}
+
+fn with_fake_curl(name: &str) -> (std::path::PathBuf, Server) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = temp_dir(name);
+    let bin = home.join("curl-bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    std::fs::write(bin.join("curl"), CURL).expect("fake curl");
+    std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755))
+        .expect("chmod");
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let h = home.to_str().expect("utf-8");
+    let server = Server::with_env(&home, "3600", &[("HOME", h), ("PATH", &path)]);
+    (home, server)
+}
+
+fn read(home: &Path, name: &str) -> Value {
+    let out = run(home, &["--json", "account", "status", P, name]);
+    let status: Value = serde_json::from_str(&out).expect("JSON");
+    json!([status["usage"]["windows"], status["line"]])
+}
+
+#[test]
+fn antigravity_reads_its_fullest_model_quota_from_cloud_code_and_auto_ranks_by_it() {
+    let (home, _server) = with_fake_curl("antigravity-usage");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/antigravity-models.json");
+    let recorded = std::fs::read_to_string(fixture).expect("fixture");
+
+    let work = signed_in(&home, "work", TOKEN, Some(&recorded));
+    let line = "signed in with Google";
+    let window = |used: u32, at: u64| json!([{"id": "quota", "used_pct": used, "resets_at": at}]);
+    assert_eq!(
+        read(&home, "work"),
+        json!([window(75, 1_796_922_000), line])
+    );
+    let args = std::fs::read_to_string(work.join("curl-args")).expect("curl ran");
+    let stdin = std::fs::read_to_string(work.join("curl-stdin")).expect("curl read");
+    assert!(
+        !args.contains("1//0gFAKErefresh") && !args.contains("ya29.fake"),
+        "{args}"
+    );
+    assert!(
+        stdin.contains("refresh_token=1//0gFAKErefresh")
+            && stdin.contains("Authorization: Bearer ya29.fake")
+            && args.contains(r#"{"project":"fake-project-1"}"#),
+        "{stdin}{args}"
+    );
+
+    let roomy = recorded.replace("0.25", "0.9");
+    signed_in(&home, "spare", TOKEN, Some(&roomy));
+    assert_eq!(
+        read(&home, "spare"),
+        json!([window(40, 1_796_914_800), line])
+    );
+    let full = recorded.replace("\"remainingFraction\": 0.25,", "");
+    signed_in(&home, "full", TOKEN, Some(&full));
+    assert_eq!(
+        read(&home, "full"),
+        json!([window(100, 1_796_922_000), line])
+    );
+    let ls = run(&home, &["account", "ls", P]);
+    let rows: Vec<_> = ls.lines().skip(1).collect();
+    assert_eq!(
+        rows,
+        [
+            format!("{P}/default  signedout  -    -  "),
+            format!("{P}/spare  ready  -  quota 40%  -  {line}"),
+            format!("{P}/work  ready  -  quota 75%  -  {line}"),
+            format!("{P}/full  ready  -  quota 100%  -  {line}"),
+        ],
+        "{ls}"
+    );
+}
+
+#[test]
+fn an_antigravity_account_without_readable_usage_shows_none_and_says_why() {
+    let (home, _server) = with_fake_curl("antigravity-no-usage");
+    let no_project = TOKEN.replace(r#", "project_id": "fake-project-1""#, "");
+    signed_in(&home, "bare", &no_project, None);
+    let denied = r#"{"error": {"code": 403, "message": "denied", "status": "PERMISSION_DENIED"}}"#;
+    signed_in(&home, "denied", TOKEN, Some(denied));
+    let line = "signed in with Google · usage:";
+    assert_eq!(
+        read(&home, "bare"),
+        json!([
+            null,
+            format!("{line} not exposed (no project in acp_token.json)")
+        ])
+    );
+    assert_eq!(
+        read(&home, "denied"),
+        json!([null, format!("{line} not read (PERMISSION_DENIED)")])
+    );
+    let ls = run(&home, &["account", "ls", P]);
+    assert!(
+        ls.contains(&format!(
+            "{P}/bare  ready  -    -  {line} not exposed (no project in acp_token.json)\n"
+        )),
+        "{ls}"
+    );
 }

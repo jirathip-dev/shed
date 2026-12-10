@@ -2,7 +2,7 @@
 # its arguments, sends it ACP `initialize` and `authenticate` (Google sign-in in the browser, the link on
 # screen). Its server outlives its stdin, so the line stops it once `authenticate` answers.
 # With file storage forced the token is <GEMINI_HOME>/antigravity-acp/acp_token.json, one per account.
-# It has no [usage]: its ACP server has no quota call, and `agy -p /usage` reads agy's own login, not the account's.
+# Its ACP server has no quota call and `agy -p /usage` reads agy's own login, so usage.toml asks Cloud Code.
 # A file <config>/providers/<this folder>.toml overrides keys of this record.
 id = "antigravity-acp"
 agent = "antigravity-acp"
