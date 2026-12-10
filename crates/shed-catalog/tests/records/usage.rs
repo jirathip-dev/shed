@@ -33,8 +33,3 @@ fn claude_usage_from_its_probe_lines() {
     assert_eq!(c.read_usage("extra usage: in use", now), None);
     assert_eq!(c.read_usage("", now), None);
 }
-
-#[test]
-fn antigravity_has_no_usage_probe() {
-    assert!(record("antigravity-acp").usage.is_none());
-}

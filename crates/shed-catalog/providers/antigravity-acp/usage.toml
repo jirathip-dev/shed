@@ -1,0 +1,49 @@
+# The usage: Cloud Code's `fetchAvailableModels` (no model call), the call agy itself makes for its quota,
+# with the account's own sign-in (acp_token.json's refresh token and project). Each model has a quota with
+# the fraction left and its reset; the fullest model is the account's one window. curl reads the token and
+# the secrets from its stdin, never its arguments. No readable usage prints `usage: <why>` for the LINE.
+[usage]
+command = '''
+t="${GEMINI_HOME:-$HOME/.gemini}/antigravity-acp/acp_token.json"
+[ -s "$t" ] || { echo 'usage: not exposed (no acp_token.json)'; exit 0; }
+v() { tr -d '\n' < "$t" | sed -n 's/.*"'"$1"'" *: *"\([^"]*\)".*/\1/p'; }
+p=$(v project_id)
+[ -n "$p" ] || { echo 'usage: not exposed (no project in acp_token.json)'; exit 0; }
+u=$(v token_uri)
+a=$(printf 'data-urlencode = "%s=%s"\n' client_id "$(v client_id)" client_secret "$(v client_secret)" \
+    refresh_token "$(v refresh_token)" grant_type refresh_token |
+  curl -sS --max-time 30 --config - "${u:-https://oauth2.googleapis.com/token}" 2>/dev/null |
+  tr -d '\n' | sed -n 's/.*"access_token" *: *"\([^"]*\)".*/\1/p')
+[ -n "$a" ] || { echo 'usage: not read (the token did not refresh)'; exit 0; }
+printf 'header = "Authorization: Bearer %s"\n' "$a" |
+  curl -sS --max-time 30 --config - -H 'Content-Type: application/json' -d "{\"project\":\"$p\"}" \
+    https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels 2>/dev/null |
+  awk '
+{ s = s $0 }
+END {
+  best = -1
+  if (match(s, /"status" *: *"[A-Z_]+"/)) { e = substr(s, RSTART, RLENGTH); sub(/.*: *"/, "", e); sub(/"$/, "", e) }
+  while (match(s, /[{][^{}]*"resetTime"[^{}]*[}]/)) {
+    o = substr(s, RSTART, RLENGTH)
+    s = substr(s, RSTART + RLENGTH)
+    f = 0
+    if (match(o, /"remainingFraction" *: *[0-9.eE+-]+/)) { f = substr(o, RSTART, RLENGTH); sub(/.*: */, "", f); f += 0 }
+    u = int(100 - f * 100 + 0.000001)
+    if (u < 0) u = 0
+    r = ""
+    if (match(o, /"resetTime" *: *"[^"]*"/)) { r = substr(o, RSTART, RLENGTH); sub(/^[^:]*: *"/, "", r); sub(/"$/, "", r) }
+    if (u > best) { best = u; at = r }
+  }
+  if (best >= 0) printf "quota window: %d%% used, resets %s\n", best, at
+  else if (e != "") print "usage: not read (" e ")"
+  else print "usage: not exposed (no quota in the answer)"
+}'
+'''
+fresh = 300
+hold = 3600
+
+[[usage.windows]]
+id = "quota"
+line = "quota window:"
+used = "% used"
+resets = "resets "

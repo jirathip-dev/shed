@@ -16,7 +16,9 @@ pub async fn limit(
     let (folder, now) = (store.folder(provider, name)?, clock::unix_now());
     let read = match resets {
         Some(_) => None,
-        None => usage(provider, folder.as_deref(), now).await,
+        None => usage(provider, folder.as_deref(), now)
+            .await
+            .and_then(Result::ok),
     };
     let reset = (read.as_ref()).and_then(|u| fullest(u, now)?.1);
     let hold = provider.usage.as_ref().map_or(HOLD, |u| u.hold);

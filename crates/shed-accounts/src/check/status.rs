@@ -6,7 +6,7 @@ use shed_proto::{Account, AccountState, Provider, RpcError};
 
 use super::balance::{balance, fell};
 use super::drift::compare;
-use super::usage::usage;
+use super::usage::{usage, with_why};
 use super::{command, month, run};
 use crate::choice::fullest;
 use crate::store::{Reading, Store};
@@ -47,6 +47,9 @@ pub async fn status(
     }
     if provider.usage.is_some() && reading.state != AccountState::SignedOut {
         let read = usage(provider, folder.as_deref(), now).await;
+        let why = read.as_ref().and_then(|r| r.as_ref().err());
+        reading.line = with_why(&reading.line, why.map(|w| redact(w, None)).as_deref());
+        let read = read.and_then(Result::ok);
         if (read.as_ref())
             .and_then(|u| fullest(u, now))
             .is_some_and(|w| w.0 < 100)
