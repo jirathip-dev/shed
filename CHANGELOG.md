@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-11
+
+### Added
+
+- `shed account ls` shows a usage % for each signed-in Antigravity account: the fullest model quota, with its
+  reset time in the JSON output; when it can't be read, USAGE stays empty and LINE says why. `auto` ranks
+  Antigravity accounts by that headroom, as it does for Claude and Codex (#702).
+
 ## [0.2.2] - 2026-12-09
 
 ### Fixed

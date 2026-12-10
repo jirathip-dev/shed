@@ -169,7 +169,7 @@ fn antigravity_reads_its_fullest_model_quota_from_cloud_code_and_auto_ranks_by_i
     let window = |used: u32, at: u64| json!([{"id": "quota", "used_pct": used, "resets_at": at}]);
     assert_eq!(
         read(&home, "work"),
-        json!([window(75, 1_796_922_000), line])
+        json!([window(75, 4_100_605_200), line])
     );
     let args = std::fs::read_to_string(work.join("curl-args")).expect("curl ran");
     let stdin = std::fs::read_to_string(work.join("curl-stdin")).expect("curl read");
@@ -188,13 +188,13 @@ fn antigravity_reads_its_fullest_model_quota_from_cloud_code_and_auto_ranks_by_i
     signed_in(&home, "spare", TOKEN, Some(&roomy));
     assert_eq!(
         read(&home, "spare"),
-        json!([window(40, 1_796_914_800), line])
+        json!([window(40, 4_100_598_000), line])
     );
     let full = recorded.replace("\"remainingFraction\": 0.25,", "");
     signed_in(&home, "full", TOKEN, Some(&full));
     assert_eq!(
         read(&home, "full"),
-        json!([window(100, 1_796_922_000), line])
+        json!([window(100, 4_100_605_200), line])
     );
     let ls = run(&home, &["account", "ls", P]);
     let rows: Vec<_> = ls.lines().skip(1).collect();
