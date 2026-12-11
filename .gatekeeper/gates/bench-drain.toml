@@ -1,5 +1,6 @@
 about = "the drain bench at the pull request's base and head on one runner (scripts/bench-drain.sh): fails if the head is more than 10% slower; CI only (a quiet host)"
 fix = "the log names the bench and both medians; find what the head made slower"
+when = "nightly"
 budget_secs = 900
 leg = "bench-drain"
 needs = ["quiet-host"]

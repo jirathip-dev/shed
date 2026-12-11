@@ -18,11 +18,6 @@ platform = "linux"
 [off]
 "rust/complexity" = "gatekeeper 1.7 reports functions reached through a build script's OUT_DIR (the generated methods.rs and the wait.rs it includes) by absolute path, so no baseline matches on two hosts"
 
-[pin]
-version = "1.10.1"
-aarch64-apple-darwin = "64726e38cf1a352a356dfb903704a12804114355d027ccc1fee7345b91f250a1"
-x86_64-unknown-linux-gnu = "7113cda6fa7a3943b11d80997b19a567a878abb96f8bfaf2263e9f8f7b91d408"
-
 [docs]
 watch = ["crates/shed/src/cmd/**", "crates/shed-server/src/config/**", "crates/shed-proto/methods/**", "crates/shed-proto/src/**"]
 
@@ -37,3 +32,8 @@ watch = ["crates/shed/src/cmd/**", "crates/shed-server/src/config/**", "crates/s
 "crates/shed-client/src/**" = "the client library other repos build against; its callers live outside this workspace"
 "crates/shed-skills/src/**" = "#671: the skills library cooee and drover build against; its library callers live outside this workspace"
 "crates/shed-proto/src/accounts/record.rs" = "the types the record keys in crates/shed-proto/record/*.md name: build.rs writes them into Provider, which no .rs source spells out"
+
+[pin]
+version = "1.12.0"
+aarch64-apple-darwin = "2cc3ca108bf69892dbb4417e5574b353c1a69d26fb998183dfb0e1d9029711d9"
+x86_64-unknown-linux-gnu = "f34ec2a02ce7a9541914b611b88f5ce108983aa44bf92a0c10ae14c81dc07722"

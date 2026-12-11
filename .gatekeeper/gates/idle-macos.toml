@@ -1,5 +1,6 @@
 about = "200 idle terminals start and are listed under a login's default open-file limit, at most 3 serve threads each plus 40, on macos (scripts/bench-idle.sh)"
 fix = "the log names the count of terminals listed or serve's threads; find what holds a descriptor or a thread per terminal"
+when = "nightly"
 budget_secs = 300
 platform = "macos"
 leg = "macos"

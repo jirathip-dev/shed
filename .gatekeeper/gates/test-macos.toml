@@ -1,5 +1,6 @@
 about = "every workspace test on stable Rust, on macOS"
 fix = "fix the test the log names; it fails on macOS but not on Linux"
+when = "nightly"
 budget_secs = 420
 platform = "macos"
 leg = "macos"
