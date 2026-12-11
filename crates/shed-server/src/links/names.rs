@@ -1,6 +1,24 @@
 use serde_json::Value;
 
-use crate::proto::Method;
+use crate::proto::{Method, Request, Route};
+
+pub(crate) fn remote(method: Method, request: &Request) -> Option<(String, Value)> {
+    let field = match method.route()? {
+        Route::Machine => "machine",
+        Route::Name => "name",
+    };
+    let value = request.params.get(field)?.as_str()?;
+    let (machine, name) = match field {
+        "machine" => (value, None),
+        _ => value.split_once('/').map(|(m, n)| (m, Some(n)))?,
+    };
+    let mut params = request.params.clone();
+    match name {
+        Some(name) => _ = params.as_object_mut()?.insert("name".into(), name.into()),
+        None => _ = params.as_object_mut()?.remove(field),
+    }
+    Some((machine.to_owned(), params))
+}
 
 pub(super) fn named(method: Method, value: &mut Value, machine: &str) {
     match method {

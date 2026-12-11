@@ -17,8 +17,7 @@ pub mod value;
 pub mod vm;
 
 pub fn parse(code: &str) -> Result<ast::Script, ScriptError> {
-    let chars: Vec<char> = code.chars().collect();
-    parse::Parser::new(&chars)?.script()
+    parse::Parser::new(code)?.script()
 }
 
 /// A program parsed and compiled: code and constants, no state; each [`vm::Run`] has its own.

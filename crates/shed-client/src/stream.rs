@@ -52,11 +52,14 @@ impl<T: DeserializeOwned> Iterator for Stream<T> {
     type Item = Streamed<T>;
 
     fn next(&mut self) -> Option<Streamed<T>> {
+        self.line.clear();
         match self.reader.read_line(&mut self.line) {
             Ok(0) => None,
             Ok(_) => {
-                let line = std::mem::take(&mut self.line);
-                Some(self.read(line.trim_end()))
+                let mut since = self.since;
+                let item = read_line(self.line.trim_end(), &mut since);
+                self.since = since;
+                Some(item)
             }
             Err(e)
                 if matches!(
@@ -71,29 +74,27 @@ impl<T: DeserializeOwned> Iterator for Stream<T> {
     }
 }
 
-impl<T: DeserializeOwned> Stream<T> {
-    fn read(&mut self, line: &str) -> Streamed<T> {
-        let seq = |v: &Value| v.get("seq").and_then(Value::as_u64);
-        let Ok(value) = serde_json::from_str::<Value>(line) else {
-            return Streamed::Skipped(line.to_owned());
-        };
-        let gap = value.get("params").and_then(seq);
-        match (value.get("method").and_then(Value::as_str), gap) {
-            (Some("heartbeat"), _) => return Streamed::Quiet,
-            (Some("reset"), Some(seq)) => {
-                self.since = Some(seq);
-                return Streamed::Reset(seq);
-            }
-            (Some("lagged"), Some(seq)) => return Streamed::Lagged(seq),
-            _ => {}
+fn read_line<T: DeserializeOwned>(line: &str, since: &mut Option<u64>) -> Streamed<T> {
+    let seq = |v: &Value| v.get("seq").and_then(Value::as_u64);
+    let Ok(value) = serde_json::from_str::<Value>(line) else {
+        return Streamed::Skipped(line.to_owned());
+    };
+    let gap = value.get("params").and_then(seq);
+    match (value.get("method").and_then(Value::as_str), gap) {
+        (Some("heartbeat"), _) => return Streamed::Quiet,
+        (Some("reset"), Some(seq)) => {
+            *since = Some(seq);
+            return Streamed::Reset(seq);
         }
-        let at = seq(&value);
-        match serde_json::from_value(value) {
-            Ok(item) => {
-                self.since = at.or(self.since);
-                Streamed::Item(item)
-            }
-            Err(_) => Streamed::Skipped(line.to_owned()),
+        (Some("lagged"), Some(seq)) => return Streamed::Lagged(seq),
+        _ => {}
+    }
+    let at = seq(&value);
+    match serde_json::from_value(value) {
+        Ok(item) => {
+            *since = at.or(*since);
+            Streamed::Item(item)
         }
+        Err(_) => Streamed::Skipped(line.to_owned()),
     }
 }

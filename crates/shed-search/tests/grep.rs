@@ -313,3 +313,164 @@ fn each_limit_stops_the_query_and_names_itself() {
     limits.matches = 3;
     assert_eq!(grep(&counted, &limits, &|| false).unwrap().matches, 4);
 }
+
+#[test]
+fn globs_support_dir_only_and_negated_reinclusion() {
+    let tmp = Temp::new("globs-dir");
+    tmp.put("Cargo.toml", b"needle\n")
+        .put("src/a.rs", b"needle\n")
+        .put("src/sub/b.rs", b"needle\n")
+        .put("src/gen/c.rs", b"needle\n")
+        .put("tests/t.rs", b"needle\n")
+        .put("tests/keep.rs", b"needle\n");
+    let with_globs = |globs: &[&str]| {
+        let p = GrepParams {
+            glob: globs.iter().map(|&g| g.to_owned()).collect(),
+            ..params(&tmp.0, "needle")
+        };
+        paths(&run(&p))
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        with_globs(&["src/"]),
+        ["src/a.rs", "src/gen/c.rs", "src/sub/b.rs"]
+    );
+    assert_eq!(
+        with_globs(&["src/", "!src/gen/"]),
+        ["src/a.rs", "src/sub/b.rs"]
+    );
+    assert_eq!(
+        with_globs(&["*.rs", "!tests/", "tests/keep.rs"]),
+        ["src/a.rs", "src/gen/c.rs", "src/sub/b.rs", "tests/keep.rs"]
+    );
+    assert_eq!(
+        with_globs(&["!tests/", "tests/"]),
+        ["tests/keep.rs", "tests/t.rs"]
+    );
+}
+
+#[test]
+fn parallel_walk_preserves_order_limits_and_skips_binary() {
+    let tmp = Temp::new("parallel");
+    let mut bin = vec![b'x'; 24 * 1024];
+    bin[100] = 0;
+    tmp.put("bin.dat", &bin);
+    let mut want = Vec::new();
+    for i in 0..40 {
+        let name = format!("f{i:02}.rs");
+        tmp.put(&name, b"fn target() {}\n");
+        want.push(name);
+    }
+    let p = params(&tmp.0, "target");
+    let r = run(&p);
+    assert_eq!(r.searched, 41);
+    assert_eq!(r.matches, 40);
+    assert_eq!(
+        paths(&r),
+        want.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+
+    let mut file_lim = LIMITS;
+    file_lim.files = 25;
+    assert_eq!(
+        grep(&p, &file_lim, &|| false),
+        Err(Error::Limit(Over {
+            limit: Limit::Files,
+            max: 25,
+            at: "f24.rs".into(),
+        }))
+    );
+
+    let mut match_lim = LIMITS;
+    match_lim.matches = 20;
+    assert_eq!(
+        grep(&p, &match_lim, &|| false),
+        Err(Error::Limit(Over {
+            limit: Limit::Matches,
+            max: 20,
+            at: "f20.rs".into(),
+        }))
+    );
+
+    let fp = FindParams {
+        root: tmp.0.clone(),
+        query: "target".into(),
+        top: Some(50),
+        ..FindParams::default()
+    };
+    let fr = find(&fp, &LIMITS, &|| false).unwrap();
+    assert_eq!((fr.searched, fr.total, fr.files.len()), (41, 40, 40));
+}
+
+#[test]
+fn fixed_word_fast_path_checks_all_occurrences_on_a_line() {
+    let tmp = Temp::new("fixed-word");
+    tmp.put(
+        "a.txt",
+        b"waits wait\nwait_x _wait\nwait_x wait\nWAIT\nre_wait\n",
+    );
+    let lines = |ignore_case| -> Vec<usize> {
+        let p = GrepParams {
+            fixed: true,
+            word: true,
+            ignore_case,
+            ..params(&tmp.0, "wait")
+        };
+        run(&p)
+            .files
+            .iter()
+            .flat_map(|f| &f.groups)
+            .flat_map(|g| g.lines.iter().map(|l| l.n))
+            .collect()
+    };
+    assert_eq!(lines(false), [1, 3]);
+    assert_eq!(lines(true), [1, 3, 4]);
+}
+
+#[test]
+fn lang_extensions_are_case_insensitive_and_outlines_scale() {
+    use std::fmt::Write as _;
+
+    use shed_proto::Lang;
+    use shed_search::lang;
+
+    assert_eq!(lang::of("LIB.RS"), Lang::Rust);
+    assert_eq!(lang::of("App.TSX"), Lang::Typescript);
+    assert_eq!(lang::of("Index.MJS"), Lang::Javascript);
+    assert_eq!(lang::of("Tool.PY"), Lang::Python);
+    assert_eq!(lang::of("README.MD"), Lang::Markdown);
+    assert_eq!(lang::of("Cargo.TOML"), Lang::Toml);
+
+    let mut ts = String::from("class Big {\n");
+    for i in 0..500 {
+        writeln!(ts, "  m{i}() {{\n    return {i};\n  }}").ok();
+    }
+    ts.push_str("}\n");
+    assert_eq!(lang::outline(Lang::Typescript, &ts).len(), 501);
+
+    let mut md = String::new();
+    for i in 0..500 {
+        writeln!(md, "## Heading {i}\nbody {i}\n").ok();
+    }
+    assert_eq!(lang::outline(Lang::Markdown, &md).len(), 500);
+}
+
+#[test]
+fn grep_groups_interleaved_nested_scopes() {
+    let tmp = Temp::new("nested-groups");
+    tmp.put(
+        "lib.rs",
+        b"impl Foo {\n    foo!(hit);\n    fn bar() {\n        let x = hit;\n    }\n    bar!(hit);\n}\n",
+    );
+    let r = run(&params(&tmp.0, "hit"));
+    assert_eq!(r.files.len(), 1);
+    let groups = &r.files[0].groups;
+    assert_eq!(groups.len(), 2);
+    assert_eq!(
+        groups[0].lines.iter().map(|l| l.n).collect::<Vec<_>>(),
+        [2, 6]
+    );
+    assert_eq!(groups[1].lines.iter().map(|l| l.n).collect::<Vec<_>>(), [4]);
+}

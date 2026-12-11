@@ -108,8 +108,10 @@ pub(crate) async fn run_on(
     let asked = p.account.take().unwrap_or_default();
     let id = (p.acp.clone()).ok_or_else(|| bad("account needs acp".to_owned()))?;
     let catalog = providers::Catalog::load(&lock(registry).providers).0;
-    let provider = catalog.by_id(&id).filter(|p| p.config_dir_var.is_some());
-    let why = format!("{id} has no provider record with a config folder variable");
+    let provider = catalog
+        .by_id(&id)
+        .filter(|p| p.config_dir_var.is_some() || p.balance.is_some());
+    let why = format!("{id} has no provider record with a config folder variable or balance probe");
     let provider = provider
         .cloned()
         .ok_or_else(|| RpcError::new(ErrorCode::NoAccount, why))?;
@@ -256,9 +258,10 @@ pub(crate) fn forward(
     machine: &Machine,
     local: &Path,
     mut relay: Option<crate::proto::Relay>,
+    dial: u64,
 ) {
-    let up = || held.up();
-    while let Some(r) = relay.take().filter(|_| up()) {
+    let current = || held.up() && held.dials.load(std::sync::atomic::Ordering::Relaxed) == dial;
+    while let Some(r) = relay.take().filter(|_| current()) {
         let spec = format!("{}:{}", r.socket.display(), local.display());
         let mut args = vec![];
         for option in [
@@ -278,16 +281,51 @@ pub(crate) fn forward(
             return;
         };
         lock(&held.link).proxy = Some(r.port);
-        while up() && matches!(ssh.try_wait(), Ok(None)) {
+        while current() && matches!(ssh.try_wait(), Ok(None)) {
             shed_core::clock::sleep(Duration::from_secs(1));
         }
         ssh.kill().ok();
         ssh.wait().ok();
         drop(ours);
-        lock(&held.link).proxy = None;
+        if held.dials.load(std::sync::atomic::Ordering::Relaxed) == dial {
+            lock(&held.link).proxy = None;
+        }
+        if !current() {
+            return;
+        }
         shed_core::clock::sleep(Duration::from_secs(5));
+        if !current() {
+            return;
+        }
         let mut calls = lock(&held.calls);
         relay =
             (calls.as_mut()).and_then(|c| c.call(Method::ProxyRelay, &serde_json::json!({})).ok());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::registry::Registry;
+
+    #[tokio::test]
+    async fn a_key_only_provider_with_a_balance_probe_is_known_to_a_run_on_a_machine() {
+        let dir = crate::temp_dir("proxy-key-only");
+        let providers = dir.join("providers");
+        std::fs::create_dir_all(&providers).unwrap();
+        let record = "id = \"keyonly\"\nagent = \"keyonly\"\n[balance]\nurl = \"http://127.0.0.1:9/b\"\n\
+                      auth = \"Authorization: Bearer {token}\"\ncurrency = [\"c\"]\ntotal = [\"t\"]\nfresh = 600\n";
+        std::fs::write(providers.join("keyonly.toml"), record).unwrap();
+        let reg = Registry::load(&dir.join("state.json"), Path::new("shed.sock"), Vec::new());
+        let registry = Arc::new(Mutex::new(reg.unwrap()));
+        let params =
+            serde_json::json!({"cwd": "/", "cmd": ["true"], "acp": "keyonly", "account": "work"});
+        let err = run_on(&registry, &Links::default(), "box", params)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::AccountLocalOnly.code(), "{err}");
     }
 }

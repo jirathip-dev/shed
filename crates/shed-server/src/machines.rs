@@ -62,12 +62,17 @@ pub fn load(path: &Path) -> Result<Vec<Machine>, Error> {
             continue;
         }
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            if !["machines", "script", "sessions"].contains(&name.trim()) {
+            let trimmed = name.trim();
+            if ![
+                "machines", "script", "sessions", "usage", "models", "update",
+            ]
+            .contains(&trimmed)
+            {
                 return Err(fail(&format!(
-                    "unknown table [{name}]; shed knows [machines], [script] and [sessions]"
+                    "unknown table [{name}]; shed knows [machines], [script], [sessions], [usage], [models] and [update]"
                 )));
             }
-            table = Some(name.trim() == "machines");
+            table = Some(trimmed == "machines");
             continue;
         }
         if table == Some(false) {
@@ -107,7 +112,7 @@ pub fn save(path: &Path, machines: &[Machine]) -> Result<(), Error> {
             .strip_prefix('[')
             .and_then(|l| l.strip_suffix(']'))
         {
-            kept = ["script", "sessions"].contains(&name.trim());
+            kept = ["script", "sessions", "usage", "models", "update"].contains(&name.trim());
         }
         if kept {
             writeln!(text, "{line}").ok();
@@ -487,5 +492,20 @@ mod tests {
             let e = load(&path).unwrap_err().to_string();
             assert!(e.contains(hint), "{e}");
         }
+    }
+
+    #[test]
+    fn machine_edits_preserve_update_models_and_usage_tables() {
+        let path = dir("preserve").join("config.toml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let initial = "[update]\nenabled = false\n[models]\ndays = 7\n[usage]\ndays = 30\n";
+        fs::write(&path, initial).unwrap();
+        add(&path, "box", "user@box.example").unwrap();
+        let after = fs::read_to_string(&path).unwrap();
+        assert!(after.contains("[update]"), "{after}");
+        assert!(after.contains("enabled = false"), "{after}");
+        assert!(after.contains("[models]"), "{after}");
+        assert!(after.contains("[usage]"), "{after}");
+        assert_eq!(find(&path, "box").unwrap().target, "user@box.example");
     }
 }

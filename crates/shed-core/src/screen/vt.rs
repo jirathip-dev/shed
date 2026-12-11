@@ -31,26 +31,34 @@ impl Grid {
                 n @ 100..=107 => pen.bg = index(n - 92),
                 49 => pen.bg = None,
                 n @ (38 | 48) => {
-                    let mut rest: Vec<u16> = if tail.is_empty() {
+                    let mut buf = [0u16; 5];
+                    let mut len = 0usize;
+                    if tail.is_empty() {
                         let take = match it.peek().and_then(|v| v.first()) {
                             Some(5) => 2,
                             Some(2) => 4,
                             _ => 0,
                         };
-                        it.by_ref()
-                            .take(take)
-                            .filter_map(|v| v.first().copied())
-                            .collect()
+                        for v in it.by_ref().take(take).filter_map(|v| v.first().copied()) {
+                            if let Some(slot) = buf.get_mut(len) {
+                                *slot = v;
+                                len += 1;
+                            }
+                        }
                     } else {
-                        tail.to_vec()
-                    };
-                    if rest.len() == 5 {
-                        rest.remove(1);
+                        for &v in tail.iter().take(5) {
+                            if let Some(slot) = buf.get_mut(len) {
+                                *slot = v;
+                                len += 1;
+                            }
+                        }
                     }
                     let byte = |v: u16| u8::try_from(v).unwrap_or(u8::MAX);
-                    let color = match *rest.as_slice() {
-                        [5, i] => Some(Color::Index(byte(i))),
-                        [2, r, g, b] => Some(Color::Rgb(byte(r), byte(g), byte(b))),
+                    let color = match buf.get(..len).unwrap_or_default() {
+                        [5, i] => Some(Color::Index(byte(*i))),
+                        [2, r, g, b] | [2, _, r, g, b] => {
+                            Some(Color::Rgb(byte(*r), byte(*g), byte(*b)))
+                        }
                         _ => continue,
                     };
                     *if n == 38 { &mut pen.fg } else { &mut pen.bg } = color;
@@ -72,7 +80,11 @@ fn param(params: &Params, i: usize, default: u16) -> usize {
 
 impl Perform for Grid {
     fn print(&mut self, c: char) {
-        let width = c.width().unwrap_or(1);
+        let width = if c.is_ascii() && !c.is_ascii_control() {
+            1
+        } else {
+            c.width().unwrap_or(1)
+        };
         if width == 0 {
             return self.combine(c);
         }
@@ -179,8 +191,9 @@ impl Perform for Grid {
 
     fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
         let [code, fields @ ..] = params else { return };
-        let text = String::from_utf8_lossy(&fields.join(&b';')).into_owned();
         if let Some((_, source, states)) = FOREIGN.iter().find(|(c, ..)| c == code) {
+            let joined = fields.join(&b';');
+            let text = String::from_utf8_lossy(&joined);
             let json: Option<serde_json::Value> = serde_json::from_str(&text).ok();
             let state = json.as_ref().and_then(|j| j.get("state")?.as_str());
             if let Some((_, ours)) = states.iter().find(|(theirs, _)| Some(*theirs) == state) {
@@ -195,6 +208,8 @@ impl Perform for Grid {
         if *code != b"7501".as_slice() {
             return;
         }
+        let joined = fields.join(&b';');
+        let text = String::from_utf8_lossy(&joined);
         if text == "?" {
             let st: &[u8] = if bell_terminated { b"\x07" } else { b"\x1b\\" };
             self.reply(&[PROBE_REPLY, st].concat());

@@ -257,3 +257,74 @@ fn logs_stop_at_their_limit() {
     assert_eq!(error.code.as_deref(), Some("LOGS"));
     assert_eq!(run.logs().len(), 10);
 }
+
+#[test]
+fn string_last_index_of_handles_utf8_boundaries() {
+    assert_eq!(
+        run(
+            "return ['aéé'.lastIndexOf('a', 1), 'aéé'.lastIndexOf('é', 1), 'éa'.lastIndexOf('a', 0), 'aéé'.lastIndexOf('éé', 1)]"
+        ),
+        json!([0, 1, -1, 1])
+    );
+}
+
+#[test]
+fn number_radix_rejects_trailing_garbage() {
+    assert_eq!(
+        run(
+            "return [Number('0x10'), Number('0b101'), Number('0o10'), Number.isNaN(Number('0x10g')), Number.isNaN(Number('0b102')), Number.isNaN(Number('0o78'))]"
+        ),
+        json!([16, 5, 8, true, true, true])
+    );
+}
+
+#[test]
+fn array_from_supports_map_fn_and_array_like() {
+    assert_eq!(
+        run(
+            "return [Array.from([1, 2, 3], (x, i) => x * 10 + i), Array.from('ab', (c, i) => c + i), Array.from({ length: 3, 0: 'a', 2: 'c' }), Array.from({ length: 3 }, (_, i) => i * i)]"
+        ),
+        json!([[10, 21, 32], ["a0", "b1"], ["a", null, "c"], [0, 1, 4]])
+    );
+    assert!(fails("Array.from([1], 42)").contains("TypeError"));
+}
+
+#[test]
+fn added_math_number_and_array_builtins() {
+    assert_eq!(
+        run(
+            "return [Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER, Number.isNaN(NaN), Number.isNaN('NaN'), Math.round(Math.PI * 1000), Math.round(Math.log(Math.exp(2))), Math.log2(1024), Math.log10(1000), Math.imul(0xffffffff, 5), Math.clz32(1)]"
+        ),
+        json!([
+            9_007_199_254_740_991_i64,
+            -9_007_199_254_740_991_i64,
+            true,
+            false,
+            3142,
+            2,
+            10,
+            3,
+            -5,
+            31
+        ])
+    );
+    assert_eq!(
+        run(
+            "const a = [1, 2, 3, 4]; return [a.findLast((x) => x % 2 === 0), a.findLastIndex((x) => x % 2 === 0), a.toReversed(), a, [1, 2, 3, 4].fill(9, 1, 3)]"
+        ),
+        json!([4, 3, [4, 3, 2, 1], [1, 2, 3, 4], [1, 9, 9, 4]])
+    );
+}
+
+#[test]
+fn push_and_large_objects_scale_linearly() {
+    let code = r"
+        const xs = [];
+        for (let i = 0; i < 10000; i++) xs.push(i);
+        const obj = {};
+        for (let i = 0; i < 2000; i++) obj['k' + i] = i;
+        obj.k1500 = 9999;
+        return [xs.length, xs.at(-1), obj.k0, obj.k1500, Object.hasOwn(obj, 'k1999'), Object.hasOwn(obj, 'missing')];
+    ";
+    assert_eq!(run(code), json!([10000, 9999, 0, 9999, true, false]));
+}

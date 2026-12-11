@@ -9,6 +9,17 @@ use crate::{lock, runner};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
+struct SandboxGuard {
+    state: PathBuf,
+    name: String,
+}
+
+impl Drop for SandboxGuard {
+    fn drop(&mut self) {
+        crate::sandbox::remove(&self.state, &self.name);
+    }
+}
+
 pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     let p: ExecParams = cx.params()?;
     let timeout = p
@@ -18,13 +29,15 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     let cwd = p.cwd.unwrap_or_else(|| PathBuf::from("."));
     let (mut cmd, mut env, name) = (p.cmd, p.env, format!("exec-{}", NEXT.fetch_add(1, Relaxed)));
     let state = lock(cx.registry).path.clone();
+    let mut guard = None;
     if let Some(sandbox) = &p.sandbox {
         let wrap = lock(cx.registry).sandbox(&name, sandbox, None, &[])?;
+        guard = Some(SandboxGuard { state, name });
         cmd = wrap.around(&cmd);
         env.extend(wrap.env);
     }
     let ran = runner::exec(&cmd, &cwd, &env, p.stdin, timeout, proto::REPLY_LIMIT).await;
-    crate::sandbox::remove(&state, &name);
+    drop(guard);
     let (status, stdout, stderr) = ran.map_err(io_error)?;
     crate::files::within_limit(stdout.len() + stderr.len()).map_err(io_error)?;
     let signal = status.signal().map(|s| s.saturating_add(128));

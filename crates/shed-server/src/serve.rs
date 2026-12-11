@@ -175,6 +175,7 @@ async fn listen(
     let links = start(&registry, paths, sample_every).await?;
     let listener = open(paths, listener, early, &registry, &links)?;
     serving(&listener, &registry, &links, stop, &mut handovers).await;
+    links.close_all();
     drain(&registry).await;
     Ok(())
 }
@@ -284,7 +285,7 @@ async fn serving(
             () = accept(listener, registry, links, false) => {}
             () = &mut stop => break,
             Some(()) = handovers.recv() => {
-                let (why, back) = handover::run(registry, listener).await;
+                let (why, back) = handover::run(registry, links, listener).await;
                 for (name, term) in back {
                     watch(registry, name, term);
                 }

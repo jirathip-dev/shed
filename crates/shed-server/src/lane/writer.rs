@@ -6,7 +6,7 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use shed_proto::{EmitParams, EventKind, Method, Reported, SessionRecord, StateParams};
+use shed_proto::{EventKind, Method, Reported, SessionRecord, StateParams};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -51,9 +51,30 @@ pub(super) struct Writer {
     pub(super) preview: Preview,
 }
 
+fn push_emit(out: &mut Vec<u8>, name: &str, kind_json: &[u8], replay: bool) {
+    let Some(inner) = kind_json
+        .strip_prefix(b"{")
+        .and_then(|rest| rest.strip_suffix(b"}"))
+    else {
+        return;
+    };
+    out.extend_from_slice(br#"{"jsonrpc":"2.0","method":"emit","params":{"name":"#);
+    serde_json::to_writer(&mut *out, name).ok();
+    if !inner.is_empty() {
+        out.push(b',');
+        out.extend_from_slice(inner);
+    }
+    if replay {
+        out.extend_from_slice(br#","replay":true"#);
+    }
+    out.extend_from_slice(b"}}\n");
+}
+
 impl Writer {
     pub(super) async fn run(mut self, mut outs: UnboundedReceiver<Out>) {
         let mut batch = Vec::new();
+        let mut calls = Vec::new();
+        let mut scratch = Vec::new();
         let mut beat = tokio::time::interval(crate::HEARTBEAT);
         let heartbeat = shed_client::notification(Method::Heartbeat, &serde_json::json!({}));
         loop {
@@ -64,41 +85,46 @@ impl Writer {
                     continue;
                 }
             }
-            let (mut redraw, mut calls) = (false, Vec::new());
+            let mut redraw = false;
+            calls.clear();
             for out in batch.drain(..) {
-                let name = self.name.clone();
-                let call = match out {
+                match out {
                     Out::Emit(kind) => {
-                        redraw |= !matches!(kind, EventKind::Phase { .. }) && self.keep(&kind);
-                        let replay = false;
-                        shed_client::notification(Method::Emit, &EmitParams { name, kind, replay })
+                        scratch.clear();
+                        if serde_json::to_writer(&mut scratch, &kind).is_ok() {
+                            push_emit(&mut calls, &self.name, &scratch, false);
+                        }
+                        redraw |= !matches!(kind, EventKind::Phase { .. })
+                            && self.keep(kind, &mut scratch);
                     }
                     Out::Session(id, resumed) if id != self.record.id => {
                         redraw = true;
-                        Ok(self.open(&id, resumed))
+                        self.open(&id, resumed, &mut calls);
                     }
-                    Out::Session(..) => Ok(Vec::new()),
+                    Out::Session(..) => {}
                     Out::State(report) => {
                         *crate::lock(&self.reported) = Some(report.clone());
-                        let params = StateParams { name, report };
-                        shed_client::notification(Method::State, &params)
+                        let params = StateParams {
+                            name: self.name.clone(),
+                            report,
+                        };
+                        calls.extend_from_slice(br#"{"jsonrpc":"2.0","method":"state","params":"#);
+                        serde_json::to_writer(&mut calls, &params).ok();
+                        calls.extend_from_slice(b"}\n");
                     }
-                    Out::Name(name) => {
-                        self.name = name;
-                        Ok(Vec::new())
-                    }
+                    Out::Name(name) => self.name = name,
                     Out::Say(line) => {
                         self.preview.blocks.push(Err(line));
                         redraw = true;
-                        Ok(Vec::new())
                     }
-                };
-                calls.extend(call.unwrap_or_default());
+                }
             }
             if let Some(transcript) = &mut self.transcript {
                 transcript.flush().ok();
             }
-            self.send(&calls).await;
+            if !calls.is_empty() {
+                self.send(&calls).await;
+            }
             if let Some(tty) = self.tty.as_mut().filter(|_| redraw) {
                 let (cols, rows, color) = stdout_style();
                 let lines = self.preview.draw(cols, color, rows - 1).join("\r\n");
@@ -107,11 +133,14 @@ impl Writer {
         }
     }
 
-    fn keep(&mut self, kind: &EventKind) -> bool {
-        let mut kept = kind.clone();
-        match &mut kept {
+    fn keep(&mut self, mut kind: EventKind, scratch: &mut Vec<u8>) -> bool {
+        let mut reserialize = false;
+        match &mut kind {
             EventKind::Turn { agent, prompt } => {
-                agent.clear();
+                if !agent.is_empty() {
+                    agent.clear();
+                    reserialize = true;
+                }
                 if self.record.title.is_empty() {
                     self.record.title = sessions::title(prompt);
                 }
@@ -127,13 +156,17 @@ impl Writer {
             _ => {}
         }
         if let Some(transcript) = &mut self.transcript {
-            let line = serde_json::to_string(&kept).unwrap_or_default();
-            writeln!(transcript, "{line}").ok();
+            if reserialize {
+                scratch.clear();
+                serde_json::to_writer(&mut *scratch, &kind).ok();
+            }
+            transcript.write_all(scratch).ok();
+            transcript.write_all(b"\n").ok();
         }
-        self.preview.push(kept)
+        Preview::wants(&kind) && self.preview.push(kind)
     }
 
-    fn open(&mut self, id: &str, resumed: bool) -> Vec<u8> {
+    fn open(&mut self, id: &str, resumed: bool, calls: &mut Vec<u8>) {
         let path = sessions::transcript(&self.state, id);
         let had = (fs::read_to_string(&path).ok()).filter(|_| resumed);
         let known = sessions::read(&self.state, id).filter(|_| resumed);
@@ -148,14 +181,17 @@ impl Writer {
         });
         self.transcript = (sessions::create(&path, resumed).ok()).map(BufWriter::new);
         sessions::write(&self.state, &self.record).ok();
-        let (mut calls, had) = (Vec::new(), had.unwrap_or_default());
-        for kind in had.lines().filter_map(|l| serde_json::from_str(l).ok()) {
-            self.preview.push(EventKind::clone(&kind));
-            let (name, replay) = (self.name.clone(), true);
-            let params = EmitParams { name, kind, replay };
-            calls.extend(shed_client::notification(Method::Emit, &params).unwrap_or_default());
+        let had = had.unwrap_or_default();
+        calls.reserve(had.len().saturating_add(had.len() / 2));
+        for line in had.lines() {
+            let Ok(kind) = serde_json::from_str::<EventKind>(line) else {
+                continue;
+            };
+            push_emit(calls, &self.name, line.trim().as_bytes(), true);
+            if Preview::wants(&kind) {
+                self.preview.push(kind);
+            }
         }
-        calls
     }
 
     async fn send(&mut self, calls: &[u8]) {

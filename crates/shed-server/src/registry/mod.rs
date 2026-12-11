@@ -50,6 +50,7 @@ struct Entry {
     was: Option<String>,
     speaks: Option<u32>,
     guard: Guard,
+    seen_changes: Option<u64>,
 }
 
 pub(crate) struct Registry {
@@ -108,6 +109,7 @@ impl Entry {
             was: None,
             speaks: info.acp.is_some().then_some(PROTOCOL),
             guard: Guard::default(),
+            seen_changes: None,
             info,
         }
     }

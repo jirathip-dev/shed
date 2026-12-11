@@ -22,6 +22,21 @@ impl Registry {
         u32::try_from(self.entries.values().filter(on).count()).unwrap_or(u32::MAX)
     }
 
+    pub(crate) fn run_counts(&self, id: &str) -> std::collections::HashMap<&str, u32> {
+        let mut counts = std::collections::HashMap::new();
+        for e in self.entries.values() {
+            let info = &e.info;
+            if info.state == State::Running
+                && info.acp.as_deref() == Some(id)
+                && let Some(acc) = info.account.as_deref()
+            {
+                let count = counts.entry(acc).or_insert(0u32);
+                *count = count.saturating_add(1);
+            }
+        }
+        counts
+    }
+
     pub(crate) fn run(&mut self, p: RunParams, source: &str) -> Result<TerminalInfo, RpcError> {
         self.start(p, source, false)
     }

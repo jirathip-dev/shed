@@ -1,5 +1,6 @@
 mod beat;
 mod login;
+mod moves;
 mod usage;
 
 use std::collections::BTreeSet;
@@ -11,6 +12,7 @@ use shed_core::clock;
 
 pub(crate) use beat::{beat, noted, reported};
 pub(crate) use login::{answer, login};
+pub(crate) use moves::moves;
 pub(crate) use usage::{quota, spent};
 
 use crate::call::{Call, blocking};
@@ -51,8 +53,15 @@ pub(crate) fn records_in(dir: &Path) -> Vec<Provider> {
 }
 
 pub(crate) fn listed(reg: &Registry, provider: &Provider, accounts: Vec<Account>) -> Vec<Account> {
+    let month = check::month();
+    let runs = reg.run_counts(&provider.id);
     let mut shown: Vec<_> = (accounts.into_iter())
-        .map(|a| self::shown(reg, &provider.id, a))
+        .map(|account| Account {
+            login: login_running(reg, &account.provider, &account.name),
+            runs: runs.get(account.name.as_str()).copied().unwrap_or(0),
+            spend: account.spend.filter(|s| s.month == month),
+            ..account
+        })
         .collect();
     let now = clock::unix_now();
     choice::rank(&mut shown, now);

@@ -88,8 +88,15 @@ fn dial(held: &Arc<Held>) {
         return;
     };
     let (machine, control) = (&held.machine, &held.control);
-    let pair = machines::line(machine, control)
-        .and_then(|calls| Ok((calls, machines::line(machine, control)?)));
+    let (calls_res, events_res) = std::thread::scope(|s| {
+        let first = s.spawn(|| machines::line(machine, control));
+        let second = machines::line(machine, control);
+        let first = first
+            .join()
+            .unwrap_or_else(|_| Err(Error::Config("dial thread failed".to_owned())));
+        (first, second)
+    });
+    let pair = calls_res.and_then(|calls| Ok((calls, events_res?)));
     let ((calls, calls_line, _), (mut events, events_line, said)) = match pair {
         Ok(pair) => pair,
         Err(e) => {
@@ -124,6 +131,7 @@ fn dial(held: &Arc<Held>) {
 }
 
 fn learn(held: &Arc<Held>) {
+    let dial = held.dials.load(Ordering::Relaxed);
     let mut calls = lock(&held.calls);
     let Some(conn) = calls.as_mut() else {
         return;
@@ -138,7 +146,7 @@ fn learn(held: &Arc<Held>) {
     let relay = conn.call(Method::ProxyRelay, &serde_json::json!({})).ok();
     drop(calls);
     let (to, local) = (Arc::clone(held), crate::proxy::socket(&held.control));
-    std::thread::spawn(move || crate::proxy::forward(&to, &to.machine, &local, relay));
+    std::thread::spawn(move || crate::proxy::forward(&to, &to.machine, &local, relay, dial));
 }
 
 fn fresh(held: &Arc<Held>) {

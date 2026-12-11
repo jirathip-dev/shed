@@ -107,7 +107,8 @@ pub(super) async fn connect<T>(
     });
     crate::lane::echo(stderr, stirred.clone());
     let outgoing = sink::unfold(stdin, async |mut stdin, line: String| {
-        stdin.write_all(format!("{line}\n").as_bytes()).await?;
+        stdin.write_all(line.as_bytes()).await?;
+        stdin.write_all(b"\n").await?;
         stdin.flush().await?;
         Ok::<_, io::Error>(stdin)
     });

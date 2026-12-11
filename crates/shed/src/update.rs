@@ -63,10 +63,25 @@ fn gitlab_tags(project: &str) -> Result<Vec<String>, Unreachable> {
     let (scheme, rest) = project.split_once("://").unwrap_or(("https", project));
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     let id = path.replace('/', "%2F");
-    let url = format!("{scheme}://{host}/api/v4/projects/{id}/releases?per_page=100");
-    let list: Vec<Value> = serde_json::from_str(&get(&url)?).map_err(|e| unreachable(&url, &e))?;
-    let tags = list.iter().filter_map(|r| r.get("tag_name")?.as_str());
-    Ok(tags.map(str::to_owned).collect())
+    let mut tags = Vec::new();
+    for page in 1..=50 {
+        let url = if page == 1 {
+            format!("{scheme}://{host}/api/v4/projects/{id}/releases?per_page=100")
+        } else {
+            format!("{scheme}://{host}/api/v4/projects/{id}/releases?per_page=100&page={page}")
+        };
+        let list: Vec<Value> =
+            serde_json::from_str(&get(&url)?).map_err(|e| unreachable(&url, &e))?;
+        tags.extend(
+            list.iter()
+                .filter_map(|r| r.get("tag_name")?.as_str())
+                .map(str::to_owned),
+        );
+        if list.len() < 100 {
+            break;
+        }
+    }
+    Ok(tags)
 }
 
 fn releases(source: &str) -> Result<Vec<Version>, Unreachable> {
@@ -200,7 +215,9 @@ pub fn pass(paths: &Paths, dir: &Path, exe: &Path, dry: bool) -> anyhow::Result<
         let (theirs, ours) = (theirs.display(), exe.display());
         bail!("serve runs {theirs}, not {ours}; run {theirs} self-update");
     }
-    let check = json!({"build": build, "candidate": exe.with_extension("new")});
+    let mut candidate = exe.as_os_str().to_os_string();
+    candidate.push(".new");
+    let check = json!({"build": build, "candidate": PathBuf::from(candidate)});
     let checked = serve
         .as_mut()
         .map(|c| c.call::<_, Handover>(Method::HandoverCheck, &check));

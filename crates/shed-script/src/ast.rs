@@ -133,6 +133,8 @@ pub enum Assign {
     Sub,
     Mul,
     Div,
+    Rem,
+    Pow,
     And,
     Or,
     Nullish,

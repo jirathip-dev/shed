@@ -77,6 +77,8 @@ fn assign_op(p: &str) -> Option<Assign> {
         "-=" => Assign::Sub,
         "*=" => Assign::Mul,
         "/=" => Assign::Div,
+        "%=" => Assign::Rem,
+        "**=" => Assign::Pow,
         "&&=" => Assign::And,
         "||=" => Assign::Or,
         "??=" => Assign::Nullish,
@@ -112,6 +114,8 @@ fn head_pos(e: &Expr, or: Pos) -> Pos {
 pub(crate) struct Parser<'a> {
     lex: Lexer<'a>,
     cur: Token,
+    next: Option<Token>,
+    next_lex: Option<Lexer<'a>>,
     depth: usize,
     in_async: bool,
     loops: usize,
@@ -119,12 +123,14 @@ pub(crate) struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    pub(crate) fn new(chars: &'a [char]) -> Parsed<Self> {
-        let mut lex = Lexer::new(chars);
+    pub(crate) fn new(src: &'a str) -> Parsed<Self> {
+        let mut lex = Lexer::new(src);
         let cur = lex.next()?;
         Ok(Self {
             lex,
             cur,
+            next: None,
+            next_lex: None,
             depth: 0,
             in_async: true,
             loops: 0,
@@ -161,12 +167,30 @@ impl<'a> Parser<'a> {
     }
 
     fn advance(&mut self) -> Parsed<()> {
-        self.cur = self.lex.next()?;
+        if let Some(next) = self.next.take() {
+            self.next_lex = None;
+            self.cur = next;
+        } else {
+            self.cur = self.lex.next()?;
+        }
         Ok(())
     }
 
-    fn peek(&self) -> Parsed<Token> {
-        self.lex.clone().next()
+    fn peek(&mut self) -> Parsed<&Token> {
+        if let Some(ref next) = self.next {
+            return Ok(next);
+        }
+        let saved = self.lex;
+        match self.lex.next() {
+            Ok(next) => {
+                self.next_lex = Some(saved);
+                Ok(self.next.insert(next))
+            }
+            Err(err) => {
+                self.lex = saved;
+                Err(err)
+            }
+        }
     }
 
     fn is(&self, p: &str) -> bool {
@@ -637,7 +661,7 @@ impl<'a> Parser<'a> {
                 return Ok((Key::Name(w.clone()), Some(w)));
             }
             Tok::Str(s) => Key::Name(s.clone()),
-            Tok::Num(n) => Key::Name(n.to_string()),
+            Tok::Num(n) => Key::Name(crate::vm::number_text(*n)),
             Tok::Punct("[") => {
                 self.advance()?;
                 let key = self.nested(Self::assign)?;
@@ -665,9 +689,9 @@ impl<'a> Parser<'a> {
         )
     }
 
-    fn async_function(&self) -> Parsed<bool> {
+    fn async_function(&mut self) -> Parsed<bool> {
         let next = self.peek()?;
-        Ok(!next.newline_before && next.tok == Tok::Name("function".into()))
+        Ok(!next.newline_before && matches!(&next.tok, Tok::Name(w) if w == "function"))
     }
 
     fn function(&mut self, is_async: bool, named: bool) -> Parsed<Function> {
@@ -763,15 +787,6 @@ impl<'a> Parser<'a> {
             if bitwise(p) {
                 return self.unexpected();
             }
-            if matches!(p, "%=" | "**=") {
-                return syntax(
-                    pos,
-                    format!(
-                        "the operator {p} is not in the subset: write x = x {} y",
-                        p.trim_end_matches('=')
-                    ),
-                );
-            }
             return Ok(target);
         };
         Self::check_target(pos, &target, p)?;
@@ -793,35 +808,48 @@ impl<'a> Parser<'a> {
     }
 
     fn arrow(&mut self) -> Parsed<Option<Function>> {
+        if !matches!(self.cur.tok, Tok::Name(_) | Tok::Punct("(")) {
+            return Ok(None);
+        }
         let pos = self.cur.pos;
-        let is_async = self.is_word("async");
-        let mut lex = self.lex.clone();
-        let after = lex.clone();
-        let Ok(next) = lex.next() else {
-            return Ok(None);
-        };
-        if is_async && !next.newline_before && matches!(next.tok, Tok::Name(_) | Tok::Punct("(")) {
-            let arrow = if next.tok == Tok::Punct("(") {
-                self.arrow_at(lex, next.pos)
-            } else {
-                matches!(
-                    lex.next(),
-                    Ok(Token {
-                        tok: Tok::Punct("=>"),
-                        ..
-                    })
-                )
+        let mut is_async = false;
+        if self.is("(") {
+            let lex = self.next_lex.unwrap_or(self.lex);
+            if !self.arrow_at(lex, pos) {
+                return Ok(None);
+            }
+        } else {
+            let maybe_async = self.is_word("async");
+            let Ok(next) = self.peek() else {
+                return Ok(None);
             };
-            if !arrow {
+            let next_newline = next.newline_before;
+            let next_pos = next.pos;
+            let next_is_open = next.tok == Tok::Punct("(");
+            let next_is_name = matches!(next.tok, Tok::Name(_));
+            let next_is_arrow = next.tok == Tok::Punct("=>");
+            if maybe_async && !next_newline && (next_is_open || next_is_name) {
+                let arrow = if next_is_open {
+                    let lex = self.lex;
+                    self.arrow_at(lex, next_pos)
+                } else {
+                    let mut lex = self.lex;
+                    matches!(
+                        lex.next(),
+                        Ok(Token {
+                            tok: Tok::Punct("=>"),
+                            ..
+                        })
+                    )
+                };
+                if !arrow {
+                    return Ok(None);
+                }
+                is_async = true;
+                self.advance()?;
+            } else if !next_is_arrow {
                 return Ok(None);
             }
-            self.advance()?;
-        } else if self.is("(") {
-            if !self.arrow_at(after, pos) {
-                return Ok(None);
-            }
-        } else if !matches!(self.cur.tok, Tok::Name(_)) || next.tok != Tok::Punct("=>") {
-            return Ok(None);
         }
         let (params, rest) = if self.is("(") {
             self.params()?
@@ -1199,6 +1227,10 @@ impl<'a> Parser<'a> {
                     ),
                 );
             }
+            if let Some(saved) = self.next_lex.take() {
+                self.lex = saved;
+            }
+            self.next = None;
             self.cur = self.lex.template_rest()?;
         }
     }
@@ -1226,29 +1258,33 @@ impl<'a> Parser<'a> {
                 "a generator (function*) is not in the subset: return an array",
             );
         }
-        let next = self.peek()?;
         let mut is_async = false;
-        if Self::starts_key(&next.tok) || next.tok == Tok::Punct("*") {
-            if self.is_word("get") {
-                return syntax(
-                    pos,
-                    "a getter (get x() {}) is not in the subset: use a plain property",
-                );
-            }
-            if self.is_word("set") {
-                return syntax(
-                    pos,
-                    "a setter (set x(v) {}) is not in the subset: assign the property",
-                );
-            }
-            if self.is_word("async") && !next.newline_before {
-                self.advance()?;
-                is_async = true;
-                if self.is("*") {
+        if self.is_word("get") || self.is_word("set") || self.is_word("async") {
+            let next = self.peek()?;
+            let starts = Self::starts_key(&next.tok) || next.tok == Tok::Punct("*");
+            let newline = next.newline_before;
+            if starts {
+                if self.is_word("get") {
                     return syntax(
                         pos,
-                        "a generator (function*) is not in the subset: return an array",
+                        "a getter (get x() {}) is not in the subset: use a plain property",
                     );
+                }
+                if self.is_word("set") {
+                    return syntax(
+                        pos,
+                        "a setter (set x(v) {}) is not in the subset: assign the property",
+                    );
+                }
+                if !newline {
+                    self.advance()?;
+                    is_async = true;
+                    if self.is("*") {
+                        return syntax(
+                            pos,
+                            "a generator (function*) is not in the subset: return an array",
+                        );
+                    }
                 }
             }
         }

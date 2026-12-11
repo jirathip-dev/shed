@@ -1,8 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io;
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process, kill_process_group, test_kill_process_group};
+use rustix::process::{
+    Pid, Signal, kill_process, kill_process_group, test_kill_process, test_kill_process_group,
+};
 
 /// One live process, as the process table reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,10 +104,17 @@ impl ProcessTable for Ps {
 
 #[cfg(any(not(target_os = "linux"), test))]
 fn parse_ps(line: &str) -> Option<ProcessInfo> {
-    let f: Vec<&str> = line.split_whitespace().collect();
-    let [id, parent, group, rss, time, etime, stat] = f.as_slice() else {
+    let mut it = line.split_whitespace();
+    let id = it.next()?;
+    let parent = it.next()?;
+    let group = it.next()?;
+    let rss = it.next()?;
+    let time = it.next()?;
+    let etime = it.next()?;
+    let stat = it.next()?;
+    if it.next().is_some() {
         return None;
-    };
+    }
     Some(ProcessInfo {
         pid: id.parse().ok()?,
         ppid: parent.parse().ok()?,
@@ -127,7 +136,11 @@ fn parse_cpu_time(s: &str) -> Option<Duration> {
     for part in clock.split(':') {
         secs = secs * 60 + part.parse::<u64>().ok()?;
     }
-    let centis: u64 = format!("{frac:0<2}").get(..2)?.parse().ok()?;
+    let digit = |b: u8| b.is_ascii_digit().then(|| u64::from(b - b'0'));
+    let mut fb = frac.bytes();
+    let tens = fb.next().map_or(Some(0), digit)?;
+    let ones = fb.next().map_or(Some(0), digit)?;
+    let centis = tens * 10 + ones;
     Some(Duration::from_secs(days * 86_400 + secs) + Duration::from_millis(centis * 10))
 }
 
@@ -168,14 +181,26 @@ pub fn command(pid: i32) -> Option<(String, Duration)> {
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn commands(pids: &[i32]) -> BTreeMap<i32, String> {
-    let alive = pids.iter().filter_map(|&p| Some((p, command(p)?.0)));
-    alive.collect()
+    let mut out = BTreeMap::new();
+    for &p in pids {
+        if let Ok(args) = std::fs::read(format!("/proc/{p}/cmdline")) {
+            let text = String::from_utf8_lossy(&args).replace('\0', " ");
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                out.insert(p, trimmed.to_owned());
+            }
+        }
+    }
+    out
 }
 
 /// The command lines of those of `pids` still alive.
 #[cfg(not(target_os = "linux"))]
 #[must_use]
 pub fn commands(pids: &[i32]) -> BTreeMap<i32, String> {
+    if pids.is_empty() {
+        return BTreeMap::new();
+    }
     let list: Vec<String> = pids.iter().map(i32::to_string).collect();
     let args = ["-o", "pid=,args=", "-p", &list.join(",")];
     let out = crate::runner::output("ps", args, &[("LC_ALL", "C")]);
@@ -210,26 +235,32 @@ pub struct Usage {
 
 #[must_use]
 pub fn tree(procs: &[ProcessInfo], root: i32, known: &BTreeSet<i32>) -> Vec<ProcessInfo> {
-    let live: Vec<&ProcessInfo> = procs.iter().filter(|p| !p.zombie).collect();
-    let mut pids: BTreeSet<i32> = live
-        .iter()
-        .filter(|p| p.pid == root || p.pgid == root || known.contains(&p.pid))
-        .map(|p| p.pid)
-        .collect();
-    loop {
-        let before = pids.len();
-        let children: Vec<i32> = live
-            .iter()
-            .filter(|p| pids.contains(&p.ppid))
-            .map(|p| p.pid)
-            .collect();
-        pids.extend(children);
-        if pids.len() == before {
-            break;
+    let mut children: HashMap<i32, Vec<usize>> = HashMap::new();
+    let mut pids: BTreeSet<i32> = BTreeSet::new();
+    let mut queue: VecDeque<i32> = VecDeque::new();
+    for (idx, p) in procs.iter().enumerate() {
+        if p.zombie {
+            continue;
+        }
+        children.entry(p.ppid).or_default().push(idx);
+        if (p.pid == root || p.pgid == root || known.contains(&p.pid)) && pids.insert(p.pid) {
+            queue.push_back(p.pid);
         }
     }
-    live.into_iter()
-        .filter(|p| pids.contains(&p.pid))
+    while let Some(parent) = queue.pop_front() {
+        if let Some(kids) = children.get(&parent) {
+            for &idx in kids {
+                if let Some(child) = procs.get(idx)
+                    && pids.insert(child.pid)
+                {
+                    queue.push_back(child.pid);
+                }
+            }
+        }
+    }
+    procs
+        .iter()
+        .filter(|p| !p.zombie && pids.contains(&p.pid))
         .cloned()
         .collect()
 }
@@ -266,20 +297,35 @@ fn live(table: &impl ProcessTable, root: i32, known: &BTreeSet<i32>) -> BTreeSet
     }
 }
 
+fn any_still_alive(pids: &BTreeSet<i32>) -> bool {
+    pids.iter()
+        .filter_map(|&p| Pid::from_raw(p))
+        .any(|p| test_kill_process(p).is_ok())
+}
+
 pub fn kill_tree(table: &impl ProcessTable, root: i32, grace: Duration, mut reap: impl FnMut()) {
     let mut known = live(table, root, &BTreeSet::new());
     signal_tree(root, &known, Signal::TERM);
     let started = crate::clock::now();
+    let mut last_scan = started;
     let mut next = [Signal::HUP, Signal::KILL].into_iter();
     let mut deadline = started + Duration::from_millis(100);
     loop {
         reap();
-        let live = live(table, root, &known);
-        if live.is_empty() {
-            return;
+        let now = crate::clock::now();
+        let need_scan = known.is_empty()
+            || !any_still_alive(&known)
+            || now >= deadline
+            || now.saturating_duration_since(last_scan) >= Duration::from_millis(100);
+        if need_scan {
+            last_scan = now;
+            let current = live(table, root, &known);
+            if current.is_empty() {
+                return;
+            }
+            known.extend(current);
         }
-        known.extend(live);
-        if crate::clock::now() >= deadline {
+        if now >= deadline {
             let Some(sig) = next.next() else { return };
             signal_tree(root, &known, sig);
             deadline = started + grace + Duration::from_secs(u64::from(sig == Signal::KILL));

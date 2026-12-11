@@ -96,15 +96,23 @@ impl Folder {
 
     fn find(&self, entry: &OsStr) -> Result<Found, Error> {
         let path = self.path.join(entry);
-        let file = path.join("SKILL.md");
         let refused = |path: PathBuf, why| Ok(Found::Refused(Refused { path, why }));
-        if dead(&path) {
+        if let Ok(meta) = fs::symlink_metadata(&path)
+            && meta.file_type().is_symlink()
+            && fs::metadata(&path).is_err()
+        {
             return refused(path, Flaw::DeadLink);
         }
-        if dead(&file) {
-            return refused(file, Flaw::DeadLink);
-        }
-        if !file.is_file() {
+        let file = path.join("SKILL.md");
+        let file_meta = match fs::symlink_metadata(&file) {
+            Ok(meta) if meta.file_type().is_symlink() => match fs::metadata(&file) {
+                Ok(target) => target,
+                Err(_) => return refused(file, Flaw::DeadLink),
+            },
+            Ok(meta) => meta,
+            Err(_) => return Ok(Found::Nothing),
+        };
+        if !file_meta.is_file() {
             return Ok(Found::Nothing);
         }
         let Some(name) = entry.to_str().and_then(|n| n.parse().ok()) else {
@@ -197,9 +205,16 @@ impl Folder {
             return Err(Error::Taken(skill.name().clone()));
         }
         if replaces.is_none() {
-            let listing = self.list()?;
-            if listing.skills.len() + listing.refused.len() >= MAX {
-                return Err(Error::Full);
+            let count = match fs::read_dir(&self.path) {
+                Ok(entries) => entries.count(),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+                Err(e) => return Err(io_at(&self.path)(e)),
+            };
+            if count >= MAX {
+                let listing = self.list()?;
+                if listing.skills.len() + listing.refused.len() >= MAX {
+                    return Err(Error::Full);
+                }
             }
         }
         Ok(old.unwrap_or_default())

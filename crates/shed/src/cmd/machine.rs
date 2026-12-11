@@ -73,6 +73,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         }
         Action::Rm { name } => {
             let m = machines::remove(&paths.config, &name)?;
+            links(paths);
             cx.print(&m, || format!("{} removed\n", m.name))
         }
         Action::Stats { since } => {

@@ -13,10 +13,12 @@ pub(crate) fn observe(accounts: &[(u32, shed_proto::Account)]) -> Vec<Seen<Accou
         let limited: &[State] = &[State::AtLimit, State::Switched];
         let (facts, code, agrees) = match a.state {
             AccountState::Ready => (vec![Fact::Reset, Fact::In], "ready", &[State::SignedIn][..]),
-            AccountState::Limited if *runs == 0 => {
-                (vec![Fact::Limited, Fact::Moved], "limited", limited)
-            }
-            AccountState::Limited => (vec![Fact::Limited], "limited+runs", limited),
+            AccountState::Limited if *runs == 0 => (
+                vec![Fact::In, Fact::Limited, Fact::Moved],
+                "limited",
+                limited,
+            ),
+            AccountState::Limited => (vec![Fact::In, Fact::Limited], "limited+runs", limited),
             AccountState::SignedOut | AccountState::Drifted => (
                 vec![Fact::Reset, Fact::Out],
                 "signed-out",

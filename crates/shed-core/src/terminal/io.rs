@@ -161,9 +161,12 @@ pub(super) fn feed_loop(
     mut log: Option<SyncSender<Vec<u8>>>,
 ) {
     for chunk in batches(chunks) {
-        let (relayed, replies) = {
+        let (owned, replies) = {
             let mut screen = lock(screen);
-            let relayed = screen.relay(&chunk);
+            let owned = match screen.relay_cow(&chunk) {
+                std::borrow::Cow::Borrowed(_) => None,
+                std::borrow::Cow::Owned(v) => Some(v),
+            };
             let reports = screen.take_reports();
             bump(watch, |s| {
                 s.last_output = crate::clock::now();
@@ -171,8 +174,9 @@ pub(super) fn feed_loop(
                     s.apply(r);
                 }
             });
-            (relayed, screen.take_replies())
+            (owned, screen.take_replies())
         };
+        let relayed = owned.unwrap_or(chunk);
         if let Some(subs) = lock(outputs).as_mut().filter(|s| !s.is_empty()) {
             let shared: Arc<[u8]> = relayed.as_slice().into();
             subs.retain(|tx| tx.try_send(Arc::clone(&shared)).is_ok());

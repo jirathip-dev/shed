@@ -13,13 +13,14 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use crate::call::blocking;
 use crate::flows::{Driven, driven, link::Pace};
 use crate::machines::{self, Machine};
-use crate::proto::{ErrorCode, Event, Link, LinkState, Method, Request, Route, RpcError};
+use crate::proto::{ErrorCode, Event, Link, LinkState, Method, RpcError};
 use crate::{Error, Shared, lock};
 use shed_client::Conn;
 
 mod names;
 
 use names::named;
+pub(crate) use names::remote;
 
 pub(crate) struct Links {
     pub(crate) config: PathBuf,
@@ -126,24 +127,6 @@ impl Held {
     }
 }
 
-pub(crate) fn remote(method: Method, request: &Request) -> Option<(String, Value)> {
-    let field = match method.route()? {
-        Route::Machine => "machine",
-        Route::Name => "name",
-    };
-    let value = request.params.get(field)?.as_str()?;
-    let (machine, name) = match field {
-        "machine" => (value, None),
-        _ => value.split_once('/').map(|(m, n)| (m, Some(n)))?,
-    };
-    let mut params = request.params.clone();
-    match name {
-        Some(name) => _ = params.as_object_mut()?.insert("name".into(), name.into()),
-        None => _ = params.as_object_mut()?.remove(field),
-    }
-    Some((machine.to_owned(), params))
-}
-
 impl Default for Links {
     fn default() -> Self {
         Self::new(PathBuf::new(), PathBuf::new()).0
@@ -215,6 +198,14 @@ impl Links {
         held.iter().map(|(m, h)| (m.clone(), h.report())).collect()
     }
 
+    pub(crate) fn close_all(&self) {
+        let mut held = lock(&self.held);
+        for (_, h) in std::mem::take(&mut *held) {
+            h.gone.store(true, Ordering::Relaxed);
+            h.cut();
+        }
+    }
+
     pub(crate) fn up(&self) -> Vec<String> {
         let held = lock(&self.held);
         let up = held.iter().filter(|(_, h)| h.up());
@@ -251,12 +242,16 @@ impl Links {
                 }
             });
         }
-        let (own, _ends) = machines::alone(&held.machine, &self.control);
         let alone = matches!(method, Method::Wait | Method::Script);
-        let (bound, late) = (machines::bound(method, &params), Arc::clone(&held));
-        let no = no_link.clone();
+        let pair = alone.then(|| machines::alone(&held.machine, &self.control));
+        let (own, _ends) = pair.map_or((None, None), |(o, e)| (Some(o), Some(e)));
+        let (bound, late, no) = (
+            machines::bound(method, &params),
+            Arc::clone(&held),
+            no_link.clone(),
+        );
         let answer = blocking(move || {
-            if alone {
+            if let Some(own) = own {
                 return match own(method, &params) {
                     Err(Error::Client(shed_client::Error::Rpc(e))) => Err(e),
                     Err(e) => Err(no(&e.to_string())),
@@ -292,4 +287,4 @@ impl Links {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -17,6 +17,12 @@ impl Registry {
         let (mut changed, mut notes) = (false, Vec::new());
         for entry in self.entries.values_mut() {
             let Some(term) = &entry.term else { continue };
+            let cur = term.changes();
+            let idle_flip = term.idle_due() && entry.info.reported.is_none();
+            if entry.seen_changes == Some(cur) && !idle_flip {
+                continue;
+            }
+            entry.seen_changes = Some(cur);
             let running = entry.info.state == State::Running;
             let exit = if running {
                 term.try_wait().map_err(internal)?

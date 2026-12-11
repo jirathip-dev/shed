@@ -1,10 +1,11 @@
+use std::path::Path;
+
 use serde_json::Value;
 use shed_accounts::Store;
 use shed_accounts::store::Reading;
 
 use crate::proto::{AcpUsage, Money, RpcError, Tokens, Usage};
 use crate::providers;
-use crate::registry::Registry;
 
 fn money(cost: Option<&Value>) -> Option<Money> {
     let cost = cost?;
@@ -43,13 +44,14 @@ fn cost_since(was: Option<Money>, now: Money) -> Money {
 }
 
 pub(crate) fn spent(
-    reg: &Registry,
+    providers: &Path,
+    path: &Path,
     (acp, name): (&str, &str),
     was: Option<&AcpUsage>,
     now: &AcpUsage,
     day: &str,
 ) -> Result<(), RpcError> {
-    let catalog = providers::Catalog::load(&reg.providers).0;
+    let catalog = providers::Catalog::load(providers).0;
     let Some(provider) = catalog.by_id(acp) else {
         return Ok(());
     };
@@ -61,19 +63,20 @@ pub(crate) fn spent(
     if tokens == Tokens::default() && cost.as_ref().is_none_or(|c| c.amount <= 0.0) {
         return Ok(());
     }
-    Store::beside(&reg.path).spent(provider, name, (acp, day), tokens, cost)
+    Store::beside(path).spent(provider, name, (acp, day), tokens, cost)
 }
 
 pub(crate) fn quota(
-    reg: &Registry,
+    providers: &Path,
+    path: &Path,
     (acp, name): (&str, &str),
     usage: Usage,
 ) -> Result<(), RpcError> {
-    let catalog = providers::Catalog::load(&reg.providers).0;
+    let catalog = providers::Catalog::load(providers).0;
     let Some(provider) = catalog.by_id(acp).filter(|p| p.config_dir_var.is_some()) else {
         return Ok(());
     };
-    let store = Store::beside(&reg.path);
+    let store = Store::beside(path);
     let reading = Reading {
         usage: Some(usage),
         ..store.reading(provider, name)

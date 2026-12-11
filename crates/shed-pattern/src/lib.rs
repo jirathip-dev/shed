@@ -1,4 +1,15 @@
+mod compile;
+mod dfa;
+mod parse;
+
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::compile::{ByteClasses, Inst, PROGRAM_MAX, emit, is_word, is_word_byte};
+use crate::dfa::{DfaCache, DfaSpec};
+use crate::parse::{Node, is_start_anchored, needles, parse, plain};
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// A pattern that does not compile, or a construct shed lacks, by name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,373 +23,62 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-const PROGRAM_MAX: usize = 4000;
-const COUNT_MAX: usize = 1000;
-const DEPTH_MAX: usize = 100;
-const DIGIT: &[(char, char)] = &[('0', '9')];
-const WORD: &[(char, char)] = &[('a', 'z'), ('A', 'Z'), ('0', '9'), ('_', '_')];
-const SPACE: &[(char, char)] = &[(' ', ' '), ('\t', '\r')];
-
-#[derive(Debug, Clone)]
-enum Node {
-    Char(char),
-    Any,
-    Class(Vec<(char, char)>, bool),
-    Start,
-    End,
-    Word,
-    Cat(Vec<Node>),
-    Alt(Vec<Node>),
-    Rep(Box<Node>, usize, Option<usize>),
-}
-
-struct Parser<'a> {
-    re: &'a str,
-    chars: Vec<char>,
-    at: usize,
-    depth: usize,
-}
-
-impl Parser<'_> {
-    fn bad<T>(&self, why: &str) -> Result<T, Error> {
-        Err(Error(format!("{:?}: {why}", self.re)))
-    }
-
-    fn peek(&self) -> Option<char> {
-        self.chars.get(self.at).copied()
-    }
-
-    fn ahead(&self) -> Option<char> {
-        self.chars.get(self.at + 1).copied()
-    }
-
-    fn next(&mut self) -> Option<char> {
-        let c = self.peek();
-        if c.is_some() {
-            self.at += 1;
-        }
-        c
-    }
-
-    fn eat(&mut self, c: char) -> bool {
-        let hit = self.peek() == Some(c);
-        if hit {
-            self.at += 1;
-        }
-        hit
-    }
-
-    fn alt(&mut self) -> Result<Node, Error> {
-        let mut arms = vec![self.cat()?];
-        while self.eat('|') {
-            arms.push(self.cat()?);
-        }
-        Ok(if arms.len() == 1 {
-            Node::Cat(arms)
-        } else {
-            Node::Alt(arms)
-        })
-    }
-
-    fn cat(&mut self) -> Result<Node, Error> {
-        let mut seq = Vec::new();
-        while let Some(c) = self.peek() {
-            if c == '|' || c == ')' {
-                break;
-            }
-            let atom = self.atom()?;
-            seq.push(self.repeat(atom)?);
-        }
-        Ok(Node::Cat(seq))
-    }
-
-    fn count(&self) -> Option<(usize, Option<usize>, usize)> {
-        let rest: String = self.chars.iter().skip(self.at).take(12).collect();
-        let (body, _) = rest.strip_prefix('{')?.split_once('}')?;
-        let num = |s: &str| s.parse::<usize>().ok();
-        let (min, max) = match body.split_once(',') {
-            None => (num(body)?, Some(num(body)?)),
-            Some((a, "")) => (num(a)?, None),
-            Some((a, b)) => (num(a)?, Some(num(b)?)),
-        };
-        Some((min, max, body.chars().count() + 2))
-    }
-
-    fn repeat(&mut self, atom: Node) -> Result<Node, Error> {
-        let (min, max, len) = match self.peek() {
-            Some('*') => (0, None, 1),
-            Some('+') => (1, None, 1),
-            Some('?') => (0, Some(1), 1),
-            Some('{') => match self.count() {
-                Some(count) => count,
-                None => return Ok(atom),
-            },
-            _ => return Ok(atom),
-        };
-        self.at += len;
-        if matches!(atom, Node::Start | Node::End | Node::Word) {
-            return self.bad("nothing to repeat");
-        }
-        if min > COUNT_MAX || max.is_some_and(|max| max < min || max > COUNT_MAX) {
-            return self.bad("a count over 1000 or out of order");
-        }
-        self.eat('?');
-        if matches!(self.peek(), Some('*' | '+' | '?')) || self.count().is_some() {
-            return self.bad("nothing to repeat");
-        }
-        Ok(Node::Rep(Box::new(atom), min, max))
-    }
-
-    fn atom(&mut self) -> Result<Node, Error> {
-        let Some(c) = self.next() else {
-            return self.bad("unexpected end");
-        };
-        Ok(match c {
-            '.' => Node::Any,
-            '^' => Node::Start,
-            '$' => Node::End,
-            '*' | '+' | '?' => return self.bad("nothing to repeat"),
-            '(' => self.group()?,
-            '[' => self.class()?,
-            '\\' => match self.next() {
-                None => return self.bad("trailing \\"),
-                Some('b') => Node::Word,
-                Some(e) => self.escape(e)?,
-            },
-            c => Node::Char(c),
-        })
-    }
-
-    fn group(&mut self) -> Result<Node, Error> {
-        if self.eat('?') && !self.eat(':') {
-            let why = match (self.peek(), self.ahead()) {
-                (Some('=' | '!'), _) => "lookahead (?= (?! is not supported",
-                (Some('<'), Some('=' | '!')) => "lookbehind (?<= (?<! is not supported",
-                (Some('<' | 'P'), _) => "named groups (?<name> are not supported",
-                _ => "inline flags (?i) are not supported",
-            };
-            return self.bad(why);
-        }
-        self.depth += 1;
-        if self.depth > DEPTH_MAX {
-            return self.bad("groups nested over 100 deep");
-        }
-        let inner = self.alt()?;
-        self.depth -= 1;
-        if !self.eat(')') {
-            return self.bad("unclosed (");
-        }
-        Ok(inner)
-    }
-
-    fn escape(&self, e: char) -> Result<Node, Error> {
-        let class = |ranges: &[(char, char)], negated| Node::Class(ranges.to_vec(), negated);
-        Ok(match e {
-            'd' => class(DIGIT, false),
-            'D' => class(DIGIT, true),
-            'w' => class(WORD, false),
-            'W' => class(WORD, true),
-            's' => class(SPACE, false),
-            'S' => class(SPACE, true),
-            'n' => Node::Char('\n'),
-            't' => Node::Char('\t'),
-            '1'..='9' => return self.bad("backreferences \\1 are not supported"),
-            e if e.is_ascii_alphanumeric() => {
-                return self.bad(&format!("the escape \\{e} is not supported"));
-            }
-            e => Node::Char(e),
-        })
-    }
-
-    fn class(&mut self) -> Result<Node, Error> {
-        let negated = self.eat('^');
-        let mut ranges = Vec::new();
-        loop {
-            let Some(a) = self.next() else {
-                return self.bad("unclosed [");
-            };
-            match a {
-                ']' if !ranges.is_empty() => break,
-                '[' if self.peek() == Some(':') => {
-                    return self.bad("POSIX classes [:name:] are not supported");
-                }
-                '\\' => {
-                    let Some(e) = self.next() else {
-                        return self.bad("unclosed [");
-                    };
-                    match self.escape(e)? {
-                        Node::Class(more, false) => ranges.extend(more),
-                        Node::Char(c) => ranges.push((c, c)),
-                        _ => return self.bad(&format!("\\{e} inside [ ] is not supported")),
-                    }
-                }
-                a => match (self.peek(), self.ahead()) {
-                    (Some('-'), Some(b)) if b != ']' => {
-                        if b < a {
-                            return self.bad(&format!("the range {a}-{b} is out of order"));
-                        }
-                        self.at += 2;
-                        ranges.push((a, b));
-                    }
-                    _ => ranges.push((a, a)),
-                },
-            }
-        }
-        Ok(Node::Class(ranges, negated))
-    }
-}
-
-#[derive(Debug, Clone)]
-enum Inst {
-    Char(char),
-    Any,
-    Class(Vec<(char, char)>, bool),
-    Start,
-    End,
-    Word,
-    Split(usize, usize),
-    Jmp(usize),
-    Match,
-}
-
-fn patch(prog: &mut [Inst], at: usize, inst: Inst) {
-    if let Some(slot) = prog.get_mut(at) {
-        *slot = inst;
-    }
-}
-
-fn emit(node: &Node, prog: &mut Vec<Inst>) {
-    if prog.len() > PROGRAM_MAX {
-        return;
-    }
-    match node {
-        Node::Char(c) => prog.push(Inst::Char(*c)),
-        Node::Any => prog.push(Inst::Any),
-        Node::Class(ranges, negated) => prog.push(Inst::Class(ranges.clone(), *negated)),
-        Node::Start => prog.push(Inst::Start),
-        Node::End => prog.push(Inst::End),
-        Node::Word => prog.push(Inst::Word),
-        Node::Cat(seq) => seq.iter().for_each(|n| emit(n, prog)),
-        Node::Alt(arms) => {
-            let Some((last, rest)) = arms.split_last() else {
-                return;
-            };
-            let mut jumps = Vec::new();
-            for arm in rest {
-                let split = prog.len();
-                prog.push(Inst::Split(split + 1, 0));
-                emit(arm, prog);
-                jumps.push(prog.len());
-                prog.push(Inst::Jmp(0));
-                let end = prog.len();
-                patch(prog, split, Inst::Split(split + 1, end));
-            }
-            emit(last, prog);
-            let end = prog.len();
-            for jump in jumps {
-                patch(prog, jump, Inst::Jmp(end));
-            }
-        }
-        Node::Rep(inner, min, max) => {
-            for _ in 0..*min {
-                emit(inner, prog);
-            }
-            if let Some(max) = max {
-                let mut splits = Vec::new();
-                for _ in *min..*max {
-                    splits.push(prog.len());
-                    prog.push(Inst::Split(0, 0));
-                    emit(inner, prog);
-                }
-                let end = prog.len();
-                for split in splits {
-                    patch(prog, split, Inst::Split(split + 1, end));
-                }
-            } else {
-                let split = prog.len();
-                prog.push(Inst::Split(split + 1, 0));
-                emit(inner, prog);
-                prog.push(Inst::Jmp(split));
-                let end = prog.len();
-                patch(prog, split, Inst::Split(split + 1, end));
-            }
-        }
-    }
-}
-
-fn flatten<'a>(node: &'a Node, out: &mut Vec<&'a Node>) {
-    match node {
-        Node::Cat(seq) => seq.iter().for_each(|n| flatten(n, out)),
-        node => out.push(node),
-    }
-}
-
-fn needle(node: &Node) -> Option<String> {
-    let mut seq = Vec::new();
-    flatten(node, &mut seq);
-    let mut best = String::new();
-    let mut run = String::new();
-    for n in seq.into_iter().map(Some).chain([None]) {
-        if let Some(Node::Char(c)) = n {
-            run.push(*c);
-        } else if run.chars().count() > best.chars().count() {
-            best = std::mem::take(&mut run);
-        } else {
-            run.clear();
-        }
-    }
-    (!best.is_empty()).then_some(best)
-}
-
-fn needles(node: &Node) -> Vec<String> {
-    let mut seq = Vec::new();
-    flatten(node, &mut seq);
-    match seq.as_slice() {
-        [Node::Alt(arms)] => arms
-            .iter()
-            .map(needle)
-            .collect::<Option<Vec<_>>>()
-            .unwrap_or_default(),
-        _ => needle(node).into_iter().collect(),
-    }
-}
-
-fn plain(node: &Node) -> bool {
-    let mut seq = Vec::new();
-    flatten(node, &mut seq);
-    seq.iter().all(|n| matches!(n, Node::Char(_)))
-}
-
-fn folds(c: char) -> impl Iterator<Item = char> {
-    c.to_lowercase().chain(c.to_uppercase())
-}
-
-fn same_folded(a: char, b: char) -> bool {
-    a.to_lowercase().eq(b.to_lowercase())
-}
-
-fn is_word(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
+#[derive(Default)]
 struct Threads {
     pcs: Vec<usize>,
-    seen: Vec<bool>,
+    seen: Vec<u32>,
+    starts: Vec<usize>,
+    epoch: u32,
     stack: Vec<usize>,
 }
 
 impl Threads {
-    fn new(len: usize) -> Self {
-        Self {
-            pcs: Vec::new(),
-            seen: vec![false; len],
-            stack: Vec::new(),
+    fn prepare(&mut self, len: usize) {
+        if self.seen.len() < len {
+            self.seen.resize(len, 0);
         }
+        self.clear();
+    }
+
+    fn prepare_find(&mut self, len: usize) {
+        if self.seen.len() < len {
+            self.seen.resize(len, 0);
+        }
+        if self.starts.len() < len {
+            self.starts.resize(len, 0);
+        }
+        self.clear();
     }
 
     fn clear(&mut self) {
         self.pcs.clear();
-        self.seen.fill(false);
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.seen.fill(0);
+            self.epoch = 1;
+        }
+    }
+}
+
+/// Reusable working memory and lazy DFA cache for repeated pattern matching.
+#[derive(Default)]
+pub struct Scratch {
+    now: Threads,
+    then: Threads,
+    dfa: DfaCache,
+}
+
+impl Scratch {
+    /// Creates an empty reusable scratch buffer.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl fmt::Debug for Scratch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Scratch").finish_non_exhaustive()
     }
 }
 
@@ -393,51 +93,57 @@ pub struct Flags {
     pub fixed: bool,
 }
 
+enum LiteralMatch {
+    NotLiteral,
+    Miss,
+    Hit(usize, usize),
+}
+
 /// A compiled pattern; it matches a line when it matches anywhere in it.
 #[derive(Debug, Clone)]
 pub struct Pattern {
+    id: u64,
     prog: Vec<Inst>,
+    classes: ByteClasses,
     needles: Vec<String>,
+    flags: Flags,
     literal: bool,
-    fold: bool,
+    start_anchored: bool,
 }
 
 impl Pattern {
+    /// Compiles a regex pattern with default flags.
     pub fn new(re: &str) -> Result<Self, Error> {
         Self::with(re, Flags::default())
     }
 
+    /// Compiles a pattern with explicit matching flags.
     pub fn with(re: &str, flags: Flags) -> Result<Self, Error> {
-        let mut parser = Parser {
-            re,
-            chars: re.chars().collect(),
-            at: 0,
-            depth: 0,
-        };
-        let mut node = if flags.fixed {
-            Node::Cat(parser.chars.iter().map(|&c| Node::Char(c)).collect())
-        } else {
-            parser.alt()?
-        };
-        if parser.peek().is_some() && !flags.fixed {
-            return parser.bad("unmatched )");
-        }
+        let mut node = parse(re, flags.fixed)?;
         let needles = needles(&node);
         let literal = needles.len() == 1 && plain(&node);
         if flags.word {
             node = Node::Cat(vec![Node::Word, node, Node::Word]);
         }
+        let start_anchored = is_start_anchored(&node);
         let mut prog = Vec::new();
-        emit(&node, &mut prog);
+        emit(&node, flags.ignore_case, &mut prog);
         prog.push(Inst::Match);
         if prog.len() > PROGRAM_MAX {
-            return parser.bad("over 4000 steps once its counts are expanded");
+            return Err(Error(format!(
+                "{re:?}: over 4000 steps once its counts are expanded"
+            )));
         }
+        let classes = ByteClasses::build(&prog, flags.ignore_case);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         Ok(Self {
+            id,
             prog,
+            classes,
             needles,
+            flags,
             literal,
-            fold: flags.ignore_case,
+            start_anchored,
         })
     }
 
@@ -456,80 +162,316 @@ impl Pattern {
     /// Whether the pattern matches anywhere in `text`, in time linear in its length.
     #[must_use]
     pub fn is_match(&self, text: &str) -> bool {
-        let mut now = Threads::new(self.prog.len());
-        let mut then = Threads::new(self.prog.len());
+        match self.find_literal(text) {
+            LiteralMatch::Hit(_, _) => return true,
+            LiteralMatch::Miss => return false,
+            LiteralMatch::NotLiteral => {}
+        }
+        if text.len() >= 128 {
+            let mut scratch = Scratch::new();
+            return self.is_match_with(text, &mut scratch);
+        }
+        let mut now = Threads::default();
+        let mut then = Threads::default();
+        self.vm_is_match(text, &mut now, &mut then)
+    }
+
+    /// Whether the pattern matches anywhere in `text`, reusing `scratch` and its lazy DFA cache.
+    #[must_use]
+    pub fn is_match_with(&self, text: &str, scratch: &mut Scratch) -> bool {
+        match self.find_literal(text) {
+            LiteralMatch::Hit(_, _) => return true,
+            LiteralMatch::Miss => return false,
+            LiteralMatch::NotLiteral => {}
+        }
+        let spec = self.dfa_spec();
+        if let Some(hit) = scratch.dfa.is_match(&spec, text.as_bytes()) {
+            return hit;
+        }
+        self.vm_is_match(text, &mut scratch.now, &mut scratch.then)
+    }
+
+    /// Finds the leftmost match byte span `(start, end)` in `text`.
+    #[must_use]
+    pub fn find(&self, text: &str) -> Option<(usize, usize)> {
+        match self.find_literal(text) {
+            LiteralMatch::Hit(a, b) => return Some((a, b)),
+            LiteralMatch::Miss => return None,
+            LiteralMatch::NotLiteral => {}
+        }
+        let mut now = Threads::default();
+        let mut then = Threads::default();
+        self.vm_find(text, &mut now, &mut then)
+    }
+
+    /// Finds the leftmost match byte span `(start, end)` in `text`, reusing `scratch`.
+    #[must_use]
+    pub fn find_with(&self, text: &str, scratch: &mut Scratch) -> Option<(usize, usize)> {
+        match self.find_literal(text) {
+            LiteralMatch::Hit(a, b) => return Some((a, b)),
+            LiteralMatch::Miss => return None,
+            LiteralMatch::NotLiteral => {}
+        }
+        self.vm_find(text, &mut scratch.now, &mut scratch.then)
+    }
+
+    fn dfa_spec(&self) -> DfaSpec<'_> {
+        DfaSpec {
+            id: self.id,
+            prog: &self.prog,
+            classes: &self.classes,
+            fold: self.flags.ignore_case,
+            start_anchored: self.start_anchored,
+        }
+    }
+
+    fn find_literal(&self, text: &str) -> LiteralMatch {
+        if !self.literal {
+            return LiteralMatch::NotLiteral;
+        }
+        let Some(lit) = self.needles.first() else {
+            return LiteralMatch::NotLiteral;
+        };
+        let fold = self.flags.ignore_case;
+        if fold && !lit.is_ascii() {
+            return LiteralMatch::NotLiteral;
+        }
+        if !self.flags.word {
+            let found = if fold {
+                find_ascii_ci(text.as_bytes(), lit.as_bytes())
+            } else {
+                text.find(lit.as_str())
+            };
+            return match found {
+                Some(s) => LiteralMatch::Hit(s, s + lit.len()),
+                None => LiteralMatch::Miss,
+            };
+        }
+        let hay = text.as_bytes();
+        let needle = lit.as_bytes();
+        let first_word = needle.first().is_some_and(|&b| is_word_byte(b));
+        let last_word = needle.last().is_some_and(|&b| is_word_byte(b));
+        let mut from = 0;
+        while from + needle.len() <= hay.len() {
+            let rel = if fold {
+                hay.get(from..).and_then(|s| find_ascii_ci(s, needle))
+            } else {
+                text.get(from..).and_then(|s| s.find(lit.as_str()))
+            };
+            let Some(rel) = rel else {
+                break;
+            };
+            let start = from + rel;
+            let end = start + needle.len();
+            let prev_word = start > 0 && hay.get(start - 1).is_some_and(|&b| is_word_byte(b));
+            let next_word = hay.get(end).is_some_and(|&b| is_word_byte(b));
+            if prev_word != first_word && last_word != next_word {
+                return LiteralMatch::Hit(start, end);
+            }
+            let step = text
+                .get(start..)
+                .and_then(|s| s.chars().next())
+                .map_or(1, char::len_utf8);
+            from = start + step;
+        }
+        LiteralMatch::Miss
+    }
+
+    fn vm_is_match(&self, text: &str, now: &mut Threads, then: &mut Threads) -> bool {
+        let match_pc = self.prog.len().saturating_sub(1);
+        now.prepare(self.prog.len());
+        then.prepare(self.prog.len());
         let mut chars = text.chars().peekable();
         let mut prev = None;
         loop {
             let cur = chars.next();
-            self.add(&mut now, 0, prev, cur);
-            if now.seen.last() == Some(&true) {
+            if !self.start_anchored || prev.is_none() {
+                self.add(now, 0, prev, cur);
+            }
+            if now.seen.get(match_pc) == Some(&now.epoch) {
                 return true;
             }
             let Some(c) = cur else {
                 return false;
             };
+            if self.start_anchored && now.pcs.is_empty() {
+                return false;
+            }
             let after = chars.peek().copied();
             then.clear();
             for &pc in &now.pcs {
-                let step = match self.prog.get(pc) {
-                    Some(Inst::Any) => true,
-                    Some(Inst::Char(want)) => c == *want || (self.fold && same_folded(c, *want)),
-                    Some(Inst::Class(ranges, negated)) => {
-                        let has = |c: char| ranges.iter().any(|&(a, b)| (a..=b).contains(&c));
-                        let folded = || folds(c).any(has);
-                        (has(c) || (self.fold && folded())) != *negated
-                    }
-                    _ => false,
-                };
-                if step {
-                    self.add(&mut then, pc + 1, Some(c), after);
+                if self
+                    .prog
+                    .get(pc)
+                    .is_some_and(|i| i.matches_char(c, self.flags.ignore_case))
+                {
+                    self.add(then, pc + 1, Some(c), after);
                 }
             }
-            std::mem::swap(&mut now, &mut then);
+            std::mem::swap(now, then);
             prev = Some(c);
         }
+    }
+
+    fn vm_find(&self, text: &str, now: &mut Threads, then: &mut Threads) -> Option<(usize, usize)> {
+        let match_pc = self.prog.len().saturating_sub(1);
+        now.prepare_find(self.prog.len());
+        then.prepare_find(self.prog.len());
+        let mut chars = text.char_indices().peekable();
+        let mut prev = None;
+        let mut best: Option<(usize, usize)> = None;
+        loop {
+            let next = chars.next();
+            let (at, cur) = match next {
+                Some((i, c)) => (i, Some(c)),
+                None => (text.len(), None),
+            };
+            if best.is_none() && (!self.start_anchored || prev.is_none()) {
+                self.add_find(now, 0, at, prev, cur);
+            }
+            if now.seen.get(match_pc) == Some(&now.epoch) {
+                let start = now.starts.get(match_pc).copied().unwrap_or(at);
+                if best.is_none_or(|(bs, _)| start <= bs) {
+                    best = Some((start, at));
+                }
+            }
+            let Some(c) = cur else {
+                return best;
+            };
+            if now.pcs.is_empty() && (best.is_some() || self.start_anchored) {
+                return best;
+            }
+            let after = chars.peek().map(|&(_, ch)| ch);
+            then.clear();
+            for &pc in &now.pcs {
+                let start = now.starts.get(pc).copied().unwrap_or(at);
+                if best.is_some_and(|(bs, _)| start > bs) {
+                    continue;
+                }
+                if self
+                    .prog
+                    .get(pc)
+                    .is_some_and(|i| i.matches_char(c, self.flags.ignore_case))
+                {
+                    self.add_find(then, pc + 1, start, Some(c), after);
+                }
+            }
+            std::mem::swap(now, then);
+            prev = Some(c);
+        }
+    }
+
+    fn epsilon_step(
+        &self,
+        to: &mut Threads,
+        pc: usize,
+        prev: Option<char>,
+        next: Option<char>,
+    ) -> Option<bool> {
+        let holds = match self.prog.get(pc) {
+            Some(Inst::Jmp(target)) => {
+                to.stack.push(*target);
+                return None;
+            }
+            Some(Inst::Split(a, b)) => {
+                to.stack.extend([*b, *a]);
+                return None;
+            }
+            Some(Inst::Start) => prev.is_none(),
+            Some(Inst::End) => next.is_none(),
+            Some(Inst::Word) => prev.is_some_and(is_word) != next.is_some_and(is_word),
+            Some(Inst::NotWord) => prev.is_some_and(is_word) == next.is_some_and(is_word),
+            Some(Inst::Match) => return Some(true),
+            _ => return Some(false),
+        };
+        if holds {
+            to.stack.push(pc + 1);
+        }
+        None
     }
 
     fn add(&self, to: &mut Threads, pc: usize, prev: Option<char>, next: Option<char>) {
         to.stack.push(pc);
         while let Some(pc) = to.stack.pop() {
             match to.seen.get_mut(pc) {
-                Some(seen) if !*seen => *seen = true,
+                Some(seen) if *seen != to.epoch => *seen = to.epoch,
                 _ => continue,
             }
-            let holds = match self.prog.get(pc) {
-                Some(Inst::Jmp(target)) => {
-                    to.stack.push(*target);
-                    continue;
-                }
-                Some(Inst::Split(a, b)) => {
-                    to.stack.extend([*b, *a]);
-                    continue;
-                }
-                Some(Inst::Start) => prev.is_none(),
-                Some(Inst::End) => next.is_none(),
-                Some(Inst::Word) => prev.is_some_and(is_word) != next.is_some_and(is_word),
-                _ => {
-                    to.pcs.push(pc);
-                    continue;
-                }
+            if self.epsilon_step(to, pc, prev, next).is_some() {
+                to.pcs.push(pc);
+            }
+        }
+    }
+
+    fn add_find(
+        &self,
+        to: &mut Threads,
+        pc: usize,
+        start: usize,
+        prev: Option<char>,
+        next: Option<char>,
+    ) {
+        to.stack.push(pc);
+        while let Some(pc) = to.stack.pop() {
+            let (Some(seen), Some(slot)) = (to.seen.get_mut(pc), to.starts.get_mut(pc)) else {
+                continue;
             };
-            if holds {
-                to.stack.push(pc + 1);
+            let fresh = *seen != to.epoch;
+            if !fresh && *slot <= start {
+                continue;
+            }
+            *seen = to.epoch;
+            *slot = start;
+            if self.epsilon_step(to, pc, prev, next) == Some(false) && fresh {
+                to.pcs.push(pc);
             }
         }
     }
 }
 
+fn find_ascii_ci(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    let Some(&first) = needle.first() else {
+        return Some(0);
+    };
+    let m = needle.len();
+    if m > hay.len() {
+        return None;
+    }
+    let lo = first.to_ascii_lowercase();
+    let hi = first.to_ascii_uppercase();
+    let limit = hay.len() - m + 1;
+    let mut i = 0;
+    while i < limit {
+        let Some(&b) = hay.get(i) else {
+            break;
+        };
+        if (b == lo || b == hi)
+            && hay
+                .get(i..i + m)
+                .is_some_and(|w| w.eq_ignore_ascii_case(needle))
+        {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Flags, Pattern};
+    use super::{Flags, Pattern, Scratch, Threads};
     use std::sync::mpsc;
     use std::time::Duration;
 
     fn m(re: &str, text: &str) -> bool {
-        Pattern::new(re).expect("valid pattern").is_match(text)
+        let p = Pattern::new(re).expect("valid pattern");
+        let mut scratch = Scratch::new();
+        let a = p.is_match(text);
+        let b = p.is_match_with(text, &mut scratch);
+        let c = p.find(text).is_some();
+        assert_eq!(a, b, "is_match vs is_match_with for {re:?} on {text:?}");
+        assert_eq!(a, c, "is_match vs find for {re:?} on {text:?}");
+        a
     }
 
     #[test]
@@ -583,7 +525,7 @@ mod tests {
             ("(?i)a", "inline flags"),
             ("[[:alpha:]]", "POSIX classes"),
             ("\\p{L}", "the escape \\p"),
-            ("[\\D]", "\\D inside [ ]"),
+            ("[\\b]", "\\b inside [ ]"),
             ("[z-a]", "out of order"),
             ("a{1001}", "over 1000"),
             ("(a{1000}){5}", "over 4000 steps"),
@@ -624,6 +566,11 @@ mod tests {
             ("TODO|\\d+", &[]),
             ("[0-9a-f]{40}", &[]),
             ("", &[]),
+            ("^\\s*(TODO|FIXME)", &["TODO", "FIXME"]),
+            ("(foo)+", &["foo"]),
+            ("a{3}", &["aaa"]),
+            ("x+y", &["xy"]),
+            ("(foo|bar)+", &["foo", "bar"]),
         ] {
             let p = Pattern::new(re).expect("valid pattern");
             assert_eq!(p.needles(), want, "{re}");
@@ -638,7 +585,13 @@ mod tests {
                 word,
                 fixed,
             };
-            Pattern::with(re, flags).expect("valid").is_match(text)
+            let p = Pattern::with(re, flags).expect("valid");
+            let mut scratch = Scratch::new();
+            let a = p.is_match(text);
+            let b = p.is_match_with(text, &mut scratch);
+            assert_eq!(a, b);
+            assert_eq!(a, p.find(text).is_some());
+            a
         };
         assert!(m(
             "handover_refused",
@@ -664,5 +617,163 @@ mod tests {
         assert!(Pattern::new("ab").expect("valid").is_literal());
         assert!(!Pattern::new("a.b").expect("valid").is_literal());
         assert!(!Pattern::new("a|b").expect("valid").is_literal());
+    }
+
+    #[test]
+    fn supports_extended_escapes_and_class_ranges() {
+        assert!(m("\\r\\f\\v\\0", "\r\x0c\x0b\0"));
+        assert!(m("\\x41\\x7a", "Az"));
+        assert!(m("\\u00e9", "é"));
+        assert!(m("\\Bcat\\B", "scatx") && !m("\\Bcat\\B", "catx") && !m("\\Bcat\\B", "scat"));
+        assert!(m("\\B", "") && !m("\\b", ""));
+        assert!(m("[\\D]", "a") && !m("[\\D]", "5"));
+        assert!(m("[^\\D]", "5") && !m("[^\\D]", "a"));
+        assert!(m("[\\W]", " ") && !m("[\\W]", "a"));
+        assert!(m("[\\S]", "a") && !m("[\\S]", " "));
+        assert!(m("[A-\\]]", "]") && m("[A-\\]]", "Z") && !m("[A-\\]]", "a"));
+        assert!(m("[\\x20-\\x7e]+", "hello ~!"));
+        assert!(m("[a-\\}]", "}") && m("[a-\\}]", "z"));
+        let err = Pattern::new("[a-\\]]").expect_err("a-] out of order");
+        assert!(err.to_string().contains("out of order"));
+        assert!(Pattern::new("\\xZZ").is_err());
+        assert!(Pattern::new("\\u12").is_err());
+    }
+
+    #[test]
+    fn unicode_multi_char_case_fold_does_not_falsely_match() {
+        let fold = Flags {
+            ignore_case: true,
+            ..Flags::default()
+        };
+        let cls = Pattern::with("[s]", fold).expect("valid");
+        assert!(!cls.is_match("ß"));
+        assert!(cls.is_match("s") && cls.is_match("S"));
+        let neg = Pattern::with("[^s]", fold).expect("valid");
+        assert!(neg.is_match("ß"));
+        let ch = Pattern::with("s", fold).expect("valid");
+        assert!(!ch.is_match("ß"));
+        let umlaut = Pattern::with("[ä]", fold).expect("valid");
+        assert!(umlaut.is_match("Ä") && umlaut.is_match("ä"));
+    }
+
+    #[test]
+    fn find_returns_exact_byte_spans() {
+        let p = Pattern::new("\\d+").expect("valid");
+        assert_eq!(p.find("abc 1234 xyz 56"), Some((4, 8)));
+        assert_eq!(p.find("no digits"), None);
+        let p = Pattern::new("é+").expect("valid");
+        assert_eq!(p.find("aééb"), Some((1, 5)));
+        let p = Pattern::new("foo").expect("valid");
+        assert_eq!(p.find("xxfooyy"), Some((2, 5)));
+        let p = Pattern::with(
+            "wait",
+            Flags {
+                word: true,
+                ..Flags::default()
+            },
+        )
+        .expect("valid");
+        assert_eq!(p.find("waits wait!"), Some((6, 10)));
+        let p = Pattern::new("").expect("valid");
+        assert_eq!(p.find("abc"), Some((0, 0)));
+    }
+
+    #[test]
+    fn dfa_agrees_with_pike_vm_across_patterns() {
+        let patterns = [
+            "[0-9a-f]{40}",
+            "^ok \\d+ tests$",
+            "^\\s*pub (async )?fn [a-z_]+\\(&mut self",
+            "Method::(Exec|FileRead)\\b",
+            "\\Bcat\\B",
+            "\\bcat\\b",
+            "a(b|^c)",
+            "x$|^y",
+            "^$",
+            "",
+            "a*",
+            "a+",
+            "(?:ab)+c",
+            "\\d{2,}\\.\\d+\\.\\d+",
+            "TODO|FIXME|HACK",
+            "[A-\\]]+",
+            "[^0-9]+$",
+            "(a+)+$",
+        ];
+        let inputs = [
+            "",
+            "a",
+            "ok 12 tests",
+            "ok 12 tests!",
+            "    pub async fn go(&mut self)",
+            "Method::FileRead)",
+            "Method::FileReader",
+            "Method::FileRead",
+            "scatx",
+            "catx",
+            "cat",
+            "ab",
+            "ac",
+            "yz",
+            "x",
+            "xababc",
+            "v10.2.3",
+            "0123456789abcdef0123456789abcdef01234567",
+            "0123456789abcdef0123456789abcdef0123456g",
+            "a FIXME here",
+            "hello world",
+            "aaaaaaaaaab",
+            "A]Z",
+        ];
+        let mut scratch = Scratch::new();
+        let mut now = Threads::default();
+        let mut then = Threads::default();
+        for re in patterns {
+            for ignore_case in [false, true] {
+                let flags = Flags {
+                    ignore_case,
+                    ..Flags::default()
+                };
+                let p = Pattern::with(re, flags).expect("valid");
+                for text in inputs {
+                    let vm = p.vm_is_match(text, &mut now, &mut then);
+                    let dfa = scratch
+                        .dfa
+                        .is_match(&p.dfa_spec(), text.as_bytes())
+                        .expect("ascii input fits in dfa");
+                    assert_eq!(
+                        dfa, vm,
+                        "DFA mismatch for {re:?} (fold={ignore_case}) on {text:?}"
+                    );
+                    assert_eq!(p.is_match_with(text, &mut scratch), vm);
+                    assert_eq!(p.find(text).is_some(), vm);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dfa_handles_sha1_bulk_scan_and_state_overflow_fallback() {
+        let sha = Pattern::new("[0-9a-f]{40}").expect("valid");
+        let mut scratch = Scratch::new();
+        let miss = "fn some_rust_code_without_hashes(x: usize) -> usize { x + 0xdeadbeef }";
+        let hit = "commit 0123456789abcdef0123456789abcdef01234567 merged";
+        for i in 0..2000 {
+            let line = if i % 100 == 0 { hit } else { miss };
+            assert_eq!(sha.is_match_with(line, &mut scratch), i % 100 == 0);
+        }
+
+        let big = Pattern::new("a[ab]{11}").expect("valid");
+        let mut s = Scratch::new();
+        let mut now = Threads::default();
+        let mut then = Threads::default();
+        for bits in 0u32..1600 {
+            let mut text = String::with_capacity(14);
+            for shift in 0..14 {
+                text.push(if ((bits >> shift) & 1) == 0 { 'a' } else { 'b' });
+            }
+            let vm = big.vm_is_match(&text, &mut now, &mut then);
+            assert_eq!(big.is_match_with(&text, &mut s), vm, "{text}");
+        }
     }
 }

@@ -57,8 +57,14 @@ pub(crate) async fn beat(registry: Shared, changes: Arc<Changes>) {
         {
             let reg = lock(&registry);
             for (accounts, record) in all {
-                let run = |a: &Account| reg.runs(&record.id, &a.name) > 0;
-                listed(&reg, &record, accounts.into_iter().filter(run).collect());
+                let runs = reg.run_counts(&record.id);
+                let active: Vec<_> = accounts
+                    .into_iter()
+                    .filter(|a| runs.get(a.name.as_str()).copied().unwrap_or(0) > 0)
+                    .collect();
+                if !active.is_empty() {
+                    listed(&reg, &record, active);
+                }
             }
         }
         noted(&registry, &changes).await;

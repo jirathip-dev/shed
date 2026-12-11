@@ -23,6 +23,15 @@ function findIndex(xs, f) {
   return -1
 }
 
+function findLast(xs, f) {
+  for (let i = xs.length - 1; i >= 0; i--) if (f(xs[i], i, xs)) return xs[i]
+}
+
+function findLastIndex(xs, f) {
+  for (let i = xs.length - 1; i >= 0; i--) if (f(xs[i], i, xs)) return i
+  return -1
+}
+
 function some(xs, f) {
   for (let i = 0; i < xs.length; i++) if (f(xs[i], i, xs)) return true
   return false
@@ -49,29 +58,40 @@ function flatMap(xs, f) {
   return xs.map(f).flat()
 }
 
+function fromMap(xs, f) {
+  const out = []
+  for (let i = 0; i < xs.length; i++) out[i] = f(xs[i], i)
+  return out
+}
+
 function sort(xs, f) {
+  const n = xs.length
+  if (n <= 1) return xs
   const by = f ?? ((a, b) => (a < b ? -1 : b < a ? 1 : 0))
   let from = xs.slice()
-  for (let width = 1; width < from.length; width *= 2) {
-    const to = []
-    for (let lo = 0; lo < from.length; lo += 2 * width) {
-      const mid = Math.min(lo + width, from.length)
-      const hi = Math.min(lo + 2 * width, from.length)
+  let to = []
+  for (let width = 1; width < n; width *= 2) {
+    let out = 0
+    for (let lo = 0; lo < n; lo += 2 * width) {
+      const mid = lo + width < n ? lo + width : n
+      const hi = lo + 2 * width < n ? lo + 2 * width : n
       let i = lo
       let j = mid
-      while (i < mid || j < hi) {
-        if (j >= hi || (i < mid && by(from[i], from[j]) <= 0)) {
-          to[to.length] = from[i]
-          i++
+      while (i < mid && j < hi) {
+        if (by(from[i], from[j]) <= 0) {
+          to[out++] = from[i++]
         } else {
-          to[to.length] = from[j]
-          j++
+          to[out++] = from[j++]
         }
       }
+      while (i < mid) to[out++] = from[i++]
+      while (j < hi) to[out++] = from[j++]
     }
+    const swap = from
     from = to
+    to = swap
   }
-  for (let k = 0; k < from.length; k++) xs[k] = from[k]
+  for (let k = 0; k < n; k++) xs[k] = from[k]
   return xs
 }
 

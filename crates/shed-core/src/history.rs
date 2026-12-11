@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
@@ -9,6 +9,8 @@ use crate::screen::{Screen, Size};
 pub const LINES: usize = 5_000;
 /// Scrollback bytes each terminal keeps by default.
 pub const BYTES: usize = 8 << 20;
+
+const COPY_BUF: usize = 256 << 10;
 
 /// How much history a terminal keeps, and where its output log goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,26 +54,48 @@ impl History {
     }
 }
 
-pub fn tail(r: impl Read + Seek, max: u64) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    copy_tail(r, max, &mut bytes)?;
+pub fn tail(mut r: impl Read + Seek, max: u64) -> io::Result<Vec<u8>> {
+    let len = r.seek(SeekFrom::End(0))?;
+    let cap = usize::try_from(len.min(max)).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(cap);
+    copy_tail_at(r, len, max, &mut bytes)?;
     Ok(bytes)
 }
 
 fn copy_tail(mut r: impl Read + Seek, max: u64, out: &mut impl Write) -> io::Result<u64> {
     let len = r.seek(SeekFrom::End(0))?;
+    copy_tail_at(r, len, max, out)
+}
+
+fn copy_tail_at(
+    mut r: impl Read + Seek,
+    len: u64,
+    max: u64,
+    out: &mut impl Write,
+) -> io::Result<u64> {
     let cut = len.saturating_sub(max);
     r.seek(SeekFrom::Start(cut))?;
     let mut r = r.take(max);
-    let mut head = Vec::new();
-    (&mut r).take(3).read_to_end(&mut head)?;
-    let partial = head
+    let mut head = [0u8; 3];
+    let mut head_len = 0usize;
+    while head_len < head.len() {
+        let Some(slot) = head.get_mut(head_len..) else {
+            break;
+        };
+        let n = r.read(slot)?;
+        if n == 0 {
+            break;
+        }
+        head_len += n;
+    }
+    let head_slice = head.get(..head_len).unwrap_or_default();
+    let partial = head_slice
         .iter()
         .take_while(|b| cut > 0 && *b & 0xc0 == 0x80)
         .count();
-    let head = head.get(partial..).unwrap_or_default();
-    out.write_all(head)?;
-    Ok(u64::try_from(head.len()).unwrap_or(u64::MAX) + io::copy(&mut r, out)?)
+    let head_keep = head_slice.get(partial..).unwrap_or_default();
+    out.write_all(head_keep)?;
+    Ok(u64::try_from(head_keep.len()).unwrap_or(u64::MAX) + io::copy(&mut r, out)?)
 }
 
 pub(crate) struct Log {
@@ -115,7 +139,11 @@ impl Log {
         if self.len > self.max.saturating_mul(2) {
             let tmp = self.path.with_extension("log.tmp");
             fs::remove_file(&tmp).ok();
-            self.len = copy_tail(File::open(&self.path)?, self.max, &mut create(&tmp)?)?;
+            let src = BufReader::with_capacity(COPY_BUF, File::open(&self.path)?);
+            let mut dst = BufWriter::with_capacity(COPY_BUF, create(&tmp)?);
+            self.len = copy_tail(src, self.max, &mut dst)?;
+            dst.flush()?;
+            drop(dst);
             fs::rename(&tmp, &self.path)?;
             self.file = create(&self.path)?;
         }

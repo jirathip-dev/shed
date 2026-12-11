@@ -8,14 +8,29 @@ use shed_proto::{Kind, Lang, Symbol};
 /// The language of a path, by its extension.
 #[must_use]
 pub fn of(path: &str) -> Lang {
-    match path.rsplit_once('.').map_or("", |(_, ext)| ext) {
-        "rs" => Lang::Rust,
-        "ts" | "tsx" | "mts" | "cts" => Lang::Typescript,
-        "js" | "jsx" | "mjs" | "cjs" => Lang::Javascript,
-        "py" | "pyi" => Lang::Python,
-        "md" | "markdown" => Lang::Markdown,
-        "toml" => Lang::Toml,
-        _ => Lang::Text,
+    let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
+    if ext.eq_ignore_ascii_case("rs") {
+        Lang::Rust
+    } else if ext.eq_ignore_ascii_case("ts")
+        || ext.eq_ignore_ascii_case("tsx")
+        || ext.eq_ignore_ascii_case("mts")
+        || ext.eq_ignore_ascii_case("cts")
+    {
+        Lang::Typescript
+    } else if ext.eq_ignore_ascii_case("js")
+        || ext.eq_ignore_ascii_case("jsx")
+        || ext.eq_ignore_ascii_case("mjs")
+        || ext.eq_ignore_ascii_case("cjs")
+    {
+        Lang::Javascript
+    } else if ext.eq_ignore_ascii_case("py") || ext.eq_ignore_ascii_case("pyi") {
+        Lang::Python
+    } else if ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown") {
+        Lang::Markdown
+    } else if ext.eq_ignore_ascii_case("toml") {
+        Lang::Toml
+    } else {
+        Lang::Text
     }
 }
 
@@ -28,7 +43,46 @@ struct Row<'a> {
 struct Open {
     end: usize,
     kind: Kind,
-    head: usize,
+    min_indent: usize,
+}
+
+struct Lookahead {
+    next_non_empty: Vec<Option<usize>>,
+    next_non_brace: Vec<Option<usize>>,
+}
+
+impl Lookahead {
+    fn build(rows: &[Row<'_>], need_non_brace: bool) -> Self {
+        let mut next_non_empty = vec![None; rows.len()];
+        let mut next = None;
+        for (i, r) in rows.iter().enumerate().rev() {
+            if let Some(slot) = next_non_empty.get_mut(i) {
+                *slot = next;
+            }
+            if !r.text.is_empty() {
+                next = Some(i);
+            }
+        }
+        let next_non_brace = if need_non_brace {
+            let mut out = vec![None; rows.len()];
+            let mut next_b = None;
+            for (i, r) in rows.iter().enumerate().rev() {
+                if let Some(slot) = out.get_mut(i) {
+                    *slot = next_b;
+                }
+                if !r.text.is_empty() && r.text != "{" {
+                    next_b = Some(i);
+                }
+            }
+            out
+        } else {
+            Vec::new()
+        };
+        Self {
+            next_non_empty,
+            next_non_brace,
+        }
+    }
 }
 
 /// A text's symbols in file order; pure, text in and symbols out.
@@ -38,95 +92,131 @@ pub fn outline(lang: Lang, text: &str) -> Vec<Symbol> {
     if lang == Lang::Markdown {
         return markdown::outline(&rows);
     }
+    let look = Lookahead::build(&rows, lang == Lang::Text);
     let mut out: Vec<(Symbol, usize)> = Vec::new();
     let mut open: Vec<Open> = Vec::new();
     let mut section: Option<usize> = None;
+    let mut last_code: Option<usize> = None;
+    let mut last_non_empty: Option<usize> = None;
     for (i, r) in rows.iter().enumerate() {
         while open.last().is_some_and(|o| o.end < i) {
             open.pop();
         }
-        if r.text.is_empty() || r.skipped {
-            continue;
-        }
-        let parent = open.last();
-        let nests = |k| matches!(k, Kind::Impl | Kind::Trait | Kind::Mod | Kind::Class);
-        if parent.is_some_and(|o| !nests(o.kind)) {
-            continue;
-        }
-        let head = match lang {
-            Lang::Rust => rust::head(r.text).filter(|_| !r.text.starts_with("//")),
-            Lang::Typescript | Lang::Javascript => {
-                let class = parent.filter(|o| o.kind == Kind::Class);
-                let member = class.is_some_and(|o| {
-                    let mut between = rows.iter().take(i).skip(o.head.saturating_add(1));
-                    between.all(|l| l.text.is_empty() || l.indent >= r.indent)
-                });
-                let fits = class.is_none() || member;
-                script::head(r.text, member).filter(|_| fits && !comment(lang, r.text))
+        let prev_code = last_code;
+        if !r.text.is_empty() {
+            last_non_empty = Some(i);
+            if !comment(lang, r.text) {
+                last_code = Some(i);
             }
-            Lang::Python => python::head(r.text),
-            Lang::Toml => table(r),
-            Lang::Markdown | Lang::Text => block(&rows, i),
-        };
+        }
+        let head = find_head(lang, &rows, &look, &open, i, r);
+        if !r.text.is_empty() {
+            for o in &mut open {
+                o.min_indent = o.min_indent.min(r.indent);
+            }
+        }
         let Some((kind, name)) = head else { continue };
         if kind == Kind::Section {
-            if let Some(prev) = section.replace(out.len()) {
-                let mut above = rows.iter().take(i);
-                let end = above.rposition(|l| !l.text.is_empty() && !comment(lang, l.text));
-                if let Some((s, _)) = out.get_mut(prev) {
-                    s.end = end.map_or(i, |l| l.saturating_add(1));
-                }
-            }
-            let (start, end) = (i.saturating_add(1), rows.len());
-            out.push((
-                Symbol {
-                    kind,
-                    name,
-                    start,
-                    end,
-                    depth: 0,
-                },
-                start,
-            ));
+            push_section(&mut out, &mut section, prev_code, i, rows.len(), name);
             continue;
         }
         if section.is_some() {
             continue;
         }
-        let end = block_end(lang, &rows, i);
-        let floor = out
-            .last()
-            .map_or(0, |(s, head)| if s.end <= i { s.end } else { *head });
-        let mut start = i;
-        while start > floor
-            && rows
-                .get(start.saturating_sub(1))
-                .is_some_and(|l| !l.text.is_empty() && comment(lang, l.text))
-        {
-            start = start.saturating_sub(1);
-        }
+        let end = block_end(lang, &rows, &look.next_non_empty, i);
+        let start = comment_start(lang, &rows, &out, i);
         let depth = open.len();
-        let (start, head) = (start.saturating_add(1), i.saturating_add(1));
-        let end1 = end.saturating_add(1);
         out.push((
             Symbol {
                 kind,
                 name,
-                start,
-                end: end1,
+                start: start.saturating_add(1),
+                end: end.saturating_add(1),
                 depth,
             },
-            head,
+            i.saturating_add(1),
         ));
-        open.push(Open { end, kind, head: i });
+        open.push(Open {
+            end,
+            kind,
+            min_indent: usize::MAX,
+        });
     }
     if let Some((s, _)) = section.and_then(|last| out.get_mut(last)) {
-        s.end = rows
-            .iter()
-            .rposition(|l| !l.text.is_empty())
-            .map_or(1, |l| l.saturating_add(1));
+        s.end = last_non_empty.map_or(1, |l| l.saturating_add(1));
     }
     out.into_iter().map(|(s, _)| s).collect()
+}
+
+fn find_head(
+    lang: Lang,
+    rows: &[Row<'_>],
+    look: &Lookahead,
+    open: &[Open],
+    i: usize,
+    r: &Row<'_>,
+) -> Option<(Kind, String)> {
+    if r.text.is_empty() || r.skipped {
+        return None;
+    }
+    let parent = open.last();
+    let nests = |k| matches!(k, Kind::Impl | Kind::Trait | Kind::Mod | Kind::Class);
+    if parent.is_some_and(|o| !nests(o.kind)) {
+        return None;
+    }
+    match lang {
+        Lang::Rust => rust::head(r.text).filter(|_| !r.text.starts_with("//")),
+        Lang::Typescript | Lang::Javascript => {
+            let class = parent.filter(|o| o.kind == Kind::Class);
+            let member = class.is_some_and(|o| o.min_indent >= r.indent);
+            let fits = class.is_none() || member;
+            script::head(r.text, member).filter(|_| fits && !comment(lang, r.text))
+        }
+        Lang::Python => python::head(r.text),
+        Lang::Toml => table(r),
+        Lang::Markdown | Lang::Text => block(rows, &look.next_non_brace, i),
+    }
+}
+
+fn push_section(
+    out: &mut Vec<(Symbol, usize)>,
+    section: &mut Option<usize>,
+    prev_code: Option<usize>,
+    i: usize,
+    total_rows: usize,
+    name: String,
+) {
+    if let Some(prev) = section.replace(out.len())
+        && let Some((s, _)) = out.get_mut(prev)
+    {
+        s.end = prev_code.map_or(i, |l| l.saturating_add(1));
+    }
+    let start = i.saturating_add(1);
+    out.push((
+        Symbol {
+            kind: Kind::Section,
+            name,
+            start,
+            end: total_rows,
+            depth: 0,
+        },
+        start,
+    ));
+}
+
+fn comment_start(lang: Lang, rows: &[Row<'_>], out: &[(Symbol, usize)], i: usize) -> usize {
+    let floor = out
+        .last()
+        .map_or(0, |(s, head)| if s.end <= i { s.end } else { *head });
+    let mut start = i;
+    while start > floor
+        && rows
+            .get(start.saturating_sub(1))
+            .is_some_and(|l| !l.text.is_empty() && comment(lang, l.text))
+    {
+        start = start.saturating_sub(1);
+    }
+    start
 }
 
 fn rows(lang: Lang, text: &str) -> Vec<Row<'_>> {
@@ -165,7 +255,7 @@ fn comment(lang: Lang, t: &str) -> bool {
     marks.iter().any(|m| t.starts_with(m))
 }
 
-fn block_end(lang: Lang, rows: &[Row<'_>], at: usize) -> usize {
+fn block_end(lang: Lang, rows: &[Row<'_>], next_non_empty: &[Option<usize>], at: usize) -> usize {
     let Some(&Row {
         indent, text: head, ..
     }) = rows.get(at)
@@ -199,10 +289,11 @@ fn block_end(lang: Lang, rows: &[Row<'_>], at: usize) -> usize {
             continue;
         }
         if closer && !py {
-            let next = rows
-                .iter()
-                .skip(i.saturating_add(1))
-                .find(|l| !l.text.is_empty());
+            let next = next_non_empty
+                .get(i)
+                .copied()
+                .flatten()
+                .and_then(|j| rows.get(j));
             let goes_on = |l: &Row<'_>| l.text == "{" || l.text.starts_with("where");
             if next.is_some_and(|l| l.indent == indent && goes_on(l)) {
                 last = i;
@@ -236,7 +327,7 @@ fn table(r: &Row<'_>) -> Option<(Kind, String)> {
     (r.indent == 0 && t.starts_with('[') && t.ends_with(']')).then_some((Kind::Section, name))
 }
 
-fn block(rows: &[Row<'_>], at: usize) -> Option<(Kind, String)> {
+fn block(rows: &[Row<'_>], next_non_brace: &[Option<usize>], at: usize) -> Option<(Kind, String)> {
     let r = rows.get(at)?;
     let named = r
         .text
@@ -244,10 +335,11 @@ fn block(rows: &[Row<'_>], at: usize) -> Option<(Kind, String)> {
     if r.indent > 0 || comment(Lang::Text, r.text) || !named {
         return None;
     }
-    let next = rows
-        .iter()
-        .skip(at.saturating_add(1))
-        .find(|l| !l.text.is_empty() && l.text != "{");
+    let next = next_non_brace
+        .get(at)
+        .copied()
+        .flatten()
+        .and_then(|j| rows.get(j));
     if next.is_none_or(|l| l.indent == 0) {
         return None;
     }

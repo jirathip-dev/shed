@@ -323,3 +323,58 @@ fn a_run_is_send() {
     let host = Fixture::default();
     send(&Run::new(&program, Limits::default(), &host));
 }
+
+#[test]
+fn numeric_object_keys_use_js_number_text() {
+    assert_eq!(
+        run(
+            "const o = { 1e21: 1, 0: 2, 1.5: 3 }; return [Object.keys(o), o['1e+21'], o['0'], o['1.5']]"
+        ),
+        json!([["1e+21", "0", "1.5"], 1, 2, 3])
+    );
+}
+
+#[test]
+fn compound_rem_and_pow_assign() {
+    assert_eq!(
+        run(
+            "let a = 17; a %= 5; let b = 3; b **= 4; const o = { x: 10, y: 2 }; o.x %= 6; o.y **= 5; return [a, b, o.x, o.y]"
+        ),
+        json!([2, 81, 4, 32])
+    );
+}
+
+#[test]
+fn closure_shadowing_does_not_leak_outer_capture() {
+    assert_eq!(
+        run(
+            "const fns = []; for (let i = 0; i < 3; i++) { const f = (i) => i * 10; fns.push(() => f(i) + i); } return fns.map((g) => g())"
+        ),
+        json!([0, 11, 22])
+    );
+}
+
+#[test]
+fn unhandled_rejection_before_main_returns_fails_run() {
+    let code = "shed.send({ name: 'a', text: 'bad' })\nawait shed.get({})\nreturn 'ok'";
+    let (outcome, _, _) = run_on(
+        code,
+        Limits::default(),
+        vec![refused(1, "NO_SUCH_TERMINAL"), ok(5)],
+    );
+    assert_eq!(
+        outcome.unwrap_err().to_string(),
+        "ShedError 1:6: read: NO_SUCH_TERMINAL: impl-19"
+    );
+
+    let async_reject = "const bad = async () => { throw new Error('boom') }\nbad()\nreturn 'ok'";
+    assert!(fails(async_reject).contains("boom"));
+
+    let handled_later = "const p = shed.send({ name: 'a', text: 'bad' })\nawait shed.get({})\ntry { await p; return 'missed' } catch (e) { return e.code }";
+    let (outcome, _, _) = run_on(
+        handled_later,
+        Limits::default(),
+        vec![refused(1, "NO_SUCH_TERMINAL"), ok(5)],
+    );
+    assert_eq!(outcome.unwrap(), json!("NO_SUCH_TERMINAL"));
+}

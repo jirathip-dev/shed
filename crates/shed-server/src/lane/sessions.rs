@@ -54,9 +54,10 @@ pub(crate) fn read(state: &Path, id: &str) -> Option<SessionRecord> {
 pub(crate) fn write(state: &Path, record: &SessionRecord) -> io::Result<()> {
     let path = file(state, &record.id, "json");
     let tmp = path.with_extension("json.tmp");
-    let mut f = create(&tmp, false)?;
+    let mut f = io::BufWriter::new(create(&tmp, false)?);
     serde_json::to_writer(&mut f, record)?;
     f.write_all(b"\n")?;
+    f.flush()?;
     fs::rename(&tmp, path)
 }
 

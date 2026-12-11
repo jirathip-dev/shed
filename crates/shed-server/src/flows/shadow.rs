@@ -29,13 +29,21 @@ pub(super) fn counts(state: &Path) -> Vec<FlowReport> {
         .unwrap_or_default()
 }
 
+fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    open(&tmp, false)?.write_all(bytes)?;
+    fs::rename(&tmp, path)
+}
+
 pub(super) fn write(
     state: &Path,
     lines: &[Disagreement],
     counts: Option<&[FlowReport]>,
 ) -> io::Result<()> {
     if let Some(counts) = counts {
-        open(&counts_file(state), false)?.write_all(&serde_json::to_vec(counts)?)?;
+        write_atomic(&counts_file(state), &serde_json::to_vec(counts)?)?;
     }
     if lines.is_empty() {
         return Ok(());
@@ -51,7 +59,7 @@ pub(super) fn write(
         let all = fs::read_to_string(&path)?;
         let half = all.lines().count() / 2;
         let kept: Vec<&str> = all.lines().skip(half).chain([""]).collect();
-        open(&path, false)?.write_all(kept.join("\n").as_bytes())?;
+        write_atomic(&path, kept.join("\n").as_bytes())?;
     }
     Ok(())
 }
@@ -89,5 +97,30 @@ pub(crate) fn report(state: &Path, since: Option<u64>, now: u64) -> Report {
         build: BUILD.to_owned(),
         since,
         flows,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read as _;
+
+    use super::*;
+
+    #[test]
+    fn counts_are_replaced_whole_so_a_reader_of_the_old_file_never_sees_a_torn_one() {
+        let state = crate::temp_dir("shadow-atomic").join("state.json");
+        let mut one = crate::links::Links::default().flow();
+        one.subjects = 1;
+        write(&state, &[], Some(std::slice::from_ref(&one))).unwrap();
+        let mut old = fs::File::open(counts_file(&state)).unwrap();
+        let mut two = one.clone();
+        two.subjects = 2;
+        write(&state, &[], Some(std::slice::from_ref(&two))).unwrap();
+        let mut seen = Vec::new();
+        old.read_to_end(&mut seen).unwrap();
+        let seen: Vec<FlowReport> = serde_json::from_slice(&seen).unwrap();
+        assert_eq!(seen, [one], "the old file was never rewritten in place");
+        assert_eq!(counts(&state), [two]);
+        assert!(!state.with_file_name("flow-counts.json.tmp").exists());
     }
 }

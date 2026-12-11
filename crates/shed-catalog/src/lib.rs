@@ -1,11 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use shed_proto::{Addr, AgentInfo, Provider, Session, Switch};
 use toml::Table;
 
 const BUILT_IN: &[(&str, &[(&str, &str)])] = include!(concat!(env!("OUT_DIR"), "/providers.rs"));
+
+static BUILT_IN_CACHE: OnceLock<Catalog> = OnceLock::new();
 
 /// One record and where its top layer came from: `built-in`, a file's path, or `app`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,16 +26,24 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    /// A shared reference to the built-in records, parsed once per process.
+    #[must_use]
+    pub fn built_in_ref() -> &'static Self {
+        BUILT_IN_CACHE.get_or_init(|| {
+            let mut catalog = Self::default();
+            for (agent, parts) in BUILT_IN {
+                joined(agent, parts)
+                    .and_then(|row| catalog.put(agent, row, "built-in"))
+                    .ok();
+            }
+            catalog
+        })
+    }
+
     /// The records compiled in; no server, no file.
     #[must_use]
     pub fn built_in() -> Self {
-        let mut catalog = Self::default();
-        for (agent, parts) in BUILT_IN {
-            joined(agent, parts)
-                .and_then(|row| catalog.put(agent, row, "built-in"))
-                .ok();
-        }
-        catalog
+        Self::built_in_ref().clone()
     }
 
     #[must_use]
@@ -44,12 +55,13 @@ impl Catalog {
             .flatten()
             .flatten()
             .map(|e| e.path())
-            .collect();
-        files.sort();
-        for path in files
-            .iter()
             .filter(|p| p.extension() == Some("toml".as_ref()))
-        {
+            .collect();
+        if files.is_empty() {
+            return (catalog, bad);
+        }
+        files.sort();
+        for path in &files {
             let agent = path.file_stem().unwrap_or_default().to_string_lossy();
             let source = path.display().to_string();
             let read = fs::read_to_string(path).map_err(|e| e.to_string());
@@ -67,7 +79,7 @@ impl Catalog {
     #[must_use]
     pub fn served(agents: &[AgentInfo]) -> Self {
         let ids: BTreeSet<&str> = agents.iter().map(|a| a.id.as_str()).collect();
-        let built_in = Self::built_in();
+        let built_in = Self::built_in_ref();
         let entry = |a: &AgentInfo| {
             let mut provider = a.provider.clone()?;
             if let Some(own) = built_in.by_id(&provider.id) {

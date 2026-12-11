@@ -82,10 +82,26 @@ impl Registry {
                 return Ok(read);
             }
             let (before, after) = (p.before.unwrap_or(u64::MAX), p.since.map_or(0, |c| c.seq));
-            let lines = (file.lines().zip(1..)).filter(|&(_, seq)| after < seq && seq < before);
-            let parsed = lines.filter_map(|(l, seq)| Some((seq, serde_json::from_str(l).ok()?)));
-            read.events = parsed.map(|(seq, kind)| Logged { seq, kind }).collect();
-            (read.events).drain(..read.events.len().saturating_sub(p.n.unwrap_or(usize::MAX)));
+            let limit = p.n.unwrap_or(usize::MAX);
+            if limit > 0 {
+                let raw: Vec<(u64, &str)> = file
+                    .lines()
+                    .zip(1..)
+                    .filter(|&(_, seq)| after < seq && seq < before)
+                    .map(|(l, seq)| (seq, l))
+                    .collect();
+                let mut events = Vec::with_capacity(raw.len().min(limit));
+                for (seq, line) in raw.into_iter().rev() {
+                    if let Ok(kind) = serde_json::from_str(line) {
+                        events.push(Logged { seq, kind });
+                        if events.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+                events.reverse();
+                read.events = events;
+            }
             Ok(read)
         };
         Ok(read)

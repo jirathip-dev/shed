@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::io;
-use std::os::unix::fs::DirBuilderExt as _;
+use std::fs::OpenOptions;
+use std::io::{self, Write as _};
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,7 +14,7 @@ use tokio::io::{
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::keys::{Keys, random_hex};
-use crate::store::{Store, write_private};
+use crate::store::Store;
 use crate::token::Token;
 
 const DROP: &str = "host connection content-length transfer-encoding keep-alive x-api-key authorization accept-encoding expect";
@@ -42,6 +43,34 @@ struct Request {
     body: Vec<u8>,
 }
 
+enum ReadError {
+    Io(io::Error),
+    Refuse(Refusal),
+}
+
+impl From<io::Error> for ReadError {
+    fn from(err: io::Error) -> Self {
+        Self::Io(err)
+    }
+}
+
+struct TempBody(PathBuf);
+
+impl Drop for TempBody {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.0).ok();
+    }
+}
+
+fn write_ephemeral_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)
+}
+
 impl Request {
     fn head(&self, name: &str) -> Option<&str> {
         self.heads
@@ -65,7 +94,45 @@ fn safe(path: &str, proxy: &ProxyRecord) -> bool {
     !hostile && !dots && proxy.paths.iter().any(|p| path.starts_with(p.as_str()))
 }
 
-async fn read(stream: &mut BufReader<UnixStream>) -> io::Result<Request> {
+async fn read_chunked(
+    stream: &mut BufReader<UnixStream>,
+    line: &mut String,
+) -> Result<Vec<u8>, ReadError> {
+    let mut body = Vec::new();
+    loop {
+        line.clear();
+        if stream.read_line(line).await? == 0 {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+        }
+        let hex = line.split(';').next().unwrap_or_default().trim();
+        let size = usize::from_str_radix(hex, 16)
+            .map_err(|_| ReadError::Refuse((400, "invalid chunked encoding".to_owned())))?;
+        if size == 0 {
+            loop {
+                line.clear();
+                if stream.read_line(line).await? == 0 || line.trim().is_empty() {
+                    break;
+                }
+            }
+            return Ok(body);
+        }
+        if body.len().saturating_add(size) > MAX_BODY {
+            return Err(ReadError::Refuse((
+                413,
+                "request body exceeds 64 MiB limit".to_owned(),
+            )));
+        }
+        let start = body.len();
+        body.resize(start + size, 0);
+        if let Some(slot) = body.get_mut(start..start + size) {
+            stream.read_exact(slot).await?;
+        }
+        let mut crlf = [0u8; 2];
+        stream.read_exact(&mut crlf).await?;
+    }
+}
+
+async fn read(stream: &mut BufReader<UnixStream>) -> Result<Request, ReadError> {
     let mut line = String::new();
     stream.read_line(&mut line).await?;
     let mut words = line.split_whitespace().map(str::to_owned);
@@ -75,18 +142,35 @@ async fn read(stream: &mut BufReader<UnixStream>) -> io::Result<Request> {
     );
     let mut heads = Vec::new();
     loop {
-        let mut h = String::new();
-        if stream.read_line(&mut h).await? == 0 || h.trim().is_empty() {
+        line.clear();
+        if stream.read_line(&mut line).await? == 0 || line.trim().is_empty() {
             break;
         }
-        if let Some((k, v)) = h.split_once(':') {
+        if let Some((k, v)) = line.split_once(':') {
             heads.push((k.trim().to_ascii_lowercase(), v.trim().to_owned()));
         }
     }
-    let length = heads.iter().find(|h| h.0 == "content-length");
-    let length = length.and_then(|h| h.1.parse().ok()).unwrap_or(0_usize);
-    let mut body = vec![0; length.min(MAX_BODY)];
-    stream.read_exact(&mut body).await?;
+    let chunked = heads
+        .iter()
+        .any(|h| h.0 == "transfer-encoding" && h.1.to_ascii_lowercase().contains("chunked"));
+    let body = if chunked {
+        read_chunked(stream, &mut line).await?
+    } else {
+        let length = heads
+            .iter()
+            .find(|h| h.0 == "content-length")
+            .and_then(|h| h.1.parse::<usize>().ok())
+            .unwrap_or(0);
+        if length > MAX_BODY {
+            return Err(ReadError::Refuse((
+                413,
+                "request body exceeds 64 MiB limit".to_owned(),
+            )));
+        }
+        let mut body = vec![0; length];
+        stream.read_exact(&mut body).await?;
+        body
+    };
     Ok(Request {
         method,
         path,
@@ -131,24 +215,36 @@ fn headers(req: &Request, proxy: &ProxyRecord, token: &Token) -> String {
     conf
 }
 
+enum RelayError {
+    BeforeHeaders,
+    AfterHeaders,
+}
+
 async fn relay(
     up: &mut BufReader<impl tokio::io::AsyncRead + Unpin>,
     out: &mut UnixStream,
-) -> io::Result<String> {
-    let (mut status, mut heads) = (String::new(), Vec::new());
+) -> Result<String, RelayError> {
+    let (mut status, mut heads, mut line) = (String::new(), Vec::new(), String::new());
     loop {
-        let mut l = String::new();
-        if up.read_line(&mut l).await? == 0 {
-            return Err(io::ErrorKind::UnexpectedEof.into());
+        line.clear();
+        if up
+            .read_line(&mut line)
+            .await
+            .map_err(|_| RelayError::BeforeHeaders)?
+            == 0
+        {
+            return Err(RelayError::BeforeHeaders);
         }
-        let l = l.trim_end().to_owned();
-        if l.starts_with("HTTP/") {
-            status = l.split_once(' ').map_or("502".into(), |x| x.1.to_owned());
+        let trimmed = line.trim_end();
+        if trimmed.starts_with("HTTP/") {
+            status = trimmed
+                .split_once(' ')
+                .map_or("502".into(), |x| x.1.to_owned());
             heads.clear();
-        } else if l.is_empty() && !status.starts_with('1') {
+        } else if trimmed.is_empty() && !status.starts_with('1') {
             break;
-        } else if !l.is_empty() {
-            heads.push(l);
+        } else if !trimmed.is_empty() {
+            heads.push(trimmed.to_owned());
         }
     }
     let dropped = |h: &&String| h.split_once(':').is_some_and(|(k, _)| dropped(k));
@@ -156,9 +252,13 @@ async fn relay(
     for h in heads.iter().filter(|h| !dropped(h)) {
         write!(head, "{h}\r\n").ok();
     }
-    out.write_all((head + "connection: close\r\n\r\n").as_bytes())
-        .await?;
-    tokio::io::copy(up, out).await?;
+    head.push_str("connection: close\r\n\r\n");
+    out.write_all(head.as_bytes())
+        .await
+        .map_err(|_| RelayError::AfterHeaders)?;
+    tokio::io::copy(up, out)
+        .await
+        .map_err(|_| RelayError::AfterHeaders)?;
     Ok(status)
 }
 
@@ -212,7 +312,14 @@ impl Proxy {
 
     async fn answer(&self, stream: UnixStream) -> io::Result<()> {
         let mut stream = BufReader::new(stream);
-        let req = read(&mut stream).await?;
+        let req = match read(&mut stream).await {
+            Ok(req) => req,
+            Err(ReadError::Refuse(refusal)) => {
+                let mut out = stream.into_inner();
+                return refuse(&mut out, refusal).await;
+            }
+            Err(ReadError::Io(err)) => return Err(err),
+        };
         let mut out = stream.into_inner();
         let (key, provider, token) = match self.check(&req) {
             Ok(checked) => checked,
@@ -227,23 +334,26 @@ impl Proxy {
         );
         conf += &headers(&req, proxy, &token);
         drop(token);
-        let body = self.scratch.join(format!(
-            "{}.body",
-            random_hex(8).map_err(|e| io::Error::other(e.message))?
-        ));
-        if !req.body.is_empty() {
+        let _body_guard = if req.body.is_empty() {
+            None
+        } else {
+            let body = self.scratch.join(format!(
+                "{}.body",
+                random_hex(8).map_err(|e| io::Error::other(e.message))?
+            ));
             std::fs::DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
                 .create(&self.scratch)?;
-            write_private(&body, &req.body)?;
+            write_ephemeral_private(&body, &req.body)?;
             writeln!(
                 conf,
                 "data-binary = \"@{}\"",
                 quoted(&body.display().to_string())
             )
             .ok();
-        }
+            Some(TempBody(body))
+        };
         let verb = match req.method.as_str() {
             "HEAD" => "head".to_owned(),
             method => format!("request = \"{}\"\ndump-header = \"-\"", quoted(method)),
@@ -258,17 +368,18 @@ impl Proxy {
         drop(conf);
         let status = match curl.stdout.take() {
             Some(up) => relay(&mut BufReader::new(up), &mut out).await,
-            None => Err(io::ErrorKind::BrokenPipe.into()),
+            None => Err(RelayError::BeforeHeaders),
         };
         curl.wait().await.ok();
-        std::fs::remove_file(&body).ok();
         match status {
             Ok(s) if s.starts_with("401") => {
                 self.store.reject(&provider, &key.account).ok();
                 Ok(())
             }
-            Ok(_) => Ok(()),
-            Err(_) => refuse(&mut out, (502, "upstream did not answer".to_owned())).await,
+            Ok(_) | Err(RelayError::AfterHeaders) => Ok(()),
+            Err(RelayError::BeforeHeaders) => {
+                refuse(&mut out, (502, "upstream did not answer".to_owned())).await
+            }
         }
     }
 }

@@ -6,7 +6,7 @@ use super::*;
 use crate::flows::link::line;
 use crate::registry::Registry;
 
-fn held(links: &Links, name: &str, now: u64) -> Arc<Held> {
+pub(crate) fn held(links: &Links, name: &str, now: u64) -> Arc<Held> {
     let state = crate::temp_dir(name).join("state.json");
     let registry = Registry::load(&state, Path::new("shed.sock"), Vec::new()).unwrap();
     let machine = Machine {
@@ -72,4 +72,41 @@ fn thirty_quiet_seconds_on_the_clock_hang_the_link_and_only_while_it_is_up() {
     assert!(links.up().is_empty());
     links.tick(141);
     assert_eq!(held.flow.kept().since, 140, "silent once, not each tick");
+}
+
+#[test]
+fn a_relay_from_an_older_dial_never_forwards_or_clears_the_newer_proxy() {
+    let links = Links::default();
+    let held = held(&links, "links-stale-dial", 0);
+    held.fact(Fact::Dialed, 0);
+    assert!(held.up());
+    held.dials.store(2, Ordering::Relaxed);
+    lock(&held.link).proxy = Some(7);
+    let relay = crate::proto::Relay {
+        port: 9,
+        socket: "/nowhere".into(),
+    };
+    let local = Path::new("/nowhere.sock");
+    crate::proxy::forward(&held, &held.machine, local, Some(relay), 1);
+    assert_eq!(
+        lock(&held.link).proxy,
+        Some(7),
+        "the newer dial's forward stays"
+    );
+}
+
+#[test]
+fn closing_all_links_shuts_their_lines_and_forgets_them() {
+    use std::io::Read as _;
+    let links = Links::default();
+    let held = held(&links, "links-close-all", 0);
+    held.fact(Fact::Dialed, 0);
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    lock(&held.lines).push(ours);
+    links.close_all();
+    assert!(links.report().is_empty());
+    let mut buf = [0u8; 1];
+    assert_eq!(theirs.read(&mut buf).unwrap(), 0, "the line was shut down");
+    held.fact(Fact::Dialed, 1);
+    assert!(links.up().is_empty(), "a closed link takes no more facts");
 }

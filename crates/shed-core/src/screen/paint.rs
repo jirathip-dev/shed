@@ -3,16 +3,32 @@ use std::fmt::Write as _;
 use super::grid::{Cell, Cells, chars, glyph, space};
 use super::{Color, Pen, Run};
 
-pub(super) fn sgr(pen: &Pen) -> String {
-    let color = |c: Option<Color>, base: u8| match c {
-        None => String::new(),
-        Some(Color::Index(i)) => format!(";{base};5;{i}"),
-        Some(Color::Rgb(r, g, b)) => format!(";{base};2;{r};{g};{b}"),
-    };
-    let flags = [(pen.bold, ";1"), (pen.italic, ";3"), (pen.underline, ";4")];
-    let flags = flags.into_iter().chain([(pen.inverse, ";7")]);
-    let on: String = flags.filter(|(on, _)| *on).map(|(_, f)| f).collect();
-    format!("\x1b[0{on}{}{}m", color(pen.fg, 38), color(pen.bg, 48))
+pub(super) fn write_sgr(out: &mut String, pen: &Pen) {
+    out.push_str("\x1b[0");
+    if pen.bold {
+        out.push_str(";1");
+    }
+    if pen.italic {
+        out.push_str(";3");
+    }
+    if pen.underline {
+        out.push_str(";4");
+    }
+    if pen.inverse {
+        out.push_str(";7");
+    }
+    for (color, base) in [(pen.fg, 38u8), (pen.bg, 48u8)] {
+        match color {
+            None => {}
+            Some(Color::Index(i)) => {
+                write!(out, ";{base};5;{i}").ok();
+            }
+            Some(Color::Rgb(r, g, b)) => {
+                write!(out, ";{base};2;{r};{g};{b}").ok();
+            }
+        }
+    }
+    out.push('m');
 }
 
 pub(super) fn paint(out: &mut String, cells: &Cells) {
@@ -24,7 +40,7 @@ pub(super) fn paint(out: &mut String, cells: &Cells) {
         }
         for (glyph, p) in row.iter().take(end) {
             if pen != Some(*p) {
-                out.push_str(&sgr(p));
+                write_sgr(out, p);
                 pen = Some(*p);
             }
             out.extend(chars(glyph));

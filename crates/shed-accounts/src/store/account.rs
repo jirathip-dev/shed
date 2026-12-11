@@ -65,9 +65,19 @@ impl Store {
         name: &str,
         now: u64,
     ) -> Result<Account, RpcError> {
-        let folder = self.folder(provider, name)?;
         let key = format!("{}/{name}", provider.agent);
         let reading = self.readings().remove(&key).unwrap_or_default();
+        self.account_with(provider, name, now, reading)
+    }
+
+    fn account_with(
+        &self,
+        provider: &Provider,
+        name: &str,
+        now: u64,
+        reading: super::Reading,
+    ) -> Result<Account, RpcError> {
+        let folder = self.folder(provider, name)?;
         let days = provider.token.as_ref().map(|t| t.days);
         let token = token::info(&self.token_file(provider, name), days).map(|t| TokenInfo {
             rejected: reading.rejected == Some(t.saved_at),
@@ -136,8 +146,13 @@ impl Store {
         names.dedup();
         let default = (provider.config_dir_var.is_some()).then(|| DEFAULT.to_owned());
         let names = default.into_iter().chain(names);
+        let mut readings = self.readings();
         names
-            .filter_map(|n| self.account_at(provider, &n, now).ok())
+            .filter_map(|n| {
+                let key = format!("{}/{n}", provider.agent);
+                let reading = readings.remove(&key).unwrap_or_default();
+                self.account_with(provider, &n, now, reading).ok()
+            })
             .collect()
     }
 }
