@@ -33,6 +33,10 @@ watch = ["crates/shed/src/cmd/**", "crates/shed-server/src/config/**", "crates/s
 "crates/shed-skills/src/**" = "#671: the skills library cooee and drover build against; its library callers live outside this workspace"
 "crates/shed-proto/src/accounts/record.rs" = "the types the record keys in crates/shed-proto/record/*.md name: build.rs writes them into Provider, which no .rs source spells out"
 
+[scope]
+graphs = ["cargo"]
+ignore = ["docs/**", "**/*.md"]
+
 [pin]
 version = "1.12.0"
 aarch64-apple-darwin = "2cc3ca108bf69892dbb4417e5574b353c1a69d26fb998183dfb0e1d9029711d9"
