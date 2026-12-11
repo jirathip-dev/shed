@@ -8,6 +8,8 @@ setup = ["rust"]
 paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/bench-fanout.sh"]
 run = """
 set -eu
+PATH="$(dirname "{tool:cargo-nextest}"):$PATH"
+export PATH
 set -- {--base}
 if [ $# -lt 2 ]; then echo "bench-fanout: runs on a pull request, base against head"; exit 0; fi
 base="${RUNNER_TEMP:-target}/bench-fanout-base"

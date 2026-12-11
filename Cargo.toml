@@ -64,5 +64,7 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
-[profile.dev.package.shed-script]
-opt-level = 3
+[profile.dev]
+debug = "line-tables-only"
+package."*".debug = false
+package.shed-script.opt-level = 3
