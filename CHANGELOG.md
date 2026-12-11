@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-11
+
+### Added
+
+- A command tool call's final `tool_call` event (`completed` or `failed`, kind `execute`) carries `exit_code` when
+  the agent reports one: from ACP's `rawOutput.exit_code` or `_meta.terminal_exit`, and from Claude's stream
+  (`Exit code N` on a failed Bash call, 0 on one that ran). The field is optional: older clients ignore it and
+  older events decode without it (#713).
+
 ## [0.2.3] - 2026-12-11
 
 ### Added

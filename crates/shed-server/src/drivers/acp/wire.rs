@@ -9,7 +9,7 @@ use agent_client_protocol::v1::schema::{
     SelectedPermissionOutcome, SessionConfigKind as Kind, SessionConfigOption,
     SessionConfigOptionCategory as Category, SessionConfigSelectOption,
     SessionConfigSelectOptions as Choices, SessionMode, SessionModeState, SessionNotification,
-    SessionUpdate,
+    SessionUpdate, ToolCallUpdate,
 };
 use agent_client_protocol::{Agent, JsonRpcMessage as _};
 use serde::Serialize;
@@ -105,6 +105,18 @@ pub(super) fn answer(asked: Asked, id: Option<&str>) -> Result<(), String> {
     answered.map_err(|e| e.to_string())
 }
 
+fn exit_code(call: &ToolCallUpdate) -> Option<i32> {
+    let code = |v: &Value| v["exit_code"].as_i64();
+    let terminal = call.meta.as_ref().and_then(|m| m.get("terminal_exit"));
+    let code = call
+        .fields
+        .raw_output
+        .as_ref()
+        .and_then(code)
+        .or_else(|| terminal.and_then(code));
+    code.and_then(|c| i32::try_from(c).ok())
+}
+
 impl Acp {
     pub(super) fn hear(&mut self, m: FromAgent) -> Option<Heard> {
         Some(match m {
@@ -145,6 +157,7 @@ impl Acp {
                 return self.update(SessionUpdate::ToolCallUpdate(call.into()));
             }
             SessionUpdate::ToolCallUpdate(call) => Heard::Tool(Tool {
+                exit_code: exit_code(&call),
                 id: call.tool_call_id.to_string(),
                 title: call.fields.title,
                 kind: (call.fields.kind.map(|k| wire(&k))).filter(|k| k != "other"),

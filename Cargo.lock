@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "shed-accounts"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -1112,7 +1112,7 @@ dependencies = [
 
 [[package]]
 name = "shed-catalog"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "serde_json",
  "shed-proto",
@@ -1121,7 +1121,7 @@ dependencies = [
 
 [[package]]
 name = "shed-cli"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -1137,7 +1137,7 @@ dependencies = [
 
 [[package]]
 name = "shed-client"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "shed-core"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "pty-process",
  "rustix",
@@ -1161,11 +1161,11 @@ dependencies = [
 
 [[package]]
 name = "shed-pattern"
-version = "0.2.3"
+version = "0.2.4"
 
 [[package]]
 name = "shed-proto"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "schemars 1.2.3",
  "serde",
@@ -1174,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "shed-script"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "serde_json",
  "shed-pattern",
@@ -1182,7 +1182,7 @@ dependencies = [
 
 [[package]]
 name = "shed-search"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "serde_json",
  "shed-pattern",
@@ -1191,7 +1191,7 @@ dependencies = [
 
 [[package]]
 name = "shed-secrets"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "security-framework",
  "thiserror",
@@ -1199,7 +1199,7 @@ dependencies = [
 
 [[package]]
 name = "shed-server"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "agent-client-protocol",
  "futures",
@@ -1223,7 +1223,7 @@ dependencies = [
 
 [[package]]
 name = "shed-skills"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "serde",
  "serde_json",

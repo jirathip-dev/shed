@@ -256,6 +256,7 @@ mod tests {
             locations: Vec::new(),
             raw_input: None,
             parent_call: None,
+            exit_code: None,
         };
         let mut preview = Preview::default();
         assert!(preview.push(call("a", "pending", Some("execute"))));

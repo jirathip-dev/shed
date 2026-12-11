@@ -108,6 +108,7 @@ fn tool(status: &str) -> Step {
         locations: Vec::new(),
         raw_input: None,
         parent: None,
+        exit_code: None,
     }))
 }
 
@@ -220,4 +221,69 @@ fn the_hibernate_delay_fits_a_shorter_cache_and_the_variable_overrides_it() {
     assert_eq!(secs(Some("900"), Some(300)), Some(900));
     assert_eq!(secs(Some("junk"), Some(300)), Some(600));
     assert_eq!(secs(Some("0"), Some(300)), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_command_carries_its_exit_code_on_its_final_update_and_other_tools_carry_none() {
+    let call = |id: &str, kind: &str, status: &str, exit_code: Option<i32>| {
+        Step::Hear(Heard::Tool(Tool {
+            id: id.into(),
+            title: Some(id.into()),
+            kind: Some(kind.into()),
+            status: Some(status.into()),
+            locations: Vec::new(),
+            raw_input: None,
+            parent: None,
+            exit_code,
+        }))
+    };
+    let turn = vec![
+        call("ok", "execute", "in_progress", Some(0)),
+        call("ok", "execute", "completed", Some(0)),
+        call("bad", "execute", "failed", Some(2)),
+        call("find", "search", "failed", Some(1)),
+        end(10),
+    ];
+    let (typed, mut inputs) = unbounded_channel();
+    typed.send(Input::Prompt("go".into())).expect("open");
+    let mut driver = Scripted {
+        typed,
+        turns: VecDeque::from([turn]),
+        steps: VecDeque::new(),
+        at: None,
+        approved: false,
+    };
+    let (out, mut outs) = unbounded_channel();
+    let mut lane = Lane::new(
+        out,
+        Policy::Ask,
+        Provider::default(),
+        Duration::from_hours(1),
+    );
+    let ended = lane
+        .drive(&mut driver, &mut inputs, Path::new("/"), Start::default())
+        .await;
+    assert_eq!(ended, Ok(false));
+    let mut calls = Vec::new();
+    while let Ok(out) = outs.try_recv() {
+        if let Out::Emit(EventKind::ToolCall {
+            id,
+            status,
+            exit_code,
+            ..
+        }) = out
+        {
+            calls.push((id, status, exit_code));
+        }
+    }
+    let call = |id: &str, status: &str, code| (id.to_owned(), status.to_owned(), code);
+    assert_eq!(
+        calls,
+        [
+            call("ok", "in_progress", None),
+            call("ok", "completed", Some(0)),
+            call("bad", "failed", Some(2)),
+            call("find", "failed", None),
+        ]
+    );
 }

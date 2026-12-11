@@ -74,3 +74,37 @@ pub struct ApprovalOption {
     /// `allow_once`, `allow_always`, `reject_once` or `reject_always`.
     pub kind: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::EventKind;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn a_tool_calls_exit_code_is_optional_both_ways_on_the_wire() -> serde_json::Result<()> {
+        let old = json!({"event": "tool_call", "id": "c", "title": "ls", "status": "completed"});
+        let decoded: EventKind = serde_json::from_value(old.clone())?;
+        assert!(matches!(
+            decoded,
+            EventKind::ToolCall {
+                exit_code: None,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_value(&decoded)?, old);
+
+        let new = json!({"event": "tool_call", "id": "c", "title": "ls", "status": "failed",
+            "exit_code": 2, "a_later_field": true});
+        let decoded: EventKind = serde_json::from_value(new)?;
+        assert!(matches!(
+            decoded,
+            EventKind::ToolCall {
+                exit_code: Some(2),
+                ..
+            }
+        ));
+        let sent: Value = serde_json::to_value(&decoded)?;
+        assert_eq!(sent.get("exit_code"), Some(&json!(2)));
+        Ok(())
+    }
+}

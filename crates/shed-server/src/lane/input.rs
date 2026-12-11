@@ -83,6 +83,7 @@ impl Lane {
                             locations: Vec::new(),
                             raw_input: None,
                             parent_call: None,
+                            exit_code: None,
                         };
                         self.emit(call);
                     }

@@ -3,24 +3,24 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT OR Apache-2.0"
 repository = "https://gitlab.com/guyjrt/shed"
 
 [workspace.dependencies]
-shed-proto = { path = "crates/shed-proto", version = "0.2.3" }
-shed-client = { path = "crates/shed-client", version = "0.2.3" }
-shed-catalog = { path = "crates/shed-catalog", version = "0.2.3" }
-shed-accounts = { path = "crates/shed-accounts", version = "0.2.3" }
-shed-core = { path = "crates/shed-core", version = "0.2.3" }
-shed-pattern = { path = "crates/shed-pattern", version = "0.2.3" }
-shed-search = { path = "crates/shed-search", version = "0.2.3" }
-shed-script = { path = "crates/shed-script", version = "0.2.3" }
-shed-secrets = { path = "crates/shed-secrets", version = "0.2.3" }
-shed-server = { path = "crates/shed-server", version = "0.2.3" }
-shed-skills = { path = "crates/shed-skills", version = "0.2.3" }
+shed-proto = { path = "crates/shed-proto", version = "0.2.4" }
+shed-client = { path = "crates/shed-client", version = "0.2.4" }
+shed-catalog = { path = "crates/shed-catalog", version = "0.2.4" }
+shed-accounts = { path = "crates/shed-accounts", version = "0.2.4" }
+shed-core = { path = "crates/shed-core", version = "0.2.4" }
+shed-pattern = { path = "crates/shed-pattern", version = "0.2.4" }
+shed-search = { path = "crates/shed-search", version = "0.2.4" }
+shed-script = { path = "crates/shed-script", version = "0.2.4" }
+shed-secrets = { path = "crates/shed-secrets", version = "0.2.4" }
+shed-server = { path = "crates/shed-server", version = "0.2.4" }
+shed-skills = { path = "crates/shed-skills", version = "0.2.4" }
 agent-client-protocol = "5.0.0"
 farrier-service = "0.1"
 anyhow = "1.0.104"

@@ -17,7 +17,7 @@
 {"seq":17,"event":"text","text":" output"}
 {"seq":18,"event":"text","text":"."}
 {"seq":19,"event":"tool_call","id":"exec-00000000-0000-4000-8000-000000000002","title":"echo replay","status":"in_progress","kind":"execute","raw_input":{"command":"echo replay","cwd":"/home/user/project"}}
-{"seq":20,"event":"tool_call","id":"exec-00000000-0000-4000-8000-000000000002","title":"echo replay","status":"completed","kind":"execute"}
+{"seq":20,"event":"tool_call","id":"exec-00000000-0000-4000-8000-000000000002","title":"echo replay","status":"completed","kind":"execute","exit_code":0}
 {"seq":21,"event":"usage","used":13925,"size":258400}
 {"seq":22,"event":"text","text":"It"}
 {"seq":23,"event":"text","text":" printed"}

@@ -127,6 +127,9 @@ impl Lane {
             }
         }
         let raw_input = tool.raw_input.filter(raw_input_fits);
+        let ended = ["completed", "failed"].contains(&status.as_str());
+        let command = kind.as_deref() == Some("execute");
+        let exit_code = tool.exit_code.filter(|_| given && ended && command);
         self.emit(EventKind::ToolCall {
             id,
             title,
@@ -135,6 +138,7 @@ impl Lane {
             locations: tool.locations,
             raw_input,
             parent_call: tool.parent,
+            exit_code,
         });
         if given {
             self.settle();

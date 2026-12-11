@@ -118,6 +118,7 @@ pub(crate) fn events() -> Vec<Event> {
                 locations: vec!["/work/src/lib.rs".into()],
                 raw_input: Some(json!({"file_path": "/work/src/lib.rs"})),
                 parent_call: None,
+                exit_code: None,
             },
             EventKind::Plan {
                 entries: vec![
