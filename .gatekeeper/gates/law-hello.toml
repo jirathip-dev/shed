@@ -1,0 +1,9 @@
+about = "Kani proof: Hello::compatible holds exactly when the peer is shed and its protocol range overlaps ours, and Hello::answer then picks a protocol inside both ranges"
+fix = "fix Hello::compatible or Hello::answer in crates/shed-proto/src/envelope.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-proto --lib --exact --harness envelope::laws::hello_answers_inside_both_ranges"
+setup = ["rust"]
+paths = ["crates/shed-proto/src/envelope.rs", "crates/shed-proto/src/lib.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-proto/src/envelope.rs"]

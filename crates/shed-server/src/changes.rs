@@ -97,24 +97,74 @@ fn diff(was: &Accounts, now: &Accounts) -> Vec<Change> {
     changed.chain(gone).collect()
 }
 
+fn frame(next: Option<&Result<Line, RecvError>>) -> (Option<&[u8]>, bool) {
+    match next {
+        None => (Some(BEAT), true),
+        Some(Ok(line)) => (Some(line), true),
+        Some(Err(RecvError::Lagged(_))) => (Some(LAGGED), false),
+        Some(Err(RecvError::Closed)) => (None, false),
+    }
+}
+
 pub(crate) async fn stream(mut changes: Receiver<Line>, out: &mut OwnedWriteHalf, beats: bool) {
     loop {
         let next = if beats {
-            tokio::time::timeout(HEARTBEAT, changes.recv()).await
+            tokio::time::timeout(HEARTBEAT, changes.recv()).await.ok()
         } else {
-            Ok(changes.recv().await)
+            Some(changes.recv().await)
         };
-        let written = match next {
-            Ok(Ok(line)) => send(out, &line).await,
-            Ok(Err(RecvError::Lagged(_))) => {
-                send(out, LAGGED).await;
-                return;
-            }
-            Ok(Err(RecvError::Closed)) => return,
-            Err(_) => send(out, BEAT).await,
-        };
-        if !written {
+        let (line, more) = frame(next.as_ref());
+        let Some(line) = line else { return };
+        if !send(out, line).await || !more {
             return;
         }
+    }
+}
+
+#[cfg(kani)]
+mod laws {
+    use super::*;
+    use std::ptr;
+
+    fn any_next(line: &Line) -> Option<Result<Line, RecvError>> {
+        match kani::any::<u8>() % 4 {
+            0 => None,
+            1 => Some(Ok(line.clone())),
+            2 => Some(Err(RecvError::Lagged(kani::any()))),
+            _ => Some(Err(RecvError::Closed)),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn a_quiet_window_always_beats() {
+        let line = Line::from(&b"{}\n"[..]);
+        let events = [any_next(&line), any_next(&line), any_next(&line)];
+        let (mut beats, mut sent, mut open) = (0, 0, true);
+        for next in &events {
+            if !open {
+                break;
+            }
+            let (frame, more) = frame(next.as_ref());
+            match next {
+                None => {
+                    assert!(frame.is_some_and(|f| ptr::eq(f, BEAT)) && more);
+                    beats += 1;
+                }
+                Some(Ok(l)) => assert!(frame.is_some_and(|f| ptr::eq(f, &**l)) && more),
+                Some(Err(RecvError::Lagged(_))) => {
+                    assert!(frame.is_some_and(|f| ptr::eq(f, LAGGED)) && !more);
+                }
+                Some(Err(RecvError::Closed)) => assert!(frame.is_none() && !more),
+            }
+            sent += usize::from(frame.is_some());
+            open = more;
+        }
+        let stop = events.iter().position(|e| matches!(e, Some(Err(_))));
+        let read = stop.map_or(events.len(), |at| at + 1);
+        let quiet = events.iter().take(read).filter(|e| e.is_none()).count();
+        assert_eq!(beats, quiet);
+        assert_eq!(open, stop.is_none());
+        assert!(sent <= read);
     }
 }

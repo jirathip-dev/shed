@@ -223,3 +223,31 @@ impl Hello {
         }
     }
 }
+
+#[cfg(kani)]
+mod laws {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn hello_answers_inside_both_ranges() {
+        let (protocol, oldest): (u32, Option<u32>) = (kani::any(), kani::any());
+        let shed: bool = kani::any();
+        let client = Hello {
+            product: if shed { "shed" } else { "other" }.to_owned(),
+            protocol,
+            oldest,
+            ..Hello::ours()
+        };
+        let low = oldest.unwrap_or(protocol);
+        let overlap = shed && low <= PROTOCOL && OLDEST_PROTOCOL <= protocol;
+        assert_eq!(client.compatible(), overlap);
+        if overlap {
+            let answer = Hello::answer(&client);
+            assert!(answer.compatible());
+            assert_eq!(answer.protocol, protocol.min(PROTOCOL));
+            assert!(OLDEST_PROTOCOL <= answer.protocol && answer.protocol <= PROTOCOL);
+            assert!(low > protocol || low <= answer.protocol);
+        }
+    }
+}

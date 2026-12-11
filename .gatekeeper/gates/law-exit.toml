@@ -1,0 +1,9 @@
+about = "Kani proof: every wait status a terminal exits with maps to one exit code in 0..=255: its own code, 128 + N for signal N, and none only for a status that is neither"
+fix = "fix exit_code in crates/shed-server/src/registry/exit.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-server --lib --exact --harness registry::exit::laws::every_exit_has_one_byte_code"
+setup = ["rust"]
+paths = ["crates/shed-server/src/registry/exit.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-server/src/registry/exit.rs"]

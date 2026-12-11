@@ -166,3 +166,28 @@ impl Registry {
         }))
     }
 }
+
+#[cfg(kani)]
+mod laws {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn every_exit_has_one_byte_code() {
+        let status = ExitStatus::from_raw(kani::any());
+        let code = exit_code(status);
+        assert!(code.is_none_or(|c| (0..=255).contains(&c)));
+        if status.success() {
+            assert_eq!(code, Some(0));
+        }
+        if let Some(c) = status.code() {
+            assert_eq!(code, Some(c));
+        }
+        if let Some(s) = status.signal() {
+            assert!(s > 0 && code == Some(128 + s));
+        }
+        if code.is_none() {
+            assert!(status.code().is_none() && status.signal().is_none());
+        }
+    }
+}

@@ -88,14 +88,17 @@ fn copy_tail_at(
         }
         head_len += n;
     }
-    let head_slice = head.get(..head_len).unwrap_or_default();
-    let partial = head_slice
+    let head_keep = whole(head.get(..head_len).unwrap_or_default(), cut);
+    out.write_all(head_keep)?;
+    Ok(u64::try_from(head_keep.len()).unwrap_or(u64::MAX) + io::copy(&mut r, out)?)
+}
+
+fn whole(head: &[u8], cut: u64) -> &[u8] {
+    let partial = head
         .iter()
         .take_while(|b| cut > 0 && *b & 0xc0 == 0x80)
         .count();
-    let head_keep = head_slice.get(partial..).unwrap_or_default();
-    out.write_all(head_keep)?;
-    Ok(u64::try_from(head_keep.len()).unwrap_or(u64::MAX) + io::copy(&mut r, out)?)
+    head.get(partial..).unwrap_or_default()
 }
 
 pub(crate) struct Log {
@@ -220,5 +223,28 @@ mod tests {
         let none = History::default().restore(size, None).expect("no log");
         assert_eq!(none.history(100), "");
         fs::remove_dir_all(dir).expect("clean");
+    }
+}
+
+#[cfg(kani)]
+mod laws {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn a_cut_tail_starts_on_a_whole_character() {
+        let bytes: [u8; 3] = kani::any();
+        let len: usize = kani::any_where(|l| *l <= 3);
+        let cut: u64 = kani::any();
+        let head = &bytes[..len];
+        let kept = whole(head, cut);
+        let dropped = len - kept.len();
+        assert!(head.ends_with(kept));
+        assert!(head[..dropped].iter().all(|b| b & 0xc0 == 0x80));
+        if cut == 0 {
+            assert_eq!(kept, head);
+        } else {
+            assert!(kept.first().is_none_or(|b| b & 0xc0 != 0x80));
+        }
     }
 }
