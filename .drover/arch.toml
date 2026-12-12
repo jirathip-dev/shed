@@ -85,6 +85,12 @@ may_use = []
 name = "proto"
 paths = ["crates/shed-proto/src/**"]
 mods = ["shed_proto"]
+may_use = ["tools"]
+
+[[layer]]
+name = "tools"
+paths = ["crates/shed-tools/src/**"]
+mods = ["shed_tools"]
 may_use = []
 
 [[layer]]
@@ -277,8 +283,9 @@ except = [
     "crates/shed-accounts/src/proxy.rs",
     "crates/shed-secrets/src/keychain.rs",
     "crates/shed-secrets/src/files.rs",
+    "crates/shed-server/src/tools/keys.rs",
 ]
-reason = "a token leaves its type only into a main-host run's environment or the proxy's upstream header, or a secret into its store"
+reason = "a token leaves its type only into a main-host run's environment or the proxy's upstream header, a secret into its store, or an MCP key to its `shed mcp proxy` (#716)"
 
 [[ban]]
 pattern = "TcpListener"
@@ -379,7 +386,7 @@ max_fn_lines = 105
 
 [comments]
 policy = "strict"
-except = ["crates/shed-proto/src/**"]
+except = ["crates/shed-proto/src/**", "crates/shed-tools/src/**"]
 
 [[size]]
 paths = ["crates/*/src/**/*.rs"]
@@ -448,7 +455,7 @@ max_file_lines = 55
 
 [[size]]
 paths = ["Cargo.toml"]
-max_file_lines = 70
+max_file_lines = 71
 
 [[size]]
 paths = ["justfile"]

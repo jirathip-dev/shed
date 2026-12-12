@@ -2810,6 +2810,21 @@
           }
         },
         {
+          "name": "tools",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Tools"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ACP: the MCP servers and CLIs the agent needs (`tools.check`'s list): shed gives each server in the agent's\nown form, through `shed mcp proxy` where needed, and refuses `TOOLS_MISSING` when one cannot load; not with\n`mcp_servers`. Kept in memory and the state file, never a key's value."
+          }
+        },
+        {
           "name": "meta",
           "required": false,
           "schema": {
@@ -3069,6 +3084,17 @@
             "type": "string",
             "description": "The secret's name."
           }
+        },
+        {
+          "name": "scope",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The caller's part of the store; none: shed's own."
+          }
         }
       ],
       "result": {
@@ -3089,6 +3115,17 @@
           "schema": {
             "type": "string",
             "description": "`[A-Za-z0-9._-]`, 1 to 128, not starting with a dot."
+          }
+        },
+        {
+          "name": "scope",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The caller's part of the store (`drover/app`, `cooee`): `/`-separated names; none: shed's own."
           }
         },
         {
@@ -3545,6 +3582,64 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "name": "tools.check",
+      "description": "Whether `agent` could start with `tools` on this host, starting nothing: each server it would get, directly or through `shed mcp proxy`, and each server or CLI it would lack. A server is proxied when the agent does not take its transport (the record's `[capabilities]` `mcp_http` and `mcp_sse`, over which the agent's last ACP handshake wins; unknown is stdio only), when it lists `tools` or when it names a key. A key is looked up by name only, never read: `secret:NAME` in shed's store under the list's `keys` scope, `env:NAME` in the server's environment. Each CLI's probe runs (5 s).",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The agent's id, as `run`'s `acp` takes it."
+          }
+        },
+        {
+          "name": "tools",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Tools",
+            "description": "The servers and CLIs."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CheckReply"
+        }
+      }
+    },
+    {
+      "name": "tools.proxy",
+      "description": "`shed mcp proxy`'s own call: the server `terminal`'s `run` listed under `server`, each key read from its store or the environment, for the proxy to hold in memory. Refused for a terminal or server `run` did not list.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "terminal",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The terminal whose `run` listed it."
+          }
+        },
+        {
+          "name": "server",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The server's name in that list."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Server"
         }
       }
     },
@@ -5042,6 +5137,27 @@
               "null"
             ],
             "description": "The agent compacts its context on `/compact`."
+          },
+          "mcp": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The agent loads MCP servers at all."
+          },
+          "mcp_http": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The agent takes an http MCP server as it is (ACP `mcpCapabilities.http`)."
+          },
+          "mcp_sse": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The agent takes an sse MCP server as it is (ACP `mcpCapabilities.sse`)."
           }
         },
         "description": "What a session's agent can do. Each flag is `true` or `false` where the ACP handshake, the session or the\nprovider record's `[capabilities]` states it, and absent where none does: absent is unknown, never `false`."
@@ -9640,6 +9756,220 @@
         ],
         "description": "One event of an ACP terminal's transcript."
       },
+      "Tools": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Server"
+            },
+            "description": "The MCP servers the agent gets."
+          },
+          "clis": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Cli"
+            },
+            "description": "The programs that must be on the host's PATH."
+          },
+          "keys": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The scope of shed's secret store that `secret:` names are read from (`drover/app`, `cooee`)."
+          }
+        },
+        "description": "The MCP servers and CLIs one agent start needs, and whose keys `secret:` names."
+      },
+      "Server": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The server's name, as the agent sees it."
+          },
+          "tools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools the agent may see and call; absent: all."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "stdio"
+              },
+              "command": {
+                "type": "string",
+                "description": "The program."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Its arguments."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "Its variables."
+              }
+            },
+            "required": [
+              "type",
+              "command"
+            ],
+            "description": "A program speaking MCP on its stdin and stdout."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "http"
+              },
+              "url": {
+                "type": "string",
+                "description": "Its URL."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "The headers of each request."
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "description": "A streamable HTTP endpoint."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "sse"
+              },
+              "url": {
+                "type": "string",
+                "description": "Its URL."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "The headers of each request."
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "description": "A server-sent events endpoint."
+          }
+        ],
+        "description": "One MCP server: its name, where it runs and which of its tools the agent may see and call."
+      },
+      "Ref": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "secret": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "secret"
+            ],
+            "additionalProperties": false,
+            "description": "A secret of the `keys` scope in shed's store, by name."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "env": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "env"
+            ],
+            "additionalProperties": false,
+            "description": "A variable of shed's own environment, by name."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "plain": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "plain"
+            ],
+            "additionalProperties": false,
+            "description": "The value itself; never a key."
+          }
+        ],
+        "description": "A value: a key named in shed's store or the server's environment, or plain text."
+      },
+      "Cli": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The program's name."
+          },
+          "min": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Version"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The lowest version that will do."
+          },
+          "probe": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The command that prints its version; empty: `<name> --version`."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "description": "A program that must be on the host's PATH."
+      },
+      "Version": {
+        "type": "string"
+      },
       "ScreenUpdate": {
         "type": "object",
         "properties": {
@@ -10065,6 +10395,229 @@
         ],
         "description": "A session shed ran, `sessions/<id>.json` beside the state file: `agents sessions` lists these, `run\n--resume <id>` continues one. Its transcript is `sessions/<id>.jsonl`; in a file name each byte of `id`\noutside `[A-Za-z0-9._-]` is `%XX`. Kept `keep_days` of `[sessions]` in the config file days (else\n`$SHED_SESSIONS_KEEP`, else 30) after its last turn; `rm` of its terminal deletes both at once."
       },
+      "CheckReply": {
+        "type": "object",
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Loaded"
+            },
+            "description": "Each server the agent would get, and how."
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Missing"
+            },
+            "description": "What stops the start; empty: a `run` with these tools would start."
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent's own config text, for a caller that starts the agent itself; none while something is missing."
+          }
+        },
+        "required": [
+          "servers",
+          "missing"
+        ],
+        "description": "`tools.check`'s answer."
+      },
+      "Loaded": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The server's name."
+          },
+          "via": {
+            "$ref": "#/components/schemas/Via",
+            "description": "Whether the agent takes it as it is or through shed's proxy."
+          }
+        },
+        "required": [
+          "name",
+          "via"
+        ],
+        "description": "A server the agent would get."
+      },
+      "Via": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "direct",
+            "description": "As it is."
+          },
+          {
+            "type": "string",
+            "const": "proxy",
+            "description": "Through `shed mcp proxy`, which holds its keys and filters its tools."
+          }
+        ],
+        "description": "How the agent reaches a server."
+      },
+      "Missing": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ToolKind",
+            "description": "A server or a CLI."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "why": {
+            "$ref": "#/components/schemas/Why",
+            "description": "Why."
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "why"
+        ],
+        "description": "A server or CLI the start would lack."
+      },
+      "ToolKind": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "server",
+            "description": "An MCP server."
+          },
+          {
+            "type": "string",
+            "const": "cli",
+            "description": "A program on PATH."
+          }
+        ],
+        "description": "What is missing."
+      },
+      "Why": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "agent_takes_none"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "description": "The agent's record says it loads no MCP servers."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "no_command"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "description": "A stdio server's program is not on PATH."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "no_key"
+              },
+              "key": {
+                "type": "string",
+                "description": "The reference, `secret:NAME` or `env:NAME`."
+              }
+            },
+            "required": [
+              "code",
+              "key"
+            ],
+            "description": "A `secret:` or `env:` name with nothing behind it."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "not_on_path"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "description": "The CLI is not on PATH."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "too_old"
+              },
+              "found": {
+                "type": "string",
+                "description": "The version it printed."
+              },
+              "min": {
+                "type": "string",
+                "description": "The floor."
+              }
+            },
+            "required": [
+              "code",
+              "found",
+              "min"
+            ],
+            "description": "The CLI is older than its floor."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "probe_failed"
+              },
+              "exit": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Its exit code; -1: killed or no number."
+              }
+            },
+            "required": [
+              "code",
+              "exit"
+            ],
+            "description": "The CLI's probe failed or printed no version."
+          }
+        ],
+        "description": "Why a server or CLI is missing."
+      },
+      "AgentConfig": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The text the agent reads."
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "description": "The agent's own form of its servers: a proxied server is a `shed mcp proxy {terminal} <server>` command."
+      },
       "Upload": {
         "type": "object",
         "properties": {
@@ -10235,6 +10788,10 @@
       "LOCAL_ONLY": {
         "code": -32024,
         "message": "LOCAL_ONLY"
+      },
+      "TOOLS_MISSING": {
+        "code": -32025,
+        "message": "TOOLS_MISSING"
       },
       "INVALID_REQUEST": {
         "code": -32600,

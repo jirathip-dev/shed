@@ -12,6 +12,9 @@ pub(super) fn options(p: &RunParams) -> Result<(), RpcError> {
     if p.acp.is_none() && (p.model.is_some() || p.effort.is_some()) {
         return Err(bad("model and effort need acp"));
     }
+    if p.tools.is_some() && (p.acp.is_none() || p.warm || !p.mcp_servers.is_empty()) {
+        return Err(bad("tools need acp and take no warm or mcp_servers"));
+    }
     Ok(())
 }
 

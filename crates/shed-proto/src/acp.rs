@@ -114,6 +114,15 @@ pub struct Capabilities {
     /// The agent compacts its context on `/compact`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compact: Option<bool>,
+    /// The agent loads MCP servers at all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<bool>,
+    /// The agent takes an http MCP server as it is (ACP `mcpCapabilities.http`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_http: Option<bool>,
+    /// The agent takes an sse MCP server as it is (ACP `mcpCapabilities.sse`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_sse: Option<bool>,
 }
 
 /// An ACP session's completed turns and where their time went, measured by shed from the agent's stream.
@@ -164,6 +173,9 @@ impl Capabilities {
             effort: self.effort.or(below.effort),
             model: self.model.or(below.model),
             compact: self.compact.or(below.compact),
+            mcp: self.mcp.or(below.mcp),
+            mcp_http: self.mcp_http.or(below.mcp_http),
+            mcp_sse: self.mcp_sse.or(below.mcp_sse),
         }
     }
 }

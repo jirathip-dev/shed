@@ -123,3 +123,34 @@ fn mcp_servers_become_claudes_mcp_config() {
     }});
     assert_eq!(got, want);
 }
+
+#[test]
+fn a_tools_list_reaches_claude_in_its_own_forms_with_no_key_in_either() {
+    use crate::tools::tests::{Fake, PROXIED, tools};
+    use crate::tools::{acp, can, config, plan};
+    use shed_proto::Via::{Direct, Proxy};
+    let acp_record = record();
+    let planned = plan(&tools(), can(&acp_record, Path::new("/no/state.json")), &Fake);
+    let vias: Vec<_> = planned.servers.iter().map(|(s, v)| (s.name.as_str(), *v)).collect();
+    assert_eq!(
+        vias,
+        [("open", Direct), ("filtered", Proxy), ("keyed", Proxy), ("files", Direct)]
+    );
+    let servers = acp(&planned.servers, &PROXIED);
+    let stream = Provider {
+        driver: shed_proto::DriverKind::Stream,
+        ..acp_record.clone()
+    };
+    let text = config(&stream, &servers);
+    let claude: Value = serde_json::from_str(&text).expect("JSON");
+    assert_eq!(
+        claude["mcpServers"]["keyed"],
+        json!({"type": "stdio", "command": "/bin/shed", "args": ["mcp", "proxy", "lane", "keyed"],
+               "env": {"SHED_SOCKET": "/run/shed.sock"}})
+    );
+    assert_eq!(
+        claude["mcpServers"]["open"],
+        json!({"type": "http", "url": "https://open.example/mcp", "headers": {"X-Plain": "yes"}})
+    );
+    assert_eq!(config(&acp_record, &servers), Value::from(servers).to_string());
+}

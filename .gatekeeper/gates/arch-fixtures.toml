@@ -11,7 +11,8 @@ for d in ci/fixtures/arch-*/; do
   mkdir -p "$t/.drover" "$t/.gatekeeper" "$t/scripts"
   cp -R "$d". "$t/"
   cp .drover/arch.toml "$t/.drover/"
-  cp .gatekeeper/run .gatekeeper/config.toml "$t/.gatekeeper/"
+  cp .gatekeeper/run "$t/.gatekeeper/"
+  sed '/^\\[scope\\]$/,/^$/d' .gatekeeper/config.toml > "$t/.gatekeeper/config.toml"
   : > "$t/scripts/arch-gen.sh"
   git -C "$t" init -q
   git -C "$t" add -A

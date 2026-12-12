@@ -14,10 +14,11 @@ categories = ["api-bindings", "development-tools"]
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+shed-tools.workspace = true
 schemars = { workspace = true, optional = true }
 
 [features]
-schema = ["dep:schemars", "serde_json/preserve_order"]
+schema = ["dep:schemars", "serde_json/preserve_order", "shed-tools/schema"]
 
 [[test]]
 name = "protocol_doc"

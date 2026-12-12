@@ -31,6 +31,7 @@ pub(crate) struct Launch {
     pub(super) model: Option<String>,
     pub(super) effort: Option<String>,
     pub(super) wrap: Vec<String>,
+    pub(super) seen: Option<std::path::PathBuf>,
     pub(crate) account: shed_accounts::env::Injected,
 }
 
@@ -40,6 +41,8 @@ impl Launch {
             mcp: mcp_servers(&order.run.mcp_servers).map_err(Error::Acp)?,
             meta: order.run.meta.clone(),
             wrap: order.wrap.clone(),
+            seen: (order.run.acp.as_deref())
+                .and_then(|id| crate::tools::handshake(&order.state, id)),
             ..Self::default()
         })
     }

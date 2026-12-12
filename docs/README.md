@@ -38,6 +38,7 @@ Agents over the Agent Client Protocol: install, run, approve, hibernate, resume.
 - [Session options](acp/session-options.md)
 - [Session setup](acp/session-setup.md)
 - [The stream driver](acp/stream-driver.md)
+- [One tools list for every agent](acp/tools.md)
 - [ACP v2](acp/v2.md)
 - [Warm sessions](acp/warm-sessions.md)
 <!-- /pages -->
@@ -128,6 +129,7 @@ One page per command; [All commands](commands.md) is the table built from these.
 - [`shed serve`](commands/serve.md)
 - [`shed skill --to DIR` / `shed skill ls [--from DIR]` / `shed skill read NAME [--from DIR]` / `shed schema`](commands/skill.md)
 - [`shed state <t> working|blocked|done|error [--note TEXT]`](commands/state.md)
+- [`shed tools check --agent <ID> <FILE>`](commands/tools.md)
 - [`shed top [<t> [--full]]`](commands/top.md)
 - [`shed wait [<t>] [--until STATE…] [--kind K] [--children all|any] [--output RE] [--timeout S]`](commands/wait.md)
 - [`shed watch [--label k=v]`](commands/watch.md)

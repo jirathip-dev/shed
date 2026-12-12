@@ -72,6 +72,11 @@ pub struct RunParams {
     /// `{type: "http" | "sse", name, url, headers}`. Kept in memory only; send them again to resume.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_servers: Vec<Value>,
+    /// ACP: the MCP servers and CLIs the agent needs (`tools.check`'s list): shed gives each server in the agent's
+    /// own form, through `shed mcp proxy` where needed, and refuses `TOOLS_MISSING` when one cannot load; not with
+    /// `mcp_servers`. Kept in memory and the state file, never a key's value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<crate::Tools>,
     /// ACP: the session's options, sent unchanged as `_meta` on `session/new` and `session/load`;
     /// which keys exist is the agent's business. Callers set it per run.
     #[serde(default, skip_serializing_if = "Option::is_none")]

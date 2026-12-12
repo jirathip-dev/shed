@@ -1,0 +1,28 @@
+[package]
+name = "shed-tools"
+description = "One list of MCP servers and CLIs for every agent: its types and the .agents/tools.toml parser."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+readme = "README.md"
+keywords = ["shed", "mcp", "agents", "tools"]
+categories = ["config", "development-tools"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+schemars = { workspace = true, optional = true }
+
+[features]
+schema = ["dep:schemars"]
+
+[package.metadata.gate]
+test_secs = 5
+
+[lints]
+workspace = true

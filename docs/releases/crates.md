@@ -1,7 +1,7 @@
 # crates.io releases (#640, #673, #675, #691)
 
-All 12 workspace crates are on crates.io: the libraries shed-proto, shed-client, shed-catalog, shed-skills and
-shed-secrets, which an orchestrator, cooee and any other client depend on (`shed-client = "0.2"` instead of a git pin),
+The 13 workspace crates are published to crates.io: the libraries shed-proto, shed-tools, shed-client, shed-catalog,
+shed-skills and shed-secrets, which an orchestrator, cooee and any other client depend on (`shed-client = "0.2"` instead of a git pin),
 and the program as `shed-cli` with the six crates it needs: shed-core, shed-pattern, shed-search, shed-script,
 shed-accounts and shed-server. The name `shed` on crates.io is an unrelated crate, so the program's package is
 `shed-cli`; its binary is still `shed`, so `cargo install --locked shed-cli` installs `shed`. That build is from
@@ -10,7 +10,8 @@ source with no signature check; the signed release with `shed self-update` stays
 
 | Crate | Depends on (shed crates) |
 | --- | --- |
-| shed-proto | none |
+| shed-tools | none |
+| shed-proto | shed-tools |
 | shed-core | none |
 | shed-pattern | none |
 | shed-secrets | none |
@@ -25,7 +26,7 @@ source with no signature check; the signed release with `shed self-update` stays
 
 ## Versions
 
-The 12 crates share one version, the workspace's (`version.workspace = true`): shed's release version is theirs,
+The 13 crates share one version, the workspace's (`version.workspace = true`): shed's release version is theirs,
 so `0.2.0` is shed 0.2.0 and every crate at 0.2.0. Their `[workspace.dependencies]` path entries carry the same
 `version`, so `cargo publish` accepts the crates that depend on them; a release bumps the workspace version and those
 entries together. The wire `PROTOCOL` moves on its own. The protocol compatibility rule and window are in
@@ -56,7 +57,8 @@ stay on the local pipeline. The mirror push carries the tag to the GitLab.com mi
 
 ## Owner steps
 
-All 12 crates exist on crates.io (all published by hand at 0.2.1) and each has its GitLab trusted publisher with
+The first 12 crates exist on crates.io (all published by hand at 0.2.1; shed-tools, #716, is still to be published by
+hand) and each has its GitLab trusted publisher with
 the fields below: namespace `guyjrt`, project `shed`, workflow file `.gitlab-ci.yml`, environment empty. Token
 publishing is still on for every crate.
 

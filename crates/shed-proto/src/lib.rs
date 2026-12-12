@@ -42,6 +42,11 @@ pub mod secret;
 pub use secret::*;
 pub mod terminal;
 pub use terminal::*;
+pub mod tools;
+pub use tools::{
+    AgentConfig, CheckParams, CheckReply, Cli, Loaded, Missing, ProxyParams, Ref, Refs, Server,
+    Tools, Version, Via, Why,
+};
 
 /// The shed version: the workspace's in shed's own build, this crate's in a packaged one.
 pub const VERSION: &str = env!("SHED_VERSION");

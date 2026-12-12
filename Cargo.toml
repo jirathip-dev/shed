@@ -19,6 +19,7 @@ shed-pattern = { path = "crates/shed-pattern", version = "0.2.4" }
 shed-search = { path = "crates/shed-search", version = "0.2.4" }
 shed-script = { path = "crates/shed-script", version = "0.2.4" }
 shed-secrets = { path = "crates/shed-secrets", version = "0.2.4" }
+shed-tools = { path = "crates/shed-tools", version = "0.2.4" }
 shed-server = { path = "crates/shed-server", version = "0.2.4" }
 shed-skills = { path = "crates/shed-skills", version = "0.2.4" }
 agent-client-protocol = "5.0.0"

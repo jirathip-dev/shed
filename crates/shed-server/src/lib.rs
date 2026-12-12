@@ -31,6 +31,7 @@ pub mod secrets;
 pub mod serve;
 pub mod stale_lock;
 mod stats;
+pub mod tools;
 mod uploads;
 
 use std::ffi::OsString;

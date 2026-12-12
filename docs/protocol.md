@@ -636,6 +636,24 @@ Resize the terminal, as `resize`; without `terminal`, the one this connection wa
 {"jsonrpc":"2.0","id":1,"result":{}}
 ```
 
+### `tools.check`
+
+Whether `agent` could start with `tools` on this host, starting nothing: each server it would get, directly or through `shed mcp proxy`, and each server or CLI it would lack. A server is proxied when the agent does not take its transport (the record's `[capabilities]` `mcp_http` and `mcp_sse`, over which the agent's last ACP handshake wins; unknown is stdio only), when it lists `tools` or when it names a key. A key is looked up by name only, never read: `secret:NAME` in shed's store under the list's `keys` scope, `env:NAME` in the server's environment. Each CLI's probe runs (5 s).
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools.check","params":{"agent":"antigravity-acp","tools":{"clis":[{"min":"2.0","name":"deno"}],"keys":"drover/app","servers":[{"headers":{"Authorization":{"secret":"SUPABASE_MCP_AUTH"}},"name":"supabase-dev","type":"http","url":"https://mcp.supabase.com/mcp?project_ref=dev"}]}}}
+{"jsonrpc":"2.0","id":1,"result":{"missing":[{"kind":"cli","name":"deno","why":{"code":"too_old","found":"1.46.3","min":"2.0"}}],"servers":[{"name":"supabase-dev","via":"proxy"}]}}
+```
+
+### `tools.proxy`
+
+`shed mcp proxy`'s own call: the server `terminal`'s `run` listed under `server`, each key read from its store or the environment, for the proxy to hold in memory. Refused for a terminal or server `run` did not list.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools.proxy","params":{"server":"supabase-dev","terminal":"app-impl-4760"}}
+{"jsonrpc":"2.0","id":1,"result":{"headers":{"Authorization":{"plain":"Bearer sbp_…"}},"name":"supabase-dev","type":"http","url":"https://mcp.supabase.com/mcp?project_ref=dev"}}
+```
+
 ### `upload`
 
 Save a file for a terminal's prompts, one chunk a call: a `file` starts a new upload in the terminal's own folder, named `<n>-<file>`; a `handle` continues it at `offset`, which must be the bytes saved so far. A file past the server's `$SHED_UPLOAD_MAX` (`200M`, `4G`; default `1G`) is `LIMIT` and deleted. `send`'s `attachments` names it by `handle`; `rm` deletes the folder.
@@ -753,6 +771,7 @@ An error's `message` starts with its name: `NAME: detail`.
 | -32022 | `SECRET_STORE` |
 | -32023 | `SANDBOX_MISSING` |
 | -32024 | `LOCAL_ONLY` |
+| -32025 | `TOOLS_MISSING` |
 | -32600 | `INVALID_REQUEST` |
 | -32601 | `NO_SUCH_METHOD` |
 | -32602 | `INVALID_PARAMS` |

@@ -77,6 +77,9 @@ impl Driver for Acp {
         let agent = handshake(&cx).await.map_err(refused)?;
         self.can = agent.prompt_capabilities.clone();
         let can = &agent.mcp_capabilities;
+        if let Some(file) = &self.launch.seen {
+            crate::tools::seen(file, can.http, can.sse);
+        }
         for server in &self.launch.mcp {
             let (kind, name) = match server {
                 McpServer::Http(h) if !can.http => ("http", &h.name),
@@ -134,6 +137,8 @@ impl Driver for Acp {
             mode: Some(modes.is_some()),
             model: Some(self.launch.model.is_some()),
             effort: self.launch.effort.is_some().then_some(true),
+            mcp_http: Some(agent.mcp_capabilities.http),
+            mcp_sse: Some(agent.mcp_capabilities.sse),
             ..Capabilities::default()
         };
         Ok(Opened {

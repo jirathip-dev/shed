@@ -5,6 +5,7 @@ mod info;
 mod name;
 mod sandbox;
 mod spawn;
+pub(crate) mod tools;
 
 use super::{Entry, Registry, warm::recipe};
 use crate::drivers::launch;
@@ -64,6 +65,8 @@ impl Registry {
         p.labels.remove(SOURCE);
         self.parent(&mut p)?;
         let name = self.new_name(p.name.take())?;
+        self.tools(&mut p, &name)?;
+        let tools = p.tools.clone();
         if let Some(spare) = recipe.and_then(|r| self.spares().find(|e| e.ready(&r))) {
             let spare = spare.info.name.clone();
             return self.take(&spare, name, p.labels, p.parent, source);
@@ -77,6 +80,9 @@ impl Registry {
         let flags = (redacted, auto, sandboxed);
         let info = info::running(p, name, term.pid(), mem_max_mb, flags, source);
         self.started(info.clone(), term);
+        if let Some(entry) = self.entries.get_mut(&info.name) {
+            entry.tools = tools;
+        }
         if let Some(cleared) = env.cleared {
             self.events.emit(&info, cleared);
         }

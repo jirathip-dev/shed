@@ -36,6 +36,8 @@ pub(super) struct Saved {
     pub(super) notes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) speaks: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) tools: Option<shed_proto::Tools>,
 }
 
 #[derive(Default)]
@@ -172,6 +174,7 @@ impl Entry {
             was: self.was.clone(),
             notes: self.notes.clone(),
             speaks: self.speaks,
+            tools: self.tools.clone(),
         }
     }
 }

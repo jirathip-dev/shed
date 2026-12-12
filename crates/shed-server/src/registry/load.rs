@@ -111,6 +111,7 @@ impl Revive<'_> {
             was,
             notes,
             speaks,
+            tools,
         } = saved;
         let mut term = adopted.map(Arc::new);
         if info.state == State::Running && term.is_none() {
@@ -145,6 +146,7 @@ impl Revive<'_> {
             recipe,
             was,
             speaks,
+            tools,
             ..Entry::new(info, term)
         }
     }

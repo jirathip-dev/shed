@@ -19,7 +19,7 @@ mod handover;
 mod io;
 mod load;
 pub(crate) mod procs;
-mod run;
+pub(crate) mod run;
 mod save;
 mod stream;
 mod warm;
@@ -51,6 +51,7 @@ struct Entry {
     speaks: Option<u32>,
     guard: Guard,
     seen_changes: Option<u64>,
+    tools: Option<shed_proto::Tools>,
 }
 
 pub(crate) struct Registry {
@@ -110,6 +111,7 @@ impl Entry {
             speaks: info.acp.is_some().then_some(PROTOCOL),
             guard: Guard::default(),
             seen_changes: None,
+            tools: None,
             info,
         }
     }
@@ -140,6 +142,10 @@ impl Entry {
 }
 
 impl Registry {
+    pub(crate) fn socket(&self) -> &Path {
+        &self.socket
+    }
+
     fn entry(&self, name: &str) -> Result<&Entry, RpcError> {
         self.entries.get(name).ok_or_else(|| not_found(name))
     }

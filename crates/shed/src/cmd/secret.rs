@@ -19,9 +19,17 @@ pub struct Args {
 
 #[derive(Subcommand)]
 enum Action {
-    Set { name: String },
+    Set {
+        name: String,
+        #[arg(long, value_name = "SCOPE")]
+        scope: Option<String>,
+    },
     Ls,
-    Rm { name: String },
+    Rm {
+        name: String,
+        #[arg(long, value_name = "SCOPE")]
+        scope: Option<String>,
+    },
 }
 
 fn table(list: &[SavedSecret]) -> String {
@@ -36,21 +44,21 @@ fn table(list: &[SavedSecret]) -> String {
 pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     let shed = cx.server.connect(None)?;
     match args.action {
-        Action::Set { name } => {
+        Action::Set { name, scope } => {
             let mut value = String::new();
             std::io::stdin().read_to_string(&mut value)?;
             if value.ends_with('\n') {
                 value.pop();
             }
-            shed.secret_set(&name, value)?;
+            shed.secret_set(scope.as_deref(), &name, value)?;
             out::line(format_args!("{name} saved"));
         }
         Action::Ls => {
             let list = shed.secrets()?;
             cx.print(&list, || table(&list))?;
         }
-        Action::Rm { name } => {
-            shed.secret_rm(&name)?;
+        Action::Rm { name, scope } => {
+            shed.secret_rm(scope.as_deref(), &name)?;
             out::line(format_args!("{name} removed"));
         }
     }

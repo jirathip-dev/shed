@@ -1170,6 +1170,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "shed-tools",
 ]
 
 [[package]]
@@ -1228,6 +1229,17 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "shed-tools"
+version = "0.2.4"
+dependencies = [
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
  "thiserror",
  "toml",
 ]
