@@ -2,8 +2,8 @@
   "openrpc": "1.3.2",
   "info": {
     "title": "shed",
-    "version": "0.2.2",
-    "x-protocol": 7
+    "version": "0.2.4",
+    "x-protocol": 11
   },
   "methods": [
     {
@@ -1014,6 +1014,48 @@
             "properties": {
               "event": {
                 "type": "string",
+                "const": "flow"
+              },
+              "flow": {
+                "$ref": "#/components/schemas/FlowName",
+                "description": "The flow."
+              },
+              "id": {
+                "type": "string",
+                "description": "The run's id, for a terminal."
+              },
+              "from": {
+                "type": "string",
+                "description": "The state before."
+              },
+              "to": {
+                "type": "string",
+                "description": "The state after."
+              },
+              "fact": {
+                "type": "string",
+                "description": "The fact that moved it."
+              },
+              "row": {
+                "type": "string",
+                "description": "The row that fired."
+              }
+            },
+            "required": [
+              "event",
+              "flow",
+              "from",
+              "to",
+              "fact",
+              "row"
+            ],
+            "description": "The subject's flow moved: a terminal's from `running` to `done`, and so on. `name` is the subject."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
                 "const": "killed"
               }
             },
@@ -1144,6 +1186,51 @@
               "event"
             ],
             "description": "The reported state changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "stuck"
+              },
+              "flow": {
+                "$ref": "#/components/schemas/FlowName",
+                "description": "The flow."
+              },
+              "id": {
+                "type": "string",
+                "description": "The run's id, for a terminal."
+              },
+              "state": {
+                "type": "string",
+                "description": "The state it is stuck in."
+              },
+              "row": {
+                "type": "string",
+                "description": "The row whose time ran out."
+              },
+              "why": {
+                "type": "string",
+                "description": "The row's `or`."
+              },
+              "tries": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 255,
+                "description": "The tries shed made."
+              }
+            },
+            "required": [
+              "event",
+              "flow",
+              "state",
+              "row",
+              "why",
+              "tries"
+            ],
+            "description": "A row's time ran out after shed's retries: the subject's `flow.stuck` stays set until it moves. `name` is the subject."
           },
           {
             "type": "object",
@@ -1412,6 +1499,14 @@
                   "null"
                 ],
                 "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              },
+              "exit_code": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "The command's exit code, on a command's (`execute`) `completed` or `failed` update."
               }
             },
             "required": [
@@ -2264,7 +2359,7 @@
     },
     {
       "name": "machine.add",
-      "description": "Add a machine to the config file, as `shed machine add` does, and start holding its link; the same name and target again is the same machine, another target under a taken name `INVALID_PARAMS`.",
+      "description": "Add a machine to the list, as `shed machine add` does: the server writes its line in the config file and starts holding its link. The same name and target again is the same machine; another target under a taken name replaces its line and links it again. `machine.ls` shows the caller as `by`.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2293,7 +2388,7 @@
     },
     {
       "name": "machine.links",
-      "description": "Each configured machine's held link: `up`, `reconnecting` or `down`, since when, why it is down, and `down_since`, when it last left `up` (or was first tried; a retry does not move it); once up, the shed there (`hello`) and the machine's `os`, `arch` and `home`. A request naming `<machine>/<name>` (`get`, `read`, `send`, `keys`, `kill`, `rm`, `state`, `acp.model`, `terminal.procs`, `wait`; `run` with `machine`, ACP ones bridged by that server) goes over the link; `ls` and `events` include every machine, their names so prefixed. Reads the config again, linking machines added since.",
+      "description": "Each configured machine's held link: `up`, `reconnecting` or `down`, since when, why it is down, and `down_since`, when it last left `up` (or was first tried; a retry does not move it); once up, the shed there (`hello`) and the machine's `os`, `arch` and `home`. A request naming `<machine>/<name>` (`get`, `read`, `send`, `keys`, `kill`, `rm`, `state`, `acp.model`, `terminal.procs`, `wait`; `run` with `machine`, ACP ones bridged by that server) goes over the link; `ls` and `events` include every machine, their names so prefixed. `machine.ls` shows the same links with each machine's flow; this method stays for one protocol window.",
       "paramStructure": "by-name",
       "params": [],
       "result": {
@@ -2307,8 +2402,23 @@
       }
     },
     {
+      "name": "machine.ls",
+      "description": "Every machine in the list, and those removed in the last 24 h: its target, its place in the machine flow (`added`, `up`, `offline`, `draining`, `key_changed`, `removed`; since when, by which row), `by`, who last added or removed it (a caller's name, or `file` for a hand edit of the config file), and its held link's `flow`, `last_up`, `error` and, once up, the shed there (`hello`), `os`, `arch`, `home` and `proxy`. The server is the list's one writer: `machine.add` and `machine.rm` write the config file, and the file and the held links are compared each minute, and at once when the file's modified time moves, so a hand edit is seen and logged `by: file`.",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/MachineInfo"
+          }
+        }
+      }
+    },
+    {
       "name": "machine.rm",
-      "description": "Remove a machine from the config file, as `shed machine rm` does, and drop its held link; removing one that is not there is a no-op.",
+      "description": "Remove a machine from the list, as `shed machine rm` does: the server drops its line from the config file and its held link, and `machine.ls` shows it `removed`, with the caller as `by`, for 24 h. Removing one that is not there is a no-op.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2417,7 +2527,7 @@
     },
     {
       "name": "proxy.keys",
-      "description": "The token proxy's per-run keys, newest first: each one's id, terminal, account and state; never a key.",
+      "description": "The token proxy's per-run keys, newest first: each one's id, terminal, run id, account, state and `flow` (issued, in use or ended); never a key.",
       "paramStructure": "by-name",
       "params": [],
       "result": {
@@ -2646,6 +2756,25 @@
           }
         },
         {
+          "name": "id",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The run's id, `[A-Za-z0-9._-]{1,64}`: the same id again answers the same run, so a retry never starts a second; default one shed makes."
+          }
+        },
+        {
+          "name": "replace",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Take the name from a holder that is `exited` or `gone`, in the same call; a live holder is still `NAME_TAKEN`."
+          }
+        },
+        {
           "name": "labels",
           "required": false,
           "schema": {
@@ -2799,6 +2928,21 @@
             "type": "array",
             "items": true,
             "description": "ACP: MCP servers for the agent, in ACP's shapes: stdio `{name, command, args, env}`, or\n`{type: \"http\" | \"sse\", name, url, headers}`. Kept in memory only; send them again to resume."
+          }
+        },
+        {
+          "name": "tools",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Tools"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ACP: the MCP servers and CLIs the agent needs (`tools.check`'s list): shed gives each server in the agent's\nown form, through `shed mcp proxy` where needed, and refuses `TOOLS_MISSING` when one cannot load; not with\n`mcp_servers`. Kept in memory and the state file, never a key's value."
           }
         },
         {
@@ -3061,6 +3205,17 @@
             "type": "string",
             "description": "The secret's name."
           }
+        },
+        {
+          "name": "scope",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The caller's part of the store; none: shed's own."
+          }
         }
       ],
       "result": {
@@ -3081,6 +3236,17 @@
           "schema": {
             "type": "string",
             "description": "`[A-Za-z0-9._-]`, 1 to 128, not starting with a dot."
+          }
+        },
+        {
+          "name": "scope",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The caller's part of the store (`drover/app`, `cooee`): `/`-separated names; none: shed's own."
           }
         },
         {
@@ -3541,6 +3707,64 @@
       }
     },
     {
+      "name": "tools.check",
+      "description": "Whether `agent` could start with `tools` on this host, starting nothing: each server it would get, directly or through `shed mcp proxy`, and each server or CLI it would lack. A server is proxied when the agent does not take its transport (the record's `[capabilities]` `mcp_http` and `mcp_sse`, over which the agent's last ACP handshake wins; unknown is stdio only), when it lists `tools` or when it names a key. A key is looked up by name only, never read: `secret:NAME` in shed's store under the list's `keys` scope, `env:NAME` in the server's environment. Each CLI's probe runs (5 s).",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The agent's id, as `run`'s `acp` takes it."
+          }
+        },
+        {
+          "name": "tools",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Tools",
+            "description": "The servers and CLIs."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CheckReply"
+        }
+      }
+    },
+    {
+      "name": "tools.proxy",
+      "description": "`shed mcp proxy`'s own call: the server `terminal`'s `run` listed under `server`, each key read from its store or the environment, for the proxy to hold in memory. Refused for a terminal or server `run` did not list.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "terminal",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The terminal whose `run` listed it."
+          }
+        },
+        {
+          "name": "server",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The server's name in that list."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Server"
+        }
+      }
+    },
+    {
       "name": "upload",
       "description": "Save a file for a terminal's prompts, one chunk a call: a `file` starts a new upload in the terminal's own folder, named `<n>-<file>`; a `handle` continues it at `offset`, which must be the bytes saved so far. A file past the server's `$SHED_UPLOAD_MAX` (`200M`, `4G`; default `1G`) is `LIMIT` and deleted. `send`'s `attachments` names it by `handle`; `rm` deletes the folder.",
       "paramStructure": "by-name",
@@ -3725,6 +3949,17 @@
             "$ref": "#/components/schemas/AccountState",
             "description": "Signed out, ready, limited or drifted."
           },
+          "flow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Flow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its place in the account flow: signed in, signed out, at its limit or switched, since when and by which row."
+          },
           "who": {
             "type": [
               "string",
@@ -3879,6 +4114,92 @@
           }
         ],
         "description": "An account's state."
+      },
+      "Flow": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/State",
+            "description": "Its state."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it entered `state`, unix seconds."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row that put it there."
+          },
+          "stuck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stuck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an escalation stands; cleared when the state moves."
+          }
+        },
+        "required": [
+          "state",
+          "since",
+          "row"
+        ],
+        "description": "A subject's place in its flow, as every listing shows it."
+      },
+      "State": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "signed_out",
+            "description": "`signed_out`"
+          },
+          {
+            "type": "string",
+            "const": "signed_in",
+            "description": "`signed_in`"
+          },
+          {
+            "type": "string",
+            "const": "at_limit",
+            "description": "`at_limit`"
+          },
+          {
+            "type": "string",
+            "const": "switched",
+            "description": "`switched`"
+          }
+        ],
+        "description": "A state of the account flow; the wire value is its name."
+      },
+      "Stuck": {
+        "type": "object",
+        "properties": {
+          "why": {
+            "type": "string",
+            "description": "The row's `or`."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row whose time ran out."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it gave up, unix seconds."
+          }
+        },
+        "required": [
+          "why",
+          "row",
+          "since"
+        ],
+        "description": "An escalation that stands."
       },
       "Drift": {
         "oneOf": [
@@ -5034,6 +5355,27 @@
               "null"
             ],
             "description": "The agent compacts its context on `/compact`."
+          },
+          "mcp": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The agent loads MCP servers at all."
+          },
+          "mcp_http": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The agent takes an http MCP server as it is (ACP `mcpCapabilities.http`)."
+          },
+          "mcp_sse": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The agent takes an sse MCP server as it is (ACP `mcpCapabilities.sse`)."
           }
         },
         "description": "What a session's agent can do. Each flag is `true` or `false` where the ACP handshake, the session or the\nprovider record's `[capabilities]` states it, and absent where none does: absent is unknown, never `false`."
@@ -6058,6 +6400,10 @@
             "type": "string",
             "description": "The unique name."
           },
+          "id": {
+            "type": "string",
+            "description": "The run's id: `run`'s `id`, else one shed made; the same id again answers this run."
+          },
           "labels": {
             "type": "object",
             "additionalProperties": {
@@ -6081,8 +6427,17 @@
             "description": "Comes back as a shell after a server restart."
           },
           "state": {
-            "$ref": "#/components/schemas/State",
-            "description": "Running or exited."
+            "$ref": "#/components/schemas/State2",
+            "description": "Running or exited: `running` while `flow.state` is `starting`, `running`, `asleep` or `done`."
+          },
+          "flow": {
+            "$ref": "#/components/schemas/Flow2",
+            "description": "Its place in the terminal flow: `starting`, `running`, `asleep`, `done`, `exited` or `gone`, since when, by which row.",
+            "default": {
+              "state": "free",
+              "since": 0,
+              "row": ""
+            }
           },
           "exit": {
             "type": [
@@ -6211,9 +6566,9 @@
           "keep",
           "state"
         ],
-        "description": "A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `state` is `running` or `exited`; `exit` is the\nexit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;\n`pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC\n7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, or `stuck` while the program has left\ninput unread for over a second (`send`, `keys` and `acp.model` then fail, their input queued); `records` are\nits OSC 7501 reports with an `id`, one per id; `idle_after` is set when the `idle` fallback is on;\n`resources` is the process tree's memory (MiB) and CPU (percent of one core) at the last sample, while\nrunning; an ACP terminal's `session` is its agent session (`id`, for `run`'s `resume`; the current `model`\nand the `models`, `[id, name]`; `run`'s `mcp_servers` with each env and header value as `***`; the agent's\nslash `commands`, `[name, description, hint]`; its last `usage`: `used` and `size` of the context window in\ntokens, and the `cost` when sent); `parent` names the terminal that started it (absent without one), with\n`outlive` and `notify` as `run` set them; `redacted` (a login's terminal) means `read`, `screen.watch`,\n`wait`'s `output` and its events show its text with anything like a token as `[redacted]`, and `attach` is refused;\n`account` is the account it runs on."
+        "description": "A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `id` is its run's id; `flow` is its place in the\nterminal flow (`starting`, `running`, `asleep`, `done`, `exited` while shed ends what the program left, `gone` once\nnothing of it runs) with `since`, `row` and `stuck` while a row gave up; `state` is `running` or `exited`; `exit` is the\nexit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;\n`pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC\n7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, or `stuck` while the program has left\ninput unread for over a second (`send`, `keys` and `acp.model` then fail, their input queued); `records` are\nits OSC 7501 reports with an `id`, one per id; `idle_after` is set when the `idle` fallback is on;\n`resources` is the process tree's memory (MiB) and CPU (percent of one core) at the last sample, while\nrunning; an ACP terminal's `session` is its agent session (`id`, for `run`'s `resume`; the current `model`\nand the `models`, `[id, name]`; `run`'s `mcp_servers` with each env and header value as `***`; the agent's\nslash `commands`, `[name, description, hint]`; its last `usage`: `used` and `size` of the context window in\ntokens, and the `cost` when sent); `parent` names the terminal that started it (absent without one), with\n`outlive` and `notify` as `run` set them; `redacted` (a login's terminal) means `read`, `screen.watch`,\n`wait`'s `output` and its events show its text with anything like a token as `[redacted]`, and `attach` is refused;\n`account` is the account it runs on."
       },
-      "State": {
+      "State2": {
         "oneOf": [
           {
             "type": "string",
@@ -6227,6 +6582,82 @@
           }
         ],
         "description": "Whether a terminal's program runs."
+      },
+      "Flow2": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/State3",
+            "description": "Its state."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it entered `state`, unix seconds."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row that put it there."
+          },
+          "stuck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stuck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an escalation stands; cleared when the state moves."
+          }
+        },
+        "required": [
+          "state",
+          "since",
+          "row"
+        ],
+        "description": "A subject's place in its flow, as every listing shows it."
+      },
+      "State3": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "free",
+            "description": "`free`"
+          },
+          {
+            "type": "string",
+            "const": "starting",
+            "description": "`starting`"
+          },
+          {
+            "type": "string",
+            "const": "running",
+            "description": "`running`"
+          },
+          {
+            "type": "string",
+            "const": "asleep",
+            "description": "`asleep`"
+          },
+          {
+            "type": "string",
+            "const": "done",
+            "description": "`done`"
+          },
+          {
+            "type": "string",
+            "const": "exited",
+            "description": "`exited`"
+          },
+          {
+            "type": "string",
+            "const": "gone",
+            "description": "`gone`"
+          }
+        ],
+        "description": "A state of the terminal flow; the wire value is its name."
       },
       "Reported": {
         "type": "object",
@@ -7299,6 +7730,41 @@
         ],
         "description": "How one `doctor` check came out."
       },
+      "FlowName": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "terminal",
+            "description": "A terminal name on one shed."
+          },
+          {
+            "type": "string",
+            "const": "link",
+            "description": "The held link to one machine."
+          },
+          {
+            "type": "string",
+            "const": "machine",
+            "description": "A machine in the main host's list."
+          },
+          {
+            "type": "string",
+            "const": "drain",
+            "description": "This shed's own drain."
+          },
+          {
+            "type": "string",
+            "const": "account",
+            "description": "One account of one provider."
+          },
+          {
+            "type": "string",
+            "const": "key",
+            "description": "One proxy key."
+          }
+        ],
+        "description": "The flows, as events and reports name them."
+      },
       "ApprovalOption": {
         "type": "object",
         "properties": {
@@ -7441,6 +7907,48 @@
             "properties": {
               "event": {
                 "type": "string",
+                "const": "flow"
+              },
+              "flow": {
+                "$ref": "#/components/schemas/FlowName",
+                "description": "The flow."
+              },
+              "id": {
+                "type": "string",
+                "description": "The run's id, for a terminal."
+              },
+              "from": {
+                "type": "string",
+                "description": "The state before."
+              },
+              "to": {
+                "type": "string",
+                "description": "The state after."
+              },
+              "fact": {
+                "type": "string",
+                "description": "The fact that moved it."
+              },
+              "row": {
+                "type": "string",
+                "description": "The row that fired."
+              }
+            },
+            "required": [
+              "event",
+              "flow",
+              "from",
+              "to",
+              "fact",
+              "row"
+            ],
+            "description": "The subject's flow moved: a terminal's from `running` to `done`, and so on. `name` is the subject."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
                 "const": "killed"
               }
             },
@@ -7571,6 +8079,51 @@
               "event"
             ],
             "description": "The reported state changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "stuck"
+              },
+              "flow": {
+                "$ref": "#/components/schemas/FlowName",
+                "description": "The flow."
+              },
+              "id": {
+                "type": "string",
+                "description": "The run's id, for a terminal."
+              },
+              "state": {
+                "type": "string",
+                "description": "The state it is stuck in."
+              },
+              "row": {
+                "type": "string",
+                "description": "The row whose time ran out."
+              },
+              "why": {
+                "type": "string",
+                "description": "The row's `or`."
+              },
+              "tries": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 255,
+                "description": "The tries shed made."
+              }
+            },
+            "required": [
+              "event",
+              "flow",
+              "state",
+              "row",
+              "why",
+              "tries"
+            ],
+            "description": "A row's time ran out after shed's retries: the subject's `flow.stuck` stays set until it moves. `name` is the subject."
           },
           {
             "type": "object",
@@ -7839,6 +8392,14 @@
                   "null"
                 ],
                 "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              },
+              "exit_code": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "The command's exit code, on a command's (`execute`) `completed` or `failed` update."
               }
             },
             "required": [
@@ -8104,41 +8665,6 @@
           "stuck"
         ],
         "description": "One flow in a [`Report`]: its counts since they were first kept, and its disagreements since `since`."
-      },
-      "FlowName": {
-        "oneOf": [
-          {
-            "type": "string",
-            "const": "terminal",
-            "description": "A terminal name on one shed."
-          },
-          {
-            "type": "string",
-            "const": "link",
-            "description": "The held link to one machine."
-          },
-          {
-            "type": "string",
-            "const": "machine",
-            "description": "A machine in the main host's list."
-          },
-          {
-            "type": "string",
-            "const": "drain",
-            "description": "This shed's own drain."
-          },
-          {
-            "type": "string",
-            "const": "account",
-            "description": "One account of one provider."
-          },
-          {
-            "type": "string",
-            "const": "key",
-            "description": "One proxy key."
-          }
-        ],
-        "description": "The flows, as events and reports name them."
       },
       "Mode": {
         "oneOf": [
@@ -8416,7 +8942,7 @@
           "flow": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Flow"
+                "$ref": "#/components/schemas/Flow3"
               },
               {
                 "type": "null"
@@ -8495,11 +9021,11 @@
         ],
         "description": "One machine's held link, as `machine.links` reports it."
       },
-      "Flow": {
+      "Flow3": {
         "type": "object",
         "properties": {
           "state": {
-            "$ref": "#/components/schemas/State2",
+            "$ref": "#/components/schemas/State4",
             "description": "Its state."
           },
           "since": {
@@ -8531,7 +9057,7 @@
         ],
         "description": "A subject's place in its flow, as every listing shows it."
       },
-      "State2": {
+      "State4": {
         "oneOf": [
           {
             "type": "string",
@@ -8561,30 +9087,188 @@
         ],
         "description": "A state of the link flow; the wire value is its name."
       },
-      "Stuck": {
+      "MachineInfo": {
         "type": "object",
         "properties": {
-          "why": {
+          "name": {
             "type": "string",
-            "description": "The row's `or`."
+            "description": "The name `--on` takes."
           },
-          "row": {
+          "target": {
             "type": "string",
-            "description": "The row whose time ran out."
+            "description": "Its `ssh` target, `[user@]host`."
+          },
+          "flow": {
+            "$ref": "#/components/schemas/Flow4",
+            "description": "Its place in the machine flow: added, up, offline, draining, `key_changed` or removed."
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who last added or removed it: a caller's name, or `file` for a hand edit."
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its held link; none once removed or `key_changed`."
+          }
+        },
+        "required": [
+          "name",
+          "target",
+          "flow"
+        ],
+        "description": "One row of `machine.ls`: a machine in the list, or one removed in the last 24 h."
+      },
+      "Flow4": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/State5",
+            "description": "Its state."
           },
           "since": {
             "type": "integer",
             "format": "uint64",
             "minimum": 0,
-            "description": "When it gave up, unix seconds."
+            "description": "When it entered `state`, unix seconds."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row that put it there."
+          },
+          "stuck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stuck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an escalation stands; cleared when the state moves."
           }
         },
         "required": [
-          "why",
-          "row",
-          "since"
+          "state",
+          "since",
+          "row"
         ],
-        "description": "An escalation that stands."
+        "description": "A subject's place in its flow, as every listing shows it."
+      },
+      "State5": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "removed",
+            "description": "`removed`"
+          },
+          {
+            "type": "string",
+            "const": "added",
+            "description": "`added`"
+          },
+          {
+            "type": "string",
+            "const": "up",
+            "description": "`up`"
+          },
+          {
+            "type": "string",
+            "const": "offline",
+            "description": "`offline`"
+          },
+          {
+            "type": "string",
+            "const": "draining",
+            "description": "`draining`"
+          },
+          {
+            "type": "string",
+            "const": "key_changed",
+            "description": "`key_changed`"
+          }
+        ],
+        "description": "A state of the machine flow; the wire value is its name."
+      },
+      "LinkInfo": {
+        "type": "object",
+        "properties": {
+          "flow": {
+            "$ref": "#/components/schemas/Flow3",
+            "description": "Its place in the link flow: down, reconnecting, up, slow or hung, since when and by which row."
+          },
+          "last_up": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it last left `up` or `slow` (or was first tried), unix seconds; none while up."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is not up: the cut's cause, the event stream's end or the last dial's error; cleared once up."
+          },
+          "proxy": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535,
+            "description": "The relay port of the forward to this host's token proxy, while it is up."
+          },
+          "home": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine's home folder, once up."
+          },
+          "arch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine's `uname -m` once up: `arm64`, `x86_64`."
+          },
+          "os": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine's `uname -s` once up, lowercase: `darwin`, `linux`."
+          },
+          "hello": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Hello"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The shed there once up, as its `hello` answered: version, build and protocol."
+          }
+        },
+        "required": [
+          "flow"
+        ],
+        "description": "One machine's held link, as `machine.ls` shows it."
       },
       "MachineStats": {
         "type": "object",
@@ -8676,7 +9360,7 @@
               "format": "uint64",
               "minimum": 0
             },
-            "description": "Terminals by state: the reported state while running, else `running`; `exited`."
+            "description": "Terminals by flow state: `starting`, `running`, `asleep`, `done`, `exited` and `gone`."
           },
           "history": {
             "type": "array",
@@ -8822,7 +9506,7 @@
               "format": "uint64",
               "minimum": 0
             },
-            "description": "Terminals by state: the reported state while running, else `running`; `exited`."
+            "description": "Terminals by flow state: `starting`, `running`, `asleep`, `done`, `exited` and `gone`."
           }
         },
         "required": [
@@ -8982,6 +9666,21 @@
           "state": {
             "$ref": "#/components/schemas/KeyState",
             "description": "Live, revoked or ended."
+          },
+          "run": {
+            "type": "string",
+            "description": "The id of the run it was made for, on its machine's shed: facts about the key are matched by it."
+          },
+          "flow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Flow5"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its place in the key flow: issued, in use or ended, since when and by which row."
           }
         },
         "required": [
@@ -9013,6 +9712,62 @@
           }
         ],
         "description": "A per-run key's state."
+      },
+      "Flow5": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/State6",
+            "description": "Its state."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it entered `state`, unix seconds."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row that put it there."
+          },
+          "stuck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stuck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an escalation stands; cleared when the state moves."
+          }
+        },
+        "required": [
+          "state",
+          "since",
+          "row"
+        ],
+        "description": "A subject's place in its flow, as every listing shows it."
+      },
+      "State6": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "issued",
+            "description": "`issued`"
+          },
+          {
+            "type": "string",
+            "const": "in_use",
+            "description": "`in_use`"
+          },
+          {
+            "type": "string",
+            "const": "ended",
+            "description": "`ended`"
+          }
+        ],
+        "description": "A state of the key flow; the wire value is its name."
       },
       "Relay": {
         "type": "object",
@@ -9165,6 +9920,48 @@
             "properties": {
               "event": {
                 "type": "string",
+                "const": "flow"
+              },
+              "flow": {
+                "$ref": "#/components/schemas/FlowName",
+                "description": "The flow."
+              },
+              "id": {
+                "type": "string",
+                "description": "The run's id, for a terminal."
+              },
+              "from": {
+                "type": "string",
+                "description": "The state before."
+              },
+              "to": {
+                "type": "string",
+                "description": "The state after."
+              },
+              "fact": {
+                "type": "string",
+                "description": "The fact that moved it."
+              },
+              "row": {
+                "type": "string",
+                "description": "The row that fired."
+              }
+            },
+            "required": [
+              "event",
+              "flow",
+              "from",
+              "to",
+              "fact",
+              "row"
+            ],
+            "description": "The subject's flow moved: a terminal's from `running` to `done`, and so on. `name` is the subject."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
                 "const": "killed"
               }
             },
@@ -9295,6 +10092,51 @@
               "event"
             ],
             "description": "The reported state changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "stuck"
+              },
+              "flow": {
+                "$ref": "#/components/schemas/FlowName",
+                "description": "The flow."
+              },
+              "id": {
+                "type": "string",
+                "description": "The run's id, for a terminal."
+              },
+              "state": {
+                "type": "string",
+                "description": "The state it is stuck in."
+              },
+              "row": {
+                "type": "string",
+                "description": "The row whose time ran out."
+              },
+              "why": {
+                "type": "string",
+                "description": "The row's `or`."
+              },
+              "tries": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 255,
+                "description": "The tries shed made."
+              }
+            },
+            "required": [
+              "event",
+              "flow",
+              "state",
+              "row",
+              "why",
+              "tries"
+            ],
+            "description": "A row's time ran out after shed's retries: the subject's `flow.stuck` stays set until it moves. `name` is the subject."
           },
           {
             "type": "object",
@@ -9563,6 +10405,14 @@
                   "null"
                 ],
                 "description": "The id of the tool call this runs under (a subagent's work); left out at the top level."
+              },
+              "exit_code": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "The command's exit code, on a command's (`execute`) `completed` or `failed` update."
               }
             },
             "required": [
@@ -9615,6 +10465,220 @@
           }
         ],
         "description": "One event of an ACP terminal's transcript."
+      },
+      "Tools": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Server"
+            },
+            "description": "The MCP servers the agent gets."
+          },
+          "clis": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Cli"
+            },
+            "description": "The programs that must be on the host's PATH."
+          },
+          "keys": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The scope of shed's secret store that `secret:` names are read from (`drover/app`, `cooee`)."
+          }
+        },
+        "description": "The MCP servers and CLIs one agent start needs, and whose keys `secret:` names."
+      },
+      "Server": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The server's name, as the agent sees it."
+          },
+          "tools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools the agent may see and call; absent: all."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "stdio"
+              },
+              "command": {
+                "type": "string",
+                "description": "The program."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Its arguments."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "Its variables."
+              }
+            },
+            "required": [
+              "type",
+              "command"
+            ],
+            "description": "A program speaking MCP on its stdin and stdout."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "http"
+              },
+              "url": {
+                "type": "string",
+                "description": "Its URL."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "The headers of each request."
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "description": "A streamable HTTP endpoint."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "sse"
+              },
+              "url": {
+                "type": "string",
+                "description": "Its URL."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "The headers of each request."
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "description": "A server-sent events endpoint."
+          }
+        ],
+        "description": "One MCP server: its name, where it runs and which of its tools the agent may see and call."
+      },
+      "Ref": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "secret": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "secret"
+            ],
+            "additionalProperties": false,
+            "description": "A secret of the `keys` scope in shed's store, by name."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "env": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "env"
+            ],
+            "additionalProperties": false,
+            "description": "A variable of shed's own environment, by name."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "plain": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "plain"
+            ],
+            "additionalProperties": false,
+            "description": "The value itself; never a key."
+          }
+        ],
+        "description": "A value: a key named in shed's store or the server's environment, or plain text."
+      },
+      "Cli": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The program's name."
+          },
+          "min": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Version"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The lowest version that will do."
+          },
+          "probe": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The command that prints its version; empty: `<name> --version`."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "description": "A program that must be on the host's PATH."
+      },
+      "Version": {
+        "type": "string"
       },
       "ScreenUpdate": {
         "type": "object",
@@ -10041,6 +11105,229 @@
         ],
         "description": "A session shed ran, `sessions/<id>.json` beside the state file: `agents sessions` lists these, `run\n--resume <id>` continues one. Its transcript is `sessions/<id>.jsonl`; in a file name each byte of `id`\noutside `[A-Za-z0-9._-]` is `%XX`. Kept `keep_days` of `[sessions]` in the config file days (else\n`$SHED_SESSIONS_KEEP`, else 30) after its last turn; `rm` of its terminal deletes both at once."
       },
+      "CheckReply": {
+        "type": "object",
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Loaded"
+            },
+            "description": "Each server the agent would get, and how."
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Missing"
+            },
+            "description": "What stops the start; empty: a `run` with these tools would start."
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent's own config text, for a caller that starts the agent itself; none while something is missing."
+          }
+        },
+        "required": [
+          "servers",
+          "missing"
+        ],
+        "description": "`tools.check`'s answer."
+      },
+      "Loaded": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The server's name."
+          },
+          "via": {
+            "$ref": "#/components/schemas/Via",
+            "description": "Whether the agent takes it as it is or through shed's proxy."
+          }
+        },
+        "required": [
+          "name",
+          "via"
+        ],
+        "description": "A server the agent would get."
+      },
+      "Via": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "direct",
+            "description": "As it is."
+          },
+          {
+            "type": "string",
+            "const": "proxy",
+            "description": "Through `shed mcp proxy`, which holds its keys and filters its tools."
+          }
+        ],
+        "description": "How the agent reaches a server."
+      },
+      "Missing": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ToolKind",
+            "description": "A server or a CLI."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "why": {
+            "$ref": "#/components/schemas/Why",
+            "description": "Why."
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "why"
+        ],
+        "description": "A server or CLI the start would lack."
+      },
+      "ToolKind": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "server",
+            "description": "An MCP server."
+          },
+          {
+            "type": "string",
+            "const": "cli",
+            "description": "A program on PATH."
+          }
+        ],
+        "description": "What is missing."
+      },
+      "Why": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "agent_takes_none"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "description": "The agent's record says it loads no MCP servers."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "no_command"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "description": "A stdio server's program is not on PATH."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "no_key"
+              },
+              "key": {
+                "type": "string",
+                "description": "The reference, `secret:NAME` or `env:NAME`."
+              }
+            },
+            "required": [
+              "code",
+              "key"
+            ],
+            "description": "A `secret:` or `env:` name with nothing behind it."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "not_on_path"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "description": "The CLI is not on PATH."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "too_old"
+              },
+              "found": {
+                "type": "string",
+                "description": "The version it printed."
+              },
+              "min": {
+                "type": "string",
+                "description": "The floor."
+              }
+            },
+            "required": [
+              "code",
+              "found",
+              "min"
+            ],
+            "description": "The CLI is older than its floor."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "probe_failed"
+              },
+              "exit": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Its exit code; -1: killed or no number."
+              }
+            },
+            "required": [
+              "code",
+              "exit"
+            ],
+            "description": "The CLI's probe failed or printed no version."
+          }
+        ],
+        "description": "Why a server or CLI is missing."
+      },
+      "AgentConfig": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The text the agent reads."
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "description": "The agent's own form of its servers: a proxied server is a `shed mcp proxy {terminal} <server>` command."
+      },
       "Upload": {
         "type": "object",
         "properties": {
@@ -10211,6 +11498,10 @@
       "LOCAL_ONLY": {
         "code": -32024,
         "message": "LOCAL_ONLY"
+      },
+      "TOOLS_MISSING": {
+        "code": -32025,
+        "message": "TOOLS_MISSING"
       },
       "INVALID_REQUEST": {
         "code": -32600,

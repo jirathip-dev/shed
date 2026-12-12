@@ -1,4 +1,5 @@
 use serde_json::{Value, to_value};
+use shed_proto::flow::Flow;
 use shed_proto::{
     Account, AccountEnd, AccountName, AccountState, EndPhase, TokenInfo, Usage, Window,
 };
@@ -9,6 +10,12 @@ pub(crate) fn work() -> Account {
         name: "work".into(),
         folder: Some("/home/user/.local/state/shed/accounts/claude/work".into()),
         state: AccountState::Ready,
+        flow: Some(Flow {
+            state: shed_proto::flow::account::State::SignedIn,
+            since: 1_762_416_000,
+            row: "A1".into(),
+            stuck: None,
+        }),
         who: Some("dev@example.com".into()),
         line: "signed in · claude.ai (dev@example.com)".into(),
         checked_at: Some(1_762_416_000),

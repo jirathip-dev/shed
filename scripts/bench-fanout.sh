@@ -13,8 +13,8 @@ if [ ! -f "$base/$bench" ]; then
   printf '\n#[cfg(test)]\n#[path = "../tests/bench/fanout.rs"]\nmod bench;\n' >>"$base/crates/shed-server/src/events.rs"
 fi
 run() {
-  (cd "$1" && CARGO_TARGET_DIR="$target/fanout-$2" cargo test -q -p shed-server --release --locked --lib \
-    events::bench::fanout -- --ignored --exact --nocapture)
+  (cd "$1" && CARGO_TARGET_DIR="$target/fanout-$2" cargo nextest run --cargo-quiet -p shed-server --release --locked --lib \
+    -- --ignored --exact --nocapture events::bench::fanout)
 }
 median() { printf '%s\n' "$@" | sort -n | sed -n 3p; }
 b=() h=()
@@ -31,7 +31,7 @@ done
 idle=crates/shed/tests/idle_bench.rs
 [ -f "$base/$idle" ] || cp "$head/$idle" "$base/$idle"
 for side in base head; do
-  (cd "${!side}" && ulimit -n 4096 && CARGO_TARGET_DIR="$target/fanout-$side" cargo test -q --manifest-path crates/shed/Cargo.toml --release \
+  (cd "${!side}" && ulimit -n 4096 && CARGO_TARGET_DIR="$target/fanout-$side" cargo nextest run --cargo-quiet --manifest-path crates/shed/Cargo.toml --release \
     --locked --test idle_bench -- --ignored --nocapture | sed -n "s/^idle /$side: idle /p") || echo "$side: idle failed"
 done
 mb=$(median "${b[@]}") mh=$(median "${h[@]}")

@@ -5,7 +5,7 @@ use std::time::Duration;
 use shed_accounts::{Store, check};
 use shed_core::clock;
 
-use super::{home, listed, records_in};
+use super::{flowed, home, listed, records_in};
 use crate::call::blocking;
 use crate::changes::Changes;
 use crate::proto::{Account, Provider, TerminalInfo};
@@ -19,14 +19,20 @@ pub(crate) async fn noted(registry: &Shared, changes: &Changes) {
         let reg = lock(registry);
         (reg.providers.clone(), reg.path.clone())
     };
-    let states = move || {
+    let read = move || {
         let store = Store::beside(&path);
-        let all = records_in(&dir).into_iter().flat_map(|r| store.ls(&r));
+        let all = records_in(&dir).into_iter().map(|r| (store.ls(&r), r));
+        all.collect::<Vec<_>>()
+    };
+    let Ok(all) = blocking(read).await else {
+        return;
+    };
+    let now = {
+        let reg = lock(registry);
+        let all = all.into_iter().flat_map(|(a, r)| flowed(&reg, &r, a));
         all.map(|a| ((a.provider, a.name), a.state)).collect()
     };
-    if let Ok(now) = blocking(states).await {
-        changes.accounts(now);
-    }
+    changes.accounts(now);
 }
 
 pub(crate) async fn beat(registry: Shared, changes: Arc<Changes>) {
@@ -57,8 +63,14 @@ pub(crate) async fn beat(registry: Shared, changes: Arc<Changes>) {
         {
             let reg = lock(&registry);
             for (accounts, record) in all {
-                let run = |a: &Account| reg.runs(&record.id, &a.name) > 0;
-                listed(&reg, &record, accounts.into_iter().filter(run).collect());
+                let runs = reg.run_counts(&record.id);
+                let active: Vec<_> = accounts
+                    .into_iter()
+                    .filter(|a| runs.get(a.name.as_str()).copied().unwrap_or(0) > 0)
+                    .collect();
+                if !active.is_empty() {
+                    listed(&reg, &record, active);
+                }
             }
         }
         noted(&registry, &changes).await;

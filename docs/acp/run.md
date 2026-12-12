@@ -34,7 +34,7 @@ usage, tool-call progress), any request, and each line it writes to stderr; a pe
 for minutes on a healthy turn, and the watchdog is off while a tool call is `pending` or `in_progress`; an expired login is caught at once by its reply, so the watchdog is only a
 backstop for an agent that really hangs. `shed events`
 streams `turn`, `text` (reply chunks), `tool_call` (each status change, with ACP's `locations` paths and its
-`raw_input` up to 4 KiB), `plan`, `mode` (the mode changed: `shed mode`'s switch or the agent's own, also kept as `session.mode`), `approval_request` (its `id`, the `tool`, the `options` and ACP's
+`raw_input` up to 4 KiB; a command's `completed` or `failed` update adds its `exit_code` when the agent reports one), `plan`, `mode` (the mode changed: `shed mode`'s switch or the agent's own, also kept as `session.mode`), `approval_request` (its `id`, the `tool`, the `options` and ACP's
 `toolCall` as `call`, without `content`), `approved`, `reply` (the whole reply and its `stop_reason`), `session` (its id, the current `model` and the
 `models`, the current `mode` and the `modes` (`[id, name, description]` in the agent's order), also kept as the terminal's `session`) and `usage` (the agent's `usage_update`: tokens `used` of the
 context window's `size` and the session's `cost`, also kept as `session.usage`; `shed top` shows it as

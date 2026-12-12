@@ -9,18 +9,9 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
         return json(&AccountMoves::default());
     };
     let account = store.account(&record, &name)?;
+    let account = crate::accounts::shown(&*cx.reg()?, &record.id, account);
     shed_accounts::choice::usable(&account)?;
     store.prefer(&record, Some(&name))?;
     let inputs = cx.reg()?.use_account(&record, &name);
-    let mut moves = AccountMoves::default();
-    for (terminal, input) in inputs {
-        match input {
-            Ok(input) => {
-                input.write().await?;
-                moves.moved.push(terminal);
-            }
-            Err(why) => moves.stayed.push(crate::proto::Stayed { terminal, why }),
-        }
-    }
-    json(&moves)
+    json(&crate::accounts::moves(inputs).await)
 }

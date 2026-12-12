@@ -24,9 +24,12 @@ fn quiet() {
 }
 
 fn signed() -> bool {
-    let req = SIGNED.parse::<SecRequirement>();
-    req.and_then(|r| SecCode::for_self(Flags::NONE)?.check_validity(Flags::NONE, &r))
-        .is_ok()
+    static IS_SIGNED: OnceLock<bool> = OnceLock::new();
+    *IS_SIGNED.get_or_init(|| {
+        let req = SIGNED.parse::<SecRequirement>();
+        req.and_then(|r| SecCode::for_self(Flags::NONE)?.check_validity(Flags::NONE, &r))
+            .is_ok()
+    })
 }
 
 pub(crate) fn get(place: &Place, name: &str) -> Result<Option<Secret>, Error> {
@@ -115,17 +118,36 @@ pub(crate) fn problems(place: &Place) -> Vec<Error> {
     found
 }
 
+fn tz_offset_secs(tz: &str) -> Option<i64> {
+    let sign = match tz.as_bytes().first() {
+        Some(b'+') => 1i64,
+        Some(b'-') => -1i64,
+        _ => return None,
+    };
+    let digits = tz.get(1..)?;
+    if digits.len() != 4 {
+        return None;
+    }
+    let hours: i64 = digits.get(..2)?.parse().ok()?;
+    let mins: i64 = digits.get(2..4)?.parse().ok()?;
+    Some(sign * (hours * 3600 + mins * 60))
+}
+
 fn unix(date: &str) -> Option<u64> {
-    let mut parts = date.split([' ', '-', ':', '+']).map(str::parse::<i64>);
-    let mut next = || parts.next()?.ok();
-    let (y, m, d) = (next()?, next()?, next()?);
-    let secs = next()? * 3600 + next()? * 60 + next()?;
+    let mut words = date.split_whitespace();
+    let dpart = words.next()?;
+    let tpart = words.next()?;
+    let offset = words.next().and_then(tz_offset_secs).unwrap_or(0);
+    let mut d = dpart.split('-').map(str::parse::<i64>);
+    let (y, m, day) = (d.next()?.ok()?, d.next()?.ok()?, d.next()?.ok()?);
+    let mut t = tpart.split(':').map(str::parse::<i64>);
+    let secs = t.next()?.ok()? * 3600 + t.next()?.ok()? * 60 + t.next()?.ok()?;
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
-    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    u64::try_from((era * 146_097 + doe - 719_468) * 86_400 + secs).ok()
+    u64::try_from((era * 146_097 + doe - 719_468) * 86_400 + secs - offset).ok()
 }
 
 #[cfg(test)]
@@ -147,6 +169,8 @@ mod tests {
     #[test]
     fn a_keychain_date_reads_as_unix_seconds() {
         assert_eq!(unix("1970-01-01 00:00:00 +0000"), Some(0));
+        assert_eq!(unix("1970-01-01 07:00:00 +0700"), Some(0));
+        assert_eq!(unix("1970-01-01 00:00:00 -0500"), Some(18_000));
         assert_eq!(unix("2026-11-24 10:30:05 +0000"), Some(1_795_516_205));
         assert_eq!(unix("2000-03-01 00:00:00 +0000"), Some(951_868_800));
         assert_eq!(unix("unknown"), None);

@@ -9,6 +9,8 @@ mod input;
 mod labels;
 mod protocol;
 mod screen;
+#[path = "../common/steady.rs"]
+mod steady;
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
@@ -67,7 +69,12 @@ impl Conn {
     }
 
     fn event(&mut self) -> Value {
-        serde_json::from_str(&self.next()).expect("event is JSON")
+        loop {
+            let event: Value = serde_json::from_str(&self.next()).expect("event is JSON");
+            if event["event"] != "flow" {
+                return event;
+            }
+        }
     }
 
     fn events(dir: &Path, params: &Value) -> Self {

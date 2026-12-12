@@ -88,7 +88,10 @@ fn markdown() -> String {
         writeln!(md, "{}", line(&update)).unwrap();
     }
     md.push_str("```\n");
-    md.push_str("\n## Errors\n\nAn error's `message` starts with its name: `NAME: detail`.\n\n");
+    md.push_str(
+        "\n## Errors\n\nAn error's `message` starts with its name: `NAME: detail`. \
+         `NAME_TAKEN` and `STILL_RUNNING` add `data`, the holder's `{id, flow}`.\n\n",
+    );
     md.push_str("| Code | Name |\n|---|---|\n");
     for code in ErrorCode::ALL {
         writeln!(md, "| {} | `{}` |", code.code(), code.name()).unwrap();

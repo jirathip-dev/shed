@@ -20,6 +20,10 @@ pub const ON: On = On::Link;
 pub struct Args {
     #[arg(long)]
     name: Option<String>,
+    #[arg(long, value_name = "ID")]
+    id: Option<String>,
+    #[arg(long, requires = "name")]
+    replace: bool,
     #[arg(long = "label", value_name = "K=V", value_parser = label)]
     labels: Vec<(String, String)>,
     #[arg(long)]
@@ -42,6 +46,8 @@ pub struct Args {
     resume: Option<String>,
     #[arg(long, value_name = "FILE", requires = "acp")]
     mcp: Option<PathBuf>,
+    #[arg(long, value_name = "FILE", requires = "acp", conflicts_with_all = ["mcp", "warm"])]
+    tools: Option<PathBuf>,
     #[arg(long, value_name = "JSON", requires = "acp", value_parser = |s: &str| serde_json::from_str::<Map<String, Value>>(s))]
     meta: Option<Map<String, Value>>,
     #[arg(long, requires = "acp")]
@@ -95,8 +101,17 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             .with_context(|| format!("{}: not a JSON list", file.display()))?,
         None => Vec::new(),
     };
+    let tools = match &args.tools {
+        Some(file) => Some(
+            serde_json::from_slice(&std::fs::read(file)?)
+                .with_context(|| format!("{}: not a tools list", file.display()))?,
+        ),
+        None => None,
+    };
     let params = RunParams {
         name: args.name,
+        id: args.id,
+        replace: args.replace,
         labels: args.labels.into_iter().collect(),
         cwd,
         keep: args.keep,
@@ -113,6 +128,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         judge_secs: args.judge_secs,
         resume: args.resume,
         mcp_servers,
+        tools,
         meta: args.meta,
         no_hibernate: args.no_hibernate,
         warm: args.warm,

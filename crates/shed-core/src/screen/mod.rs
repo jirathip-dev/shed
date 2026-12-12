@@ -5,12 +5,13 @@ mod vt;
 
 pub use report::{Report, STATES};
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use vte::Parser;
 
 use grid::{Grid, TAIL, chars, space};
-use paint::{join, paint, runs, sgr, trim_blank_tail};
+use paint::{join, paint, runs, trim_blank_tail, write_sgr};
 
 /// A terminal size in character cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,21 +97,33 @@ impl Screen {
         self.parser.advance(&mut self.grid, bytes);
     }
 
-    pub fn relay(&mut self, mut bytes: &[u8]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(bytes.len());
-        while !bytes.is_empty() {
+    pub fn relay(&mut self, bytes: &[u8]) -> Vec<u8> {
+        self.relay_cow(bytes).into_owned()
+    }
+
+    /// Feeds bytes through the VT parser and returns them without answered query escapes, borrowing when unchanged.
+    pub fn relay_cow<'a>(&mut self, bytes: &'a [u8]) -> Cow<'a, [u8]> {
+        let mut cursor = 0usize;
+        let mut out: Option<Vec<u8>> = None;
+        while cursor < bytes.len() {
+            let slice = bytes.get(cursor..).unwrap_or_default();
             self.grid.answered = false;
-            let n = self.parser.advance_until_terminated(&mut self.grid, bytes);
-            let (done, rest) = bytes.split_at_checked(n).unwrap_or((bytes, &[]));
-            let answered = self
-                .grid
-                .answered
-                .then(|| done.iter().rposition(|&b| b == 0x1b));
-            let keep = answered.flatten().unwrap_or(done.len());
-            out.extend_from_slice(done.get(..keep).unwrap_or(done));
-            bytes = rest;
+            let n = self.parser.advance_until_terminated(&mut self.grid, slice);
+            let done = slice.get(..n).unwrap_or(slice);
+            if self.grid.answered {
+                let keep = done.iter().rposition(|&b| b == 0x1b).unwrap_or(done.len());
+                let buf = out.get_or_insert_with(|| {
+                    let mut v = Vec::with_capacity(bytes.len());
+                    v.extend_from_slice(bytes.get(..cursor).unwrap_or_default());
+                    v
+                });
+                buf.extend_from_slice(done.get(..keep).unwrap_or(done));
+            } else if let Some(buf) = &mut out {
+                buf.extend_from_slice(done);
+            }
+            cursor += done.len();
         }
-        out
+        out.map_or(Cow::Borrowed(bytes), Cow::Owned)
     }
 
     /// Takes the bytes the screen owes the program (answers to cursor and device queries).
@@ -131,11 +144,27 @@ impl Screen {
     /// The last `n` lines of scrollback followed by the visible screen, as plain text.
     #[must_use]
     pub fn history(&self, n: usize) -> String {
-        let mut lines = self.grid.scrollback();
-        lines.extend(self.grid.visible());
-        trim_blank_tail(&mut lines);
-        let skip = lines.len().saturating_sub(n);
-        lines.drain(..skip);
+        if n == 0 {
+            return String::new();
+        }
+        let mut vis = self.grid.visible();
+        trim_blank_tail(&mut vis);
+        if vis.is_empty() {
+            let end = self
+                .grid
+                .lens
+                .iter()
+                .rposition(|&l| l > 0)
+                .map_or(0, |i| i + 1);
+            return self
+                .grid
+                .scrollback_range(end.saturating_sub(n), end)
+                .join("\n");
+        }
+        let need_scroll = n.saturating_sub(vis.len());
+        let mut lines = self.grid.scrollback_tail(need_scroll);
+        let skip_vis = vis.len().saturating_sub(n);
+        lines.extend(vis.into_iter().skip(skip_vis));
         lines.join("\n")
     }
 
@@ -148,12 +177,14 @@ impl Screen {
     /// The kept lines that scrolled off after the first `seq`, and how many after it are no longer kept.
     #[must_use]
     pub fn scrolled_since(&self, seq: u64) -> (Vec<String>, u64) {
-        let mut lines = self.grid.scrollback();
         let new = self.grid.scrolled.saturating_sub(seq);
-        let fresh = usize::try_from(new).unwrap_or(usize::MAX);
-        let lost = new.saturating_sub(u64::try_from(lines.len()).unwrap_or(u64::MAX));
-        lines.drain(..lines.len().saturating_sub(fresh));
-        (lines, lost)
+        if new == 0 {
+            return (Vec::new(), 0);
+        }
+        let kept = self.grid.lens.len();
+        let fresh = usize::try_from(new).unwrap_or(usize::MAX).min(kept);
+        let lost = new.saturating_sub(u64::try_from(kept).unwrap_or(u64::MAX));
+        (self.grid.scrollback_tail(fresh), lost)
     }
 
     /// The visible screen as runs, with the cursor and the scrollback length.
@@ -207,10 +238,10 @@ impl Screen {
         write!(out, "\x1b[{};{}H", g.row + 1, col + 1).ok();
         if g.wrap_next {
             let (glyph, pen) = row.and_then(|l| l.get(col)).copied().unwrap_or_else(space);
-            out.push_str(&sgr(&pen));
+            write_sgr(&mut out, &pen);
             out.extend(chars(&glyph));
         }
-        out.push_str(&sgr(&g.pen));
+        write_sgr(&mut out, &g.pen);
         out.push_str(if g.paste {
             "\x1b[?2004h"
         } else {

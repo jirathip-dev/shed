@@ -25,14 +25,6 @@ pub enum Route {
     Name,
 }
 
-impl Method {
-    /// The method with this wire name.
-    #[must_use]
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|m| m.name() == name)
-    }
-}
-
 #[cfg(feature = "schema")]
 fn pair<P: JsonSchema, R: JsonSchema>(g: &mut SchemaGenerator) -> [Schema; 2] {
     [P::json_schema(g), g.subschema_for::<R>()]

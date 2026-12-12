@@ -1,12 +1,15 @@
-use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, Mutex};
+mod format;
 
-use serde_json::Value;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
+
 use shed_proto::{Event, EventKind, EventsParams, TerminalInfo};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::watch;
 
-use crate::{HEARTBEAT, lock, send};
+pub(crate) use format::{redacted, try_fast_text};
+
+use crate::{HEARTBEAT, send};
 
 pub(crate) const RING: u64 = 4_096;
 const TEXT_RING: usize = 256;
@@ -30,33 +33,18 @@ struct Log {
 #[derive(Default)]
 pub(crate) struct Events {
     seq: u64,
-    log: Arc<Mutex<Log>>,
+    log: Arc<RwLock<Log>>,
     last: watch::Sender<u64>,
+    buf: Vec<u8>,
+    kind_buf: Vec<u8>,
+}
+
+fn read_log(lock: &RwLock<Log>) -> RwLockReadGuard<'_, Log> {
+    lock.read().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn matches(filter: &Labels, event: &Event) -> bool {
     filter.iter().all(|(k, v)| event.labels.get(k) == Some(v))
-}
-
-fn line(event: &Event) -> Line {
-    let mut line = serde_json::to_vec(event).unwrap_or_default();
-    line.push(b'\n');
-    line.into()
-}
-
-fn mask(v: &mut Value) {
-    match v {
-        Value::String(s) => *s = shed_core::redact(s, None),
-        Value::Array(a) => a.iter_mut().for_each(mask),
-        Value::Object(o) => o.values_mut().for_each(mask),
-        _ => {}
-    }
-}
-
-pub(crate) fn redacted<T: serde::Serialize + serde::de::DeserializeOwned>(t: &T) -> Option<T> {
-    let mut v = serde_json::to_value(t).ok()?;
-    mask(&mut v);
-    serde_json::from_value(v).ok()
 }
 
 fn trim(ring: &mut Ring, floor: u64) {
@@ -105,24 +93,34 @@ impl Events {
     fn log(&mut self, mut event: Event, linked: bool) {
         self.seq += 1;
         event.seq = self.seq;
-        let bytes = line(&event);
-        let mut log = lock(&self.log);
+        let bytes = format::line(&mut self.buf, &mut self.kind_buf, &event);
+        let mut log = self.log.write().unwrap_or_else(PoisonError::into_inner);
         let log = &mut *log;
         log.seq = self.seq;
         if matches!(event.kind, EventKind::Text { .. }) {
-            let ring = log.texts.entry(event.name.clone()).or_default();
-            ring.push_back((event, bytes, linked));
+            if let Some(ring) = log.texts.get_mut(&event.name) {
+                ring.push_back((event, bytes, linked));
+            } else {
+                let name = event.name.clone();
+                log.texts
+                    .entry(name)
+                    .or_default()
+                    .push_back((event, bytes, linked));
+            }
         } else {
             if u64::try_from(log.events.len()).unwrap_or(u64::MAX) >= RING
                 && let Some((gone, ..)) = log.events.pop_front()
             {
                 log.evicted = gone.seq;
-                let evicted = log.evicted;
-                (log.texts).retain(|_, ring| ring.back().is_some_and(|(e, ..)| e.seq > evicted));
+                if !log.texts.is_empty() {
+                    let evicted = log.evicted;
+                    log.texts
+                        .retain(|_, ring| ring.back().is_some_and(|(e, ..)| e.seq > evicted));
+                }
             }
             log.events.push_back((event, bytes, linked));
         }
-        if self.seq.is_multiple_of(SWEEP) {
+        if self.seq.is_multiple_of(SWEEP) && !log.texts.is_empty() {
             let floor = self.seq.saturating_sub(RING);
             log.texts.values_mut().for_each(|ring| trim(ring, floor));
         }
@@ -134,7 +132,7 @@ impl Events {
     }
 
     pub(crate) fn resume(&mut self, seq: u64) {
-        let mut log = lock(&self.log);
+        let mut log = self.log.write().unwrap_or_else(PoisonError::into_inner);
         (self.seq, log.seq, log.evicted) = (seq, seq, seq);
     }
 
@@ -150,7 +148,7 @@ impl Events {
 }
 
 pub(crate) struct Subscriber {
-    log: Arc<Mutex<Log>>,
+    log: Arc<RwLock<Log>>,
     cursor: u64,
     filter: Labels,
     last: watch::Receiver<u64>,
@@ -171,21 +169,48 @@ impl Subscriber {
     }
 
     fn missed(&self) -> Option<u64> {
-        let evicted = lock(&self.log).evicted;
+        let evicted = read_log(&self.log).evicted;
         (evicted > self.cursor).then_some(evicted)
     }
 
-    fn take_with<T>(&mut self, f: impl FnMut(&(Event, Line, bool)) -> T) -> Vec<T> {
-        let log = lock(&self.log);
+    fn take_with<T>(&mut self, mut f: impl FnMut(&(Event, Line, bool)) -> T) -> Vec<T> {
+        let log = read_log(&self.log);
         let cursor = self.cursor;
+        self.cursor = self.cursor.max(log.seq);
+        let keep = |(e, _, linked): &&(Event, Line, bool)| {
+            !(self.own && *linked) && matches(&self.filter, e)
+        };
+        let mut active: Option<(&Ring, usize)> = None;
+        let mut multi = false;
+        for ring in std::iter::once(&log.events).chain(log.texts.values()) {
+            if ring.back().is_none_or(|(e, ..)| e.seq <= cursor) {
+                continue;
+            }
+            let start = ring.partition_point(|(e, ..)| e.seq <= cursor);
+            if active.is_some() {
+                multi = true;
+                break;
+            }
+            active = Some((ring, start));
+        }
+        if !multi {
+            let Some((ring, start)) = active else {
+                return Vec::new();
+            };
+            let slice = ring.range(start..);
+            return if self.filter.is_empty() && !self.own {
+                slice.map(f).collect()
+            } else {
+                slice.filter(keep).map(f).collect()
+            };
+        }
         let rings = std::iter::once(&log.events).chain(log.texts.values());
         let mut kept: Vec<_> = rings
-            .flat_map(|ring| ring.range(ring.partition_point(|(e, ..)| e.seq <= cursor)..))
-            .filter(|(e, _, linked)| !(self.own && *linked) && matches(&self.filter, e))
+            .flat_map(|r| r.range(r.partition_point(|(e, ..)| e.seq <= cursor)..))
+            .filter(keep)
             .collect();
         kept.sort_unstable_by_key(|(e, ..)| e.seq);
-        self.cursor = self.cursor.max(log.seq);
-        kept.into_iter().map(f).collect()
+        kept.into_iter().map(&mut f).collect()
     }
 
     pub(crate) async fn stream(mut self, out: &mut OwnedWriteHalf, beats: bool) {
@@ -194,9 +219,10 @@ impl Subscriber {
         {
             return;
         }
+        let mut buf = Vec::new();
         loop {
             let sent = self.cursor;
-            let batch = self.take().concat();
+            let batch = self.take();
             if batch.is_empty() {
                 let woke = if beats {
                     tokio::time::timeout(HEARTBEAT, self.last.changed()).await
@@ -209,13 +235,22 @@ impl Subscriber {
                     _ => return,
                 }
             } else {
+                let payload: &[u8] = if let [only] = batch.as_slice() {
+                    only.as_ref()
+                } else {
+                    buf.clear();
+                    for line in &batch {
+                        buf.extend_from_slice(line);
+                    }
+                    &buf
+                };
                 let (cursor, last) = (self.cursor, &mut self.last);
                 let lagging = async {
                     let behind = |&seq: &u64| seq.saturating_sub(cursor) > RING;
                     last.wait_for(behind).await.is_ok()
                 };
                 tokio::select! {
-                    written = send(out, &batch) => if !written { return },
+                    written = send(out, payload) => if !written { return },
                     lagged = lagging => {
                         if lagged {
                             out.try_write(&[&b"\n"[..], &notice("lagged", sent)].concat()).ok();
@@ -292,7 +327,7 @@ mod tests {
             .collect();
         events.emit(&t(&Labels::new()), EventKind::Started);
         let lines: Vec<Line> = subs.iter_mut().flat_map(Subscriber::take).collect();
-        let log = lock(&events.log);
+        let log = read_log(&events.log);
         let kept = &log.events[0].1;
         assert!(lines.len() == 3 && lines.iter().all(|l| Arc::ptr_eq(l, kept)));
         assert_eq!(Arc::strong_count(kept), 4);
@@ -353,7 +388,10 @@ mod tests {
             }
             events.emit(&named("a"), EventKind::Killed);
         }
-        let held = lock(&events.log).texts.get("a").map_or(0, VecDeque::len);
+        let held = read_log(&events.log)
+            .texts
+            .get("a")
+            .map_or(0, VecDeque::len);
         let bound = RING + SWEEP + u64::try_from(TEXT_RING).expect("small");
         assert!(u64::try_from(held).is_ok_and(|n| n <= bound), "{held} held");
     }
@@ -365,7 +403,7 @@ mod tests {
         for _ in 0..=RING {
             events.emit(&named("a"), EventKind::Killed);
         }
-        assert!(!lock(&events.log).texts.contains_key("old"));
+        assert!(!read_log(&events.log).texts.contains_key("old"));
     }
 
     #[tokio::test(start_paused = true)]
@@ -382,7 +420,7 @@ mod tests {
             }
         }
         assert!(stream.is_finished(), "dropped, not waiting on its write");
-        assert!(u64::try_from(lock(&events.log).events.len()).is_ok_and(|n| n <= RING));
+        assert!(u64::try_from(read_log(&events.log).events.len()).is_ok_and(|n| n <= RING));
         let mut got = Vec::new();
         client
             .read_to_end(&mut got)

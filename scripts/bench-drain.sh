@@ -12,7 +12,7 @@ for f in crates/shed/tests/drain_bench.rs crates/shed/tests/drain/fixture.rs cra
   [ -f "$base/$f" ] || { mkdir -p "$(dirname "$base/$f")" && cp "$head/$f" "$base/$f"; }
 done
 run() {
-  (cd "${!1}" && CARGO_TARGET_DIR="$target/drain-$1" cargo test -q --manifest-path "crates/$2/Cargo.toml" --release --locked --test "$3" \
+  (cd "${!1}" && CARGO_TARGET_DIR="$target/drain-$1" cargo nextest run --cargo-quiet --manifest-path "crates/$2/Cargo.toml" --release --locked --test "$3" \
     -- --ignored --exact --nocapture "${@:4}")
 }
 median() { printf '%s\n' "$@" | sort -n | sed -n 3p; }

@@ -1,4 +1,4 @@
-# The GitLab.com mirror's jobs, both on a v tag only; build and test stay on the local pipeline.
+# The GitLab.com mirror's jobs: publish-crates and release on a v tag only, and the nightly Linux gates below.
 # publish-crates (#640, #691, docs/releases/crates.md): the 12 shed crates to crates.io with trusted publishing
 # (OIDC, no stored token).
 publish-crates:
@@ -19,3 +19,62 @@ release:
   tags: [mini]
   script:
     - sh scripts/gitlab-release.sh
+
+# Nightly Linux gates (#707) on GitLab SaaS shared runners: the staging schedule or Run pipeline on staging only.
+# The macos leg (idle-macos, test-macos) stays on the Mac mini's local nightly.
+stages:
+  - test
+  - nightly
+
+.nightly-base:
+  stage: nightly
+  image: rust:1.97-bookworm
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "staging"'
+  variables:
+    CARGO_HOME: "$CI_PROJECT_DIR/.cache/cargo"
+    XDG_CACHE_HOME: "$CI_PROJECT_DIR/.cache/xdg"
+    RUNNER_TEMP: "$CI_PROJECT_DIR/.cache/runner-temp"
+  cache:
+    key: "nightly-$CI_JOB_NAME-$CI_COMMIT_REF_SLUG"
+    paths:
+      - .cache/cargo/bin
+      - .cache/cargo/registry/index
+      - .cache/cargo/registry/cache
+      - .cache/cargo/git/db
+      - .cache/xdg/gatekeeper
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends build-essential pkg-config ca-certificates curl git procps
+    - |
+      if ! command -v rustup >/dev/null 2>&1; then
+        curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+      fi
+    - export PATH="$CARGO_HOME/bin:$HOME/.cargo/bin:$PATH"
+    - rustup toolchain install
+    - rustc --version && cargo --version
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - target/gatekeeper/
+
+nightly-linux:
+  extends: .nightly-base
+  timeout: 1h
+  script:
+    - rustup toolchain install stable --profile minimal
+    - ./.gatekeeper/run check --ci --nightly --gate local/idle-linux
+    - ./.gatekeeper/run check --ci --nightly --gate local/test-stable
+    - ./.gatekeeper/run check --ci --nightly --gate local/timing
+
+nightly-bench:
+  extends: .nightly-base
+  timeout: 1h
+  variables:
+    GIT_DEPTH: 0
+  script:
+    - ./.gatekeeper/run check --ci --nightly --leg bench-acp
+    - ./.gatekeeper/run check --ci --nightly --leg bench-drain
+    - ./.gatekeeper/run check --ci --nightly --leg bench-fanout

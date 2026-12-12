@@ -4,6 +4,7 @@ use shed_proto::SecretName;
 pub(crate) fn example() -> (Value, Value) {
     let name = SecretName {
         name: "BOAT_API_KEY".into(),
+        scope: None,
     };
     (to_value(name).unwrap(), json!({}))
 }

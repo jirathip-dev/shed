@@ -1,6 +1,6 @@
 use anyhow::Context as _;
 use shed_client::Calls as _;
-use shed_server::proto::{Children, State, WaitOutcome, WaitParams, WaitResult};
+use shed_server::proto::{Children, WaitOutcome, WaitParams, WaitResult};
 use shed_server::runner::ExitCode;
 
 use crate::args::children;
@@ -58,7 +58,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         (WaitOutcome::Matched, _) if params.children == Some(Children::All) => {
             format!("{} no child working\n", t.name)
         }
-        (WaitOutcome::Matched, code) if params.children.is_some() && t.state == State::Exited => {
+        (WaitOutcome::Matched, code) if params.children.is_some() && !t.live() => {
             format!(
                 "{} exited{}\n",
                 t.name,

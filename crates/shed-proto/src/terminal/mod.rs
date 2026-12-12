@@ -2,6 +2,7 @@
 
 mod info;
 mod io;
+mod life;
 mod run;
 mod wait;
 

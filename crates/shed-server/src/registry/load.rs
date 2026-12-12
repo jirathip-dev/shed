@@ -2,17 +2,18 @@ use super::{
     Entry, GRACE, Registry, handover::picked_up, run::size, run::spawn, save::FILE_VERSION,
     save::Saved, save::StateFile, save::write_state,
 };
-use crate::events::Events;
-use shed_core::proctree::{self, ProcessTable as _};
+use crate::flows::Driven;
 use shed_core::{History, Report, Terminal};
+use shed_proto::flow::terminal::{Action, Fact};
+use shed_proto::flow::{Flow, FlowReport, Life};
 use shed_proto::{EventKind, Reported, State, TerminalInfo};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 pub(super) fn history(state: &Path, name: &str) -> History {
@@ -46,34 +47,13 @@ fn borrow(bridge: &UnixStream) -> io::Result<(Vec<OwnedFd>, Vec<u8>)> {
     crate::handover::take_over(bridge, 4096)
 }
 
-fn end_left_over<'a>(state: &Path, terminals: impl Iterator<Item = &'a TerminalInfo>) {
+fn this_boot(state: &Path) -> bool {
     let dir = state.parent().unwrap_or(Path::new("."));
     let sample = crate::stats::system(dir);
     let booted = sample.at.saturating_sub(sample.uptime_s);
     let saved = fs::metadata(state).and_then(|m| m.modified());
     let saved = saved.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
-    if sample.uptime_s > 0 && saved.is_none_or(|t| t.as_secs() < booted) {
-        return;
-    }
-    let procs = proctree::system().list().unwrap_or_default();
-    for info in terminals.filter(|i| i.state == State::Running) {
-        let Some(pid) = info
-            .pid
-            .filter(|&p| u32::try_from(p).ok() != Some(shed_core::runner::pid()))
-        else {
-            continue;
-        };
-        let left = proctree::tree(&procs, pid, &BTreeSet::new()).len();
-        if left > 0 {
-            proctree::kill_tree(&proctree::system(), pid, GRACE, || {});
-            let name = &info.name;
-            writeln!(
-                io::stderr(),
-                "shed serve: ended terminal {name}'s process group {pid} ({left} processes), left running by the last server"
-            )
-            .ok();
-        }
-    }
+    sample.uptime_s == 0 || saved.is_some_and(|t| t.as_secs() >= booted)
 }
 
 fn read(path: &Path) -> io::Result<StateFile> {
@@ -88,64 +68,61 @@ fn read(path: &Path) -> io::Result<StateFile> {
     }
 }
 
-struct Revive<'a> {
-    state: &'a Path,
-    shell: String,
+struct Revive {
     now: u64,
+    this_boot: bool,
 }
 
-impl Revive<'_> {
-    fn new(state: &Path) -> Revive<'_> {
-        Revive {
-            state,
-            shell: crate::config::var("SHELL").unwrap_or_else(|| "/bin/sh".to_owned()),
+impl Revive {
+    fn new(state: &Path) -> Self {
+        Self {
             now: shed_core::clock::unix_now(),
+            this_boot: this_boot(state),
         }
     }
 
-    fn entry(&self, saved: Saved, adopted: Option<Terminal>, events: &mut Events) -> Entry {
+    fn entry(
+        &self,
+        saved: Saved,
+        adopted: Option<Terminal>,
+        life: &Arc<Mutex<FlowReport>>,
+    ) -> Entry {
         let Saved {
             mut info,
-            exited_at,
+            leader,
             recipe,
             was,
             notes,
             speaks,
+            tools,
         } = saved;
-        let mut term = adopted.map(Arc::new);
-        if info.state == State::Running && term.is_none() {
-            if info.keep {
-                let cmd = vec![self.shell.clone()];
-                let history = history(self.state, &info.name);
-                term = spawn(
-                    size(None, None),
-                    &cmd,
-                    &info.cwd,
-                    info.idle_after,
-                    &history,
-                    &[("SHED".to_owned(), info.name.clone())],
-                    None,
-                )
-                .ok()
-                .map(Arc::new);
-                if term.is_some() {
-                    info.cmd = cmd;
-                    events.emit(&info, EventKind::Started);
-                }
-            }
-            if term.is_none() {
-                (info.state, info.exit) = (State::Exited, None);
-            }
+        if info.flow.state == Life::Free {
+            let state = if info.state == State::Running {
+                Life::Running
+            } else {
+                Life::Gone
+            };
+            info.flow = Flow {
+                state,
+                since: self.now,
+                row: String::new(),
+                stuck: None,
+            };
         }
+        let ours = |p: &i32| u32::try_from(*p).ok() != Some(shed_core::runner::pid());
+        let leader = leader.or(info.pid).filter(|_| self.this_boot).filter(ours);
+        let term = adopted.map(Arc::new);
         info.pid = term.as_ref().map(|t| t.pid());
-        let exited_at = (info.state == State::Exited).then(|| exited_at.unwrap_or(self.now));
+        let flow = Driven::resume(life, &info.flow);
+        let entry = Entry::new(info, term, flow);
         Entry {
-            exited_at,
+            leader: entry.leader.or(leader),
             notes,
             recipe,
             was,
             speaks,
-            ..Entry::new(info, term)
+            tools,
+            ..entry
         }
     }
 }
@@ -176,29 +153,58 @@ impl Registry {
         let file = read(path)?;
         let handed = (file.handover.clone()).filter(|h| h.format == crate::handover::FORMAT);
         let mut adopted = picked_up(path, socket, &file, handed.as_ref(), masters);
-        let infos = file.terminals.iter().map(|s| &s.info);
-        end_left_over(path, infos.filter(|i| !adopted.contains_key(&i.name)));
         let mut registry = Self::new(path, socket);
         registry.events.resume(handed.as_ref().map_or(0, |h| h.seq));
         let cx = Revive::new(path);
         for saved in file.terminals {
             let term = adopted.remove(&saved.info.name);
-            let entry = cx.entry(saved, term, &mut registry.events);
+            let mut entry = cx.entry(saved, term, &registry.life);
+            if entry.info.id.is_empty() {
+                entry.info.id = registry.run_id(None);
+            }
             registry.entries.insert(entry.info.name.clone(), entry);
+        }
+        let lost = registry
+            .entries
+            .values()
+            .filter(|e| e.live() && e.term.is_none());
+        let lost: Vec<(String, bool)> = lost.map(|e| (e.info.name.clone(), e.info.keep)).collect();
+        for (name, keep) in lost {
+            registry.lost(&name);
+            if keep {
+                registry.reshell(&name);
+            }
         }
         drop_stray_histories(path, &registry.entries);
         write_state(path, &registry.state_file())?;
         Ok(registry)
     }
 
-    pub(crate) fn prune(&mut self, now: u64) {
-        let after = crate::config::prune_after();
-        let before = self.entries.len();
-        let fresh = |t: u64| now.saturating_sub(t) < after;
-        self.entries.retain(|_, e| e.exited_at.is_none_or(fresh));
-        if self.entries.len() != before {
-            self.save();
+    fn reshell(&mut self, name: &str) {
+        let shell = crate::config::var("SHELL").unwrap_or_else(|| "/bin/sh".to_owned());
+        let Some(entry) = self.entries.get(name) else {
+            return;
+        };
+        let (cmd, info) = (vec![shell], &entry.info);
+        let env = [("SHED".to_owned(), info.name.clone())];
+        let history = history(&self.path, name);
+        let size = size(None, None);
+        let Ok(term) = spawn(size, &cmd, &info.cwd, info.idle_after, &history, &env, None) else {
+            return;
+        };
+        if self.fact(name, Fact::Replace) != Ok(Some(Action::Restart)) {
+            return;
         }
+        let id = self.run_id(None);
+        let Some(entry) = self.entries.get_mut(name) else {
+            return;
+        };
+        let term = Arc::new(term);
+        (entry.leader, entry.info.pid) = (Some(term.pid()), Some(term.pid()));
+        (entry.info.cmd, entry.info.exit, entry.info.id) = (cmd, None, id);
+        entry.term = Some(term);
+        self.events.emit(&entry.info, EventKind::Started);
+        self.fact(name, Fact::Ready).ok();
     }
 }
 
@@ -336,13 +342,13 @@ mod tests {
     }
 
     #[test]
-    fn an_exited_terminal_past_the_limit_is_pruned_and_a_running_one_kept() {
-        let root = dir("prune");
+    fn a_gone_terminal_past_the_limit_expires_with_its_history_and_a_running_one_stays() {
+        let root = dir("expire");
         let path = root.join("state.json");
         let now = shed_core::clock::unix_now();
         let terminal = |name: &str, at: u64| {
             format!(
-                r#"{{"name":"{name}","labels":{{}},"cwd":"/","cmd":["make"],"keep":false,"state":"exited","exit":0,"pid":null,"exited_at":{at}}}"#
+                r#"{{"name":"{name}","labels":{{}},"cwd":"/","cmd":["make"],"keep":false,"state":"exited","flow":{{"state":"gone","since":{at},"row":"T26"}},"exit":0,"pid":null}}"#
             )
         };
         let file = format!(
@@ -362,11 +368,14 @@ mod tests {
                 .collect()
         };
         assert_eq!(names(&registry), ["new", "old", "running"]);
-        registry.prune(now);
+        for clear in registry.tick(now) {
+            clear();
+        }
         assert_eq!(names(&registry), ["new", "running"]);
-        assert!(root.join("history/old.log").exists());
-        registry.prune(now + 86_400);
+        assert!(!root.join("history/old.log").exists());
+        registry.tick(now + 86_400);
         assert_eq!(names(&registry), ["running"]);
+        assert_eq!(registry.flow().fired.get("T34"), Some(&2));
         term.kill(GRACE).unwrap();
     }
 }

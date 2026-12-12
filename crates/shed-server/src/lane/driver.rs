@@ -56,6 +56,8 @@ pub(crate) struct Tool {
     pub raw_input: Option<Value>,
     #[serde(default)]
     pub parent: Option<String>,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
 }
 
 #[derive(Deserialize)]

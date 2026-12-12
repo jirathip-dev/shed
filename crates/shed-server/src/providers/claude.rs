@@ -114,6 +114,7 @@ impl Claude {
                 locations: locations.into_iter().collect(),
                 raw_input: Some(input.clone()),
                 parent: None,
+                exit_code: None,
             }));
             if let Some([plan, key]) = &record.plan
                 && plan == name
@@ -166,14 +167,24 @@ fn tool(id: &Value, status: &str) -> Tool {
         locations: Vec::new(),
         raw_input: None,
         parent: None,
+        exit_code: None,
     }
 }
 
 fn results(line: &Value) -> Vec<Heard> {
     let content = line.pointer("/message/content").and_then(Value::as_array).into_iter().flatten();
     let results = content.filter(|c| c["type"] == "tool_result");
-    let status = |c: &Value| if c["is_error"] == true { "failed" } else { "completed" };
-    results.map(|c| Heard::Tool(tool(&c["tool_use_id"], status(c)))).collect()
+    let shell = &line["tool_use_result"];
+    let ran = shell["stdout"].is_string() && shell["interrupted"] != true;
+    let heard = |c: &Value| {
+        let failed = c["is_error"] == true;
+        let mut call = tool(&c["tool_use_id"], if failed { "failed" } else { "completed" });
+        let first = c["content"].as_str().and_then(|t| t.lines().next());
+        let code = first.and_then(|l| l.strip_prefix("Exit code ")?.parse().ok());
+        call.exit_code = if failed { code } else { ran.then_some(0) };
+        Heard::Tool(call)
+    };
+    results.map(heard).collect()
 }
 
 fn started(event: &Value, record: &Stream) -> Vec<Heard> {

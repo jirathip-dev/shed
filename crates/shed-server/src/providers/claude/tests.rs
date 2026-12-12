@@ -23,8 +23,8 @@ pub(super) fn show(heard: &Heard, provider: &Provider) -> String {
         Heard::Prompted => "prompted".to_owned(),
         Heard::Text { .. } => "text".to_owned(),
         Heard::Tool(t) => format!(
-            "tool {} {:?} {:?} {:?} {:?} {}",
-            t.id, t.title, t.kind, t.status, t.locations, t.raw_input.is_some()
+            "tool {} {:?} {:?} {:?} {:?} {} {:?}",
+            t.id, t.title, t.kind, t.status, t.locations, t.raw_input.is_some(), t.exit_code
         ),
         Heard::Plan { entries, .. } => format!("plan {entries:?}"),
         Heard::Mode(m) => format!("mode {m}"),
@@ -67,15 +67,15 @@ fn a_recorded_session_reads_as_shed_hears_it() {
         "session None 0 Some([\"compact\", \"\", \"\"])".to_owned(),
         "mode bypassPermissions".to_owned(),
         "prompted".to_owned(),
-        "tool toolu_011S7X43YDhFun28C7kdu5EV Some(\"Bash\") Some(\"execute\") Some(\"pending\") [] false".to_owned(),
-        "tool toolu_011S7X43YDhFun28C7kdu5EV Some(\"echo hi\") Some(\"execute\") Some(\"in_progress\") [] true".to_owned(),
-        "tool toolu_01VYNFgj92R5N4E6eHmMYytH Some(\"Read\") Some(\"read\") Some(\"pending\") [] false".to_owned(),
-        "tool toolu_011S7X43YDhFun28C7kdu5EV None None Some(\"completed\") [] false".to_owned(),
-        format!("tool toolu_01VYNFgj92R5N4E6eHmMYytH Some({p:?}) Some(\"read\") Some(\"in_progress\") [{p:?}] true"),
-        "tool toolu_01LeE8tGhGih4S9HBqXyVqPi Some(\"ToolSearch\") None Some(\"pending\") [] false".to_owned(),
-        "tool toolu_01VYNFgj92R5N4E6eHmMYytH None None Some(\"failed\") [] false".to_owned(),
-        "tool toolu_01LeE8tGhGih4S9HBqXyVqPi Some(\"ToolSearch\") None Some(\"in_progress\") [] true".to_owned(),
-        "tool toolu_01LeE8tGhGih4S9HBqXyVqPi None None Some(\"completed\") [] false".to_owned(),
+        "tool toolu_011S7X43YDhFun28C7kdu5EV Some(\"Bash\") Some(\"execute\") Some(\"pending\") [] false None".to_owned(),
+        "tool toolu_011S7X43YDhFun28C7kdu5EV Some(\"echo hi\") Some(\"execute\") Some(\"in_progress\") [] true None".to_owned(),
+        "tool toolu_01VYNFgj92R5N4E6eHmMYytH Some(\"Read\") Some(\"read\") Some(\"pending\") [] false None".to_owned(),
+        "tool toolu_011S7X43YDhFun28C7kdu5EV None None Some(\"completed\") [] false Some(0)".to_owned(),
+        format!("tool toolu_01VYNFgj92R5N4E6eHmMYytH Some({p:?}) Some(\"read\") Some(\"in_progress\") [{p:?}] true None"),
+        "tool toolu_01LeE8tGhGih4S9HBqXyVqPi Some(\"ToolSearch\") None Some(\"pending\") [] false None".to_owned(),
+        "tool toolu_01VYNFgj92R5N4E6eHmMYytH None None Some(\"failed\") [] false None".to_owned(),
+        "tool toolu_01LeE8tGhGih4S9HBqXyVqPi Some(\"ToolSearch\") None Some(\"in_progress\") [] true None".to_owned(),
+        "tool toolu_01LeE8tGhGih4S9HBqXyVqPi None None Some(\"completed\") [] false None".to_owned(),
         "quota [Window { id: \"7d\", used_pct: 30, resets_at: Some(1795150800) }] Some(false)".to_owned(),
         "usage {\"used\":19165,\"size\":1000000,\"cost\":{\"amount\":0.00217633,\"currency\":\"USD\"}}".to_owned(),
         format!("end end_turn None {:?}", Some(Tokens { input: 4, cache_read: 29983, cache_write: 7768, output: 645 })),
@@ -101,6 +101,9 @@ fn a_rejected_limit_an_error_and_a_plan_are_heard() {
     let todos = json!([{"content": "a", "status": "pending"}]);
     let call = json!({"type": "tool_use", "id": "t1", "name": "TodoWrite", "input": {"todos": todos}});
     let plan = json!({"type": "assistant", "parent_tool_use_id": null, "message": {"content": [call]}});
+    let failed = json!({"type": "tool_result", "tool_use_id": "t2", "content": "Exit code 2\nboom", "is_error": true});
+    let failed = json!({"type": "user", "message": {"content": [failed]}, "tool_use_result": "Error: Exit code 2\nboom"});
+    assert_eq!(hear(failed).first().map(String::as_str), Some("tool t2 None None Some(\"failed\") [] false Some(2)"));
     let heard = hear(plan);
     assert_eq!(heard.get(1).map(String::as_str), Some("plan [Object {\"content\": String(\"a\"), \"status\": String(\"pending\")}]"));
 }
@@ -119,4 +122,35 @@ fn mcp_servers_become_claudes_mcp_config() {
         "web": {"type": "http", "url": "https://example.com/mcp", "headers": {"Authorization": "Bearer x"}},
     }});
     assert_eq!(got, want);
+}
+
+#[test]
+fn a_tools_list_reaches_claude_in_its_own_forms_with_no_key_in_either() {
+    use crate::tools::tests::{Fake, PROXIED, tools};
+    use crate::tools::{acp, can, config, plan};
+    use shed_proto::Via::{Direct, Proxy};
+    let acp_record = record();
+    let planned = plan(&tools(), can(&acp_record, Path::new("/no/state.json")), &Fake);
+    let vias: Vec<_> = planned.servers.iter().map(|(s, v)| (s.name.as_str(), *v)).collect();
+    assert_eq!(
+        vias,
+        [("open", Direct), ("filtered", Proxy), ("keyed", Proxy), ("files", Direct)]
+    );
+    let servers = acp(&planned.servers, &PROXIED);
+    let stream = Provider {
+        driver: shed_proto::DriverKind::Stream,
+        ..acp_record.clone()
+    };
+    let text = config(&stream, &servers);
+    let claude: Value = serde_json::from_str(&text).expect("JSON");
+    assert_eq!(
+        claude["mcpServers"]["keyed"],
+        json!({"type": "stdio", "command": "/bin/shed", "args": ["mcp", "proxy", "lane", "keyed"],
+               "env": {"SHED_SOCKET": "/run/shed.sock"}})
+    );
+    assert_eq!(
+        claude["mcpServers"]["open"],
+        json!({"type": "http", "url": "https://open.example/mcp", "headers": {"X-Plain": "yes"}})
+    );
+    assert_eq!(config(&acp_record, &servers), Value::from(servers).to_string());
 }

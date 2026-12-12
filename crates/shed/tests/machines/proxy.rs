@@ -85,13 +85,13 @@ fn lab(root: &Path, port: u16) -> [Server; 2] {
         "cmd": ["python3", agent]}]});
     let remote_server = Server::start(&remote);
     std::fs::write(remote.join("agents.json"), installed.to_string()).expect("agents.json");
-    ok(root, &["machine", "add", "box", "user@box.example"]);
     let path = format!(
         "{}:{}",
         root.join("bin").display(),
         std::env::var("PATH").unwrap()
     );
     let local_server = Server::with_env(&local, "3600", &[("PATH", &path)]);
+    ok(root, &["machine", "add", "box", "user@box.example"]);
     for (name, token) in TOKENS {
         let file = root.join(format!("{name}.token"));
         std::fs::write(&file, token).expect("write the token");
@@ -145,10 +145,12 @@ fn a_run_on_a_machine_gets_a_key_never_the_token_and_the_key_moves_on_a_limit_an
     );
     let key = &keys(&root)[0];
     assert_eq!(
-        (&key["terminal"], &key["state"]),
-        (&json!("box/a"), &json!("live")),
+        (&key["terminal"], &key["state"], &key["flow"]["state"]),
+        (&json!("box/a"), &json!("live"), &json!("in_use")),
         "{key}"
     );
+    let there: Value = serde_json::from_str(&ok(&root, &["--json", "get", "box/a"])).expect("JSON");
+    assert_eq!(key["run"], there["id"], "the key is bound to its run's id");
     let first = key["account"].as_str().expect("an account").to_owned();
     let token = |name: &str| TOKENS.iter().find(|t| t.0 == name).expect("a token").1;
 
@@ -225,7 +227,8 @@ fn no_token_sent(root: &Path) -> String {
 fn ended_key_is_refused(root: &Path, seen: &Seen, secret: &str) {
     assert_eq!(ok(root, &["kill", "box/a"]), "box/a exited 143\n");
     common::eventually("the key ended with its terminal", || {
-        keys(root)[0]["state"] == "ended"
+        let key = &keys(root)[0];
+        key["state"] == "ended" && key["flow"]["row"] == "K6"
     });
     let relay = link(root, "box")["proxy"].as_u64().expect("the relay port");
     let mut call = std::net::TcpStream::connect(("127.0.0.1", u16::try_from(relay).unwrap()))
@@ -244,7 +247,6 @@ fn ended_key_is_refused(root: &Path, seen: &Seen, secret: &str) {
 }
 
 #[test]
-#[ignore = "TODO(#309): a key ends when one link's ls misses its terminal"]
 fn a_key_ends_with_its_terminal_not_with_one_links_guess() {
     let root = temp_dir("symptom-key");
     let (port, _seen) = upstream();
@@ -269,11 +271,9 @@ fn a_key_ends_with_its_terminal_not_with_one_links_guess() {
     let exec = format!("exec '{SHED}' --dir '{}' \"$@\"\n", moved.display());
     script(&root.join("new.example/shed"), &exec);
     fault(&root, "user@box.example cut\n");
-    common::eventually("the link cut", || link(&root, "box")["state"] != "up");
+    common::eventually("the link cut", || !crate::up(&root, "box"));
     fault(&root, "user@box.example moved new.example\n");
-    common::eventually("the link at the new address", || {
-        link(&root, "box")["state"] == "up"
-    });
+    common::eventually("the link at the new address", || crate::up(&root, "box"));
     let there = std::process::Command::new(SHED)
         .arg("--dir")
         .arg(root.join("remote"))

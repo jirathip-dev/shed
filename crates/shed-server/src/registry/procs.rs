@@ -1,8 +1,8 @@
 use super::{Entry, Registry};
 use shed_core::proctree::{self, ProcessInfo};
-use shed_proto::{Proc, RpcError, State};
+use shed_proto::{Proc, RpcError};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 fn row(p: &ProcessInfo, depth: u32) -> Proc {
     let cpu = p.cpu.as_millis() * 100 / p.elapsed.as_millis().max(1000);
@@ -34,52 +34,72 @@ impl Entry {
     }
 
     fn tree(&self, procs: &[ProcessInfo]) -> Vec<ProcessInfo> {
-        match (self.info.state, self.info.pid) {
-            (State::Running, Some(pid)) => proctree::tree(procs, pid, &BTreeSet::new()),
-            _ => Vec::new(),
+        match self.info.pid.filter(|_| self.live()) {
+            Some(pid) => proctree::tree(procs, pid, &BTreeSet::new()),
+            None => Vec::new(),
         }
     }
 }
 
 impl Registry {
-    pub(crate) fn leaders(&self) -> BTreeMap<String, i32> {
-        let leader = |(n, e): (&String, &Entry)| Some((n.clone(), e.term.as_ref()?.pid()));
-        self.entries.iter().filter_map(leader).collect()
-    }
-
     pub(crate) fn procs(&self, name: &str, procs: &[ProcessInfo]) -> Result<Vec<Proc>, RpcError> {
         let entry = self.entry(name)?;
         let tree = entry.tree(procs);
-        let roots = tree
+        let mut by_parent: std::collections::HashMap<i32, Vec<&ProcessInfo>> =
+            std::collections::HashMap::with_capacity(tree.len());
+        let mut pids = std::collections::HashSet::with_capacity(tree.len());
+        for p in &tree {
+            pids.insert(p.pid);
+            by_parent.entry(p.ppid).or_default().push(p);
+        }
+        let mut stack: Vec<(u32, &ProcessInfo)> = tree
             .iter()
-            .filter(|p| !tree.iter().any(|q| q.pid == p.ppid));
-        let mut stack: Vec<(u32, &ProcessInfo)> = roots.rev().map(|p| (0, p)).collect();
-        let mut rows = Vec::new();
+            .filter(|p| !pids.contains(&p.ppid))
+            .rev()
+            .map(|p| (0, p))
+            .collect();
+        let mut rows = Vec::with_capacity(tree.len());
         while let Some((depth, p)) = stack.pop() {
             rows.push(Proc {
                 own: entry.own(p.pid),
                 ..row(p, depth)
             });
-            let children = tree.iter().filter(|c| c.ppid == p.pid).rev();
-            stack.extend(children.map(|c| (depth + 1, c)));
+            if let Some(children) = by_parent.get(&p.pid) {
+                stack.extend(children.iter().rev().map(|&c| (depth + 1, c)));
+            }
         }
         Ok(rows)
     }
 
     pub(crate) fn top(&self, procs: &[ProcessInfo], n: usize) -> [Vec<Proc>; 2] {
-        let mut held = BTreeMap::new();
+        let mut by_parent: std::collections::HashMap<i32, Vec<i32>> =
+            std::collections::HashMap::with_capacity(procs.len());
+        for p in procs {
+            by_parent.entry(p.ppid).or_default().push(p.pid);
+        }
+        let mut held = std::collections::HashMap::new();
+        let mut queue = std::collections::VecDeque::new();
         for (name, entry) in &self.entries {
-            for p in entry.tree(procs) {
-                held.entry(p.pid).or_insert_with(|| name.clone());
+            if let Some(root) = entry.info.pid.filter(|_| entry.live()) {
+                queue.push_back(root);
+                while let Some(pid) = queue.pop_front() {
+                    if held.contains_key(&pid) {
+                        continue;
+                    }
+                    held.insert(pid, name.as_str());
+                    if let Some(children) = by_parent.get(&pid) {
+                        queue.extend(children.iter().copied());
+                    }
+                }
             }
         }
         let live = procs.iter().filter(|p| !p.zombie);
-        let terminal = |p: &ProcessInfo| held.get(&p.pid).cloned();
-        let mut rows: Vec<Proc> = (live.map(|p| Proc {
-            terminal: terminal(p),
-            ..row(p, 0)
-        }))
-        .collect();
+        let mut rows: Vec<Proc> = live
+            .map(|p| Proc {
+                terminal: held.get(&p.pid).map(|&s| s.to_owned()),
+                ..row(p, 0)
+            })
+            .collect();
         rows.sort_by_key(|r| Reverse(r.cpu_pct));
         let cpu = rows.iter().take(n).cloned().collect();
         rows.sort_by_key(|r| Reverse(r.rss_mb));

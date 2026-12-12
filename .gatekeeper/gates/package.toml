@@ -1,4 +1,4 @@
-about = "all 12 crates package and build from their tarballs alone, cargo publish --dry-run passes for all 12, and scripts/crates-publish.sh lists them all, each after every crate it depends on (#640, #673, #675, #691)"
+about = "all 13 crates package and build from their tarballs alone, cargo publish --dry-run passes for all 13, and scripts/crates-publish.sh lists them all, each after every crate it depends on (#640, #673, #675, #691)"
 fix = "keep every file the crate builds from inside its folder (a symlink to a shared file is fine), give a path dependency between them a version, and list a crate in scripts/crates-publish.sh after its shed dependencies"
 budget_secs = 600
 setup = ["rust"]

@@ -145,34 +145,33 @@ pub fn ls(dest: &Path) -> Install {
 }
 
 fn sha256(file: &Path) -> Result<String, String> {
-    let script = "sha256sum \"$1\" 2>/dev/null || shasum -a 256 \"$1\"";
-    let args = [
-        OsString::from("-c"),
-        script.into(),
-        "sh".into(),
-        file.into(),
-    ];
-    let ran = runner::output("sh", args, &[]).map_err(|e| e.to_string())?;
-    let said = String::from_utf8_lossy(&ran.stdout);
-    Ok(said
-        .split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .to_owned())
+    use sha2::{Digest as _, Sha256};
+    use std::fmt::Write as _;
+    use std::io::Read as _;
+
+    let mut f = fs::File::open(file).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 16_384];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(buf.get(..n).unwrap_or_default());
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        write!(hex, "{b:02x}").ok();
+    }
+    Ok(hex)
 }
 
-fn fetch(p: &Stage, signers: Option<&Path>, part: &Path) -> Result<(), RpcError> {
-    let asset = asset(&p.source.tool);
-    let release = match signers {
-        Some(signers) => signed(&p.source, signers, &p.dest)?,
-        None => find(&p.source)?,
-    };
-    let want = release.assets.get(&asset);
-    let want = want.ok_or_else(|| unstaged("asset", format!("SHA256SUMS names no {asset}")))?;
-    let bytes = curl(&url(&p.source, &asset)).map_err(|e| unstaged("download", e))?;
+fn fetch(p: &Stage, asset: &str, want: &str, part: &Path) -> Result<(), RpcError> {
+    let bytes = curl(&url(&p.source, asset)).map_err(|e| unstaged("download", e))?;
     fs::write(part, bytes).map_err(|e| unstaged("download", e))?;
     let got = sha256(part).map_err(|e| unstaged("checksum", e))?;
-    if got != *want {
+    if got != want {
         let why = format!("{asset} is {got:?}, SHA256SUMS says {want}");
         return Err(unstaged("checksum", why));
     }
@@ -190,11 +189,20 @@ pub fn stage_signed(p: &Stage, signers: &Path) -> Result<Install, RpcError> {
 }
 
 fn stage_with(p: &Stage, signers: Option<&Path>) -> Result<Install, RpcError> {
+    let asset = asset(&p.source.tool);
+    let release = match signers {
+        Some(signers) => signed(&p.source, signers, &p.dest)?,
+        None => find(&p.source)?,
+    };
+    let want = release.assets.get(&asset);
+    let want = want.ok_or_else(|| unstaged("asset", format!("SHA256SUMS names no {asset}")))?;
     let new = beside(&p.dest, ".new");
-    if is(&new, &p.build).is_err() {
+    let verified =
+        is(&new, &p.build).is_ok() && sha256(&new).ok().as_deref() == Some(want.as_str());
+    if !verified {
         let part = beside(&p.dest, ".new.part");
         let fetched =
-            fetch(p, signers, &part).and_then(|()| fs::rename(&part, &new).map_err(io(&new)));
+            fetch(p, &asset, want, &part).and_then(|()| fs::rename(&part, &new).map_err(io(&new)));
         if fetched.is_err() {
             fs::remove_file(&part).ok();
         }
@@ -226,4 +234,41 @@ pub fn back(dest: &Path) -> Result<Install, RpcError> {
     }
     fs::rename(&prev, dest).map_err(io(dest))?;
     Ok(ls(dest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn script(path: &Path, said: &str) -> String {
+        fs::write(path, format!("#!/bin/sh\necho '{said}'\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        sha256(path).unwrap()
+    }
+
+    #[test]
+    fn a_staged_new_binary_with_the_right_version_but_the_wrong_checksum_is_fetched_again() {
+        let dir = crate::temp_dir("install-new");
+        let tag = dir.join("releases/v1");
+        fs::create_dir_all(&tag).unwrap();
+        let asset = asset("shed");
+        let sum = script(&tag.join(&asset), "shed 1.0 (good)");
+        fs::write(tag.join("SHA256SUMS"), format!("{sum}  {asset}\n")).unwrap();
+        let dest = dir.join("shed");
+        let new = beside(&dest, ".new");
+        let planted = script(&new, "shed 1.0 (planted)");
+        assert_ne!(planted, sum);
+        let stage = Stage {
+            source: Source {
+                tool: "shed".into(),
+                releases: format!("file://{}", dir.join("releases").display()),
+                tag: "v1".into(),
+            },
+            build: "shed 1.0".into(),
+            dest,
+        };
+        super::stage(&stage).unwrap();
+        assert_eq!(sha256(&new).unwrap(), sum, "the planted .new was replaced");
+        assert!(!beside(&stage.dest, ".new.part").exists());
+    }
 }

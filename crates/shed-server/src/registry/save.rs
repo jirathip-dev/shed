@@ -27,7 +27,7 @@ pub(super) struct Saved {
     #[serde(flatten)]
     pub(super) info: TerminalInfo,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) exited_at: Option<u64>,
+    pub(super) leader: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) recipe: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -36,6 +36,8 @@ pub(super) struct Saved {
     pub(super) notes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) speaks: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) tools: Option<shed_proto::Tools>,
 }
 
 #[derive(Default)]
@@ -93,6 +95,9 @@ pub(crate) async fn keep_saved(registry: Arc<Mutex<Registry>>) {
         let (path, file, generation, closing) = {
             let reg = crate::lock(&registry);
             let saver = &reg.saver;
+            if saver.changes == *saver.written.borrow() && !saver.closing {
+                continue;
+            }
             (
                 reg.path.clone(),
                 reg.state_file(),
@@ -124,31 +129,56 @@ pub(super) fn write_state(path: &Path, file: &StateFile) -> io::Result<()> {
             .create(dir)?;
     }
     let tmp = path.with_extension("json.tmp");
-    let mut f = fs::OpenOptions::new()
+    let f = fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
         .open(&tmp)?;
-    serde_json::to_writer(&mut f, file)?;
-    f.write_all(b"\n")?;
-    f.sync_all()?;
+    let mut w = io::BufWriter::new(f);
+    serde_json::to_writer(&mut w, file)?;
+    w.write_all(b"\n")?;
+    w.flush()?;
+    w.into_inner()?.sync_all()?;
     fs::rename(&tmp, path)
 }
 
 impl Entry {
     fn saved(&self) -> Saved {
-        let mut info = self.info.clone();
-        if let Some(session) = &mut info.session {
-            (session.commands, session.models) = (Vec::new(), Vec::new());
-        }
+        let info = TerminalInfo {
+            session: self.info.session.as_ref().map(|s| shed_proto::AcpSession {
+                id: s.id.clone(),
+                driver: s.driver.clone(),
+                model: s.model.clone(),
+                models: Vec::new(),
+                mode: s.mode.clone(),
+                modes: s.modes.clone(),
+                effort: s.effort.clone(),
+                effort_live: s.effort_live,
+                policy: s.policy,
+                policy_live: s.policy_live,
+                mcp_servers: s.mcp_servers.clone(),
+                commands: Vec::new(),
+                usage: s.usage.clone(),
+                turn_ended: s.turn_ended,
+                cache_lifetime: s.cache_lifetime,
+                cache_likely: s.cache_likely.clone(),
+                ready_ms: s.ready_ms,
+                first_token_ms: s.first_token_ms,
+                stats: s.stats,
+                capabilities: s.capabilities,
+            }),
+            flow: self.flow.kept(),
+            ..self.info.clone()
+        };
         Saved {
             info,
-            exited_at: self.exited_at,
+            leader: self.leader,
             recipe: self.recipe.clone(),
             was: self.was.clone(),
             notes: self.notes.clone(),
             speaks: self.speaks,
+            tools: self.tools.clone(),
         }
     }
 }
@@ -166,7 +196,7 @@ impl Registry {
         self.saver.changed(false);
     }
 
-    pub(super) fn saved<T>(&mut self, value: T) -> T {
+    pub(crate) fn saved<T>(&mut self, value: T) -> T {
         self.saver.changed(true);
         value
     }

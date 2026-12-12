@@ -1,0 +1,9 @@
+about = "Kani proof: a log tail cut mid-character drops only that character's continuation bytes (at most 3) and starts on a whole character; an uncut tail keeps every byte"
+fix = "fix whole in crates/shed-core/src/history.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-core --lib --exact --harness history::laws::a_cut_tail_starts_on_a_whole_character"
+setup = ["rust"]
+paths = ["crates/shed-core/src/history.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-core/src/history.rs"]

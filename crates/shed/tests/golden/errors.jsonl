@@ -11,9 +11,9 @@
 {"jsonrpc":"2.0","id":9,"method":"get","params":{"name":"nope"}}
 {"jsonrpc":"2.0","id":9,"error":{"code":-32002,"message":"NO_SUCH_TERMINAL: nope"}}
 {"jsonrpc":"2.0","id":10,"method":"rm","params":{"name":"build"}}
-{"jsonrpc":"2.0","id":10,"error":{"code":-32004,"message":"STILL_RUNNING: build"}}
+{"jsonrpc":"2.0","id":10,"error":{"code":-32004,"message":"STILL_RUNNING: build is running (run $RUN)","data":{"id":"$RUN","flow":{"state":"running","since":0,"row":"T4"}}}}
 {"jsonrpc":"2.0","id":11,"method":"run","params":{"name":"other","labels":{"role":"rev"},"cwd":"$DIR","cmd":["sleep","100"],"parent":{"name":"build","outlive":true}}}
-{"jsonrpc":"2.0","id":11,"error":{"code":-32003,"message":"NAME_TAKEN: other"}}
+{"jsonrpc":"2.0","id":11,"error":{"code":-32003,"message":"NAME_TAKEN: other is running (run $RUN)","data":{"id":"$RUN","flow":{"state":"running","since":0,"row":"T4"}}}}
 {"jsonrpc":"2.0","id":12,"method":"keys","params":{"name":"build","keys":["hyper"]}}
 {"jsonrpc":"2.0","id":12,"error":{"code":-32602,"message":"INVALID_PARAMS: unknown key: \"hyper\""}}
 {"jsonrpc":"2.0","id":13,"method":"run","params":{"cwd":"$DIR","cmd":[]}}

@@ -84,6 +84,9 @@ pub struct RpcError {
     pub code: i64,
     /// `NAME: detail`, where `NAME` is the [`ErrorCode::name`].
     pub message: String,
+    /// What the refusal found: `NAME_TAKEN`'s and `STILL_RUNNING`'s holder, `{id, flow}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Box<serde_json::Value>>,
 }
 
 impl RpcError {
@@ -93,7 +96,15 @@ impl RpcError {
         Self {
             code: code.code(),
             message: format!("{}: {detail}", code.name()),
+            data: None,
         }
+    }
+
+    /// The same error, carrying `data`.
+    #[must_use]
+    pub fn with_data(self, data: serde_json::Value) -> Self {
+        let data = Some(Box::new(data));
+        Self { data, ..self }
     }
 
     /// The protocol refusal: `SHED_VERSION: client <sha> protocol <a>-<b> / server <sha> protocol <c>-<d>; update the <side>`.
@@ -220,6 +231,34 @@ impl Hello {
             "shed" => build.to_owned(),
             "" => format!("unnamed {build}"),
             product => format!("{product} {build}"),
+        }
+    }
+}
+
+#[cfg(kani)]
+mod laws {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn hello_answers_inside_both_ranges() {
+        let (protocol, oldest): (u32, Option<u32>) = (kani::any(), kani::any());
+        let shed: bool = kani::any();
+        let client = Hello {
+            product: if shed { "shed" } else { "other" }.to_owned(),
+            protocol,
+            oldest,
+            ..Hello::ours()
+        };
+        let low = oldest.unwrap_or(protocol);
+        let overlap = shed && low <= PROTOCOL && OLDEST_PROTOCOL <= protocol;
+        assert_eq!(client.compatible(), overlap);
+        if overlap {
+            let answer = Hello::answer(&client);
+            assert!(answer.compatible());
+            assert_eq!(answer.protocol, protocol.min(PROTOCOL));
+            assert!(OLDEST_PROTOCOL <= answer.protocol && answer.protocol <= PROTOCOL);
+            assert!(low > protocol || low <= answer.protocol);
         }
     }
 }

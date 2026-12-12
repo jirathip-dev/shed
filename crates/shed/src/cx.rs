@@ -165,8 +165,12 @@ pub fn connect(
     autostart: Option<bool>,
     deadline: Option<Duration>,
 ) -> anyhow::Result<Conn> {
-    let dial = UnixStream::connect(&paths.socket);
-    match dial.and_then(|s| s.set_read_timeout(deadline).map(|()| s)) {
+    let dial = || {
+        let stream = UnixStream::connect(&paths.socket)?;
+        stream.set_read_timeout(deadline)?;
+        Ok::<_, io::Error>(stream)
+    };
+    match dial() {
         Err(e)
             if matches!(
                 e.kind(),
@@ -176,13 +180,15 @@ pub fn connect(
             if autostart == Some(true) {
                 let started = start_server(paths, dir);
                 for _ in 0..50 {
-                    if let Ok(client) = Conn::connect(&paths.socket) {
+                    if let Ok(stream) = dial()
+                        && let Ok(client) = Conn::over(stream)
+                    {
                         return Ok(client);
                     }
                     shed_server::clock::sleep(Duration::from_millis(100));
                 }
                 started?;
-                return Ok(Conn::connect(&paths.socket)?);
+                return Ok(Conn::over(dial()?)?);
             }
             let hint = if autostart.is_some() {
                 " (or pass --autostart)"

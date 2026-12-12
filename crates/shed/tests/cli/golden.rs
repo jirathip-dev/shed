@@ -5,22 +5,6 @@ use std::process::Output;
 use crate::common::{Server, eventually, temp_dir};
 use crate::{SHED, shed_in, stdout};
 
-fn zero_pids(s: &str) -> String {
-    let mut out = String::new();
-    let mut rest = s;
-    while let Some(at) = rest.find("\"pid\":") {
-        let (head, tail) = rest.split_at(at + 6);
-        out.push_str(head);
-        let spaces = tail.len() - tail.trim_start_matches(' ').len();
-        let (gap, tail) = tail.split_at(spaces);
-        out.push_str(gap);
-        let digits = tail.len() - tail.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        out.push_str(if digits > 0 { "0" } else { "" });
-        rest = &tail[digits..];
-    }
-    out + rest
-}
-
 struct Transcript {
     dir: PathBuf,
     text: String,
@@ -43,7 +27,7 @@ impl Transcript {
             write!(text, "[exit {code}] {err}").expect("write to a String");
         }
         let text = text.replace(SHED, "shed").replace(dir, "$DIR");
-        self.text.push_str(&zero_pids(&text));
+        self.text.push_str(&crate::steady::steady(&text));
         out
     }
 

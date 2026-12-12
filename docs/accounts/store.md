@@ -10,7 +10,7 @@ accounts/
   <provider>/<name>.token    a setup token (0600); shed refuses to read one at any wider mode
 ```
 
-`<provider>` is a record's `agent` name and needs a `config_dir_var`; `<name>` is `[a-z0-9-]+`. The name
+`<provider>` is a record's `agent` name and needs a `config_dir_var` or a `balance` probe; `<name>` is `[a-z0-9-]+`. The name
 `default` is reserved: it is the CLI's own default folder (no variable set) and has no folder here.
 
 | method | what it does |

@@ -5,7 +5,7 @@
       "supportsImages": true,
       "quotaInfo": {
         "remainingFraction": 0.6,
-        "resetTime": "2026-12-10T15:00:00Z"
+        "resetTime": "2099-12-10T15:00:00Z"
       },
       "model": "MODEL_PLACEHOLDER_M7"
     },
@@ -13,7 +13,7 @@
       "displayName": "Gemini 3 Flash",
       "quotaInfo": {
         "remainingFraction": 0.95,
-        "resetTime": "2026-12-10T15:00:00Z"
+        "resetTime": "2099-12-10T15:00:00Z"
       },
       "model": "MODEL_PLACEHOLDER_M18"
     },
@@ -21,7 +21,7 @@
       "displayName": "Claude Sonnet 4.5",
       "quotaInfo": {
         "remainingFraction": 0.25,
-        "resetTime": "2026-12-10T17:00:00Z"
+        "resetTime": "2099-12-10T17:00:00Z"
       },
       "model": "MODEL_CLAUDE_4_5_SONNET"
     },

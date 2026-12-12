@@ -1,5 +1,6 @@
 mod beat;
 mod login;
+mod moves;
 mod usage;
 
 use std::collections::BTreeSet;
@@ -11,10 +12,11 @@ use shed_core::clock;
 
 pub(crate) use beat::{beat, noted, reported};
 pub(crate) use login::{answer, login};
+pub(crate) use moves::moves;
 pub(crate) use usage::{quota, spent};
 
 use crate::call::{Call, blocking};
-use crate::proto::{Account, ErrorCode, Provider, RpcError, State};
+use crate::proto::{Account, ErrorCode, Provider, RpcError};
 use crate::registry::Registry;
 use crate::{lock, providers};
 
@@ -50,9 +52,26 @@ pub(crate) fn records_in(dir: &Path) -> Vec<Provider> {
     held.cloned().collect()
 }
 
+pub(crate) fn flowed(reg: &Registry, provider: &Provider, accounts: Vec<Account>) -> Vec<Account> {
+    let runs = reg.run_counts(&provider.id);
+    let mut all: Vec<_> = (accounts.into_iter())
+        .map(|account| Account {
+            runs: runs.get(account.name.as_str()).copied().unwrap_or(0),
+            ..account
+        })
+        .collect();
+    crate::flows::account::read(reg, &mut all, clock::unix_now());
+    all
+}
+
 pub(crate) fn listed(reg: &Registry, provider: &Provider, accounts: Vec<Account>) -> Vec<Account> {
-    let mut shown: Vec<_> = (accounts.into_iter())
-        .map(|a| self::shown(reg, &provider.id, a))
+    let month = check::month();
+    let mut shown: Vec<_> = (flowed(reg, provider, accounts).into_iter())
+        .map(|account| Account {
+            login: login_running(reg, &account.provider, &account.name),
+            spend: account.spend.filter(|s| s.month == month),
+            ..account
+        })
         .collect();
     let now = clock::unix_now();
     choice::rank(&mut shown, now);
@@ -72,15 +91,18 @@ pub(crate) fn listed(reg: &Registry, provider: &Provider, accounts: Vec<Account>
 
 pub(crate) fn login_running(reg: &Registry, provider: &str, name: &str) -> Option<String> {
     let terminal = store::login_terminal(provider, name);
-    let running = reg.get(&terminal).is_ok_and(|t| t.state == State::Running);
+    let running = reg.get(&terminal).is_ok_and(|t| t.live());
     running.then_some(terminal)
 }
 
 pub(crate) fn shown(reg: &Registry, id: &str, account: Account) -> Account {
-    Account {
+    let mut one = [Account {
         login: login_running(reg, &account.provider, &account.name),
         runs: reg.runs(id, &account.name),
         spend: account.spend.filter(|s| s.month == check::month()),
         ..account
-    }
+    }];
+    crate::flows::account::read(reg, &mut one, clock::unix_now());
+    let [account] = one;
+    account
 }

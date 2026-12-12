@@ -82,10 +82,26 @@ impl Registry {
                 return Ok(read);
             }
             let (before, after) = (p.before.unwrap_or(u64::MAX), p.since.map_or(0, |c| c.seq));
-            let lines = (file.lines().zip(1..)).filter(|&(_, seq)| after < seq && seq < before);
-            let parsed = lines.filter_map(|(l, seq)| Some((seq, serde_json::from_str(l).ok()?)));
-            read.events = parsed.map(|(seq, kind)| Logged { seq, kind }).collect();
-            (read.events).drain(..read.events.len().saturating_sub(p.n.unwrap_or(usize::MAX)));
+            let limit = p.n.unwrap_or(usize::MAX);
+            if limit > 0 {
+                let raw: Vec<(u64, &str)> = file
+                    .lines()
+                    .zip(1..)
+                    .filter(|&(_, seq)| after < seq && seq < before)
+                    .map(|(l, seq)| (seq, l))
+                    .collect();
+                let mut events = Vec::with_capacity(raw.len().min(limit));
+                for (seq, line) in raw.into_iter().rev() {
+                    if let Ok(kind) = serde_json::from_str(line) {
+                        events.push(Logged { seq, kind });
+                        if events.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+                events.reverse();
+                read.events = events;
+            }
             Ok(read)
         };
         Ok(read)
@@ -113,8 +129,8 @@ impl Registry {
         Ok(())
     }
 
-    pub(crate) fn send(&self, mut p: SendParams) -> Result<Input, RpcError> {
-        let term = Arc::clone(self.live(&p.name)?);
+    pub(crate) fn send(&mut self, mut p: SendParams) -> Result<Input, RpcError> {
+        let term = self.input(&p.name)?;
         self.with_attachments(&mut p)?;
         let entry = self.entry(&p.name)?;
         if entry.info.acp.is_some() {
@@ -136,22 +152,22 @@ impl Registry {
         })
     }
 
-    pub(crate) fn typed(&self, mut p: SendParams) -> Result<Input, RpcError> {
-        let term = Arc::clone(self.live(&p.name)?);
+    pub(crate) fn typed(&mut self, mut p: SendParams) -> Result<Input, RpcError> {
+        let term = self.input(&p.name)?;
         self.with_attachments(&mut p)?;
         let draft = Arc::clone(&self.entry(&p.name)?.draft);
         Ok(Input::Typed(term, p.text.into_bytes(), draft))
     }
 
-    pub(crate) fn keys(&self, p: &KeysParams, person: bool) -> Result<Input, RpcError> {
-        let term = self.live(&p.name)?;
+    pub(crate) fn keys(&mut self, p: &KeysParams, person: bool) -> Result<Input, RpcError> {
+        let term = self.input(&p.name)?;
         let bytes = p
             .keys
             .iter()
             .map(|k| shed_core::keys::encode(k))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
-        let (term, bytes) = (Arc::clone(term), bytes.concat());
+        let bytes = bytes.concat();
         Ok(if person {
             Input::Typed(term, bytes, Arc::clone(&self.entry(&p.name)?.draft))
         } else {

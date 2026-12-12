@@ -11,6 +11,8 @@ mod resources;
 mod serve;
 mod skill;
 mod state;
+#[path = "../common/steady.rs"]
+mod steady;
 mod wait;
 
 use std::path::Path;

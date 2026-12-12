@@ -96,6 +96,15 @@ impl Terminal {
         })
     }
 
+    /// Whether the silence-idle timer has fired with no explicit report set.
+    #[must_use]
+    pub fn idle_due(&self) -> bool {
+        self.watch
+            .borrow()
+            .idle_at()
+            .is_some_and(|at| crate::clock::now() >= at)
+    }
+
     /// The records the program reported with an `id`, least recently updated first.
     #[must_use]
     pub fn records(&self) -> Vec<Report> {

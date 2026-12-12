@@ -35,11 +35,10 @@ fn a_terminal_replaced_under_the_same_name_gets_the_messages() {
     let kinds: Vec<String> = BufReader::new(events)
         .lines()
         .skip(2)
+        .map(|l| -> Value { serde_json::from_str(&l.expect("an event")).expect("json") })
+        .filter(|v| v["event"] != "flow")
         .take(3)
-        .map(|l| {
-            let v: Value = serde_json::from_str(&l.expect("an event")).expect("json");
-            format!("{} {}", v["event"].as_str().unwrap_or_default(), v["name"])
-        })
+        .map(|v| format!("{} {}", v["event"].as_str().unwrap_or_default(), v["name"]))
         .collect();
     assert_eq!(
         kinds,

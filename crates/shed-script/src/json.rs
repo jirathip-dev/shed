@@ -3,8 +3,9 @@ use std::sync::Arc;
 use serde_json::Value as Json;
 
 use crate::Host;
+use crate::builtins::arg;
 use crate::value::{Cell, Value};
-use crate::vm::{Done, Flow, Run, number_text};
+use crate::vm::{Done, Flow, Run, number_text, safe_i64, write_number};
 
 const DEPTH: usize = 200;
 
@@ -32,8 +33,8 @@ impl<H: Host> Run<'_, H> {
             Value::Null => Json::Null,
             Value::Bool(b) => Json::Bool(b),
             Value::Number(x) if x.is_finite() => {
-                if x.fract() == 0.0 && x.abs() <= 9_007_199_254_740_992.0 {
-                    number_text(x).parse::<i64>().map_or(Json::Null, Json::from)
+                if let Some(n) = safe_i64(x) {
+                    Json::from(n)
                 } else {
                     serde_json::Number::from_f64(x).map_or(Json::Null, Json::Number)
                 }
@@ -60,7 +61,7 @@ impl<H: Host> Run<'_, H> {
                         .collect::<Result<_, String>>()?,
                 ),
                 Some(Cell::Object(fields)) => {
-                    let mut map = serde_json::Map::new();
+                    let mut map = serde_json::Map::with_capacity(fields.len());
                     for (key, v) in fields {
                         let path = format!("{path}.{key}");
                         if let Some(v) = self.to_json(*v, &path, depth + 1, lenient)? {
@@ -103,26 +104,26 @@ impl<H: Host> Run<'_, H> {
         })
     }
 
-    pub(crate) fn json_call(&mut self, name: &str, args: &[Value]) -> Done<Value> {
-        let arg = |at: usize| args.get(at).copied().unwrap_or(Value::Undefined);
-        if name == "parse" {
-            let text = self
-                .str(arg(0))
-                .map(str::to_owned)
-                .ok_or_else(|| Flow::Error("TypeError", "JSON.parse takes a string".into()))?;
-            self.room(text.len())?;
-            self.touch(text.len() / 64)?;
-            let json = serde_json::from_str(&text)
-                .map_err(|e| Flow::Error("SyntaxError", format!("JSON.parse: {e}")))?;
-            return self.json_value(&json);
-        }
-        if !matches!(arg(1), Value::Undefined | Value::Null) {
+    pub(crate) fn json_parse(&mut self, args: &[Value]) -> Done<Value> {
+        let Some(len) = self.str(arg(args, 0)).map(str::len) else {
+            return Err(Flow::Error("TypeError", "JSON.parse takes a string".into()));
+        };
+        self.room(len)?;
+        self.touch(len / 64)?;
+        let text = self.str(arg(args, 0)).unwrap_or("");
+        let json = serde_json::from_str(text)
+            .map_err(|e| Flow::Error("SyntaxError", format!("JSON.parse: {e}")))?;
+        self.json_value(&json)
+    }
+
+    pub(crate) fn json_stringify(&mut self, args: &[Value]) -> Done<Value> {
+        if !matches!(arg(args, 1), Value::Undefined | Value::Null) {
             return Err(Flow::Error(
                 "TypeError",
                 "JSON.stringify takes no replacer: pass null, and map the value first".into(),
             ));
         }
-        let indent = match (arg(2), self.str(arg(2))) {
+        let indent = match (arg(args, 2), self.str(arg(args, 2))) {
             (Value::Number(n), _) => {
                 " ".repeat(crate::vm::index(n.clamp(0.0, 10.0).trunc()).unwrap_or(0))
             }
@@ -130,7 +131,7 @@ impl<H: Host> Run<'_, H> {
             _ => String::new(),
         };
         let json = self
-            .to_json(arg(0), "the value", 0, true)
+            .to_json(arg(args, 0), "the value", 0, true)
             .map_err(|m| Flow::Error("TypeError", m))?;
         match json {
             Some(json) => {
@@ -149,36 +150,90 @@ pub(crate) fn write(json: &Json, indent: &str) -> String {
     out
 }
 
+fn write_line(out: &mut String, indent: &str, depth: usize) {
+    if !indent.is_empty() {
+        out.push('\n');
+        for _ in 0..depth {
+            out.push_str(indent);
+        }
+    }
+}
+
+fn write_json_str(out: &mut String, s: &str) {
+    out.push('"');
+    let mut start = 0;
+    for (at, b) in s.bytes().enumerate() {
+        let esc = match b {
+            b'"' => Some("\\\""),
+            b'\\' => Some("\\\\"),
+            0x08 => Some("\\b"),
+            0x0c => Some("\\f"),
+            b'\n' => Some("\\n"),
+            b'\r' => Some("\\r"),
+            b'\t' => Some("\\t"),
+            0x00..=0x1f => None,
+            _ => continue,
+        };
+        if let Some(chunk) = s.get(start..at) {
+            out.push_str(chunk);
+        }
+        if let Some(seq) = esc {
+            out.push_str(seq);
+        } else {
+            const HEX: [u8; 16] = *b"0123456789abcdef";
+            out.push_str("\\u00");
+            let hi = HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+            let lo = HEX.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+            out.push(char::from(hi));
+            out.push(char::from(lo));
+        }
+        start = at + 1;
+    }
+    if let Some(rest) = s.get(start..) {
+        out.push_str(rest);
+    }
+    out.push('"');
+}
+
 fn put(out: &mut String, json: &Json, indent: &str, depth: usize) {
-    let (open, close, items): (char, char, Vec<(Option<&String>, &Json)>) = match json {
-        Json::Array(items) => ('[', ']', items.iter().map(|v| (None, v)).collect()),
-        Json::Object(map) => ('{', '}', map.iter().map(|(k, v)| (Some(k), v)).collect()),
-        Json::Number(n) => return out.push_str(&number_text(n.as_f64().unwrap_or(0.0))),
-        other => return out.push_str(&other.to_string()),
-    };
-    out.push(open);
-    let line = |out: &mut String, depth: usize| {
-        if !indent.is_empty() {
-            out.push('\n');
-            out.push_str(&indent.repeat(depth));
-        }
-    };
-    for (at, (key, v)) in items.iter().enumerate() {
-        if at > 0 {
-            out.push(',');
-        }
-        line(out, depth + 1);
-        if let Some(key) = key {
-            out.push_str(&Json::String((*key).clone()).to_string());
-            out.push(':');
-            if !indent.is_empty() {
-                out.push(' ');
+    match json {
+        Json::Null => out.push_str("null"),
+        Json::Bool(true) => out.push_str("true"),
+        Json::Bool(false) => out.push_str("false"),
+        Json::Number(n) => write_number(out, n.as_f64().unwrap_or(0.0)),
+        Json::String(s) => write_json_str(out, s),
+        Json::Array(items) => {
+            out.push('[');
+            for (at, v) in items.iter().enumerate() {
+                if at > 0 {
+                    out.push(',');
+                }
+                write_line(out, indent, depth + 1);
+                put(out, v, indent, depth + 1);
             }
+            if !items.is_empty() {
+                write_line(out, indent, depth);
+            }
+            out.push(']');
         }
-        put(out, v, indent, depth + 1);
+        Json::Object(map) => {
+            out.push('{');
+            for (at, (key, v)) in map.iter().enumerate() {
+                if at > 0 {
+                    out.push(',');
+                }
+                write_line(out, indent, depth + 1);
+                write_json_str(out, key);
+                out.push(':');
+                if !indent.is_empty() {
+                    out.push(' ');
+                }
+                put(out, v, indent, depth + 1);
+            }
+            if !map.is_empty() {
+                write_line(out, indent, depth);
+            }
+            out.push('}');
+        }
     }
-    if !items.is_empty() {
-        line(out, depth);
-    }
-    out.push(close);
 }

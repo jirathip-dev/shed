@@ -2,7 +2,7 @@ use super::Registry;
 use crate::input::Input;
 use shed_accounts::store::DEFAULT;
 use shed_proto::{
-    Applied, ErrorCode, ModeParams, ModelParams, Provider, RpcError, SetParams, Setting, State,
+    Applied, ErrorCode, ModeParams, ModelParams, Provider, RpcError, SetParams, Setting,
 };
 use std::sync::Arc;
 
@@ -97,7 +97,7 @@ impl Registry {
             let lane = info.acp.as_deref() == Some(provider.id.as_str());
             let on = info.account.clone().unwrap_or_else(|| DEFAULT.to_owned());
             let why = match &entry.term {
-                _ if info.state != State::Running || !lane => continue,
+                _ if !info.live() || !lane => continue,
                 _ if provider.session_files.is_empty() => "no session files to copy".to_owned(),
                 _ if on == to => format!("already on {to}"),
                 _ if on != DEFAULT && !info.auto => format!("on named account {on}"),

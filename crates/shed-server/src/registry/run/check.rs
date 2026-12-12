@@ -5,12 +5,19 @@ fn bad(what: &str) -> RpcError {
 }
 
 pub(super) fn options(p: &RunParams) -> Result<(), RpcError> {
+    let id = |id: &String| id.len() <= 64 && super::name::valid_name(id);
+    if !p.id.as_ref().is_none_or(id) {
+        return Err(bad("id must match [A-Za-z0-9._-]{1,64}"));
+    }
     if p.warm && (p.acp.is_none() || p.resume.is_some() || !p.env.is_empty() || p.sandbox.is_some())
     {
         return Err(bad("warm needs acp and takes no resume, env or sandbox"));
     }
     if p.acp.is_none() && (p.model.is_some() || p.effort.is_some()) {
         return Err(bad("model and effort need acp"));
+    }
+    if p.tools.is_some() && (p.acp.is_none() || p.warm || !p.mcp_servers.is_empty()) {
+        return Err(bad("tools need acp and take no warm or mcp_servers"));
     }
     Ok(())
 }

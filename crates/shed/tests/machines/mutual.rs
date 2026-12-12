@@ -66,8 +66,6 @@ fn mutual_links_go_one_hop_and_neither_side_loops() {
             &format!("exec '{SHED}' --dir '{}' \"$@\"\n", home.display()),
         );
     }
-    shed(&root, "a", &["machine", "add", "b", "b.example"]);
-    shed(&root, "b", &["machine", "add", "a", "a.example"]);
     let path = format!(
         "{}:{}",
         root.join("bin").display(),
@@ -76,12 +74,15 @@ fn mutual_links_go_one_hop_and_neither_side_loops() {
     let env = [("PATH", path.as_str())];
     let _a = Server::with_env(&root.join("a"), "3600", &env);
     let _b = Server::with_env(&root.join("b"), "3600", &env);
+    shed(&root, "a", &["machine", "add", "b", "b.example"]);
+    shed(&root, "b", &["machine", "add", "a", "a.example"]);
     common::eventually("both links up", || {
-        link(&root, "a", "b")["state"] == "up" && link(&root, "b", "a")["state"] == "up"
+        link(&root, "a", "b")["flow"]["state"] == "up"
+            && link(&root, "b", "a")["flow"]["state"] == "up"
     });
     let since = [
-        link(&root, "a", "b")["since"].clone(),
-        link(&root, "b", "a")["since"].clone(),
+        link(&root, "a", "b")["flow"]["since"].clone(),
+        link(&root, "b", "a")["flow"]["since"].clone(),
     ];
 
     shed(&root, "a", &["run", "--name", "lane", "--", "sleep", "100"]);
@@ -105,7 +106,7 @@ fn mutual_links_go_one_hop_and_neither_side_loops() {
     let after = [link(&root, "a", "b"), link(&root, "b", "a")];
     for (link, since) in after.iter().zip(&since) {
         assert_eq!(
-            (&link["state"], &link["since"]),
+            (&link["flow"]["state"], &link["flow"]["since"]),
             (&"up".into(), since),
             "no cut: {link}"
         );

@@ -4,7 +4,7 @@ use std::mem;
 use serde_json::Value as Json;
 
 use crate::ast::Pos;
-use crate::builtins::{self, arg};
+use crate::builtins::{BuiltinId, arg};
 use crate::value::{Cell, Frame, Handle, SLOT, Settled, Task, Value, Waiter};
 use crate::vm::{Done, Flow, Limit, Run, full, type_error};
 use crate::{Host, HostError, ScriptError};
@@ -39,6 +39,17 @@ impl<H: Host> Run<'_, H> {
     }
 
     fn finish(&mut self) {
+        for &(promise, pos) in &self.unhandled {
+            if let Some(Cell::Promise {
+                state: Settled::Rejected(thrown),
+                ..
+            }) = self.heap.get(promise)
+            {
+                let thrown = *thrown;
+                self.done = Some(Err(self.uncaught(thrown, pos)));
+                return;
+            }
+        }
         let pos = self.result_pos;
         let error = |name: &str, message| ScriptError {
             name: name.into(),
@@ -96,33 +107,45 @@ impl<H: Host> Run<'_, H> {
             .map_err(full)
     }
 
+    pub(crate) fn handle_promise(&mut self, promise: Handle) {
+        if !self.unhandled.is_empty() {
+            self.unhandled.retain(|(h, _)| *h != promise);
+        }
+    }
+
     pub(crate) fn end_task(&mut self, outcome: Settled) {
+        let pos = self.pos();
         if self.promise == self.main {
-            self.result_pos = self.pos();
+            self.result_pos = pos;
             if let Settled::Rejected(thrown) = outcome {
-                return self.fail(thrown, self.result_pos);
+                return self.fail(thrown, pos);
             }
         }
         self.frames.clear();
         self.stack.clear();
         self.handlers.clear();
-        self.wake(Waiter::Adopt(self.promise), outcome);
+        self.wake_at(Waiter::Adopt(self.promise), outcome, pos);
     }
 
     fn park(&mut self, keep: usize) -> Done<Handle> {
+        let keep = keep.min(self.stack.len());
+        let bytes = 32_usize.saturating_add(
+            keep.saturating_add(self.frames.len())
+                .saturating_add(self.handlers.len())
+                .saturating_mul(SLOT),
+        );
+        self.heap.fits(bytes).map_err(full)?;
+        self.stack.truncate(keep);
         let task = Task {
-            frames: self.frames.clone(),
-            stack: self.stack.get(..keep).unwrap_or_default().to_vec(),
-            handlers: self.handlers.clone(),
+            frames: mem::take(&mut self.frames),
+            stack: mem::take(&mut self.stack),
+            handlers: mem::take(&mut self.handlers),
             promise: Some(self.promise),
         };
         let task = self.heap.alloc(Cell::Task(Box::new(task))).map_err(full)?;
         if self.promise == self.main {
             self.main_task = Some(task);
         }
-        self.frames.clear();
-        self.stack.clear();
-        self.handlers.clear();
         Ok(task)
     }
 
@@ -146,6 +169,9 @@ impl<H: Host> Run<'_, H> {
             _ => Settled::Fulfilled(v),
         };
         let task = self.park(self.stack.len().saturating_sub(1))?;
+        if let Value::Ref(p) = v {
+            self.handle_promise(p);
+        }
         match (state, v) {
             (Settled::Pending, Value::Ref(p)) => self.wait_on(p, Waiter::Task(task)),
             (outcome, _) => self.ready.push_back((task, outcome)),
@@ -184,7 +210,7 @@ impl<H: Host> Run<'_, H> {
         }
     }
 
-    pub(crate) fn wake(&mut self, waiter: Waiter, outcome: Settled) {
+    pub(crate) fn wake_at(&mut self, waiter: Waiter, outcome: Settled, pos: Pos) {
         let mut work = VecDeque::from([(waiter, outcome)]);
         while let Some((waiter, mut outcome)) = work.pop_front() {
             let p = match waiter {
@@ -218,7 +244,10 @@ impl<H: Host> Run<'_, H> {
             {
                 match *state {
                     Settled::Pending => waiters.push(Waiter::Adopt(p)),
-                    settled => work.push_back((Waiter::Adopt(p), settled)),
+                    settled => {
+                        self.handle_promise(q);
+                        work.push_back((Waiter::Adopt(p), settled));
+                    }
                 }
                 continue;
             }
@@ -230,19 +259,21 @@ impl<H: Host> Run<'_, H> {
             }
             *state = outcome;
             let waiters = mem::take(waiters);
-            if p == self.main
-                && let Settled::Rejected(thrown) = outcome
-            {
-                self.fail(thrown, self.pos());
+            if let Settled::Rejected(thrown) = outcome {
+                if p == self.main {
+                    self.fail(thrown, pos);
+                } else if waiters.is_empty() {
+                    self.unhandled.push((p, pos));
+                }
             }
             work.extend(waiters.into_iter().map(|w| (w, outcome)));
         }
     }
 
-    pub(crate) fn host_path(&self, v: Value) -> Option<String> {
+    pub(crate) fn host_path(&self, v: Value) -> Option<&str> {
         match (v, self.cell(v)) {
-            (Value::Native(b), _) if builtins::names(b) == ("", "shed") => Some(String::new()),
-            (_, Some(Cell::HostPath(path))) => Some(path.to_string()),
+            (Value::Native(b), _) if b.id == BuiltinId::Shed => Some(""),
+            (_, Some(Cell::HostPath(path))) => Some(path),
             _ => None,
         }
     }
@@ -285,7 +316,7 @@ impl<H: Host> Run<'_, H> {
                 {
                     self.fail(thrown, asked.pos);
                 }
-                self.wake(Waiter::Adopt(asked.promise), outcome);
+                self.wake_at(Waiter::Adopt(asked.promise), outcome, asked.pos);
             }
             Err(Flow::Limit(limit)) => self.stop(limit),
             Err(_) => {
@@ -328,26 +359,32 @@ impl<H: Host> Run<'_, H> {
         ]))
     }
 
-    pub(crate) fn promise_static(&mut self, name: &str, args: &[Value]) -> Done<Value> {
+    pub(crate) fn promise_static(&mut self, id: BuiltinId, args: &[Value]) -> Done<Value> {
         let v = arg(args, 0);
         let state = |run: &Self, v: Value| match run.cell(v) {
             Some(Cell::Promise { state, .. }) => Some(*state),
             _ => None,
         };
-        match name {
-            "resolve" if state(self, v).is_some() => return Ok(v),
-            "resolve" | "reject" => {
+        let pos = self.pos();
+        match id {
+            BuiltinId::PromiseResolve if state(self, v).is_some() => return Ok(v),
+            BuiltinId::PromiseResolve | BuiltinId::PromiseReject => {
                 let p = self.promise_cell(0)?;
-                let outcome = if name == "reject" {
+                let outcome = if id == BuiltinId::PromiseReject {
                     Settled::Rejected(v)
                 } else {
                     Settled::Fulfilled(v)
                 };
-                self.wake(Waiter::Adopt(p), outcome);
+                self.wake_at(Waiter::Adopt(p), outcome, pos);
                 return Ok(Value::Ref(p));
             }
             _ => {}
         }
+        let name = if id == BuiltinId::PromiseAll {
+            "all"
+        } else {
+            "race"
+        };
         let Some(Cell::Array(items)) = self.cell(v) else {
             return type_error(format!(
                 "Promise.{name} takes an array of promises, not {}",
@@ -356,8 +393,8 @@ impl<H: Host> Run<'_, H> {
         };
         let items = items.clone();
         let p = self.promise_cell(items.len())?;
-        let array = match name {
-            "all" => Some(
+        let array = match id {
+            BuiltinId::PromiseAll => Some(
                 self.heap
                     .alloc(Cell::Array(vec![Value::Undefined; items.len()]))
                     .map_err(full)?,
@@ -365,14 +402,17 @@ impl<H: Host> Run<'_, H> {
             _ => None,
         };
         if let (Some(array), true) = (array, items.is_empty()) {
-            self.wake(Waiter::Adopt(p), Settled::Fulfilled(Value::Ref(array)));
+            self.wake_at(Waiter::Adopt(p), Settled::Fulfilled(Value::Ref(array)), pos);
         }
         for (at, item) in items.into_iter().enumerate() {
             let waiter = array.map_or(Waiter::Race(p), |a| Waiter::All(p, a, at));
+            if let Value::Ref(q) = item {
+                self.handle_promise(q);
+            }
             match (item, state(self, item)) {
                 (Value::Ref(q), Some(Settled::Pending)) => self.wait_on(q, waiter),
-                (_, Some(settled)) => self.wake(waiter, settled),
-                (_, None) => self.wake(waiter, Settled::Fulfilled(item)),
+                (_, Some(settled)) => self.wake_at(waiter, settled, pos),
+                (_, None) => self.wake_at(waiter, Settled::Fulfilled(item), pos),
             }
         }
         Ok(Value::Ref(p))

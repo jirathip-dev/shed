@@ -1,5 +1,6 @@
 about = "the CLI timing report (soft target: a non-waiting call under 20 ms) and the history throughput report, reported only"
 fix = "fix the report test the log names"
+when = "nightly"
 budget_secs = 300
 setup = ["rust"]
 paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]

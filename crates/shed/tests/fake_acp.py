@@ -21,7 +21,7 @@ of sess-1 (lanes sharing a folder then have their own transcripts), and session/
 
 `--mcp FILE` is the JSON list of MCP servers session/new and session/load must get (default none);
 each entry is checked against ACP's stdio, http and sse shapes. `--mcp-caps http,sse` advertises
-those `mcpCapabilities`.
+those `mcpCapabilities`. `--mcp-any` takes any list of those shapes and keeps it in `SERVERS`.
 
 `--prompt-caps image,audio,embeddedContext` advertises those `promptCapabilities`; session/prompt must
 start with a text block and carry no block of a kind not advertised. The prompt's blocks are in `BLOCKS`.
@@ -55,8 +55,7 @@ META = json.load(open(sys.argv[sys.argv.index("--meta") + 1])) if "--meta" in sy
 CAPS = sys.argv[sys.argv.index("--mcp-caps") + 1].split(",") if "--mcp-caps" in sys.argv else []
 PROMPT_CAPS = sys.argv[sys.argv.index("--prompt-caps") + 1].split(",") if "--prompt-caps" in sys.argv else []
 NEEDS = {"image": "image", "audio": "audio", "resource": "embeddedContext", "resource_link": None, "text": None}
-BLOCKS = []
-KEPT = []
+BLOCKS, SERVERS, KEPT = [], [], []
 CANNED = "--canned" in sys.argv
 REPLAY = sys.argv[sys.argv.index("--replay") + 1] if "--replay" in sys.argv else None
 SESSIONS = "--sessions" in sys.argv
@@ -99,7 +98,8 @@ def check_mcp(method, servers):
             check(kind in CAPS, f"{method}: {kind} server not advertised")
             check(isinstance(s.get("url"), str) and pairs(s.get("headers")),
                   f"{method}: {kind} server: {s}")
-    check(servers == MCP, f"{method}: mcpServers {servers} != {MCP}")
+    SERVERS[:] = servers
+    check("--mcp-any" in sys.argv or servers == MCP, f"{method}: mcpServers {servers} != {MCP}")
 
 
 def check_keys(method, params, keys):

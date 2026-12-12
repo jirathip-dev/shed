@@ -25,10 +25,20 @@ pub enum Policy {
 /// `run` params.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is an independent switch of the run"
+)]
 pub struct RunParams {
     /// The terminal's name, unique per server; `[A-Za-z0-9._-]+`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The run's id, `[A-Za-z0-9._-]{1,64}`: the same id again answers the same run, so a retry never starts a second; default one shed makes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Take the name from a holder that is `exited` or `gone`, in the same call; a live holder is still `NAME_TAKEN`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replace: bool,
     /// Labels, `k=v`.
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
@@ -72,6 +82,11 @@ pub struct RunParams {
     /// `{type: "http" | "sse", name, url, headers}`. Kept in memory only; send them again to resume.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_servers: Vec<Value>,
+    /// ACP: the MCP servers and CLIs the agent needs (`tools.check`'s list): shed gives each server in the agent's
+    /// own form, through `shed mcp proxy` where needed, and refuses `TOOLS_MISSING` when one cannot load; not with
+    /// `mcp_servers`. Kept in memory and the state file, never a key's value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<crate::Tools>,
     /// ACP: the session's options, sent unchanged as `_meta` on `session/new` and `session/load`;
     /// which keys exist is the agent's business. Callers set it per run.
     #[serde(default, skip_serializing_if = "Option::is_none")]

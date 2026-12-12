@@ -147,17 +147,24 @@ impl Terminal {
         let reader = std::thread::spawn(move || {
             let (screen, outputs) = (Arc::clone(&sink), Arc::clone(&subs));
             let watch = Arc::clone(&watcher);
-            let (logs, logger) = stage(move |rx: Receiver<Vec<u8>>| {
-                let mut log = log;
-                batches(&rx).try_for_each(|bytes| log.as_mut()?.append(&bytes).ok())
-            });
+            let (logs, logger) = match log {
+                Some(mut log) => {
+                    let (tx, handle) = stage(move |rx: Receiver<Vec<u8>>| {
+                        batches(&rx).try_for_each(|bytes| log.append(&bytes).ok())
+                    });
+                    (Some(tx), Some(handle))
+                }
+                None => (None, None),
+            };
             let (chunks, feeder) =
-                stage(move |rx| feed_loop(&rx, &replies, &screen, &outputs, &watch, Some(logs)));
+                stage(move |rx| feed_loop(&rx, &replies, &screen, &outputs, &watch, logs));
             let detached = read_loop(&reader, &stopped, &chunks);
             drop(chunks);
             *lock(&held) = None;
             feeder.join().ok();
-            logger.join().ok();
+            if let Some(logger) = logger {
+                logger.join().ok();
+            }
             drop(reader);
             *lock(&subs) = None;
             if detached {

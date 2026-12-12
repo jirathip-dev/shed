@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 pub struct SecretSet {
     /// `[A-Za-z0-9._-]`, 1 to 128, not starting with a dot.
     pub name: String,
+    /// The caller's part of the store (`drover/app`, `cooee`): `/`-separated names; none: shed's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
     /// 1 to 8,192 bytes; never logged, saved in the state file or echoed in an error.
     pub value: String,
 }
@@ -19,6 +22,7 @@ impl std::fmt::Debug for SecretSet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SecretSet")
             .field("name", &self.name)
+            .field("scope", &self.scope)
             .finish_non_exhaustive()
     }
 }
@@ -30,6 +34,9 @@ impl std::fmt::Debug for SecretSet {
 pub struct SecretName {
     /// The secret's name.
     pub name: String,
+    /// The caller's part of the store; none: shed's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 /// One of shed's own secrets in `secret.ls`: its name, never its value.

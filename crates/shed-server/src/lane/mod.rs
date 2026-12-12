@@ -63,6 +63,7 @@ pub(crate) struct Lane {
     asks: VecDeque<(String, Vec<ApprovalOption>)>,
     titles: BTreeMap<String, (String, Option<String>)>,
     reply: String,
+    auth_checked: usize,
     rules: Provider,
     heard: Instant,
     stirred: Arc<AtomicBool>,
@@ -105,6 +106,7 @@ impl Lane {
             asks: VecDeque::new(),
             titles: BTreeMap::new(),
             reply: String::new(),
+            auth_checked: 0,
             rules,
             heard: shed_core::clock::tokio_now(),
             stirred: Arc::default(),
@@ -150,8 +152,13 @@ impl Lane {
         (self.prompted, self.awaits) = (true, awaits.or(Some(Phase::FirstToken)));
     }
 
-    fn state(&mut self, state: &str, note: Option<String>) {
+    pub(super) fn heard_now(&mut self) {
+        self.stirred.store(false, Ordering::Relaxed);
         self.heard = shed_core::clock::tokio_now();
+    }
+
+    fn state(&mut self, state: &str, note: Option<String>) {
+        self.heard_now();
         if state != "hibernated" {
             self.last = (state.to_owned(), note.clone());
         }
@@ -181,6 +188,7 @@ impl Lane {
         }
         let auth = self.auth(&why);
         if auth.is_some() {
+            self.auth_checked = 0;
             let (text, stop_reason) = (std::mem::take(&mut self.reply), "auth_error".to_owned());
             self.emit(EventKind::Reply { text, stop_reason });
         }
@@ -273,23 +281,41 @@ impl Lane {
         self.sleep_after =
             hibernate_after(set, self.shown.cache_lifetime).filter(|_| opened.resumable);
         let (mut typing, mut polled) = (true, shed_core::clock::tokio_now());
-        let gone = driver.gone();
-        tokio::pin!(gone);
+        let (gone, timer) = (driver.gone(), tokio::time::sleep(Duration::from_hours(1)));
+        let mut armed: Option<Instant> = None;
+        tokio::pin!(gone, timer);
         loop {
-            let owner = self.switch.as_ref().is_some_and(|s| s.why == "owner");
-            if owner && self.turns > 0 && self.open.is_empty() {
-                self.turns = 0;
+            if self.switch.as_ref().is_some_and(|s| s.why == "owner")
+                && self.turns > 0
+                && self.open.is_empty()
+            {
+                (self.turns, self.auth_checked) = (0, 0);
                 let text = std::mem::take(&mut self.reply);
-                let stop_reason = "cancelled".to_owned();
-                self.emit(EventKind::Reply { text, stop_reason });
+                self.emit(EventKind::Reply {
+                    text,
+                    stop_reason: "cancelled".to_owned(),
+                });
             }
             if (self.restart || self.switch.is_some()) && self.turns == 0 {
                 return Ok(true);
             }
+            match self.next_wake(polled, typing, start.resumed) {
+                Some(t) if armed.is_none_or(|a| t < a) => {
+                    timer.as_mut().reset(t);
+                    armed = Some(t);
+                }
+                None => armed = None,
+                Some(_) => {}
+            }
             tokio::select! {
                 biased;
                 heard = driver.heard() => match heard {
-                    Some(heard) => self.hear(heard, driver).await?,
+                    Some(heard) => {
+                        if self.stirred.swap(false, Ordering::Relaxed) {
+                            self.heard = shed_core::clock::tokio_now();
+                        }
+                        self.hear(heard, driver).await?;
+                    }
                     None => return Ok(false),
                 },
                 input = inputs.recv(), if typing => match input {
@@ -297,7 +323,8 @@ impl Lane {
                     None => typing = false,
                 },
                 () = &mut gone => return Ok(false),
-                () = tokio::time::sleep(Duration::from_millis(100)) => {
+                () = &mut timer, if armed.is_some() => {
+                    armed = None;
                     if self.stirred.swap(false, Ordering::Relaxed) {
                         self.heard = shed_core::clock::tokio_now();
                     }
@@ -306,10 +333,10 @@ impl Lane {
                         self.settle();
                     }
                     let quiet = self.heard.elapsed();
-                    if !self.asks.is_empty() {
-                    } else if self.turns > 0 && self.open.is_empty() && quiet >= self.idle {
+                    if self.asks.is_empty() && self.turns > 0 && self.open.is_empty() && quiet >= self.idle {
                         self.fail("no response".to_owned(), driver)?;
-                    } else if self.turns == 0 && typing && (start.resumed || self.prompted)
+                    } else if self.asks.is_empty() && self.turns == 0 && typing
+                        && (start.resumed || self.prompted)
                         && ["done", "idle"].contains(&self.last.0.as_str())
                         && self.sleep_after.is_some_and(|d| quiet >= d)
                     {

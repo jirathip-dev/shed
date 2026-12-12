@@ -36,7 +36,25 @@ fn on_path(program: &str) -> Option<PathBuf> {
 }
 
 fn real(p: &Path) -> PathBuf {
-    fs::canonicalize(p).unwrap_or_else(|_| p.to_owned())
+    if let Ok(c) = fs::canonicalize(p) {
+        return c;
+    }
+    let mut cur = p;
+    let mut tail = Vec::new();
+    while let Some(name) = cur.file_name() {
+        tail.push(name);
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        cur = parent;
+        if let Ok(mut base) = fs::canonicalize(cur) {
+            for part in tail.into_iter().rev() {
+                base.push(part);
+            }
+            return base;
+        }
+    }
+    p.to_owned()
 }
 
 pub(crate) fn file(state: &Path, name: &str) -> PathBuf {
@@ -66,7 +84,7 @@ pub(crate) fn prepare(
     let configs = own.providers.parent().unwrap_or(own.providers);
     let exe = std::env::current_exe().map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
     let installed = [srt.as_deref(), Some(&exe)].map(|p| Some(real(p?).parent()?.to_path_buf()));
-    for w in &sandbox.write {
+    for w in sandbox.write.iter().chain(sandbox.tmp.iter()) {
         let w = real(w);
         let ours = [state, configs].iter().any(|o| {
             let o = real(o);
@@ -171,4 +189,47 @@ fn resolved(paths: Vec<PathBuf>, links: bool) -> Vec<PathBuf> {
     all.sort();
     all.dedup();
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_tmp_rejects_relative_and_protected_paths() {
+        let dir = crate::temp_dir("sandbox-tmp");
+        let own = Own {
+            state: &dir.join("state.json"),
+            providers: &dir.join("providers"),
+            socket: &dir.join("shed.sock"),
+        };
+        for bad in [PathBuf::from("relative/tmp"), dir.clone(), dir.join("sub")] {
+            let sandbox = Sandbox {
+                tmp: Some(bad),
+                ..Sandbox::default()
+            };
+            let err = prepare(&own, "t", &sandbox, (None, None)).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidParams.code(), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_write_path_not_made_yet_under_a_link_to_the_state_folder_is_refused() {
+        let dir = crate::temp_dir("sandbox-link");
+        let other = crate::temp_dir("sandbox-link-other");
+        let link = other.join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        let own = Own {
+            state: &dir.join("state.json"),
+            providers: &other.join("configs/providers"),
+            socket: &dir.join("shed.sock"),
+        };
+        let sandbox = Sandbox {
+            write: vec![link.join("not-yet/deeper")],
+            ..Sandbox::default()
+        };
+        let err = prepare(&own, "t", &sandbox, (None, None)).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidParams.code(), "{err}");
+        assert!(err.message.contains("may not write"), "{err}");
+    }
 }

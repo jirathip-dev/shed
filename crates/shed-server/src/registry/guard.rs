@@ -1,8 +1,7 @@
 use super::{Entry, Registry, family::note};
 use crate::lane::sessions;
 use shed_core::proctree::{self, ProcessInfo};
-use shed_proto::{EventKind, MachineStats, Resources, Sample, State};
-use std::collections::BTreeMap;
+use shed_proto::{EventKind, MachineStats, Resources, Sample};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -137,19 +136,6 @@ impl Registry {
         self.path.parent().unwrap_or(Path::new(".")).to_owned()
     }
 
-    fn counts(&self) -> BTreeMap<String, u64> {
-        let mut counts = BTreeMap::new();
-        for e in self.entries.values() {
-            let state = match (e.info.state, &e.info.reported) {
-                (State::Exited, _) => "exited",
-                (State::Running, Some(r)) => &r.state,
-                (State::Running, None) => "running",
-            };
-            *counts.entry(state.to_owned()).or_default() += 1;
-        }
-        counts
-    }
-
     pub(crate) fn record(
         &mut self,
         mut sample: Sample,
@@ -157,14 +143,10 @@ impl Registry {
     ) -> impl FnOnce() + Send + use<> {
         self.refresh().ok();
         let now = shed_core::clock::unix_now();
-        self.prune(now);
-        sample.terminals = self.counts();
+        sample.terminals = self.by_state();
         self.stats.push(sample);
         let saving = self.stats.saving();
-        let running = self
-            .entries
-            .values()
-            .filter(|e| e.info.state == State::Running);
+        let running = self.entries.values().filter(|e| e.live());
         let live = running.filter_map(|e| Some(e.info.session.as_ref()?.id.clone()));
         let (state, live) = (self.path.clone(), live.collect());
         move || {
@@ -177,7 +159,7 @@ impl Registry {
     }
 
     pub(crate) fn machine_stats(&self, mut now: Sample, since: Option<u64>) -> MachineStats {
-        now.terminals = self.counts();
+        now.terminals = self.by_state();
         let history = since.map(|t| self.stats.since(t)).unwrap_or_default();
         MachineStats {
             now,

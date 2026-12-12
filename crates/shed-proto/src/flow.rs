@@ -310,7 +310,9 @@ impl<T: Table> Tracker<T> {
             flow: kept.clone(),
             armed: None,
         };
-        if let Some(row) = T::ROWS.iter().find(|r| r.id == kept.row) {
+        if kept.stuck.is_none()
+            && let Some(row) = T::ROWS.iter().find(|r| r.id == kept.row)
+        {
             tracker.arm(row, kept.since);
         }
         tracker

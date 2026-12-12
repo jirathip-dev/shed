@@ -59,7 +59,6 @@ out! {
     shift_is_out: "const x = a << 2" => "SyntaxError 1:13: the bitwise operator << is not in the subset";
     unsigned_shift_is_out: "const x = a >>> 0" => "SyntaxError 1:13: the bitwise operator >>> is not in the subset";
     bitwise_assign_is_out: "a |= 1" => "SyntaxError 1:3: the bitwise operator |= is not in the subset";
-    remainder_assign_is_out: "a %= 2" => "SyntaxError 1:3: the operator %= is not in the subset: write x = x % y";
     super_is_out: "const o = { f() { return super.f() } }" => "SyntaxError 1:26: super is not in the subset: there are no classes";
     debugger_is_out: "debugger" => "SyntaxError 1:1: debugger is not in the subset: use console.log";
     for_await_is_out: "for await (const x of xs) {}" => "SyntaxError 1:5: for await is not in the subset: use Promise.all";

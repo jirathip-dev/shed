@@ -40,12 +40,14 @@ fn a_session_s_capabilities_are_its_handshake_s_over_its_record_s() {
     assert_eq!(
         capabilities("rich", &rich),
         json!({"images": true, "audio": true, "embedded_context": true, "resume": true,
-            "close": true, "steer": false, "mode": false, "effort": true, "model": true})
+            "close": true, "steer": false, "mode": false, "effort": true, "model": true,
+            "mcp_http": false, "mcp_sse": false})
     );
     assert_eq!(
         capabilities("bare", &[]),
         json!({"images": false, "audio": false, "embedded_context": false, "resume": false,
-            "close": false, "steer": false, "mode": false, "model": true}),
+            "close": false, "steer": false, "mode": false, "model": true,
+            "mcp_http": false, "mcp_sse": false}),
         "the handshake's off wins over the record's on; effort, fork and compact are unknown"
     );
 }

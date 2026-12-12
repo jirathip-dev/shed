@@ -2,7 +2,7 @@
 
 <!-- Generated from crates/shed-proto by `SHED_BLESS=1 cargo test -p shed-proto --features schema`; do not edit. -->
 
-Version: `0.2.2`, protocol `7`, oldest served `1`.
+Version: `0.2.4`, protocol `11`, oldest served `1`.
 
 Newline-delimited [JSON-RPC 2.0](https://www.jsonrpc.org/specification) over a Unix socket, mode 0600:
 `$XDG_RUNTIME_DIR/shed.sock` (macOS: `~/Library/Caches/shed/shed.sock`). One request per line, one
@@ -16,7 +16,9 @@ Another product, or ranges that don't overlap, are refused with `SHED_VERSION: c
 <a>-<b> / server <sha> protocol <c>-<d>; update <side>` (a peer that sends no `product` shows as
 `unnamed`, no `protocol` as 0, no `oldest` as its `protocol`).
 
-A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `state` is `running` or `exited`; `exit` is the
+A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `id` is its run's id; `flow` is its place in the
+terminal flow (`starting`, `running`, `asleep`, `done`, `exited` while shed ends what the program left, `gone` once
+nothing of it runs) with `since`, `row` and `stuck` while a row gave up; `state` is `running` or `exited`; `exit` is the
 exit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;
 `pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC
 7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, or `stuck` while the program has left
@@ -39,7 +41,7 @@ Make an account: an empty config folder of mode 0700 under `accounts/<provider>/
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"account.add","params":{"name":"work","provider":"claude","token_file":"/home/user/claude-work.token"}}
-{"jsonrpc":"2.0","id":1,"result":{"adopted":false,"checked_at":1762416000,"ends":{"on":"2027-01-01","phase":"ends"},"folder":"/home/user/.local/state/shed/accounts/claude/work","line":"signed in · claude.ai (dev@example.com)","name":"work","preferred":true,"provider":"claude","runs":1,"setup":[],"state":"ready","token":{"expires_at":1793536000,"rejected":false,"saved_at":1762000000},"usage":{"extra":false,"read_at":1762416000,"windows":[{"id":"5h","resets_at":1762430400,"used_pct":12}]},"who":"dev@example.com"}}
+{"jsonrpc":"2.0","id":1,"result":{"adopted":false,"checked_at":1762416000,"ends":{"on":"2027-01-01","phase":"ends"},"flow":{"row":"A1","since":1762416000,"state":"signed_in"},"folder":"/home/user/.local/state/shed/accounts/claude/work","line":"signed in · claude.ai (dev@example.com)","name":"work","preferred":true,"provider":"claude","runs":1,"setup":[],"state":"ready","token":{"expires_at":1793536000,"rejected":false,"saved_at":1762000000},"usage":{"extra":false,"read_at":1762416000,"windows":[{"id":"5h","resets_at":1762430400,"used_pct":12}]},"who":"dev@example.com"}}
 ```
 
 ### `account.answer`
@@ -66,7 +68,7 @@ The accounts, per provider `default` first, then in the order `auto` picks: what
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"account.ls","params":{"machine":"box","provider":"claude"}}
-{"jsonrpc":"2.0","id":1,"result":[{"adopted":false,"checked_at":1762416000,"ends":{"on":"2027-01-01","phase":"ends"},"folder":"/home/user/.local/state/shed/accounts/claude/work","line":"signed in · claude.ai (dev@example.com)","name":"work","preferred":true,"provider":"claude","runs":1,"setup":[],"state":"ready","token":{"expires_at":1793536000,"rejected":false,"saved_at":1762000000},"usage":{"extra":false,"read_at":1762416000,"windows":[{"id":"5h","resets_at":1762430400,"used_pct":12}]},"who":"dev@example.com"}]}
+{"jsonrpc":"2.0","id":1,"result":[{"adopted":false,"checked_at":1762416000,"ends":{"on":"2027-01-01","phase":"ends"},"flow":{"row":"A1","since":1762416000,"state":"signed_in"},"folder":"/home/user/.local/state/shed/accounts/claude/work","line":"signed in · claude.ai (dev@example.com)","name":"work","preferred":true,"provider":"claude","runs":1,"setup":[],"state":"ready","token":{"expires_at":1793536000,"rejected":false,"saved_at":1762000000},"usage":{"extra":false,"read_at":1762416000,"windows":[{"id":"5h","resets_at":1762430400,"used_pct":12}]},"who":"dev@example.com"}]}
 ```
 
 ### `account.rm`
@@ -84,7 +86,7 @@ Set a named account's end date (`ends`, `YYYY-MM-DD` in UTC; without it the date
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"account.set","params":{"ends":"2027-01-01","name":"work","provider":"claude"}}
-{"jsonrpc":"2.0","id":1,"result":{"adopted":false,"checked_at":1762416000,"ends":{"on":"2027-01-01","phase":"ends"},"folder":"/home/user/.local/state/shed/accounts/claude/work","line":"signed in · claude.ai (dev@example.com)","name":"work","preferred":true,"provider":"claude","runs":1,"setup":[],"state":"ready","token":{"expires_at":1793536000,"rejected":false,"saved_at":1762000000},"usage":{"extra":false,"read_at":1762416000,"windows":[{"id":"5h","resets_at":1762430400,"used_pct":12}]},"who":"dev@example.com"}}
+{"jsonrpc":"2.0","id":1,"result":{"adopted":false,"checked_at":1762416000,"ends":{"on":"2027-01-01","phase":"ends"},"flow":{"row":"A1","since":1762416000,"state":"signed_in"},"folder":"/home/user/.local/state/shed/accounts/claude/work","line":"signed in · claude.ai (dev@example.com)","name":"work","preferred":true,"provider":"claude","runs":1,"setup":[],"state":"ready","token":{"expires_at":1793536000,"rejected":false,"saved_at":1762000000},"usage":{"extra":false,"read_at":1762416000,"windows":[{"id":"5h","resets_at":1762430400,"used_pct":12}]},"who":"dev@example.com"}}
 ```
 
 ### `account.status`
@@ -93,7 +95,7 @@ Run the record's status command and usage probe for the account now, and keep wh
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"account.status","params":{"name":"work","provider":"claude"}}
-{"jsonrpc":"2.0","id":1,"result":{"adopted":false,"checked_at":1762416000,"ends":{"on":"2027-01-01","phase":"ends"},"folder":"/home/user/.local/state/shed/accounts/claude/work","line":"signed in · claude.ai (dev@example.com)","name":"work","preferred":true,"provider":"claude","runs":1,"setup":[],"state":"ready","token":{"expires_at":1793536000,"rejected":false,"saved_at":1762000000},"usage":{"extra":false,"read_at":1762416000,"windows":[{"id":"5h","resets_at":1762430400,"used_pct":12}]},"who":"dev@example.com"}}
+{"jsonrpc":"2.0","id":1,"result":{"adopted":false,"checked_at":1762416000,"ends":{"on":"2027-01-01","phase":"ends"},"flow":{"row":"A1","since":1762416000,"state":"signed_in"},"folder":"/home/user/.local/state/shed/accounts/claude/work","line":"signed in · claude.ai (dev@example.com)","name":"work","preferred":true,"provider":"claude","runs":1,"setup":[],"state":"ready","token":{"expires_at":1793536000,"rejected":false,"saved_at":1762000000},"usage":{"extra":false,"read_at":1762416000,"windows":[{"id":"5h","resets_at":1762430400,"used_pct":12}]},"who":"dev@example.com"}}
 ```
 
 ### `account.usage`
@@ -156,7 +158,7 @@ Install agent `id` from the registry, or update it to the registry's version, as
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"agents.install","params":{"id":"claude-acp"}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["/usr/local/bin/shed","agents","add","claude-acp","--update"],"cwd":"/home/user/project","exit":null,"keep":false,"labels":{},"name":"agents-install-claude-acp","pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"shed-desktop","state":"running"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["/usr/local/bin/shed","agents","add","claude-acp","--update"],"cwd":"/home/user/project","exit":null,"flow":{"row":"T4","since":1765432100,"state":"running"},"id":"lane-7","keep":false,"labels":{},"name":"agents-install-claude-acp","pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"shed-desktop","state":"running"}}
 ```
 
 ### `agents.match`
@@ -174,7 +176,7 @@ Take over the terminal. After the response the server writes a redraw (clear, th
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"attach","params":{"name":"build"}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"flow":{"row":"T4","since":1765432100,"state":"running"},"id":"lane-7","keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
 ```
 
 ### `changes`
@@ -282,7 +284,7 @@ One terminal.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"get","params":{"name":"build"}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"flow":{"row":"T4","since":1765432100,"state":"running"},"id":"lane-7","keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
 ```
 
 ### `handover`
@@ -317,8 +319,8 @@ Keep the connection alive. Once a connection sends one, the server closes it whe
 The handshake; must come first on every connection. Another product, or a protocol range that does not overlap the server's, is refused with `SHED_VERSION`. A client's `client` names it: the server stamps it as the `source` of each terminal the connection runs (else the `tool`'s name, else `unknown`).
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"build":"4254d78","oldest":6,"product":"shed","protocol":7,"version":"0.2.2"}}
-{"jsonrpc":"2.0","id":1,"result":{"build":"4254d78","oldest":6,"product":"shed","protocol":7,"version":"0.2.2"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"build":"4254d78","oldest":10,"product":"shed","protocol":11,"version":"0.2.4"}}
+{"jsonrpc":"2.0","id":1,"result":{"build":"4254d78","oldest":10,"product":"shed","protocol":11,"version":"0.2.4"}}
 ```
 
 ### `install.back`
@@ -381,7 +383,7 @@ End the terminal's whole process tree (SIGTERM, then SIGKILL); returns the exite
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"kill","params":{"name":"build"}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":0,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":null,"source":"orch","state":"exited"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":0,"flow":{"row":"T26","since":1765432100,"state":"gone"},"id":"lane-7","keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":null,"source":"orch","state":"exited"}}
 ```
 
 ### `label.set`
@@ -390,7 +392,7 @@ Change a terminal's labels, in order: `k=v` sets `k` to `v` and a bare `k` remov
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"label.set","params":{"labels":["title=Fix the flaky test","role"],"name":"build"}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","title":"Fix the flaky test"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"flow":{"row":"T4","since":1765432100,"state":"running"},"id":"lane-7","keep":true,"labels":{"issue":"7","title":"Fix the flaky test"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
 ```
 
 ### `ls`
@@ -399,12 +401,12 @@ List terminals, by name; `labels` keeps those that carry every given label, `par
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"ls","params":{"labels":{"issue":"7"},"parent":"lead"}}
-{"jsonrpc":"2.0","id":1,"result":[{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}]}
+{"jsonrpc":"2.0","id":1,"result":[{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"flow":{"row":"T4","since":1765432100,"state":"running"},"id":"lane-7","keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}]}
 ```
 
 ### `machine.add`
 
-Add a machine to the config file, as `shed machine add` does, and start holding its link; the same name and target again is the same machine, another target under a taken name `INVALID_PARAMS`.
+Add a machine to the list, as `shed machine add` does: the server writes its line in the config file and starts holding its link. The same name and target again is the same machine; another target under a taken name replaces its line and links it again. `machine.ls` shows the caller as `by`.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"machine.add","params":{"name":"box","target":"user@box.example"}}
@@ -413,16 +415,25 @@ Add a machine to the config file, as `shed machine add` does, and start holding 
 
 ### `machine.links`
 
-Each configured machine's held link: `up`, `reconnecting` or `down`, since when, why it is down, and `down_since`, when it last left `up` (or was first tried; a retry does not move it); once up, the shed there (`hello`) and the machine's `os`, `arch` and `home`. A request naming `<machine>/<name>` (`get`, `read`, `send`, `keys`, `kill`, `rm`, `state`, `acp.model`, `terminal.procs`, `wait`; `run` with `machine`, ACP ones bridged by that server) goes over the link; `ls` and `events` include every machine, their names so prefixed. Reads the config again, linking machines added since.
+Each configured machine's held link: `up`, `reconnecting` or `down`, since when, why it is down, and `down_since`, when it last left `up` (or was first tried; a retry does not move it); once up, the shed there (`hello`) and the machine's `os`, `arch` and `home`. A request naming `<machine>/<name>` (`get`, `read`, `send`, `keys`, `kill`, `rm`, `state`, `acp.model`, `terminal.procs`, `wait`; `run` with `machine`, ACP ones bridged by that server) goes over the link; `ls` and `events` include every machine, their names so prefixed. `machine.ls` shows the same links with each machine's flow; this method stays for one protocol window.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"machine.links","params":{}}
-{"jsonrpc":"2.0","id":1,"result":{"box":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":7,"version":"0.2.2"},"home":"/home/user","os":"linux","proxy":41234,"since":1762416000,"state":"up"},"old":{"down_since":1762415000,"error":"SHED_VERSION: shed 0.1.0 here, 0.2.0 on old; install the same version on both","flow":{"row":"L2","since":1762416000,"state":"down"},"since":1762416000,"state":"down"}}}
+{"jsonrpc":"2.0","id":1,"result":{"box":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":11,"version":"0.2.4"},"home":"/home/user","os":"linux","proxy":41234,"since":1762416000,"state":"up"},"old":{"down_since":1762415000,"error":"SHED_VERSION: shed 0.1.0 here, 0.2.0 on old; install the same version on both","flow":{"row":"L2","since":1762416000,"state":"down"},"since":1762416000,"state":"down"}}}
+```
+
+### `machine.ls`
+
+Every machine in the list, and those removed in the last 24 h: its target, its place in the machine flow (`added`, `up`, `offline`, `draining`, `key_changed`, `removed`; since when, by which row), `by`, who last added or removed it (a caller's name, or `file` for a hand edit of the config file), and its held link's `flow`, `last_up`, `error` and, once up, the shed there (`hello`), `os`, `arch`, `home` and `proxy`. The server is the list's one writer: `machine.add` and `machine.rm` write the config file, and the file and the held links are compared each minute, and at once when the file's modified time moves, so a hand edit is seen and logged `by: file`.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"machine.ls","params":{}}
+{"jsonrpc":"2.0","id":1,"result":[{"by":"drover","flow":{"row":"M4","since":1762416000,"state":"up"},"link":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":11,"version":"0.2.4"},"home":"/home/user","os":"linux","proxy":41234},"name":"box","target":"user@box.example"},{"by":"file","flow":{"row":"M9","since":1762416000,"state":"removed"},"name":"old","target":"user@old.example"}]}
 ```
 
 ### `machine.rm`
 
-Remove a machine from the config file, as `shed machine rm` does, and drop its held link; removing one that is not there is a no-op.
+Remove a machine from the list, as `shed machine rm` does: the server drops its line from the config file and its held link, and `machine.ls` shows it `removed`, with the caller as `by`, for 24 h. Removing one that is not there is a no-op.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"machine.rm","params":{"name":"box"}}
@@ -449,11 +460,11 @@ The models each ACP agent last reported on each account, kept in the state folde
 
 ### `proxy.keys`
 
-The token proxy's per-run keys, newest first: each one's id, terminal, account and state; never a key.
+The token proxy's per-run keys, newest first: each one's id, terminal, run id, account, state and `flow` (issued, in use or ended); never a key.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"proxy.keys","params":{}}
-{"jsonrpc":"2.0","id":1,"result":[{"account":"work","created":1762416000,"id":"3f9a1c2e","provider":"claude","state":"live","terminal":"box/lane-256-impl"}]}
+{"jsonrpc":"2.0","id":1,"result":[{"account":"work","created":1762416000,"flow":{"row":"K1","since":1762416002,"state":"in_use"},"id":"3f9a1c2e","provider":"claude","run":"lane-256-impl-1","state":"live","terminal":"box/lane-256-impl"}]}
 ```
 
 ### `proxy.relay`
@@ -498,7 +509,7 @@ Remove an exited terminal, its ACP session closed; returns it as it was.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"rm","params":{"name":"build"}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":0,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":null,"source":"orch","state":"exited"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":0,"flow":{"row":"T26","since":1765432100,"state":"gone"},"id":"lane-7","keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":null,"source":"orch","state":"exited"}}
 ```
 
 ### `rpc.discover`
@@ -507,7 +518,7 @@ The whole API as one OpenRPC document, as `shed schema` prints it (`docs/shed.op
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"rpc.discover","params":{}}
-{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.2.2","x-protocol":7},"openrpc":"1.3.2"}}
+{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.2.4","x-protocol":11},"openrpc":"1.3.2"}}
 ```
 
 ### `run`
@@ -515,8 +526,8 @@ The whole API as one OpenRPC document, as `shed schema` prints it (`docs/shed.op
 Start a terminal. The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped. `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200. ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown. `meta` (an object) goes unchanged as the session's `_meta`. `no_hibernate` keeps the agent running when idle. `mem_max_mb` (default the server's `$SHED_MEM_MAX`, e.g. `4G`) limits the process tree's memory, and a `mem-limit` event (with `notify`, a `[shed] <name> mem-limit …` line to the parent) says what was ended: on Linux with a user systemd that has the memory controller the program runs in its own scope with `MemoryMax` and the kernel ends a process (the agent's children are ranked first); elsewhere, once the tree is over for two samples in a row, the sampler ends the largest process the agent started (SIGTERM, SIGKILL 2 s later), and an agent over it by itself is only reported. The sampler is a guard against sustained use, not a hard limit: a fast allocation can pass it between samples. `warm` takes the ready spare session of the same recipe (agent, command, cwd, policy, MCP servers, meta, size), renamed to `name` with these labels, and starts the next spare; spares are listed as `.warm-N`, at most `$SHED_WARM_MAX` (default 2) of them, each killed after `$SHED_WARM_IDLE` seconds (default 600) unused. `parent` links it to the terminal that started it: when the parent's program ends the child is killed too, unless `outlive`; with `notify` a `[shed] <name> blocked|error|exited …` line is typed into the parent (a prompt for an ACP parent) when the child blocks, errors or ends, once per piece of news, held while the parent reports `working`. `account` (ACP, on the main host) runs the agent on that account of its provider (`account.ls`): its folder variable set, its token too while its own login is signed out, none of the record's `scrub` and `cache.api_vars` inherited, and a caller `env` setting any of them refused; `meta` and the command are unchanged, and the token is kept in memory only. `policy` `judge` (ACP) runs `judge` (argv) in the terminal's cwd for each permission request, with one JSON object on its stdin: `name`, `labels`, `cwd`, `tool_call` (the agent's ACP `toolCall`: `kind`, `title`, `rawInput`, `locations`, …; `null` when it sent none) and `options` (each `id`, `name`, `kind`); it answers on stdout with `{"decision": "allow" | "deny", "reason": "…"}`. `allow` picks the first `allow_once` option, else `allow_always`, so a later call still reaches the judge; `deny` picks the first `reject_once`, else `reject_always`; with no such option the request is cancelled. It fails closed: a judge that does not start, exits non-zero, takes over `judge_secs` (default 30) or prints no verdict is a `deny` with that reason. The `approved` event records `by: judge`, the `decision` and the `reason`. `sandbox` runs the program (ACP: the agent, each time the bridge starts it) inside `srt` with rules shed writes on that machine: the caller's `read`, `write`, `deny`, `hosts`, `sockets` and `mach`, the agent record's `[sandbox]`, and shed's own denies; a `write` that holds shed's state, its config or the folder `srt` or shed is in is `INVALID_PARAMS`, `keep` or `warm` with it is `INVALID_PARAMS`, and no `srt` there is `SANDBOX_MISSING` (`docs/hosts/sandbox.md`).
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"run","params":{"cmd":["make","test"],"cwd":"/home/user/project","keep":true,"labels":{"issue":"7","role":"impl"},"mem_max_mb":4096,"name":"build","parent":{"name":"lead","notify":true}}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
+{"jsonrpc":"2.0","id":1,"method":"run","params":{"cmd":["make","test"],"cwd":"/home/user/project","id":"lane-7","keep":true,"labels":{"issue":"7","role":"impl"},"mem_max_mb":4096,"name":"build","parent":{"name":"lead","notify":true},"replace":true}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"flow":{"row":"T4","since":1765432100,"state":"running"},"id":"lane-7","keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
 ```
 
 ### `screen.watch`
@@ -588,7 +599,7 @@ Report the terminal's state (`working`, `blocked`, `done` or `error`) with an op
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"state","params":{"name":"build","note":"tests pass","state":"done"}}
-{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"reported":{"note":"tests pass","state":"done"},"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
+{"jsonrpc":"2.0","id":1,"result":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"flow":{"row":"T4","since":1765432100,"state":"running"},"id":"lane-7","keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"reported":{"note":"tests pass","state":"done"},"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}
 ```
 
 ### `terminal.input`
@@ -636,6 +647,24 @@ Resize the terminal, as `resize`; without `terminal`, the one this connection wa
 {"jsonrpc":"2.0","id":1,"result":{}}
 ```
 
+### `tools.check`
+
+Whether `agent` could start with `tools` on this host, starting nothing: each server it would get, directly or through `shed mcp proxy`, and each server or CLI it would lack. A server is proxied when the agent does not take its transport (the record's `[capabilities]` `mcp_http` and `mcp_sse`, over which the agent's last ACP handshake wins; unknown is stdio only), when it lists `tools` or when it names a key. A key is looked up by name only, never read: `secret:NAME` in shed's store under the list's `keys` scope, `env:NAME` in the server's environment. Each CLI's probe runs (5 s).
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools.check","params":{"agent":"antigravity-acp","tools":{"clis":[{"min":"2.0","name":"deno"}],"keys":"drover/app","servers":[{"headers":{"Authorization":{"secret":"SUPABASE_MCP_AUTH"}},"name":"supabase-dev","type":"http","url":"https://mcp.supabase.com/mcp?project_ref=dev"}]}}}
+{"jsonrpc":"2.0","id":1,"result":{"missing":[{"kind":"cli","name":"deno","why":{"code":"too_old","found":"1.46.3","min":"2.0"}}],"servers":[{"name":"supabase-dev","via":"proxy"}]}}
+```
+
+### `tools.proxy`
+
+`shed mcp proxy`'s own call: the server `terminal`'s `run` listed under `server`, each key read from its store or the environment, for the proxy to hold in memory. Refused for a terminal or server `run` did not list.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools.proxy","params":{"server":"supabase-dev","terminal":"app-impl-4760"}}
+{"jsonrpc":"2.0","id":1,"result":{"headers":{"Authorization":{"plain":"Bearer sbp_…"}},"name":"supabase-dev","type":"http","url":"https://mcp.supabase.com/mcp?project_ref=dev"}}
+```
+
 ### `upload`
 
 Save a file for a terminal's prompts, one chunk a call: a `file` starts a new upload in the terminal's own folder, named `<n>-<file>`; a `handle` continues it at `offset`, which must be the bytes saved so far. A file past the server's `$SHED_UPLOAD_MAX` (`200M`, `4G`; default `1G`) is `LIMIT` and deleted. `send`'s `attachments` names it by `handle`; `rm` deletes the folder.
@@ -651,7 +680,7 @@ Answer once the reported state is one of `until` (`idle` too, from the `idle_aft
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"wait","params":{"kind":"question","name":"build","output":"^ok \\d+ tests$","timeout":600.0,"until":["done","blocked"]}}
-{"jsonrpc":"2.0","id":1,"result":{"outcome":"matched","terminal":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"records":[{"id":"build/tests","state":"working"}],"reported":{"app":"make","kind":"question","msg":"Overwrite config.toml?","progress":40,"state":"blocked","title":"Docs"},"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}}
+{"jsonrpc":"2.0","id":1,"result":{"outcome":"matched","terminal":{"cmd":["make","test"],"cwd":"/home/user/project","exit":null,"flow":{"row":"T4","since":1765432100,"state":"running"},"id":"lane-7","keep":true,"labels":{"issue":"7","role":"impl"},"name":"build","parent":{"name":"lead","notify":true},"pid":4242,"records":[{"id":"build/tests","state":"working"}],"reported":{"app":"make","kind":"question","msg":"Overwrite config.toml?","progress":40,"state":"blocked","title":"Docs"},"resources":{"cpu_pct":3,"rss_mb":52},"source":"orch","state":"running"}}}
 ```
 
 ## Events
@@ -671,17 +700,19 @@ its processes stopped); the next send wakes it on the same session.
 {"seq":4,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"mem-limit","limit_mb":4096,"process":"cc1plus","rss_mb":4301,"ended_by":"shed"}
 {"seq":5,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"exited","code":0}
 {"seq":6,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"killed"}
-{"seq":7,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"phase","phase":"first_token","at_ms":1763337601800}
-{"seq":8,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"turn","prompt":"Fix the failing test"}
-{"seq":9,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"text","text":"Looking at the test"}
-{"seq":10,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"tool_call","id":"call_1","title":"Edit src/lib.rs","status":"pending","kind":"edit","locations":["/work/src/lib.rs"],"raw_input":{"file_path":"/work/src/lib.rs"}}
-{"seq":11,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"plan","entries":[{"content":"Fix the test","priority":"high","status":"in_progress"}]}
-{"seq":12,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"mode","mode":"default"}
-{"seq":13,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approval_request","id":"7","tool":"Edit src/lib.rs","options":[{"id":"allow","name":"Allow","kind":"allow_once"},{"id":"reject","name":"Reject","kind":"reject_once"}],"call":{"toolCallId":"call_1","kind":"edit","locations":[{"path":"/work/src/lib.rs"}]}}
-{"seq":14,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approved","option":"allow","by":"judge","decision":"allow","reason":"an edit inside the worktree"}
-{"seq":15,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"reply","text":"Fixed; all 12 tests pass.","stop_reason":"end_turn"}
-{"seq":16,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"session","id":"sess_1","driver":"acp","model":"opus","models":[["opus","Opus"],["haiku","Haiku"]],"mode":"default","modes":[["default","Default","Ask before edits"],["plan","Plan","Plan only, no edits"]],"effort":"high","policy":"ask","policy_live":true,"mcp_servers":[{"headers":[{"name":"Authorization","value":"***"}],"name":"web","type":"http","url":"https://mcp.example/"}],"commands":[["review","Review the diff","files"]],"usage":{"used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}},"turn_ended":1763337600,"cache_lifetime":3600,"cache_likely":"warm","ready_ms":2400,"first_token_ms":1800,"stats":{"turns":3,"turn":{"generating_ms":2500,"tools_ms":6000,"waiting_ms":3000,"output_rate":20},"total":{"generating_ms":9000,"tools_ms":21000,"waiting_ms":3000,"output_rate":25}},"capabilities":{"images":true,"resume":true,"model":true}}
-{"seq":17,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"usage","used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}}
+{"seq":7,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"flow","flow":"terminal","id":"lane-7","from":"running","to":"exited","fact":"exit","row":"T9"}
+{"seq":8,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"stuck","flow":"terminal","id":"lane-7","state":"exited","row":"T9","why":"tree-left","tries":3}
+{"seq":9,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"phase","phase":"first_token","at_ms":1763337601800}
+{"seq":10,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"turn","prompt":"Fix the failing test"}
+{"seq":11,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"text","text":"Looking at the test"}
+{"seq":12,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"tool_call","id":"call_1","title":"Edit src/lib.rs","status":"pending","kind":"edit","locations":["/work/src/lib.rs"],"raw_input":{"file_path":"/work/src/lib.rs"}}
+{"seq":13,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"plan","entries":[{"content":"Fix the test","priority":"high","status":"in_progress"}]}
+{"seq":14,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"mode","mode":"default"}
+{"seq":15,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approval_request","id":"7","tool":"Edit src/lib.rs","options":[{"id":"allow","name":"Allow","kind":"allow_once"},{"id":"reject","name":"Reject","kind":"reject_once"}],"call":{"toolCallId":"call_1","kind":"edit","locations":[{"path":"/work/src/lib.rs"}]}}
+{"seq":16,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approved","option":"allow","by":"judge","decision":"allow","reason":"an edit inside the worktree"}
+{"seq":17,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"reply","text":"Fixed; all 12 tests pass.","stop_reason":"end_turn"}
+{"seq":18,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"session","id":"sess_1","driver":"acp","model":"opus","models":[["opus","Opus"],["haiku","Haiku"]],"mode":"default","modes":[["default","Default","Ask before edits"],["plan","Plan","Plan only, no edits"]],"effort":"high","policy":"ask","policy_live":true,"mcp_servers":[{"headers":[{"name":"Authorization","value":"***"}],"name":"web","type":"http","url":"https://mcp.example/"}],"commands":[["review","Review the diff","files"]],"usage":{"used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}},"turn_ended":1763337600,"cache_lifetime":3600,"cache_likely":"warm","ready_ms":2400,"first_token_ms":1800,"stats":{"turns":3,"turn":{"generating_ms":2500,"tools_ms":6000,"waiting_ms":3000,"output_rate":20},"total":{"generating_ms":9000,"tools_ms":21000,"waiting_ms":3000,"output_rate":25}},"capabilities":{"images":true,"resume":true,"model":true}}
+{"seq":19,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"usage","used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}}
 ```
 
 ## Changes
@@ -725,7 +756,7 @@ runs. `full` marks an update that carries every row: the first, and the one afte
 
 ## Errors
 
-An error's `message` starts with its name: `NAME: detail`.
+An error's `message` starts with its name: `NAME: detail`. `NAME_TAKEN` and `STILL_RUNNING` add `data`, the holder's `{id, flow}`.
 
 | Code | Name |
 |---|---|
@@ -753,6 +784,7 @@ An error's `message` starts with its name: `NAME: detail`.
 | -32022 | `SECRET_STORE` |
 | -32023 | `SANDBOX_MISSING` |
 | -32024 | `LOCAL_ONLY` |
+| -32025 | `TOOLS_MISSING` |
 | -32600 | `INVALID_REQUEST` |
 | -32601 | `NO_SUCH_METHOD` |
 | -32602 | `INVALID_PARAMS` |
@@ -760,5 +792,5 @@ An error's `message` starts with its name: `NAME: detail`.
 | -32700 | `PARSE` |
 
 ```json
-{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"SHED_VERSION: client 02fcf97 protocol 8-9 / server 56de739 protocol 6-7; update the server and restart shed serve"}}
+{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"SHED_VERSION: client 02fcf97 protocol 12-13 / server 56de739 protocol 10-11; update the server and restart shed serve"}}
 ```

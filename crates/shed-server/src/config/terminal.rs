@@ -17,7 +17,7 @@ pub fn default_size() -> (u16, u16) {
         .unwrap_or((50, 200))
 }
 
-/// How long an exited terminal stays listed: `$SHED_PRUNE_AFTER` seconds of `shed serve`, else a day.
+/// How long a gone terminal stays listed: `$SHED_PRUNE_AFTER` seconds of `shed serve`, else a day.
 #[must_use]
 pub fn prune_after() -> u64 {
     var("SHED_PRUNE_AFTER")

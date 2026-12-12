@@ -6,8 +6,8 @@ itself. Key login only; the remote needs `shed` on its non-login `PATH` or at `~
 match).
 
 ```sh
-shed machine add box user@box.example   # NAME TARGET: saved to the config file, its link held from now on
-shed machine ls                         # each link: up, reconnecting or down, since when and why
+shed machine add box user@box.example   # NAME TARGET: the server saves it to the config file and holds its link
+shed machine ls                         # each machine's state and its link's, since when, and who removed it
 shed machine rm box
 shed --on box ls                        # any command, run against box's server
 shed --on box run --acp claude-acp --name fix --cwd ~/src/app
@@ -19,8 +19,13 @@ shed machine stats --on box             # load, memory pressure, swap, disk, ter
 The local server keeps one link to each machine (`ssh <target> shed connect`, the protocol over
 stdin/stdout) and reconnects it when it drops. Through it, a machine's terminals show in the local `ls` and
 `events` as `<machine>/<name>`, and `get`, `read`, `send`, `keys`, `kill`, `wait`, `approve` and `cancel` take
-that name. `machine ls --json` and the `machine.links` method show each link's state; a machine whose link is
-not up answers `NO_LINK` at once.
+that name. A machine whose link is not up answers `NO_LINK` at once.
+
+The server is the machine list's one writer: `machine add` and `machine rm` ask it, and it writes the config
+file. It compares the file with its held links each minute, and at once when the file's modified time moves,
+so a hand edit is picked up and logged `by: file`. On the `wire` it is `machine.ls`, a `script: read` method,
+so a `shed script` may call it: each machine's state (`added`, `up`, `offline`, `draining`, `key_changed`,
+`removed`), its link's state, and `by` (who last added or removed it). A removed machine stays listed for 24 h.
 
 Links go one hop: a server answers another's link with its own terminals and events only and routes no call
 on, so two machines may link each other and each sees only the other's own.

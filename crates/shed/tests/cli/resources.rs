@@ -37,6 +37,9 @@ fn a_child_allocating_50_mb_fires_a_resources_event_and_tops_the_list() {
     loop {
         assert!(clock::now() < deadline, "no 50 MB resources event");
         let event = next();
+        if event["event"] == "flow" {
+            continue;
+        }
         assert_eq!(
             (&event["name"], &event["event"]),
             (&json!("mem"), &json!("resources"))

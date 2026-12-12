@@ -59,9 +59,23 @@ impl Relay {
 
     pub fn next(&self) -> Result<PathBuf, shed_proto::RpcError> {
         let path = self.dir.join(format!("up-{}.sock", random_hex(4)?));
-        let mut socket = self.socket.lock().unwrap_or_else(PoisonError::into_inner);
-        path.clone_into(&mut socket);
+        let prev = {
+            let mut socket = self.socket.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::replace(&mut *socket, path.clone())
+        };
+        if !prev.as_os_str().is_empty() {
+            std::fs::remove_file(prev).ok();
+        }
         Ok(path)
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        let current = self.socket.lock().unwrap_or_else(PoisonError::into_inner);
+        if !current.as_os_str().is_empty() {
+            std::fs::remove_file(&*current).ok();
+        }
     }
 }
 

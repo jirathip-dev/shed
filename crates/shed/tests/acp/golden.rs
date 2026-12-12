@@ -34,6 +34,8 @@ fn a_turn_with_an_approval_matches_the_golden_event_log() {
         "run",
         "--name",
         "a",
+        "--id",
+        "golden-a",
         "--label",
         "run=golden",
         "--acp",

@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
 use shed_accounts::proxy::Proxy;
-use shed_proto::{AccountAdd, Provider, ProxyRecord};
+use shed_proto::flow::{Flow, key::State};
+use shed_proto::{AccountAdd, KeyState, Provider, ProxyRecord};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{UnixListener, UnixStream};
 
@@ -111,6 +112,10 @@ async fn call(socket: &Path, key: &str, path: &str) -> (String, String) {
          anthropic-beta: claude-code-20250219\r\ncontent-length: {}\r\n\r\n{body}",
         body.len()
     );
+    raw(socket, &request).await
+}
+
+async fn raw(socket: &Path, request: &str) -> (String, String) {
     let mut stream = UnixStream::connect(socket).await.expect("connected");
     stream.write_all(request.as_bytes()).await.expect("sent");
     let mut answer = String::new();
@@ -120,14 +125,74 @@ async fn call(socket: &Path, key: &str, path: &str) -> (String, String) {
 }
 
 #[tokio::test]
+async fn a_chunked_body_goes_upstream_whole_and_its_scratch_file_is_removed() {
+    let dir = temp("chunked");
+    let (port, seen) = upstream("200 OK");
+    let (state, socket) = served(&dir.0, &record(port));
+    let (key, _) = Keys::beside(&state)
+        .mint(("box/a", "ra"), ("fake", "work"), false)
+        .expect("minted");
+    let request = format!(
+        "POST /v1/messages HTTP/1.1\r\nx-api-key: {key}\r\ntransfer-encoding: chunked\r\n\r\n\
+         7\r\n{{\"a\":1,\r\n9;ext=1\r\n\"b\":\"xy\"}}\r\n0\r\n\r\n"
+    );
+    let (status, body) = raw(&socket, &request).await;
+    assert!(status.contains("200"), "{status} {body}");
+    let up = seen.lock().expect("seen").clone();
+    assert_eq!(up.len(), 1);
+    assert!(up[0].ends_with(r#"{"a":1,"b":"xy"}"#), "{}", up[0]);
+    let left = std::fs::read_dir(dir.0.join("proxy-bodies")).map_or(0, Iterator::count);
+    assert_eq!(left, 0, "the request body file is removed after the call");
+}
+
+#[tokio::test]
+async fn an_oversized_or_malformed_body_is_refused_before_upstream() {
+    let dir = temp("oversized");
+    let (port, seen) = upstream("200 OK");
+    let (state, socket) = served(&dir.0, &record(port));
+    let (key, _) = Keys::beside(&state)
+        .mint(("box/a", "ra"), ("fake", "work"), false)
+        .expect("minted");
+    let big = format!(
+        "POST /v1/messages HTTP/1.1\r\nx-api-key: {key}\r\ncontent-length: {}\r\n\r\n",
+        (64_usize << 20) + 1
+    );
+    let (status, body) = raw(&socket, &big).await;
+    assert!(
+        status.contains("413") && body.contains("64 MiB"),
+        "{status} {body}"
+    );
+    let huge_chunk = format!(
+        "POST /v1/messages HTTP/1.1\r\nx-api-key: {key}\r\ntransfer-encoding: chunked\r\n\r\n4000001\r\n"
+    );
+    let (status, body) = raw(&socket, &huge_chunk).await;
+    assert!(status.contains("413"), "{status} {body}");
+    let bad = format!(
+        "POST /v1/messages HTTP/1.1\r\nx-api-key: {key}\r\ntransfer-encoding: chunked\r\n\r\nzz\r\n"
+    );
+    let (status, body) = raw(&socket, &bad).await;
+    assert!(
+        status.contains("400") && body.contains("chunked"),
+        "{status} {body}"
+    );
+    assert!(seen.lock().expect("seen").is_empty());
+}
+
+#[tokio::test]
 async fn a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_reaches_upstream() {
     let dir = temp("signed");
     let (port, seen) = upstream("200 OK");
     let (state, socket) = served(&dir.0, &record(port));
     let keys = Keys::beside(&state);
-    let (live, _) = keys.mint("box/a", ("fake", "work"), false).expect("minted");
-    let (gone, gone_key) = keys.mint("box/b", ("fake", "work"), false).expect("minted");
-    let (ended, _) = keys.mint("box/c", ("fake", "work"), false).expect("minted");
+    let (live, _) = keys
+        .mint(("box/a", "ra"), ("fake", "work"), false)
+        .expect("minted");
+    let (gone, gone_key) = keys
+        .mint(("box/b", "rb"), ("fake", "work"), false)
+        .expect("minted");
+    let (ended, ended_key) = keys
+        .mint(("box/c", "rc"), ("fake", "work"), false)
+        .expect("minted");
 
     let (status, body) = call(&socket, &live, "/v1/messages").await;
     assert!(status.contains("200"), "{status} {body}");
@@ -174,8 +239,14 @@ async fn a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_re
             "{path}: {status} {body}"
         );
     }
-    keys.revoke(&gone_key.id).expect("revoked");
-    keys.end("box/c");
+    let ended_flow = |row: &str| Flow {
+        state: State::Ended,
+        since: 0,
+        row: row.into(),
+        stuck: None,
+    };
+    keys.flowed(&gone_key.id, &ended_flow("K4"), KeyState::Revoked, None);
+    keys.flowed(&ended_key.id, &ended_flow("K6"), KeyState::Ended, None);
     for key in [gone.as_str(), ended.as_str(), "shk-nope", ""] {
         let (status, body) = call(&socket, key, "/v1/messages").await;
         assert!(
@@ -196,7 +267,7 @@ async fn the_path_is_checked_before_the_token_file_opens() {
     let (port, seen) = upstream("200 OK");
     let (state, socket) = served(&dir.0, &record(port));
     let (key, _) = Keys::beside(&state)
-        .mint("box/a", ("fake", "work"), false)
+        .mint(("box/a", "ra"), ("fake", "work"), false)
         .expect("minted");
     let file = dir.0.join("accounts/fake/work.token");
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod");
@@ -220,8 +291,11 @@ async fn an_upstream_401_marks_the_token_rejected_once_not_per_lane() {
     let provider = record(port);
     let (state, socket) = served(&dir.0, &provider);
     let keys = Keys::beside(&state);
-    let lanes =
-        ["box/a", "box/b"].map(|t| keys.mint(t, ("fake", "work"), false).expect("minted").0);
+    let lanes = ["box/a", "box/b"].map(|t| {
+        keys.mint((t, "r"), ("fake", "work"), false)
+            .expect("minted")
+            .0
+    });
     for key in lanes.iter().chain(&lanes) {
         let (status, _) = call(&socket, key, "/v1/messages").await;
         assert!(status.contains("401"), "{status}");

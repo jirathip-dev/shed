@@ -112,7 +112,16 @@ impl Store {
 
     pub fn saved(&self) -> Result<Vec<Saved>, Error> {
         #[cfg(target_os = "macos")]
-        return keychain::saved(&self.place);
+        {
+            let mut all = keychain::saved(&self.place)?;
+            for file in files::saved(&self.place.files)? {
+                if !all.iter().any(|k| k.name == file.name) {
+                    all.push(file);
+                }
+            }
+            all.sort_by(|a, b| a.name.cmp(&b.name));
+            Ok(all)
+        }
         #[cfg(not(target_os = "macos"))]
         files::saved(&self.place.files)
     }
@@ -222,6 +231,16 @@ pub(crate) mod tests {
         }
         assert!(matches!(Secret::new(String::new()), Err(Error::Size)));
         assert!(matches!(Secret::new("x".repeat(8193)), Err(Error::Size)));
+    }
+
+    #[test]
+    fn saved_lists_a_secret_kept_in_its_file_beside_the_store_ones() {
+        let d = temp("saved");
+        let s = store(&d.0);
+        std::fs::write(d.0.join("secrets/FILED"), "v\n").unwrap();
+        set_mode(&d.0.join("secrets/FILED"), 0o600);
+        let names: Vec<_> = s.saved().unwrap().into_iter().map(|x| x.name).collect();
+        assert_eq!(names, ["FILED"]);
     }
 
     pub(crate) fn secret(v: &str) -> Secret {

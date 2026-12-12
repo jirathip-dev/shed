@@ -1,10 +1,12 @@
 use super::{Entry, Registry, not_found};
 use shed_accounts::store::DEFAULT;
-use shed_proto::{AcpSession, AcpUsage, EmitParams, ErrorCode, EventKind, RpcError, Usage};
+use shed_proto::flow::terminal::Fact;
+use shed_proto::{AcpSession, AcpUsage, EmitParams, ErrorCode, EventKind, Phase, RpcError, Usage};
+use std::path::Path;
 use std::time::Instant;
 
 impl Registry {
-    pub(crate) fn emit(&mut self, mut p: EmitParams) -> Result<(), RpcError> {
+    pub(crate) fn emit_only(&mut self, mut p: EmitParams) -> Result<Option<After>, RpcError> {
         accepted(&p.kind)?;
         p.name = self.named(&p.name);
         self.live(&p.name)?;
@@ -13,54 +15,30 @@ impl Registry {
             .get_mut(&p.name)
             .ok_or_else(|| not_found(&p.name))?;
         let noted = note(entry, &mut p, shed_core::clock::now());
+        let ready = !p.replay
+            && matches!(
+                p.kind,
+                EventKind::Phase {
+                    phase: Phase::Ready,
+                    ..
+                }
+            );
         self.events.emit_as(&entry.info, p.kind, p.replay);
-        if let Some(after) = noted.after {
-            self.after(after);
+        if ready {
+            self.fact(&p.name, Fact::Ready)?;
         }
         if noted.save {
             self.save();
         }
-        Ok(())
+        Ok(noted.after)
     }
 
-    fn after(&self, after: After) {
-        match after {
-            After::Timed {
-                agent,
-                ready_ms,
-                first_token_ms,
-            } => {
-                crate::providers::record_timing(&self.path, &agent, ready_ms, first_token_ms).ok();
-            }
-            After::Spent {
-                on: (acp, name),
-                was,
-                now,
-            } => {
-                let on = (acp.as_str(), name.as_str());
-                crate::accounts::spent(
-                    self,
-                    on,
-                    was.as_deref(),
-                    &now,
-                    &shed_accounts::check::today(),
-                )
-                .ok();
-            }
-            After::Quota {
-                on: (acp, name),
-                usage,
-            } => {
-                crate::accounts::quota(self, (&acp, &name), usage).ok();
-            }
-            After::Models {
-                on: (acp, name),
-                models,
-            } => {
-                let seen = shed_core::clock::unix_ms();
-                crate::models::record(&self.path, (&acp, &name), &models, seen).ok();
-            }
+    #[cfg(test)]
+    pub(crate) fn emit(&mut self, p: EmitParams) -> Result<(), RpcError> {
+        if let Some(after) = self.emit_only(p)? {
+            after.run(&self.providers, &self.path);
         }
+        Ok(())
     }
 }
 
@@ -70,7 +48,7 @@ struct Noted {
     after: Option<After>,
 }
 
-enum After {
+pub(crate) enum After {
     Timed {
         agent: String,
         ready_ms: u64,
@@ -89,6 +67,49 @@ enum After {
         on: (String, String),
         models: Vec<[String; 2]>,
     },
+}
+
+impl After {
+    pub(crate) fn run(self, providers: &Path, path: &Path) {
+        match self {
+            Self::Timed {
+                agent,
+                ready_ms,
+                first_token_ms,
+            } => {
+                crate::providers::record_timing(path, &agent, ready_ms, first_token_ms).ok();
+            }
+            Self::Spent {
+                on: (acp, name),
+                was,
+                now,
+            } => {
+                let on = (acp.as_str(), name.as_str());
+                crate::accounts::spent(
+                    providers,
+                    path,
+                    on,
+                    was.as_deref(),
+                    &now,
+                    &shed_accounts::check::today(),
+                )
+                .ok();
+            }
+            Self::Quota {
+                on: (acp, name),
+                usage,
+            } => {
+                crate::accounts::quota(providers, path, (&acp, &name), usage).ok();
+            }
+            Self::Models {
+                on: (acp, name),
+                models,
+            } => {
+                let seen = shed_core::clock::unix_ms();
+                crate::models::record(path, (&acp, &name), &models, seen).ok();
+            }
+        }
+    }
 }
 
 fn accepted(kind: &EventKind) -> Result<(), RpcError> {

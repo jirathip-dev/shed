@@ -80,7 +80,7 @@ pub struct Sample {
     pub cpus: u64,
     /// Seconds since boot.
     pub uptime_s: u64,
-    /// Terminals by state: the reported state while running, else `running`; `exited`.
+    /// Terminals by flow state: `starting`, `running`, `asleep`, `done`, `exited` and `gone`.
     pub terminals: BTreeMap<String, u64>,
 }
 

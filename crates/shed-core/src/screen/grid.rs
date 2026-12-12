@@ -82,14 +82,42 @@ impl Grid {
         }
     }
 
-    pub(super) fn scrollback(&self) -> Vec<String> {
-        let mut at = 0;
-        let line = |len: &usize| {
-            let line: Vec<u8> = self.history.range(at..at + len).copied().collect();
+    pub(super) fn scrollback_tail(&self, count: usize) -> Vec<String> {
+        self.scrollback_range(self.lens.len().saturating_sub(count), self.lens.len())
+    }
+
+    pub(super) fn scrollback_range(&self, start_line: usize, end_line: usize) -> Vec<String> {
+        let end_line = end_line.min(self.lens.len());
+        let start_line = start_line.min(end_line);
+        let take = end_line - start_line;
+        if take == 0 {
+            return Vec::new();
+        }
+        let tail_bytes: usize = self.lens.iter().skip(start_line).sum();
+        let mut at = self.history.len().saturating_sub(tail_bytes);
+        let (head, tail) = self.history.as_slices();
+        let mut out = Vec::with_capacity(take);
+        for &len in self.lens.iter().skip(start_line).take(take) {
+            let line = if at + len <= head.len() {
+                let slice = head.get(at..at + len).unwrap_or_default();
+                String::from_utf8_lossy(slice).into_owned()
+            } else if at >= head.len() {
+                let offset = at - head.len();
+                let slice = tail.get(offset..offset + len).unwrap_or_default();
+                String::from_utf8_lossy(slice).into_owned()
+            } else {
+                let mut buf = Vec::with_capacity(len);
+                let first = head.get(at..).unwrap_or_default();
+                buf.extend_from_slice(first);
+                let rem = len.saturating_sub(first.len());
+                buf.extend_from_slice(tail.get(..rem).unwrap_or_default());
+                String::from_utf8(buf)
+                    .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+            };
             at += len;
-            String::from_utf8_lossy(&line).into_owned()
-        };
-        self.lens.iter().map(line).collect()
+            out.push(line);
+        }
+        out
     }
 
     pub(super) fn visible(&self) -> Vec<String> {
@@ -125,21 +153,29 @@ impl Grid {
     }
 
     pub(super) fn scroll_up(&mut self, n: usize) {
-        for _ in 0..n.min(self.bottom - self.top + 1) {
-            if self.top == 0 {
-                self.push_history(0);
+        let steps = n.min(self.bottom - self.top + 1);
+        if steps == 0 {
+            return;
+        }
+        if self.top == 0 {
+            for row in 0..steps {
+                self.push_history(row);
             }
-            if let Some(rows) = self.cells.get_mut(self.top..=self.bottom) {
-                rows.rotate_left(1);
-                rows.last_mut().into_iter().for_each(Vec::clear);
-            }
+        }
+        if let Some(rows) = self.cells.get_mut(self.top..=self.bottom) {
+            rows.rotate_left(steps);
+            rows.iter_mut().rev().take(steps).for_each(Vec::clear);
         }
     }
 
     pub(super) fn scroll_down(&mut self, n: usize) {
-        for _ in 0..n.min(self.bottom - self.top + 1) {
-            self.cells.remove(self.bottom);
-            self.cells.insert(self.top, self.blank());
+        let steps = n.min(self.bottom - self.top + 1);
+        if steps == 0 {
+            return;
+        }
+        if let Some(rows) = self.cells.get_mut(self.top..=self.bottom) {
+            rows.rotate_right(steps);
+            rows.iter_mut().take(steps).for_each(Vec::clear);
         }
     }
 
@@ -208,13 +244,17 @@ impl Grid {
         if self.row < self.top || self.row > self.bottom {
             return;
         }
-        for _ in 0..n.min(self.bottom - self.row + 1) {
+        let steps = n.min(self.bottom - self.row + 1);
+        if steps == 0 {
+            return;
+        }
+        if let Some(rows) = self.cells.get_mut(self.row..=self.bottom) {
             if insert {
-                self.cells.remove(self.bottom);
-                self.cells.insert(self.row, self.blank());
+                rows.rotate_right(steps);
+                rows.iter_mut().take(steps).for_each(Vec::clear);
             } else {
-                self.cells.remove(self.row);
-                self.cells.insert(self.bottom, self.blank());
+                rows.rotate_left(steps);
+                rows.iter_mut().rev().take(steps).for_each(Vec::clear);
             }
         }
     }

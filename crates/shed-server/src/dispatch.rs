@@ -5,9 +5,9 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::io::AsyncBufReadExt as _;
 
-use crate::call::{Call, Reply, Session, blocking};
+use crate::call::{Call, Reply, Session};
 use crate::proto::{self, ErrorCode, Method, Request, Response, RpcError};
-use crate::{Shared, WRITE_TIMEOUT, handover, links, lock, registry, send};
+use crate::{Shared, WRITE_TIMEOUT, events, handover, links, lock, registry, send};
 
 fn readonly<'a>(method: Method, request: &'a Request, session: &'a Session) -> Option<&'a str> {
     let mut named = ["terminal", "name"].map(|k| request.params.get(k).and_then(Value::as_str));
@@ -30,46 +30,56 @@ pub(crate) async fn connection(
     };
     let (read, out) = stream.into_split();
     let (mut out, mut streaming) = (Some(out), tokio::task::JoinSet::new());
-    let mut lines = tokio::io::BufReader::new(read).lines();
+    let (mut reader, mut line, mut reply_buf) =
+        (tokio::io::BufReader::new(read), String::new(), Vec::new());
     loop {
+        line.clear();
         let read = async {
             if session.beats {
-                tokio::time::timeout(WRITE_TIMEOUT, lines.next_line()).await
+                tokio::time::timeout(WRITE_TIMEOUT, reader.read_line(&mut line)).await
             } else {
-                Ok(lines.next_line().await)
+                Ok(reader.read_line(&mut line).await)
             }
         };
         let next = tokio::select! {
             next = read => next,
             Some(_) = streaming.join_next() => return,
         };
-        let Ok(Ok(Some(line))) = next else {
-            return;
-        };
-        if line.trim().is_empty() {
+        let Ok(Ok(1..)) = next else { return };
+        let trimmed = line.trim();
+        if trimmed.is_empty() || events::try_fast_text(&registry, &mut session, trimmed).await {
             continue;
         }
-        let answering = Box::pin(registry::answering(respond(&registry, &mut session, &line)));
-        let (response, changed) = if scripted(&line) {
-            tokio::select! {
-                answered = answering => answered,
-                () = gone(out.as_ref()) => return,
+        let (response, changed) = match parse_request(trimmed) {
+            Ok(request) => {
+                let is_script = request.method == Method::Script.name();
+                let answering = Box::pin(registry::answering(respond(
+                    &registry,
+                    &mut session,
+                    request,
+                )));
+                if is_script {
+                    tokio::select! {
+                        answered = answering => answered,
+                        () = gone(out.as_ref()) => return,
+                    }
+                } else {
+                    answering.await
+                }
             }
-        } else {
-            answering.await
+            Err(response) => (Some(*response), 0),
         };
-        let flushed = lock(&registry).saver.flushed_to(changed);
-        flushed.await;
+        if changed > 0 {
+            let flushed = lock(&registry).saver.flushed_to(changed);
+            flushed.await;
+        } else {
+            tokio::task::coop::consume_budget().await;
+        }
         if let (Some(response), Some(out)) = (response, &mut out) {
-            let bytes = blocking(move || {
-                let mut bytes = serde_json::to_vec(&response).unwrap_or_default();
-                bytes.push(b'\n');
-                bytes
-            });
-            let Ok(bytes) = bytes.await else {
-                return;
-            };
-            if !send(out, &bytes).await {
+            reply_buf.clear();
+            serde_json::to_writer(&mut reply_buf, &response).ok();
+            reply_buf.push(b'\n');
+            if !send(out, &reply_buf).await {
                 return;
             }
         }
@@ -82,9 +92,15 @@ pub(crate) async fn connection(
     }
 }
 
-fn scripted(line: &str) -> bool {
-    line.contains("\"script\"")
-        && serde_json::from_str::<Request>(line).is_ok_and(|r| r.method == Method::Script.name())
+fn parse_request(line: &str) -> Result<Request, Box<Response>> {
+    match serde_json::from_str::<Request>(line).or_else(|_| invalid(line)) {
+        Ok(r) if r.jsonrpc == proto::JSONRPC => Ok(r),
+        Ok(r) => {
+            let e = RpcError::new(ErrorCode::InvalidRequest, "jsonrpc must be \"2.0\"");
+            Err(Box::new(Response::err(r.id.unwrap_or_default(), e)))
+        }
+        Err((id, e)) => Err(Box::new(Response::err(id, e))),
+    }
 }
 
 async fn gone(out: Option<&tokio::net::unix::OwnedWriteHalf>) {
@@ -100,15 +116,7 @@ async fn gone(out: Option<&tokio::net::unix::OwnedWriteHalf>) {
     }
 }
 
-async fn respond(registry: &Shared, session: &mut Session, line: &str) -> Option<Response> {
-    let request = match serde_json::from_str::<Request>(line).or_else(|_| invalid(line)) {
-        Ok(r) if r.jsonrpc == proto::JSONRPC => r,
-        Ok(r) => {
-            let e = RpcError::new(ErrorCode::InvalidRequest, "jsonrpc must be \"2.0\"");
-            return Some(Response::err(r.id.unwrap_or_default(), e));
-        }
-        Err((id, e)) => return Some(Response::err(id, e)),
-    };
+async fn respond(registry: &Shared, session: &mut Session, request: Request) -> Option<Response> {
     session.busy = handover::enter(&request.method).await;
     let result = dispatch(registry, session, &request).await;
     let id = request.id?;
@@ -197,9 +205,6 @@ pub(crate) async fn dispatch(registry: &Shared, session: &mut Session, request: 
             return crate::proxy::run_on(registry, &session.links, &machine, params).await;
         }
         let value = session.links.call(&machine, method, params).await?;
-        if method == Method::Rm {
-            crate::proxy::removed(registry, request.params.get("name"));
-        }
         return Ok(crate::agents::for_client(method, session.protocol, value));
     }
     let mut cx = Call {

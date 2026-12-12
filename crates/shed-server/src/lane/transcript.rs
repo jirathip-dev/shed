@@ -48,6 +48,18 @@ pub struct Preview {
 }
 
 impl Preview {
+    pub(super) fn wants(kind: &EventKind) -> bool {
+        match kind {
+            EventKind::Reply { text, .. } => !text.is_empty(),
+            EventKind::ToolCall { .. }
+            | EventKind::Turn { .. }
+            | EventKind::Plan { .. }
+            | EventKind::ApprovalRequest { .. }
+            | EventKind::Approved { .. } => true,
+            _ => false,
+        }
+    }
+
     /// Adds an event; `false` when it draws nothing.
     pub fn push(&mut self, kind: EventKind) -> bool {
         match &kind {
@@ -244,6 +256,7 @@ mod tests {
             locations: Vec::new(),
             raw_input: None,
             parent_call: None,
+            exit_code: None,
         };
         let mut preview = Preview::default();
         assert!(preview.push(call("a", "pending", Some("execute"))));

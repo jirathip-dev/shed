@@ -3,7 +3,7 @@
 # build-staging-<sha7> (staging) and a main run tags its client release. A v<semver> tag is release-tag.toml's (#650):
 # no step here needs SHED_RELEASE_KEY.
 on = ["merge"]
-branch = ["staging", "main"]
+branch = ["main"]
 
 [[step]]
 name = "build-macos"

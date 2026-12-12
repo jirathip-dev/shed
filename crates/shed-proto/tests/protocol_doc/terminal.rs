@@ -2,16 +2,28 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde_json::{Value, to_value};
+use shed_proto::flow::{Flow, Life};
 use shed_proto::{Parent, Reported, Resources, RunParams, State, Target, TerminalInfo};
 
 pub(crate) fn info(state: State) -> TerminalInfo {
+    let (life, row) = match state {
+        State::Running => (Life::Running, "T4"),
+        State::Exited => (Life::Gone, "T26"),
+    };
     TerminalInfo {
         name: "build".into(),
+        id: "lane-7".into(),
         labels: BTreeMap::from([("issue".into(), "7".into()), ("role".into(), "impl".into())]),
         cwd: PathBuf::from("/home/user/project"),
         cmd: vec!["make".into(), "test".into()],
         keep: true,
         state,
+        flow: Flow {
+            state: life,
+            since: 1_765_432_100,
+            row: row.into(),
+            stuck: None,
+        },
         exit: (state == State::Exited).then_some(0),
         pid: (state == State::Running).then_some(4242),
         reported: None,
@@ -63,6 +75,8 @@ pub(crate) fn target() -> Value {
 pub(crate) fn run_params() -> Value {
     to_value(RunParams {
         name: Some("build".into()),
+        id: Some("lane-7".into()),
+        replace: true,
         labels: info(State::Running).labels,
         cwd: PathBuf::from("/home/user/project"),
         keep: true,
@@ -77,6 +91,7 @@ pub(crate) fn run_params() -> Value {
         judge_secs: None,
         resume: None,
         mcp_servers: Vec::new(),
+        tools: None,
         meta: None,
         no_hibernate: false,
         warm: false,

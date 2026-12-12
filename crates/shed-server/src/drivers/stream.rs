@@ -153,6 +153,7 @@ impl Agent {
         if let Some(model) = &launch.model {
             args.extend(with(&record.model, "{model}", model));
         }
+        let mut mcp_file = None;
         if !launch.mcp.is_empty() {
             let file = self.file();
             let text = self.wire.mcp(&launch.mcp);
@@ -160,15 +161,28 @@ impl Agent {
                 sessions::create(&file, false).and_then(|mut f| f.write_all(text.as_bytes()));
             wrote.map_err(|e| e.to_string())?;
             args.extend(with(&record.mcp, "{file}", &file.to_string_lossy()));
+            mcp_file = Some(file);
         }
-        let (program, args) = args.split_first().ok_or("empty agent command")?;
-        let mut child =
-            super::launch::agent(program, args, &launch.cwd, &launch.account, &launch.wrap)
-                .map_err(|e| format!("{program}: {e}"))?;
-        let (Some(mut stdin), Some(stdout), Some(stderr)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
-            return Err("the agent's stdio is not piped".to_owned());
+        let spawned = (|| -> Result<_, String> {
+            let (program, args) = args.split_first().ok_or("empty agent command")?;
+            let mut child =
+                super::launch::agent(program, args, &launch.cwd, &launch.account, &launch.wrap)
+                    .map_err(|e| format!("{program}: {e}"))?;
+            let (Some(stdin), Some(stdout), Some(stderr)) =
+                (child.stdin.take(), child.stdout.take(), child.stderr.take())
+            else {
+                return Err("the agent's stdio is not piped".to_owned());
+            };
+            Ok((child, stdin, stdout, stderr))
+        })();
+        let (child, mut stdin, stdout, stderr) = match spawned {
+            Ok(parts) => parts,
+            Err(err) => {
+                if let Some(file) = mcp_file {
+                    fs::remove_file(file).ok();
+                }
+                return Err(err);
+            }
         };
         crate::lane::echo(stderr, Arc::clone(&self.stirred));
         (self.lines, self.said) = (Some(BufReader::new(stdout).lines()), false);
@@ -206,6 +220,14 @@ impl Agent {
                 }
                 heard => self.held.push_back(heard),
             }
+        }
+    }
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        if !self.said && !self.launch.mcp.is_empty() && !self.launch.session.is_empty() {
+            fs::remove_file(self.file()).ok();
         }
     }
 }

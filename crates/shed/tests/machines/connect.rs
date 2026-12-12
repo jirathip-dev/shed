@@ -59,6 +59,12 @@ fn on_a_machine_ssh_cannot_reach_fails_fast_with_the_hint() {
         &root.join("bin/ssh"),
         "echo 'ssh: connect to host down.example: Connection refused' >&2\nexit 255\n",
     );
+    let path = format!(
+        "{}:{}",
+        root.join("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    let _local = Server::with_env(&root.join("local"), "3600", &[("PATH", &path)]);
     assert!(
         shed_on(&root, &["machine", "add", "down", "down.example"])
             .status()

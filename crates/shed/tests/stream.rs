@@ -275,7 +275,8 @@ fn policy_ask_and_an_unmapped_meta_option_stay_on_acp_and_say_why() {
         assert_eq!(
             get(&lab.dir, name)["session"]["capabilities"],
             json!({"images": false, "audio": false, "embedded_context": false, "resume": false,
-                "close": false, "steer": false, "mode": false, "model": true, "compact": true}),
+                "close": false, "steer": false, "mode": false, "model": true, "compact": true,
+                "mcp_http": false, "mcp_sse": false}),
             "the handshake's flags over the record's"
         );
         lab.turn(name, "hi");

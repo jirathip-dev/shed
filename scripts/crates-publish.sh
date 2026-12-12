@@ -34,7 +34,7 @@ login() {
   trap revoke EXIT
 }
 
-crates="shed-proto shed-core shed-pattern shed-secrets shed-skills shed-client shed-catalog shed-search shed-script shed-accounts shed-server shed-cli"
+crates="shed-tools shed-proto shed-core shed-pattern shed-secrets shed-skills shed-client shed-catalog shed-search shed-script shed-accounts shed-server shed-cli"
 
 for crate in $crates; do
   v=$(version "$crate")

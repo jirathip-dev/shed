@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use crate::builtins::BuiltinId;
+
 /// A cell's place in the heap; only the heap makes one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Handle(pub(crate) usize);
@@ -16,11 +18,10 @@ pub enum Value {
     Method(Builtin, Handle),
 }
 
-/// A built-in by its owner's row and its place in the row; only the built-ins' table makes one.
+/// A built-in identifier; only the built-ins' table makes one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Builtin {
-    pub(crate) owner: u8,
-    pub(crate) at: u8,
+    pub(crate) id: BuiltinId,
 }
 
 impl Value {
@@ -99,18 +100,115 @@ pub enum Waiter {
     Race(Handle),
 }
 
-impl Waiter {
-    fn handles(self) -> impl Iterator<Item = Handle> {
-        let (a, b) = match self {
-            Self::Task(h) | Self::Adopt(h) | Self::Race(h) => (Some(h), None),
-            Self::All(out, items, _) => (Some(out), Some(items)),
-        };
-        a.into_iter().chain(b)
+const CELL: usize = 32;
+pub(crate) const SLOT: usize = 16;
+
+#[inline]
+fn push_handle(out: &mut [Handle; 64], n: &mut usize, handle: Handle) {
+    if let Some(slot) = out.get_mut(*n) {
+        *slot = handle;
+        *n += 1;
     }
 }
 
-const CELL: usize = 32;
-pub(crate) const SLOT: usize = 16;
+fn scan_promise(
+    state: Settled,
+    waiters: &[Waiter],
+    at: usize,
+    budget: usize,
+    out: &mut [Handle; 64],
+) -> (usize, usize, bool) {
+    let settled = match state {
+        Settled::Fulfilled(v) | Settled::Rejected(v) => Some(v),
+        Settled::Pending => None,
+    };
+    let offset = usize::from(settled.is_some());
+    let total = offset.saturating_add(waiters.len());
+    let mut cur = at;
+    let mut scanned = 0;
+    let mut n = 0;
+    if cur == 0
+        && let Some(v) = settled
+        && scanned < budget
+    {
+        if let Some(h) = v.handle() {
+            push_handle(out, &mut n, h);
+        }
+        cur = 1;
+        scanned = 1;
+    }
+    let w_at = cur.saturating_sub(offset);
+    for waiter in waiters.get(w_at..).unwrap_or_default() {
+        if scanned >= budget || n + 2 > out.len() {
+            break;
+        }
+        match *waiter {
+            Waiter::Task(h) | Waiter::Adopt(h) | Waiter::Race(h) => push_handle(out, &mut n, h),
+            Waiter::All(a, b, _) => {
+                push_handle(out, &mut n, a);
+                push_handle(out, &mut n, b);
+            }
+        }
+        scanned += 1;
+    }
+    (scanned, n, at + scanned < total)
+}
+
+fn scan_task(
+    task: &Task,
+    at: usize,
+    budget: usize,
+    out: &mut [Handle; 64],
+) -> (usize, usize, bool) {
+    let s_end = task.stack.len();
+    let f_end = s_end.saturating_add(task.frames.len());
+    let h_end = f_end.saturating_add(task.handlers.len());
+    let total = h_end.saturating_add(usize::from(task.promise.is_some()));
+    let mut cur = at;
+    let mut scanned = 0;
+    let mut n = 0;
+    if cur < s_end && scanned < budget && n < out.len() {
+        let take = (s_end - cur).min(budget - scanned).min(out.len() - n);
+        for v in task.stack.get(cur..cur + take).unwrap_or_default() {
+            if let Some(h) = v.handle() {
+                push_handle(out, &mut n, h);
+            }
+        }
+        cur += take;
+        scanned += take;
+    }
+    if cur >= s_end && cur < f_end && scanned < budget && n < out.len() {
+        let start = cur - s_end;
+        let take = (f_end - cur).min(budget - scanned).min(out.len() - n);
+        for f in task.frames.get(start..start + take).unwrap_or_default() {
+            if let Some(h) = f.env {
+                push_handle(out, &mut n, h);
+            }
+        }
+        cur += take;
+        scanned += take;
+    }
+    if cur >= f_end && cur < h_end && scanned < budget && n < out.len() {
+        let start = cur - f_end;
+        let take = (h_end - cur).min(budget - scanned).min(out.len() - n);
+        for h in task.handlers.get(start..start + take).unwrap_or_default() {
+            if let Some(env) = h.env {
+                push_handle(out, &mut n, env);
+            }
+        }
+        cur += take;
+        scanned += take;
+    }
+    if cur == h_end
+        && let Some(p) = task.promise
+        && scanned < budget
+        && n < out.len()
+    {
+        push_handle(out, &mut n, p);
+        scanned += 1;
+    }
+    (scanned, n, at + scanned < total)
+}
 
 impl Cell {
     /// What it counts toward the memory limit: 32, plus its text, 16 a slot, key bytes plus 16 a field.
@@ -134,32 +232,75 @@ impl Cell {
         })
     }
 
-    pub(crate) fn child(&self, at: usize) -> Option<Value> {
+    #[inline]
+    pub(crate) fn scan_children(
+        &self,
+        at: usize,
+        budget: usize,
+        out: &mut [Handle; 64],
+    ) -> (usize, usize, bool) {
         match self {
-            Self::Str(_) | Self::HostPath(_) => None,
-            Self::Array(items) => items.get(at).copied(),
-            Self::Object(fields) => fields.get(at).map(|(_, value)| *value),
-            Self::Scope { parent, slots } => match at.checked_sub(1) {
-                None => Some(parent.map_or(Value::Undefined, Value::Ref)),
-                Some(slot) => slots.get(slot).copied(),
-            },
+            Self::Str(_) | Self::HostPath(_) => (0, 0, false),
+            Self::Array(items) => {
+                let rem = items.len().saturating_sub(at);
+                let take = rem.min(budget).min(out.len());
+                let mut n = 0;
+                for v in items.get(at..at + take).unwrap_or_default() {
+                    if let Some(h) = v.handle() {
+                        push_handle(out, &mut n, h);
+                    }
+                }
+                (take, n, at + take < items.len())
+            }
+            Self::Object(fields) => {
+                let rem = fields.len().saturating_sub(at);
+                let take = rem.min(budget).min(out.len());
+                let mut n = 0;
+                for (_, v) in fields.get(at..at + take).unwrap_or_default() {
+                    if let Some(h) = v.handle() {
+                        push_handle(out, &mut n, h);
+                    }
+                }
+                (take, n, at + take < fields.len())
+            }
+            Self::Scope { parent, slots } => {
+                let total = slots.len().saturating_add(1);
+                let mut cur = at;
+                let mut scanned = 0;
+                let mut n = 0;
+                if cur == 0 && scanned < budget {
+                    if let Some(h) = *parent {
+                        push_handle(out, &mut n, h);
+                    }
+                    cur = 1;
+                    scanned = 1;
+                }
+                let slot_at = cur.saturating_sub(1);
+                let rem = slots.len().saturating_sub(slot_at);
+                let take = rem
+                    .min(budget.saturating_sub(scanned))
+                    .min(out.len().saturating_sub(n));
+                for v in slots.get(slot_at..slot_at + take).unwrap_or_default() {
+                    if let Some(h) = v.handle() {
+                        push_handle(out, &mut n, h);
+                    }
+                }
+                scanned += take;
+                (scanned, n, at + scanned < total)
+            }
             Self::Closure { scope, .. } => {
-                (at == 0).then(|| scope.map_or(Value::Undefined, Value::Ref))
+                if at == 0 && budget > 0 {
+                    let mut n = 0;
+                    if let Some(h) = *scope {
+                        push_handle(out, &mut n, h);
+                    }
+                    (1, n, false)
+                } else {
+                    (0, 0, false)
+                }
             }
-            Self::Promise { state, waiters, .. } => {
-                let settled = match state {
-                    Settled::Fulfilled(v) | Settled::Rejected(v) => Some(*v),
-                    Settled::Pending => None,
-                };
-                let held = waiters.iter().flat_map(|w| w.handles()).map(Value::Ref);
-                settled.into_iter().chain(held).nth(at)
-            }
-            Self::Task(task) => {
-                let envs = task.frames.iter().filter_map(|f| f.env);
-                let handlers = task.handlers.iter().filter_map(|h| h.env);
-                let held = envs.chain(handlers).chain(task.promise).map(Value::Ref);
-                task.stack.iter().copied().chain(held).nth(at)
-            }
+            Self::Promise { state, waiters, .. } => scan_promise(*state, waiters, at, budget, out),
+            Self::Task(task) => scan_task(task, at, budget, out),
         }
     }
 }

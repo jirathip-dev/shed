@@ -16,7 +16,8 @@ fn a_model_switch_is_reported_and_the_next_turn_uses_it() {
     let models = json!([["fast", "Fast"], ["smart", "Smart"]]);
     let first = json!({"id": "sess-1", "driver": "acp", "model": "fast", "models": models,
         "policy": "ask", "policy_live": true, "capabilities": {"images": false, "audio": false,
-        "embedded_context": false, "resume": false, "close": false, "mode": false, "model": true}});
+        "embedded_context": false, "resume": false, "close": false, "mode": false, "model": true,
+        "mcp_http": false, "mcp_sse": false}});
     common::eventually("the session", || {
         let mut s = session();
         let ready = s.as_object_mut().and_then(|s| s.remove("ready_ms"));

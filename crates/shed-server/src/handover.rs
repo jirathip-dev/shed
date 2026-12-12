@@ -168,6 +168,7 @@ pub(crate) async fn answer(
 
 pub(crate) async fn run(
     registry: &Shared,
+    links: &crate::links::Links,
     listener: &tokio::net::UnixListener,
 ) -> (String, Vec<(String, Arc<Terminal>)>) {
     if !drain().await {
@@ -182,7 +183,9 @@ pub(crate) async fn run(
     let why = match saved.and_then(|()| Ok((queue(listener, &frozen)?, stdin()?))) {
         Ok((_queue, stdin)) => match again {
             Some(c) => {
+                links.close_all();
                 let failed = runner::replace(&c.again.exe, &c.again.inherit, stdin);
+                crate::flows::machine::tick(links, registry, shed_core::clock::unix_now(), true);
                 format!("exec: {failed}; restart serve when quiet, its signals may be reset")
             }
             None => "not a server".to_owned(),
@@ -308,8 +311,16 @@ mod tests {
         };
         let asked = tokio::sync::mpsc::unbounded_channel().0;
         lock(&registry).control = Some(Arc::new(Control { again, asked }));
-        let (why, back) = run(&registry, &listener).await;
+        let links = crate::links::Links::new(dir.clone(), PathBuf::new()).0;
+        let held = crate::links::tests::held(&links, "handover-link", 0);
+        let (line, mut far) = std::os::unix::net::UnixStream::pair().expect("a pair");
+        far.set_nonblocking(true).expect("nonblocking");
+        lock(&held.lines).push(line);
+        let (why, back) = run(&registry, &links, &listener).await;
         assert!(why.starts_with("exec: "), "{why}");
+        let mut buf = [0u8; 1];
+        let read = std::io::Read::read(&mut far, &mut buf).expect("a read");
+        assert_eq!(read, 0, "the ssh line closes before the exec");
         assert_eq!(back.len(), 1);
         let term = Arc::clone(lock(&registry).live("sh").expect("still running"));
         assert_eq!(term.pid(), pid);

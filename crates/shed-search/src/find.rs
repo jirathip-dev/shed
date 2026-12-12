@@ -1,7 +1,7 @@
 use shed_proto::{Found, Symbol};
 
 use crate::lang;
-use crate::needle::Needle;
+use crate::needle::{Needle, count_byte, find_byte};
 
 pub(crate) struct Word {
     text: String,
@@ -26,7 +26,7 @@ pub(crate) fn rank(words: &[Word], rel: &str, hay: &[u8]) -> Option<Found> {
     let (dirs, name) = lower.rsplit_once('/').unwrap_or(("", &lower));
     let stem = name.split('.').next().unwrap_or(name);
     let lang = lang::of(rel);
-    let mut outlined: Option<Vec<Symbol>> = None;
+    let mut outlined: Option<Vec<(String, Symbol)>> = None;
     let mut named: Vec<(bool, Symbol)> = Vec::new();
     let mut reasons: [Vec<String>; 4] = Default::default();
     let (mut score, mut earned) = (0u32, 0u32);
@@ -49,8 +49,12 @@ pub(crate) fn rank(words: &[Word], rel: &str, hay: &[u8]) -> Option<Found> {
         }
         let lines = count_lines(&w.needle, hay);
         if lines > 0 {
-            let symbols =
-                outlined.get_or_insert_with(|| lang::outline(lang, &String::from_utf8_lossy(hay)));
+            let symbols = outlined.get_or_insert_with(|| {
+                lang::outline(lang, &String::from_utf8_lossy(hay))
+                    .into_iter()
+                    .map(|s| (s.name.to_lowercase(), s))
+                    .collect()
+            });
             let points = symbol_points(symbols, word, &mut named);
             earn(
                 points + u32::try_from(lines.min(10)).unwrap_or(10),
@@ -79,20 +83,17 @@ pub(crate) fn rank(words: &[Word], rel: &str, hay: &[u8]) -> Option<Found> {
     Some(Found {
         path: rel.to_owned(),
         lang,
-        lines: String::from_utf8_lossy(hay).lines().count(),
+        lines: count_total_lines(hay),
         score,
         why,
         symbols: named.into_iter().map(|n| n.1).collect(),
     })
 }
 
-fn symbol_points(symbols: &[Symbol], word: &str, named: &mut Vec<(bool, Symbol)>) -> u32 {
+fn symbol_points(symbols: &[(String, Symbol)], word: &str, named: &mut Vec<(bool, Symbol)>) -> u32 {
     let mut mine: Vec<(bool, &Symbol)> = symbols
         .iter()
-        .filter_map(|s| {
-            let lower = s.name.to_lowercase();
-            lower.contains(word).then_some((lower == word, s))
-        })
+        .filter_map(|(lower, s)| lower.contains(word).then_some((lower == word, s)))
         .collect();
     mine.sort_by_key(|m| !m.0);
     let mut points = 0;
@@ -110,12 +111,17 @@ fn count_lines(needle: &Needle, hay: &[u8]) -> usize {
     while let Some(at) = needle.find(hay, from) {
         lines += 1;
         let rest = hay.get(at..).unwrap_or_default();
-        from = rest
-            .iter()
-            .position(|&b| b == b'\n')
-            .map_or(hay.len(), |i| at + i + 1);
+        from = find_byte(rest, b'\n').map_or(hay.len(), |i| at + i + 1);
     }
     lines
+}
+
+fn count_total_lines(hay: &[u8]) -> usize {
+    if hay.is_empty() {
+        return 0;
+    }
+    let nl = count_byte(hay, b'\n');
+    nl + usize::from(hay.last() != Some(&b'\n'))
 }
 
 fn is_test(path: &str) -> bool {

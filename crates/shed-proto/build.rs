@@ -170,6 +170,14 @@ impl Method {{
 {names}        }}
     }}
 
+    /// The method with this wire name.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {{
+        match name {{
+{parses}            _ => None,
+        }}
+    }}
+
     /// What the method does.
     #[must_use]
     pub fn summary(self) -> &'static str {{
@@ -229,6 +237,11 @@ impl Method {{
         n = records.len(),
         all = list(records, |_| true).replace(" |", ","),
         names = arms(records, |r| Some(format!("{:?}", wire(r)))),
+        parses = records
+            .iter()
+            .map(|r| format!("{:?} => Some(Self::{}),\n", wire(r), r.variant))
+            .collect::<Vec<_>>()
+            .concat(),
         summaries = arms(records, |r| Some(format!("{:?}", r.prose.join(" ")))),
         routes = arms(records, |r| Some(route(r).to_owned())),
         inputs = list(records, |r| r.get("input").is_some()),

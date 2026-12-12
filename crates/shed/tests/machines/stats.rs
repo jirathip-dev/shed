@@ -3,7 +3,7 @@ use std::process::Stdio;
 use serde_json::{Value, json};
 
 use crate::common::{self, temp_dir};
-use crate::{fault, link, linked, ok, shed_on};
+use crate::{fault, linked, ok, shed_on};
 
 #[test]
 fn machine_stats_here_and_over_the_held_link_and_a_link_not_up_answers_no_link_at_once() {
@@ -23,8 +23,8 @@ fn machine_stats_here_and_over_the_held_link_and_a_link_not_up_answers_no_link_a
     );
     assert_eq!(shed(&["state", "a", "working"]).0, Some(0));
     assert_eq!(shed(&["run", "--name", "b", "--", "true"]).0, Some(0));
-    common::eventually("b exits", || {
-        shed(&["--json", "get", "b"]).1["state"] == "exited"
+    common::eventually("nothing of b runs", || {
+        shed(&["--json", "get", "b"]).1["flow"]["state"] == "gone"
     });
     let check = |s: &Value| {
         assert!(s["at"].as_u64().expect("at") > 1_700_000_000, "{s}");
@@ -41,7 +41,7 @@ fn machine_stats_here_and_over_the_held_link_and_a_link_not_up_answers_no_link_a
     let (code, here) = shed(&["--json", "machine", "stats", "--since", "0"]);
     assert_eq!(code, Some(0));
     check(&here);
-    assert_eq!(here["terminals"], json!({"working": 1, "exited": 1}));
+    assert_eq!(here["terminals"], json!({"running": 1, "gone": 1}));
     let history = here["history"].as_array().expect("history");
     assert_eq!(history.len(), 1, "{here}");
     check(&history[0]);
@@ -55,7 +55,7 @@ fn machine_stats_here_and_over_the_held_link_and_a_link_not_up_answers_no_link_a
     check(&there);
     assert_eq!(there["terminals"], json!({}));
     fault(&root, "* cut\n");
-    common::eventually("box's link down", || link(&root, "box")["state"] != "up");
+    common::eventually("box's link down", || !crate::up(&root, "box"));
     let started = shed_server::clock::now();
     let out = shed_on(&root, &["--on", "box", "machine", "stats"])
         .output()

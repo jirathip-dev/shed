@@ -140,12 +140,71 @@ pub(crate) struct Compiler {
 struct Refs<'a> {
     depth: usize,
     names: &'a mut HashSet<String>,
+    shadowed: Vec<Vec<String>>,
+}
+
+fn collect_pat(p: &Pattern, out: &mut Vec<String>) {
+    match p {
+        Pattern::Name(_, name) => out.push(name.clone()),
+        Pattern::Object(props, rest) => {
+            for (_, (p, _)) in props {
+                collect_pat(p, out);
+            }
+            if let Some(rest) = rest {
+                collect_pat(rest, out);
+            }
+        }
+        Pattern::Array(items, rest) => {
+            for (p, _) in items.iter().flatten() {
+                collect_pat(p, out);
+            }
+            if let Some(rest) = rest {
+                collect_pat(rest, out);
+            }
+        }
+    }
+}
+
+fn collect_decls(body: &[Stmt], out: &mut Vec<String>) {
+    for s in body {
+        match s {
+            Stmt::Decl(_, bindings) => {
+                for (p, _) in bindings {
+                    collect_pat(p, out);
+                }
+            }
+            Stmt::Function(f) => {
+                if let Some(name) = &f.name {
+                    out.push(name.clone());
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Refs<'_> {
+    fn is_shadowed(&self, name: &str) -> bool {
+        self.shadowed
+            .iter()
+            .any(|scope| scope.iter().any(|n| n == name))
+    }
+
     fn stmts(&mut self, body: &[Stmt]) {
         for s in body {
             self.stmt(s);
+        }
+    }
+
+    fn stmts_block(&mut self, body: &[Stmt]) {
+        if self.depth > 0 {
+            let mut scope = Vec::new();
+            collect_decls(body, &mut scope);
+            self.shadowed.push(scope);
+            self.stmts(body);
+            self.shadowed.pop();
+        } else {
+            self.stmts(body);
         }
     }
 
@@ -154,7 +213,7 @@ impl Refs<'_> {
             Stmt::Decl(_, bindings) => self.bindings(bindings),
             Stmt::Function(f) => self.function(f),
             Stmt::Expr(e) | Stmt::Return(_, Some(e)) | Stmt::Throw(_, e) => self.expr(e),
-            Stmt::Block(body) => self.stmts(body),
+            Stmt::Block(body) => self.stmts_block(body),
             Stmt::If(c, a, b) => {
                 self.expr(c);
                 self.stmt(a);
@@ -163,27 +222,66 @@ impl Refs<'_> {
                 }
             }
             Stmt::ForOf(_, p, e, body) => {
-                self.pattern(p);
                 self.expr(e);
-                self.stmt(body);
+                if self.depth > 0 {
+                    let mut scope = Vec::new();
+                    collect_pat(p, &mut scope);
+                    self.shadowed.push(scope);
+                    self.pattern(p);
+                    self.stmt(body);
+                    self.shadowed.pop();
+                } else {
+                    self.pattern(p);
+                    self.stmt(body);
+                }
             }
             Stmt::For(init, test, update, body) => {
-                if let Some(init) = init {
-                    self.stmt(init);
+                if self.depth > 0 {
+                    let mut scope = Vec::new();
+                    if let Some(Stmt::Decl(_, bindings)) = init.as_deref() {
+                        for (p, _) in bindings {
+                            collect_pat(p, &mut scope);
+                        }
+                    }
+                    self.shadowed.push(scope);
+                    if let Some(init) = init {
+                        self.stmt(init);
+                    }
+                    test.iter().chain(update).for_each(|e| self.expr(e));
+                    self.stmt(body);
+                    self.shadowed.pop();
+                } else {
+                    if let Some(init) = init {
+                        self.stmt(init);
+                    }
+                    test.iter().chain(update).for_each(|e| self.expr(e));
+                    self.stmt(body);
                 }
-                test.iter().chain(update).for_each(|e| self.expr(e));
-                self.stmt(body);
             }
             Stmt::While(c, body) => {
                 self.expr(c);
                 self.stmt(body);
             }
             Stmt::Try(body, p, handler) => {
-                self.stmts(body);
-                if let Some(p) = p {
-                    self.pattern(p);
+                self.stmts_block(body);
+                if self.depth > 0 {
+                    let mut scope = Vec::new();
+                    if let Some(p) = p {
+                        collect_pat(p, &mut scope);
+                    }
+                    collect_decls(handler, &mut scope);
+                    self.shadowed.push(scope);
+                    if let Some(p) = p {
+                        self.pattern(p);
+                    }
+                    self.stmts(handler);
+                    self.shadowed.pop();
+                } else {
+                    if let Some(p) = p {
+                        self.pattern(p);
+                    }
+                    self.stmts(handler);
                 }
-                self.stmts(handler);
             }
             Stmt::Break(_) | Stmt::Continue(_) | Stmt::Return(_, None) | Stmt::Empty => {}
         }
@@ -225,11 +323,27 @@ impl Refs<'_> {
 
     fn function(&mut self, f: &Function) {
         self.depth += 1;
-        self.bindings(&f.params);
+        self.shadowed.push(Vec::new());
+        for (p, default) in &f.params {
+            if let Some(e) = default {
+                self.expr(e);
+            }
+            self.pattern(p);
+            if let Some(top) = self.shadowed.last_mut() {
+                collect_pat(p, top);
+            }
+        }
         if let Some(rest) = &f.rest {
             self.pattern(rest);
+            if let Some(top) = self.shadowed.last_mut() {
+                collect_pat(rest, top);
+            }
+        }
+        if let Some(top) = self.shadowed.last_mut() {
+            collect_decls(&f.body, top);
         }
         self.stmts(&f.body);
+        self.shadowed.pop();
         self.depth -= 1;
     }
 
@@ -243,7 +357,7 @@ impl Refs<'_> {
     fn expr(&mut self, e: &Expr) {
         match e {
             Expr::Name(_, name) => {
-                if self.depth > 0 {
+                if self.depth > 0 && !self.is_shadowed(name) {
                     self.names.insert(name.clone());
                 }
             }
@@ -333,6 +447,8 @@ fn binary(op: Assign) -> Option<Binary> {
         Assign::Sub => Binary::Sub,
         Assign::Mul => Binary::Mul,
         Assign::Div => Binary::Div,
+        Assign::Rem => Binary::Rem,
+        Assign::Pow => Binary::Pow,
         Assign::Set | Assign::And | Assign::Or | Assign::Nullish => return None,
     })
 }
@@ -443,6 +559,7 @@ impl Compiler {
         let mut refs = Refs {
             depth: 0,
             names: &mut captured,
+            shadowed: Vec::new(),
         };
         refs.bindings(params);
         if let Some(rest) = rest {

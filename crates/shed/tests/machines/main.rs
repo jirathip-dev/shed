@@ -82,21 +82,21 @@ fn shed_on(root: &Path, args: &[&str]) -> Command {
 fn linked(root: &Path) -> (Server, Server) {
     fake_hosts(root);
     let remote = Server::start(&root.join("remote"));
-    for (name, target) in [("box", "user@box.example"), ("old", "old.example")] {
-        let added = shed_on(root, &["machine", "add", name, target]).output();
-        assert!(added.expect("machine add").status.success());
-    }
     let path = format!(
         "{}:{}",
         root.join("bin").display(),
         std::env::var("PATH").unwrap()
     );
     let local = Server::with_env(&root.join("local"), "3600", &[("PATH", &path)]);
-    common::eventually("the link to box", || link(root, "box")["state"] == "up");
+    for (name, target) in [("box", "user@box.example"), ("old", "old.example")] {
+        let added = shed_on(root, &["machine", "add", name, target]).output();
+        assert!(added.expect("machine add").status.success());
+    }
+    common::eventually("the link to box", || up(root, "box"));
     (remote, local)
 }
 
-fn link(root: &Path, name: &str) -> Value {
+fn machine(root: &Path, name: &str) -> Value {
     let out = shed_on(root, &["--json", "machine", "ls"])
         .output()
         .expect("ls");
@@ -104,7 +104,17 @@ fn link(root: &Path, name: &str) -> Value {
     let list = list.as_array().expect("a list").iter();
     list.into_iter()
         .find(|m| m["name"] == name)
-        .map_or(Value::Null, |m| m["link"].clone())
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn link(root: &Path, name: &str) -> Value {
+    machine(root, name)["link"].clone()
+}
+
+fn up(root: &Path, machine: &str) -> bool {
+    let state = &link(root, machine)["flow"]["state"];
+    state == "up" || state == "slow"
 }
 
 fn ok(root: &Path, args: &[&str]) -> String {

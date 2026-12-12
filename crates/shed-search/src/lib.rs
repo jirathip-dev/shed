@@ -12,12 +12,13 @@ mod walk;
 use std::fmt;
 use std::time::Duration;
 
+use shed_pattern::Scratch;
 use shed_proto::{
     FileMatches, FindParams, FindResult, GrepParams, GrepResult, OutlineParams, OutlineResult,
 };
 
 use crate::matcher::Matcher;
-use crate::walk::{Tree, walk};
+use crate::walk::{Tree, walk_parallel};
 
 /// The fixed limits a query may not go over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +102,7 @@ impl fmt::Display for Error {
     }
 }
 
+/// Outlines the symbols of a single file within `limits`.
 pub fn outline(p: &OutlineParams, limits: &Limits) -> Result<OutlineResult, Error> {
     let path = p.path.display().to_string();
     let bytes = walk::read(&p.path, limits.bytes)?;
@@ -124,13 +126,14 @@ pub fn outline(p: &OutlineParams, limits: &Limits) -> Result<OutlineResult, Erro
     })
 }
 
+/// Searches a file or directory tree for lines matching `p.pattern`.
 pub fn grep(
     p: &GrepParams,
     limits: &Limits,
     expired: &dyn Fn() -> bool,
 ) -> Result<GrepResult, Error> {
     let matcher = Matcher::new(p)?;
-    let (mut files, mut rows) = (Vec::new(), 0);
+    let (mut files, mut rows) = (Vec::new(), 0usize);
     let tree = Tree {
         root: &p.root,
         hidden: p.hidden,
@@ -138,42 +141,47 @@ pub fn grep(
         limits,
         expired,
     };
-    let searched = walk(&tree, &mut |rel, hay| {
-        let over = |limit, max| {
-            Error::Limit(Over {
-                limit,
-                max,
-                at: rel.to_owned(),
-            })
-        };
-        let deadline = || over(Limit::Deadline, limits.deadline.as_secs());
-        let hits = matcher.lines(hay, expired).ok_or_else(deadline)?;
-        if hits.is_empty() {
-            return Ok(());
-        }
-        rows += if p.count { 1 } else { hits.len() };
-        if rows > limits.matches {
-            return Err(over(
-                Limit::Matches,
-                u64::try_from(limits.matches).unwrap_or(u64::MAX),
-            ));
-        }
-        let lang = lang::of(rel);
-        let count = hits.len();
-        let groups = if p.count {
-            Vec::new()
-        } else {
-            let symbols = lang::outline(lang, &String::from_utf8_lossy(hay));
-            grep::group(&symbols, hay, hits, limits.line)
-        };
-        files.push(FileMatches {
-            path: rel.to_owned(),
-            lang,
-            count,
-            groups,
-        });
-        Ok(())
-    })?;
+    let count_only = p.count;
+    let max_line = limits.line;
+    let searched = walk_parallel(
+        &tree,
+        &Scratch::new,
+        &|rel, hay, scratch, check_expired| {
+            let hits = matcher.lines_with(hay, scratch, check_expired)?;
+            if hits.is_empty() {
+                return Some(None);
+            }
+            let lang = lang::of(rel);
+            let count = hits.len();
+            let groups = if count_only {
+                Vec::new()
+            } else {
+                let symbols = lang::outline(lang, &String::from_utf8_lossy(hay));
+                grep::group(&symbols, hay, hits, max_line)
+            };
+            Some(Some(FileMatches {
+                path: rel.to_owned(),
+                lang,
+                count,
+                groups,
+            }))
+        },
+        &mut |rel, maybe| {
+            let Some(file) = maybe else {
+                return Ok(());
+            };
+            rows += if count_only { 1 } else { file.count };
+            if rows > limits.matches {
+                return Err(Error::Limit(Over {
+                    limit: Limit::Matches,
+                    max: u64::try_from(limits.matches).unwrap_or(u64::MAX),
+                    at: rel.to_owned(),
+                }));
+            }
+            files.push(file);
+            Ok(())
+        },
+    )?;
     Ok(GrepResult {
         matches: files.iter().map(|f| f.count).sum(),
         files,
@@ -181,6 +189,7 @@ pub fn grep(
     })
 }
 
+/// Ranks files in a tree matching the words in `p.query`.
 pub fn find(
     p: &FindParams,
     limits: &Limits,
@@ -198,10 +207,15 @@ pub fn find(
         limits,
         expired,
     };
-    let searched = walk(&tree, &mut |rel, hay| {
-        files.extend(find::rank(&words, rel, hay));
-        Ok(())
-    })?;
+    let searched = walk_parallel(
+        &tree,
+        &|| (),
+        &|rel, hay, (), _| Some(find::rank(&words, rel, hay)),
+        &mut |_, found| {
+            files.extend(found);
+            Ok(())
+        },
+    )?;
     files.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.path.cmp(&b.path)));
     let total = files.len();
     files.truncate(p.top.unwrap_or(10).min(50));

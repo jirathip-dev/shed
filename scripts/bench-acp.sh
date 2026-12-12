@@ -13,13 +13,13 @@ target=${BENCH_TARGET:-$head/target}
 for f in crates/shed/tests/acp_bench.rs crates/shed/tests/fake_acp.py crates/shed/tests/fake_acp; do
   [ "$base" = "$head" ] || cp -R "$head/$f" "$(dirname "$base/$f")"
 done
-if [ "$base" != "$head" ] && ! (cd "$base" && CARGO_TARGET_DIR="$target/acp-base" cargo test -q --manifest-path crates/shed/Cargo.toml --release \
+if [ "$base" != "$head" ] && ! (cd "$base" && CARGO_TARGET_DIR="$target/acp-base" cargo nextest run --cargo-quiet --manifest-path crates/shed/Cargo.toml --release \
   --locked --test acp_bench --no-run); then
   git -C "$base" checkout -- crates/shed/tests/acp_bench.rs
 fi
 run() {
-  (cd "$1" && CARGO_TARGET_DIR="$target/acp-$2" cargo test -q --manifest-path crates/shed/Cargo.toml --release --locked --test acp_bench \
-    "$3" -- --ignored --exact --nocapture)
+  (cd "$1" && CARGO_TARGET_DIR="$target/acp-$2" cargo nextest run --cargo-quiet --manifest-path crates/shed/Cargo.toml --release --locked --test acp_bench \
+    -- --ignored --exact --nocapture "$3")
 }
 median() { printf '%s\n' "${@:2}" | sort -n | sed -n "$(($1 / 2 + 1))p"; }
 # bench <test> <runs> <sed pattern for the number> <unit>: sets $slower when the head's median is over 110%.

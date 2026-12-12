@@ -14,7 +14,6 @@ const RECORD: &str =
 
 struct Lab {
     state: PathBuf,
-    providers: PathBuf,
     config: PathBuf,
 }
 
@@ -49,15 +48,13 @@ fn lab(name: &str, installed: &[&str]) -> Lab {
         store.add(record, &add).unwrap();
     }
     let config = dir.join("config.toml");
-    Lab {
-        state,
-        providers,
-        config,
-    }
+    Lab { state, config }
 }
 
 fn due_at(lab: &Lab, now: u64) -> Vec<(String, String)> {
-    due(&lab.state, &lab.providers, &lab.config, now)
+    let reg = crate::registry::Registry::load(&lab.state, Path::new("shed.sock"), Vec::new());
+    let registry = std::sync::Arc::new(std::sync::Mutex::new(reg.unwrap()));
+    due(&registry, &lab.config, now)
 }
 
 fn key(account: &str) -> Vec<(String, String)> {

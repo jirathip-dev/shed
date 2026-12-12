@@ -1,9 +1,14 @@
+use std::collections::HashMap;
+
 use shed_proto::{GrepLine, Group, Symbol};
 
 use crate::matcher::{Hit, text};
 
 pub(crate) fn group(symbols: &[Symbol], hay: &[u8], hits: Vec<Hit>, max: usize) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
+    let mut group_idx: HashMap<Option<usize>, usize> = HashMap::new();
+    let mut active: Vec<(usize, &Symbol)> = Vec::new();
+    let mut sym_idx = 0usize;
     for hit in hits {
         let line = clip(
             text(hay, &hit.bytes).into_owned(),
@@ -11,17 +16,29 @@ pub(crate) fn group(symbols: &[Symbol], hay: &[u8], hits: Vec<Hit>, max: usize) 
             hit.bytes.len(),
             max,
         );
-        let scope: Vec<Symbol> = symbols
-            .iter()
-            .filter(|s| s.start <= hit.n && hit.n <= s.end)
-            .cloned()
-            .collect();
-        match groups.iter_mut().find(|g| g.scope.last() == scope.last()) {
-            Some(g) => g.lines.push(line),
-            None => groups.push(Group {
+        while let Some(sym) = symbols.get(sym_idx) {
+            if sym.start > hit.n {
+                break;
+            }
+            if sym.end >= hit.n {
+                active.push((sym_idx, sym));
+            }
+            sym_idx += 1;
+        }
+        active.retain(|(_, s)| s.end >= hit.n);
+        let key = active.last().map(|&(idx, _)| idx);
+        if let Some(&gi) = group_idx.get(&key)
+            && let Some(g) = groups.get_mut(gi)
+        {
+            g.lines.push(line);
+        } else {
+            let gi = groups.len();
+            group_idx.insert(key, gi);
+            let scope = active.iter().map(|&(_, s)| s.clone()).collect();
+            groups.push(Group {
                 scope,
                 lines: vec![line],
-            }),
+            });
         }
     }
     groups

@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use shed_client::fake::Server;
+use shed_client::proto::flow::Life;
 use shed_client::proto::{
     ErrorCode, Event, EventKind, EventsParams, ExecParams, ExecResult, FileParams, Hello, LsParams,
-    Method, RpcError, RunParams, ScreenUpdate, SendParams, State, TerminalInfo, WaitOutcome,
-    WaitParams, WaitResult,
+    Method, Reported, RpcError, RunParams, ScreenUpdate, SendParams, State, TerminalInfo,
+    WaitOutcome, WaitParams, WaitResult,
 };
 use shed_client::{Calls as _, Error, Shed, Streamed};
 
@@ -173,6 +174,78 @@ fn the_run_lifecycle_is_shed_s_run_state_kill_rm_with_its_events() {
     assert_eq!(next(&mut stream).kind, EventKind::Killed);
     shed.close("t1").unwrap();
     assert_eq!(shed.ls(&LsParams::default()).unwrap(), []);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Lane {
+    Running,
+    Asleep,
+    Done,
+    Exited,
+    Gone,
+    Free,
+    Unknown(String),
+}
+
+fn lane(shed: &Shed, name: &str) -> Lane {
+    match shed.get(name) {
+        Ok(t) => match t.flow.state {
+            Life::Starting | Life::Running => Lane::Running,
+            Life::Asleep => Lane::Asleep,
+            Life::Done => Lane::Done,
+            Life::Exited => Lane::Exited,
+            Life::Gone => Lane::Gone,
+            Life::Free => Lane::Free,
+        },
+        Err(e) if e.is(ErrorCode::NoSuchTerminal) => Lane::Free,
+        Err(e) => Lane::Unknown(e.to_string()),
+    }
+}
+
+#[test]
+fn a_client_reads_one_lane_from_its_flow_state_in_get_and_ls() {
+    let fake = Server::start().unwrap();
+    let shed = Shed::at(fake.socket());
+    run(&shed, "t1", &[]);
+    assert_eq!(lane(&shed, "t1"), Lane::Running);
+    let report = |state: &str| Reported {
+        state: state.into(),
+        ..Reported::default()
+    };
+    fake.with(|world| world.report("t1", report("done")))
+        .unwrap();
+    assert_eq!(lane(&shed, "t1"), Lane::Done);
+    fake.with(|world| world.report("t1", report("hibernated")))
+        .unwrap();
+    let listed = shed.ls(&LsParams::default()).unwrap();
+    assert_eq!(listed[0].flow.state, Life::Asleep);
+    fake.with(|world| world.exit("t1", 0)).unwrap();
+    assert_eq!(lane(&shed, "t1"), Lane::Gone);
+    let taken = shed.run(&RunParams {
+        name: Some("t1".into()),
+        ..RunParams::default()
+    });
+    let taken = taken.unwrap_err();
+    assert!(taken.is(ErrorCode::NameTaken), "{taken}");
+    let Error::Rpc(RpcError {
+        data: Some(holder), ..
+    }) = taken
+    else {
+        panic!("NAME_TAKEN names its holder: {taken:?}");
+    };
+    assert_eq!(
+        (holder["id"].as_str(), &holder["flow"]["state"]),
+        (Some("r1"), &json!("gone"))
+    );
+    let replaced = shed.run(&RunParams {
+        name: Some("t1".into()),
+        id: Some("lane-2".into()),
+        replace: true,
+        ..RunParams::default()
+    });
+    assert_eq!(replaced.unwrap().id, "lane-2");
+    assert_eq!(lane(&shed, "t1"), Lane::Running);
+    assert_eq!(lane(&shed, "t2"), Lane::Free);
 }
 
 #[test]

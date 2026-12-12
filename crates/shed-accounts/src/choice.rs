@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 
-use shed_proto::{Account, AccountState, EndPhase, ErrorCode, RpcError, Usage};
+use shed_proto::flow::account::State;
+use shed_proto::{Account, Drift, EndPhase, ErrorCode, RpcError, Usage};
 
 use crate::store::DEFAULT;
 
@@ -40,9 +41,13 @@ fn headroom(a: &Account, now: u64) -> u32 {
     100_u32.saturating_sub(used.map_or(0, |w| w.0))
 }
 
+fn standing(a: &Account) -> State {
+    a.flow.as_ref().map_or(State::SignedOut, |f| f.state)
+}
+
 fn candidate(a: &Account) -> bool {
     let ending = a.ends.as_ref().is_some_and(|e| e.phase != EndPhase::Ends);
-    a.name != DEFAULT && a.state == AccountState::Ready && a.setup.is_empty() && !ending
+    a.name != DEFAULT && standing(a) == State::SignedIn && a.setup.is_empty() && !ending
 }
 
 fn key(a: &Account, now: u64) -> (bool, bool, bool, Reverse<u32>, u32, &str) {
@@ -59,13 +64,15 @@ fn key(a: &Account, now: u64) -> (bool, bool, bool, Reverse<u32>, u32, &str) {
 
 pub fn usable(a: &Account) -> Result<(), RpcError> {
     let named = format!("{}/{}", a.provider, a.name);
-    let (code, why) = match a.state {
+    let (code, why) = match standing(a) {
         _ if a.name == DEFAULT => (ErrorCode::InvalidParams, "default: auto never picks it"),
-        AccountState::Limited => (ErrorCode::AccountLimited, "is limited"),
-        AccountState::SignedOut => (ErrorCode::AccountSignedOut, "is signed out"),
-        AccountState::Drifted => (ErrorCode::AccountSignedOut, "has drifted"),
-        AccountState::Ready if !a.setup.is_empty() => (ErrorCode::AccountSetup, "holds a setup"),
-        AccountState::Ready => return Ok(()),
+        State::AtLimit | State::Switched => (ErrorCode::AccountLimited, "is limited"),
+        State::SignedOut if a.drift == Some(Drift::Drifted) => {
+            (ErrorCode::AccountSignedOut, "has drifted")
+        }
+        State::SignedOut => (ErrorCode::AccountSignedOut, "is signed out"),
+        State::SignedIn if !a.setup.is_empty() => (ErrorCode::AccountSetup, "holds a setup"),
+        State::SignedIn => return Ok(()),
     };
     Err(RpcError::new(code, format!("{named} {why}")))
 }
@@ -104,11 +111,13 @@ pub fn pick(accounts: &[Account], except: Option<&str>, now: u64) -> Result<Stri
 
 #[cfg(test)]
 mod tests {
-    use shed_proto::{Account, AccountState, ErrorCode, Usage, Window};
+    use shed_proto::flow::Flow;
+    use shed_proto::flow::account::State;
+    use shed_proto::{Account, Drift, ErrorCode, Usage, Window};
 
     use super::{Choice, pick, rank, usable};
 
-    fn account(name: &str, state: AccountState, used: Option<u32>, runs: u32) -> Account {
+    fn account(name: &str, state: State, used: Option<u32>, runs: u32) -> Account {
         let usage = used.map(|used_pct| Usage {
             windows: vec![Window {
                 id: "5h".into(),
@@ -121,8 +130,13 @@ mod tests {
         Account {
             provider: "fake".into(),
             name: name.into(),
-            state,
-            limited_until: (state == AccountState::Limited).then_some(1_500),
+            flow: Some(Flow {
+                state,
+                since: 0,
+                row: String::new(),
+                stuck: None,
+            }),
+            limited_until: (state == State::AtLimit).then_some(1_500),
             usage,
             runs,
             ..Account::default()
@@ -136,11 +150,9 @@ mod tests {
 
     #[test]
     fn auto_skips_a_drifted_account_like_a_signed_out_one() {
-        let drifted = account("a", AccountState::Drifted, Some(0), 0);
-        let accounts = [
-            drifted.clone(),
-            account("b", AccountState::Ready, Some(90), 5),
-        ];
+        let mut drifted = account("a", State::SignedOut, Some(0), 0);
+        drifted.drift = Some(Drift::Drifted);
+        let accounts = [drifted.clone(), account("b", State::SignedIn, Some(90), 5)];
         assert_eq!(pick(&accounts, None, 1_000).ok().as_deref(), Some("b"));
         let alone = pick(std::slice::from_ref(&drifted), None, 1_000).map_err(|e| e.code);
         assert_eq!(alone, Err(ErrorCode::AccountSignedOut.code()));
@@ -149,7 +161,7 @@ mod tests {
 
     #[test]
     fn auto_picks_the_most_headroom_then_fewer_runs_then_by_name_and_never_default() {
-        use AccountState::{Limited, Ready, SignedOut};
+        use State::{AtLimit as Limited, SignedIn as Ready, SignedOut};
         let table: [(&[Account], Result<&str, i64>); 10] = [
             (
                 &[
@@ -249,7 +261,7 @@ mod tests {
 
     #[test]
     fn only_a_ready_named_account_without_a_setup_is_usable() {
-        use AccountState::{Limited, Ready, SignedOut};
+        use State::{AtLimit as Limited, SignedIn as Ready, SignedOut};
         let mut setup = account("s", Ready, None, 0);
         setup.setup = vec!["skills".into()];
         let refused = [

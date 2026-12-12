@@ -22,3 +22,6 @@ close = false
 model = true
 effort = true
 compact = true
+mcp = true
+mcp_http = true
+mcp_sse = true

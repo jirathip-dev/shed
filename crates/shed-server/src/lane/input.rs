@@ -6,7 +6,7 @@ use shed_proto::{EventKind, Input};
 impl Lane {
     pub(super) fn input(&mut self, input: Input, driver: &mut impl Driver) -> Result<(), String> {
         self.clock(false);
-        self.heard = shed_core::clock::tokio_now();
+        self.heard_now();
         if matches!(input, Input::Prompt(_))
             && self.last.0 == "rate-limited"
             && let Ok(to) = self.pick(false)
@@ -83,6 +83,7 @@ impl Lane {
                             locations: Vec::new(),
                             raw_input: None,
                             parent_call: None,
+                            exit_code: None,
                         };
                         self.emit(call);
                     }

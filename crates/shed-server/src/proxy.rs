@@ -11,7 +11,6 @@ use shed_accounts::keys::Keys;
 use shed_accounts::proxy::Proxy;
 use shed_accounts::relay::Relay;
 use shed_accounts::{Store, check, store::DEFAULT};
-use shed_client::Conn;
 use tokio::sync::OnceCell;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -19,8 +18,8 @@ use crate::call::{io_error, json};
 use crate::links::{Held, Links};
 use crate::machines::Machine;
 use crate::proto::{
-    Account, ErrorCode, Event, EventKind, Input, KeyState, Method, Provider, RpcError, RunParams,
-    State, TerminalInfo,
+    Account, ErrorCode, Event, EventKind, Input, KeyState, Method, Provider, ProxyKey, RpcError,
+    RunParams,
 };
 use crate::{Shared, accounts, lock, providers};
 
@@ -34,7 +33,7 @@ fn state(registry: &Shared) -> PathBuf {
     lock(registry).path.clone()
 }
 
-fn record(registry: &Shared, agent: &str) -> Option<Provider> {
+pub(crate) fn record(registry: &Shared, agent: &str) -> Option<Provider> {
     let dir = lock(registry).providers.clone();
     accounts::records_in(&dir)
         .into_iter()
@@ -43,14 +42,13 @@ fn record(registry: &Shared, agent: &str) -> Option<Provider> {
 
 pub(crate) fn start(
     registry: &Shared,
-    links: &Arc<Links>,
     watched: UnboundedReceiver<Event>,
     listener: tokio::net::UnixListener,
 ) {
     let held = Arc::clone(registry);
     let proxy = Proxy::beside(&state(registry), Box::new(move |a| record(&held, a)));
     tokio::spawn(Arc::new(proxy).serve(listener));
-    tokio::spawn(watch(Arc::clone(registry), Arc::clone(links), watched));
+    tokio::spawn(watch(Arc::clone(registry), watched));
 }
 
 pub(crate) async fn relay(registry: &Shared) -> Result<crate::proto::Relay, RpcError> {
@@ -71,9 +69,15 @@ fn local_only(provider: &Provider, name: &str) -> RpcError {
     RpcError::new(ErrorCode::AccountLocalOnly, why)
 }
 
-fn pick(store: &Store, provider: &Provider, except: Option<&str>) -> Result<String, RpcError> {
+pub(crate) fn pick(
+    registry: &Shared,
+    store: &Store,
+    provider: &Provider,
+    except: Option<&str>,
+) -> Result<String, RpcError> {
     let signs = |a: &Account| a.name != DEFAULT && a.token.is_some_and(|t| !t.rejected);
     let all: Vec<Account> = store.ls(provider).into_iter().filter(signs).collect();
+    let all = accounts::flowed(&lock(registry), provider, all);
     if all.is_empty() {
         return Err(local_only(provider, "auto"));
     }
@@ -108,8 +112,10 @@ pub(crate) async fn run_on(
     let asked = p.account.take().unwrap_or_default();
     let id = (p.acp.clone()).ok_or_else(|| bad("account needs acp".to_owned()))?;
     let catalog = providers::Catalog::load(&lock(registry).providers).0;
-    let provider = catalog.by_id(&id).filter(|p| p.config_dir_var.is_some());
-    let why = format!("{id} has no provider record with a config folder variable");
+    let provider = catalog
+        .by_id(&id)
+        .filter(|p| p.config_dir_var.is_some() || p.balance.is_some());
+    let why = format!("{id} has no provider record with a config folder variable or balance probe");
     let provider = provider
         .cloned()
         .ok_or_else(|| RpcError::new(ErrorCode::NoAccount, why))?;
@@ -119,7 +125,7 @@ pub(crate) async fn run_on(
     let store = Store::beside(&state(registry));
     let (name, auto) = match Choice::from(asked.as_str()) {
         Choice::Named(name) => (name, false),
-        Choice::Auto => (pick(&store, &provider, None)?, true),
+        Choice::Auto => (pick(registry, &store, &provider, None)?, true),
     };
     named(&store, &provider, &name)?;
     if let Some(var) = [&proxy.base_url_var, &proxy.key_var]
@@ -137,61 +143,31 @@ pub(crate) async fn run_on(
         );
         return Err(RpcError::new(ErrorCode::NoProxy, why));
     };
-    let keys = Keys::beside(&state(registry));
-    let (secret, key) = keys.mint(&format!("{machine}/"), (&provider.agent, &name), auto)?;
+    let run = match p.id.clone() {
+        Some(run) => run,
+        None => shed_accounts::keys::random_hex(8)?,
+    };
+    p.id = Some(run.clone());
+    let at = (machine, p.name.as_deref().unwrap_or_default(), run.as_str());
+    let state = state(registry);
+    let (secret, key) = crate::flows::key::issue(&state, at, (&provider.agent, &name), auto)?;
     p.env
         .insert(proxy.base_url_var, format!("http://127.0.0.1:{port}"));
     p.env.insert(proxy.key_var, secret);
-    match links.call(machine, Method::Run, json(&p)?).await {
-        Ok(info) => {
-            let terminal = info.get("name").and_then(Value::as_str).unwrap_or_default();
-            keys.name(&key.id, terminal);
-            Ok(info)
-        }
-        Err(e) => {
-            keys.revoke(&key.id).ok();
-            Err(e)
-        }
-    }
+    let answer = links.call(machine, Method::Run, json(&p)?).await;
+    crate::flows::key::answered(&state, &key, &answer);
+    answer
 }
 
-pub(crate) fn removed(registry: &Shared, name: Option<&Value>) {
-    if let Some(name) = name.and_then(Value::as_str) {
-        Keys::beside(&state(registry)).end(name);
-    }
-}
-
-pub(crate) fn sweep(state: &Path, machine: &str, calls: &mut Conn) {
-    let Ok(there) = calls.call::<_, Vec<TerminalInfo>>(Method::Ls, &serde_json::json!({})) else {
-        return;
-    };
-    let keys = Keys::beside(state);
-    for k in keys.ls().into_iter().filter(|k| k.state == KeyState::Live) {
-        let name = k
-            .terminal
-            .strip_prefix(machine)
-            .and_then(|t| t.strip_prefix('/'));
-        let running = |t: &TerminalInfo| Some(t.name.as_str()) == name && t.state == State::Running;
-        if name.is_some_and(|n| !n.is_empty()) && !there.iter().any(running) {
-            keys.end(&k.terminal);
-        }
-    }
-}
-
-async fn watch(registry: Shared, links: Arc<Links>, mut watched: UnboundedReceiver<Event>) {
+async fn watch(registry: Shared, mut watched: UnboundedReceiver<Event>) {
     let mut last = BTreeMap::new();
     while let Some(e) = watched.recv().await {
         match &e.kind {
-            EventKind::Exited { .. } | EventKind::Killed => {
-                Keys::beside(&state(&registry)).end(&e.name);
-            }
+            EventKind::Flow { .. } => crate::flows::key::moved(&state(&registry), &e),
             EventKind::State(r) => {
                 let was = last.insert(e.name.clone(), r.state.clone());
-                if r.state == "rate-limited"
-                    && was.as_deref() != Some("rate-limited")
-                    && switch(&registry, &e.name, r.note.as_deref()).await
-                {
-                    go_on(&links, &e.name).await;
+                if r.state == "rate-limited" && was.as_deref() != Some("rate-limited") {
+                    limited(&registry, &e.name, r.note.as_deref()).await;
                 }
             }
             _ => {}
@@ -199,40 +175,23 @@ async fn watch(registry: Shared, links: Arc<Links>, mut watched: UnboundedReceiv
     }
 }
 
-async fn switch(registry: &Shared, terminal: &str, note: Option<&str>) -> bool {
-    let keys = Keys::beside(&state(registry));
-    let Some((key, true)) = keys.of(terminal) else {
-        return false;
+async fn limited(registry: &Shared, terminal: &str, note: Option<&str>) {
+    let keys = Keys::beside(&state(registry)).ls();
+    let live = |k: &&ProxyKey| k.terminal == terminal && k.state == KeyState::Live;
+    let Some(key) = keys.iter().find(live) else {
+        return;
     };
     let Some(provider) = record(registry, &key.provider) else {
-        return false;
+        return;
     };
     let store = Store::beside(&state(registry));
     let resets = note.and_then(|n| crate::proto::when(n, shed_core::clock::unix_now()));
-    check::limit(&store, &provider, &key.account, resets)
-        .await
-        .ok();
-    let Ok(to) = pick(&store, &provider, Some(&key.account)) else {
-        return false;
-    };
-    keys.repoint(terminal, &to);
-    let kind = EventKind::Account {
-        account: to,
-        was: Some(key.account),
-        why: "limit".to_owned(),
-    };
-    lock(registry).events.push(Event {
-        seq: 0,
-        name: terminal.to_owned(),
-        labels: BTreeMap::new(),
-        parent: None,
-        kind,
-        replay: false,
-    });
-    true
+    if let Ok(account) = check::limit(&store, &provider, &key.account, resets).await {
+        accounts::flowed(&lock(registry), &provider, vec![account]);
+    }
 }
 
-async fn go_on(links: &Links, terminal: &str) {
+pub(crate) async fn go_on(links: &Links, terminal: &str) {
     let Some((machine, name)) = terminal.split_once('/') else {
         return;
     };
@@ -256,9 +215,10 @@ pub(crate) fn forward(
     machine: &Machine,
     local: &Path,
     mut relay: Option<crate::proto::Relay>,
+    dial: u64,
 ) {
-    let up = || held.up();
-    while let Some(r) = relay.take().filter(|_| up()) {
+    let current = || held.up() && held.dials.load(std::sync::atomic::Ordering::Relaxed) == dial;
+    while let Some(r) = relay.take().filter(|_| current()) {
         let spec = format!("{}:{}", r.socket.display(), local.display());
         let mut args = vec![];
         for option in [
@@ -278,16 +238,51 @@ pub(crate) fn forward(
             return;
         };
         lock(&held.link).proxy = Some(r.port);
-        while up() && matches!(ssh.try_wait(), Ok(None)) {
+        while current() && matches!(ssh.try_wait(), Ok(None)) {
             shed_core::clock::sleep(Duration::from_secs(1));
         }
         ssh.kill().ok();
         ssh.wait().ok();
         drop(ours);
-        lock(&held.link).proxy = None;
+        if held.dials.load(std::sync::atomic::Ordering::Relaxed) == dial {
+            lock(&held.link).proxy = None;
+        }
+        if !current() {
+            return;
+        }
         shed_core::clock::sleep(Duration::from_secs(5));
+        if !current() {
+            return;
+        }
         let mut calls = lock(&held.calls);
         relay =
             (calls.as_mut()).and_then(|c| c.call(Method::ProxyRelay, &serde_json::json!({})).ok());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::registry::Registry;
+
+    #[tokio::test]
+    async fn a_key_only_provider_with_a_balance_probe_is_known_to_a_run_on_a_machine() {
+        let dir = crate::temp_dir("proxy-key-only");
+        let providers = dir.join("providers");
+        std::fs::create_dir_all(&providers).unwrap();
+        let record = "id = \"keyonly\"\nagent = \"keyonly\"\n[balance]\nurl = \"http://127.0.0.1:9/b\"\n\
+                      auth = \"Authorization: Bearer {token}\"\ncurrency = [\"c\"]\ntotal = [\"t\"]\nfresh = 600\n";
+        std::fs::write(providers.join("keyonly.toml"), record).unwrap();
+        let reg = Registry::load(&dir.join("state.json"), Path::new("shed.sock"), Vec::new());
+        let registry = Arc::new(Mutex::new(reg.unwrap()));
+        let params =
+            serde_json::json!({"cwd": "/", "cmd": ["true"], "acp": "keyonly", "account": "work"});
+        let err = run_on(&registry, &Links::default(), "box", params)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::AccountLocalOnly.code(), "{err}");
     }
 }

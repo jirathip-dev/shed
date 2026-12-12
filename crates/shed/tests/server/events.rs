@@ -48,29 +48,37 @@ fn events_stream_in_seq_order_filter_by_label_and_replay_since() {
         (&json!("killed"), &json!("b"))
     );
 
-    assert_eq!(started["seq"], 2);
-    assert_eq!(state["seq"], 3);
-    assert_eq!(exited["seq"], 4);
-    assert_eq!(killed["seq"], 6);
+    let seq = |e: &Value| e["seq"].as_u64().expect("a seq");
+    let ours = [&started, &state, &exited, &killed].map(seq);
+    assert!(ours.is_sorted(), "{ours:?}");
 
     let mut all = Conn::events(&dir, &json!({"since": 0}));
-    let seqs: Vec<Value> = (0..6).map(|_| all.event()["seq"].clone()).collect();
-    assert_eq!(seqs, [1, 2, 3, 4, 5, 6].map(|n| json!(n)));
-    let mut since = Conn::events(&dir, &json!({"since": 3, "labels": {"test": "order"}}));
-    let replay: Vec<Value> = (0..3).map(|_| since.event()["seq"].clone()).collect();
-    assert_eq!(replay, [4, 5, 6].map(|n| json!(n)));
+    let seqs: Vec<u64> = (0..6).map(|_| seq(&all.event())).collect();
+    assert!(seqs.is_sorted(), "{seqs:?}");
+    assert_eq!([seqs[1], seqs[2], seqs[3], seqs[5]], ours);
+    let mut since = Conn::events(
+        &dir,
+        &json!({"since": ours[1], "labels": {"test": "order"}}),
+    );
+    let replay: Vec<u64> = (0..3).map(|_| seq(&since.event())).collect();
+    assert_eq!([replay[0], replay[2]], [ours[2], ours[3]]);
+    assert_eq!(replay[1], seqs[4]);
 
     c.result(
         "run",
         &run("c", json!({"test": "order"}), json!(["sleep", "100"])),
     );
-    for stream in [&mut since, &mut live, &mut all] {
-        assert_eq!(
-            stream.event()["seq"],
-            7,
-            "after the replay, the live stream"
-        );
-    }
+    let next: Vec<Value> = [&mut since, &mut live, &mut all]
+        .map(super::Conn::event)
+        .into_iter()
+        .map(|e| json!([e["event"], e["name"], e["seq"]]))
+        .collect();
+    assert!(
+        next.iter().all(|e| e == &next[0]),
+        "after the replay, the live stream: {next:?}"
+    );
+    assert_eq!(next[0][1], "c");
+    assert!(next[0][2].as_u64() > Some(ours[3]));
 }
 
 #[test]

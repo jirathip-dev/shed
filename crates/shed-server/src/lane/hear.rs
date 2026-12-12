@@ -27,8 +27,12 @@ impl Lane {
                     text,
                     parent_call: None,
                 });
-                if self.turns > 0 && self.auth(&self.reply).is_some() {
-                    return self.fail(self.reply.clone(), driver);
+                if self.turns > 0 && !self.rules.auth_failures.is_empty() {
+                    let tail = self.reply.get(self.auth_checked..).unwrap_or_default();
+                    if self.auth(tail).is_some() {
+                        return self.fail(self.reply.clone(), driver);
+                    }
+                    self.auth_checked = self.reply.rfind('\n').map_or(0, |i| i + 1);
                 }
             }
             Heard::Text { text, parent } => self.emit(EventKind::Text {
@@ -87,6 +91,7 @@ impl Lane {
     }
 
     pub(super) fn turn_end(&mut self, stop_reason: String, meta: Option<&Map<String, Value>>) {
+        self.auth_checked = 0;
         let text = std::mem::take(&mut self.reply);
         let limited = self.rules.limit_hit(&text).map(|(_, at)| at);
         let stop = stop_reason.clone();
@@ -121,7 +126,10 @@ impl Lane {
                 self.open.push(id.clone());
             }
         }
-        let raw_input = tool.raw_input.filter(|v| v.to_string().len() <= 4096);
+        let raw_input = tool.raw_input.filter(raw_input_fits);
+        let ended = ["completed", "failed"].contains(&status.as_str());
+        let command = kind.as_deref() == Some("execute");
+        let exit_code = tool.exit_code.filter(|_| given && ended && command);
         self.emit(EventKind::ToolCall {
             id,
             title,
@@ -130,6 +138,7 @@ impl Lane {
             locations: tool.locations,
             raw_input,
             parent_call: tool.parent,
+            exit_code,
         });
         if given {
             self.settle();
@@ -203,4 +212,51 @@ impl Lane {
         }
         Ok(())
     }
+
+    pub(super) fn next_wake(
+        &self,
+        polled: tokio::time::Instant,
+        typing: bool,
+        resumed: bool,
+    ) -> Option<tokio::time::Instant> {
+        let mut at: Option<tokio::time::Instant> = None;
+        let mut soon = |t: tokio::time::Instant| at = Some(at.map_or(t, |cur| cur.min(t)));
+        if self.ended.is_some() && self.pid.is_some() {
+            soon(polled + std::time::Duration::from_secs(5));
+        }
+        if self.asks.is_empty() {
+            if self.turns > 0 && self.open.is_empty() {
+                soon(self.heard + self.idle);
+            } else if self.turns == 0
+                && typing
+                && (resumed || self.prompted)
+                && ["done", "idle"].contains(&self.last.0.as_str())
+                && let Some(d) = self.sleep_after
+            {
+                soon(self.heard + d);
+            }
+        }
+        at
+    }
+}
+
+struct LimitedCount(usize);
+
+impl std::io::Write for LimitedCount {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        if self.0 > 4096 {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn raw_input_fits(value: &Value) -> bool {
+    let mut counter = LimitedCount(0);
+    serde_json::to_writer(&mut counter, value).is_ok()
 }

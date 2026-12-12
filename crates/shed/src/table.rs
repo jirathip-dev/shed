@@ -1,10 +1,10 @@
 use std::fmt::Write as _;
 
-use shed_server::proto::{State, TerminalInfo};
+use shed_server::proto::TerminalInfo;
 
 pub fn totals(list: &[TerminalInfo]) -> String {
     let (mut awake, mut asleep, mut agent, mut work) = (0, 0, 0, 0);
-    for t in list.iter().filter(|t| t.state == State::Running) {
+    for t in list.iter().filter(|t| t.live()) {
         if state_word(t) == "hibernated" {
             asleep += 1;
         } else {
@@ -19,10 +19,10 @@ pub fn totals(list: &[TerminalInfo]) -> String {
 }
 
 pub fn state_word(t: &TerminalInfo) -> &str {
-    match (t.state, &t.reported) {
-        (State::Running, Some(r)) if t.acp.is_some() => &r.state,
-        (State::Running, _) => "running",
-        (State::Exited, _) => "exited",
+    match (t.live(), &t.reported) {
+        (true, Some(r)) if t.acp.is_some() => &r.state,
+        (true, _) => "running",
+        (false, _) => "exited",
     }
 }
 

@@ -1,13 +1,16 @@
 use crate::events::Events;
+use crate::flows::Driven;
 use crate::input::Draft;
 use crate::stats::Stats;
 use shed_core::Terminal;
+use shed_proto::flow::FlowReport;
+use shed_proto::flow::terminal::{Action, Terminal as Table};
 use shed_proto::{
-    ErrorCode, EventKind, LsParams, PROTOCOL, Resources, RpcError, SOURCE, State, TerminalInfo,
+    ErrorCode, EventKind, LsParams, PROTOCOL, Resources, RpcError, SOURCE, TerminalInfo,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod acp;
@@ -17,9 +20,10 @@ mod family;
 mod guard;
 mod handover;
 mod io;
+mod life;
 mod load;
 pub(crate) mod procs;
-mod run;
+pub(crate) mod run;
 mod save;
 mod stream;
 mod warm;
@@ -37,7 +41,8 @@ struct Entry {
     info: TerminalInfo,
     term: Option<Arc<Terminal>>,
     draft: Arc<Draft>,
-    exited_at: Option<u64>,
+    flow: Driven<Table>,
+    leader: Option<i32>,
     killing: bool,
     resources: Option<Resources>,
     emitted: Option<Resources>,
@@ -50,6 +55,8 @@ struct Entry {
     was: Option<String>,
     speaks: Option<u32>,
     guard: Guard,
+    seen_changes: Option<u64>,
+    tools: Option<shed_proto::Tools>,
 }
 
 pub(crate) struct Registry {
@@ -63,6 +70,9 @@ pub(crate) struct Registry {
     handed: Option<Handed>,
     pub(crate) control: Option<Arc<crate::handover::Control>>,
     pub(crate) doctor: Option<(crate::serve::Doctor, crate::Paths)>,
+    pub(crate) life: Arc<Mutex<FlowReport>>,
+    acts: Vec<(String, Option<i32>, Action)>,
+    runs: u64,
 }
 
 impl Registry {
@@ -78,6 +88,9 @@ impl Registry {
             handed: None,
             control: None,
             doctor: None,
+            life: crate::flows::driven::<Table>(),
+            acts: Vec::new(),
+            runs: 0,
         }
     }
 }
@@ -91,11 +104,12 @@ fn internal(e: impl std::fmt::Display) -> RpcError {
 }
 
 impl Entry {
-    fn new(info: TerminalInfo, term: Option<Arc<Terminal>>) -> Self {
+    fn new(info: TerminalInfo, term: Option<Arc<Terminal>>, flow: Driven<Table>) -> Self {
         Self {
+            leader: term.as_ref().map(|t| t.pid()),
             term,
             draft: Arc::default(),
-            exited_at: None,
+            flow,
             killing: false,
             resources: None,
             emitted: None,
@@ -108,6 +122,8 @@ impl Entry {
             was: None,
             speaks: info.acp.is_some().then_some(PROTOCOL),
             guard: Guard::default(),
+            seen_changes: None,
+            tools: None,
             info,
         }
     }
@@ -138,14 +154,18 @@ impl Entry {
 }
 
 impl Registry {
+    pub(crate) fn socket(&self) -> &Path {
+        &self.socket
+    }
+
     fn entry(&self, name: &str) -> Result<&Entry, RpcError> {
         self.entries.get(name).ok_or_else(|| not_found(name))
     }
 
     pub(crate) fn live(&self, name: &str) -> Result<&Arc<Terminal>, RpcError> {
         let entry = self.entry(name)?;
-        match (&entry.term, entry.info.state) {
-            (Some(term), State::Running) => Ok(term),
+        match &entry.term {
+            Some(term) if entry.live() => Ok(term),
             _ => Err(RpcError::new(
                 ErrorCode::NoSuchTerminal,
                 format!("{name} has exited"),
@@ -163,10 +183,7 @@ impl Registry {
 
     pub(crate) fn fresh(&self, name: &str) -> Option<Arc<Terminal>> {
         let entry = self.entries.get(name).filter(|e| e.was.is_none())?;
-        entry
-            .term
-            .clone()
-            .filter(|_| entry.info.state == State::Running)
+        entry.term.clone().filter(|_| entry.live())
     }
 
     fn files(&self, name: &str) -> [Option<PathBuf>; 2] {

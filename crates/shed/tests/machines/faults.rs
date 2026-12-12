@@ -5,7 +5,7 @@ use std::time::Duration;
 use shed_server::clock;
 
 use crate::common::{Server, temp_dir};
-use crate::{SHED, fault, link, linked, ok, script, shed_on};
+use crate::{SHED, fault, link, linked, machine, ok, script, shed_on, up};
 
 const CALL_BOUND: Duration = Duration::from_secs(10);
 const SILENT: Duration = Duration::from_secs(35);
@@ -49,18 +49,12 @@ fn two(root: &Path) -> [Server; 2] {
     let (remote, local) = linked(root);
     shed_at(root, "b2.example", "remote");
     ok(root, &["machine", "add", "b2", "b2.example"]);
-    until("b2's link", CALL_BOUND, || {
-        link(root, "b2")["state"] == "up"
-    });
+    until("b2's link", CALL_BOUND, || up(root, "b2"));
     let cwd = root.join("remote");
     let cwd = cwd.to_str().expect("utf-8 dir");
     let run = ["--on", "b2", "run", "--name", "t1", "--cwd", cwd];
     ok(root, &[&run[..], &["--", "sleep", "100"]].concat());
     [local, remote]
-}
-
-fn up(root: &Path, machine: &str) -> bool {
-    link(root, machine)["state"] == "up"
 }
 
 fn flow(root: &Path, machine: &str) -> String {
@@ -201,7 +195,7 @@ fn a_dial_that_fails_shows_ssh_last_stderr_line_while_reconnecting() {
              check that `ssh user@box.example shed hello` works with key login and that a server \
              runs there (`shed serve --detach`)"
     });
-    assert_eq!(link(&root, "box")["state"], "reconnecting");
+    assert_eq!(link(&root, "box")["flow"]["state"], "reconnecting");
 }
 
 #[test]
@@ -273,22 +267,25 @@ fn a_changed_host_key_keeps_the_link_down_until_it_is_fixed() {
 }
 
 #[test]
-#[ignore = "TODO(#309): a finished terminal still holds its name"]
 fn a_finished_terminal_is_not_ambiguous_its_name_runs_again() {
     let root = temp_dir("symptom-finished");
     let _servers = two(&root);
-    ok(&root, &["kill", "b2/t1"]);
     let cwd = root.join("remote");
     let cwd = cwd.to_str().expect("utf-8 dir");
-    let run = [
-        "--on", "b2", "run", "--name", "t1", "--cwd", cwd, "--", "true",
-    ];
-    let (out, _) = within(CALL_BOUND, &root, &run);
+    let run = ["--on", "b2", "run", "--name", "t1", "--cwd", cwd];
+    let (out, _) = within(CALL_BOUND, &root, &[&run[..], &["--", "true"]].concat());
+    refused(&out, "NAME_TAKEN: t1 is running");
+    ok(&root, &["send", "b2/t1", "x"]);
+    ok(&root, &["kill", "b2/t1"]);
+    let (out, _) = within(
+        CALL_BOUND,
+        &root,
+        &[&run[..], &["--replace", "--", "true"]].concat(),
+    );
     assert!(out.status.success(), "{out:?}");
 }
 
 #[test]
-#[ignore = "TODO(#309): a machine written to the config file is not linked until a machine call"]
 fn the_machine_list_is_reconciled_with_the_config_file() {
     let root = temp_dir("symptom-machines");
     let _servers = two(&root);
@@ -299,8 +296,23 @@ fn the_machine_list_is_reconciled_with_the_config_file() {
         text.replace("b2 = \"b2.example\"\n", "b3 = \"b2.example\"\n"),
     )
     .expect("the config, by another writer");
+    until("b3 up from the file", CALL_BOUND, || {
+        machine(&root, "b3")["flow"]["state"] == "up"
+    });
     let (out, _) = within(CALL_BOUND, &root, &["get", "b3/t1"]);
     assert!(out.status.success(), "{out:?}");
     let (out, _) = within(CALL_BOUND, &root, &["get", "b2/t1"]);
     refused(&out, "NO_LINK: b2");
+    let (b2, b3) = (machine(&root, "b2"), machine(&root, "b3"));
+    assert_eq!(
+        (&b2["flow"]["state"], &b2["flow"]["row"], &b2["by"]),
+        (&"removed".into(), &"M9".into(), &"file".into()),
+        "{b2}"
+    );
+    assert!(b2.get("link").is_none(), "{b2}");
+    assert_eq!(
+        (&b3["flow"]["state"], &b3["by"]),
+        (&"up".into(), &"file".into()),
+        "{b3}"
+    );
 }
