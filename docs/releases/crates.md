@@ -45,7 +45,9 @@ every crate and each one after every shed crate it depends on.
 
 The release tag is the main `v<semver>` tag ([pipeline.md](pipeline.md)); there are no per-crate tags. Build and test
 stay on the local pipeline. The mirror push carries the tag to the GitLab.com mirror, whose only job,
-`publish-crates` in `.gitlab-ci.yml`, runs on a shared runner and calls `scripts/crates-publish.sh`:
+`publish-crates` in `.gitlab-ci.yml`, runs on the Mac mini's shell runner (`tags: [mini]`, like the release job, #734)
+and calls `scripts/crates-publish.sh`. That runner ignores the job's `image:` and builds with the host's cargo; the
+OIDC id token works the same there:
 
 1. For each crate in the table's order (each after every crate it depends on), it reads the crate's version and
    asks crates.io whether that version exists; one that does is skipped, so a re-run publishes nothing twice.
@@ -57,9 +59,8 @@ stay on the local pipeline. The mirror push carries the tag to the GitLab.com mi
 
 ## Owner steps
 
-The first 12 crates exist on crates.io (all published by hand at 0.2.1; shed-tools, #716, is still to be published by
-hand) and each has its GitLab trusted publisher with
-the fields below: namespace `guyjrt`, project `shed`, workflow file `.gitlab-ci.yml`, environment empty. Token
+All 13 crates exist on crates.io (the first 12 published by hand at 0.2.1, shed-tools, #716, by hand at 0.2.4) and
+each has its own GitLab trusted publisher with the fields below: namespace `guyjrt`, project `shed`, workflow file `.gitlab-ci.yml`, environment empty. Token
 publishing is still on for every crate.
 
 - A crate added later is first published by hand, since crates.io's trusted publishing can only be set up on a crate
