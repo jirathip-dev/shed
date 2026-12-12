@@ -6,8 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-12
+
 ### Added
 
+- A command tool call's final `tool_call` event (`completed` or `failed`, kind `execute`) carries `exit_code` when
+  the agent reports one: from ACP's `rawOutput.exit_code` or `_meta.terminal_exit`, and from Claude's stream
+  (`Exit code N` on a failed Bash call, 0 on one that ran). The field is optional: older clients ignore it and
+  older events decode without it (#713).
+- One list of MCP servers and CLIs for every agent: the new shed-tools crate parses a repo's
+  `.agents/tools.toml` over its `.mcp.json`, and `run` takes the list as `tools` (`shed run --acp --tools FILE`).
+  shed hands each agent the servers in the form it takes and routes the rest through `shed mcp proxy`; keys are
+  only named (`secret:NAME`, `env:NAME`) and read when a server starts, never written to the agent's config.
+  `tools.check` (`shed tools check --agent ID FILE`) says what an agent would get or lack, starting nothing, and
+  `run` refuses a missing server or CLI with `TOOLS_MISSING` (#716).
 - A terminal carries its run's `id` and its `flow`: `starting`, `running`, `asleep`, `done`, `exited` (shed is
   ending what its program left) or `gone` (nothing of it runs), with `since`, the row that put it there and
   `stuck` when a row gave up. Every change is a `flow` event and every escalation a `stuck` event. `run` takes
@@ -20,7 +32,7 @@ All notable changes to this project are documented here. The format follows
 - When a program exits, shed ends the processes it left behind (SIGTERM, SIGKILL 2 s later) and its child
   terminals that do not outlive it. A finished terminal keeps its name until it is removed, expires 24 h after
   it is `gone`, or a `run --replace` takes it over. `machine.stats` counts terminals by flow state (#718).
-- The server is the machine list's one writer: `shed machine add|rm` go through it (starting it if needed), and `machine.ls` / `shed machine ls` show each machine's flow (`added`, `up`, `offline`, `draining`, `key_changed`, `removed`), who last added or removed it, and its link's flow. A removed machine stays listed for 24 h; a hand edit of the config file is picked up within a minute and shown `by file`. Adding a taken name with another target now replaces its line. `PROTOCOL` 9.
+- The server is the machine list's one writer: `shed machine add|rm` go through it (starting it if needed), and `machine.ls` / `shed machine ls` show each machine's flow (`added`, `up`, `offline`, `draining`, `key_changed`, `removed`), who last added or removed it, and its link's flow. A removed machine stays listed for 24 h; a hand edit of the config file is picked up within a minute and shown `by file`. Adding a taken name with another target now replaces its line. `PROTOCOL` 9 (#719).
 - The account flow drives (protocol 8): `account.ls` and `account.status` give each account a `flow`
   (`signed_in`, `signed_out`, `at_limit` or `switched`, since when, the row, and `stuck` while an escalation
   stands). Moving `auto` runs off an account at its limit is the flow's `switch` action: tried again twice
@@ -33,15 +45,6 @@ All notable changes to this project are documented here. The format follows
   `stuck: key-unknown`) instead of revoked, and another run of the same name, a listing without the run, or
   an `rm` passed through the main host end nothing. `state` stays, read from the flow, until the old fields
   go (#721).
-
-## [0.2.4] - 2026-12-11
-
-### Added
-
-- A command tool call's final `tool_call` event (`completed` or `failed`, kind `execute`) carries `exit_code` when
-  the agent reports one: from ACP's `rawOutput.exit_code` or `_meta.terminal_exit`, and from Claude's stream
-  (`Exit code N` on a failed Bash call, 0 on one that ran). The field is optional: older clients ignore it and
-  older events decode without it (#713).
 
 ## [0.2.3] - 2026-12-11
 
