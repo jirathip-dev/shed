@@ -11,7 +11,6 @@ use shed_accounts::keys::Keys;
 use shed_accounts::proxy::Proxy;
 use shed_accounts::relay::Relay;
 use shed_accounts::{Store, check, store::DEFAULT};
-use shed_client::Conn;
 use tokio::sync::OnceCell;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -20,7 +19,7 @@ use crate::links::{Held, Links};
 use crate::machines::Machine;
 use crate::proto::{
     Account, ErrorCode, Event, EventKind, Input, KeyState, Method, Provider, ProxyKey, RpcError,
-    RunParams, TerminalInfo,
+    RunParams,
 };
 use crate::{Shared, accounts, lock, providers};
 
@@ -144,54 +143,27 @@ pub(crate) async fn run_on(
         );
         return Err(RpcError::new(ErrorCode::NoProxy, why));
     };
-    let keys = Keys::beside(&state(registry));
-    let (secret, key) = keys.mint(&format!("{machine}/"), (&provider.agent, &name), auto)?;
+    let run = match p.id.clone() {
+        Some(run) => run,
+        None => shed_accounts::keys::random_hex(8)?,
+    };
+    p.id = Some(run.clone());
+    let at = (machine, p.name.as_deref().unwrap_or_default(), run.as_str());
+    let state = state(registry);
+    let (secret, key) = crate::flows::key::issue(&state, at, (&provider.agent, &name), auto)?;
     p.env
         .insert(proxy.base_url_var, format!("http://127.0.0.1:{port}"));
     p.env.insert(proxy.key_var, secret);
-    match links.call(machine, Method::Run, json(&p)?).await {
-        Ok(info) => {
-            let terminal = info.get("name").and_then(Value::as_str).unwrap_or_default();
-            keys.name(&key.id, terminal);
-            Ok(info)
-        }
-        Err(e) => {
-            keys.revoke(&key.id).ok();
-            Err(e)
-        }
-    }
-}
-
-pub(crate) fn removed(registry: &Shared, name: Option<&Value>) {
-    if let Some(name) = name.and_then(Value::as_str) {
-        Keys::beside(&state(registry)).end(name);
-    }
-}
-
-pub(crate) fn sweep(state: &Path, machine: &str, calls: &mut Conn) {
-    let Ok(there) = calls.call::<_, Vec<TerminalInfo>>(Method::Ls, &serde_json::json!({})) else {
-        return;
-    };
-    let keys = Keys::beside(state);
-    for k in keys.ls().into_iter().filter(|k| k.state == KeyState::Live) {
-        let name = k
-            .terminal
-            .strip_prefix(machine)
-            .and_then(|t| t.strip_prefix('/'));
-        let running = |t: &TerminalInfo| Some(t.name.as_str()) == name && t.live();
-        if name.is_some_and(|n| !n.is_empty()) && !there.iter().any(running) {
-            keys.end(&k.terminal);
-        }
-    }
+    let answer = links.call(machine, Method::Run, json(&p)?).await;
+    crate::flows::key::answered(&state, &key, &answer);
+    answer
 }
 
 async fn watch(registry: Shared, mut watched: UnboundedReceiver<Event>) {
     let mut last = BTreeMap::new();
     while let Some(e) = watched.recv().await {
         match &e.kind {
-            EventKind::Exited { .. } | EventKind::Killed => {
-                Keys::beside(&state(&registry)).end(&e.name);
-            }
+            EventKind::Flow { .. } => crate::flows::key::moved(&state(&registry), &e),
             EventKind::State(r) => {
                 let was = last.insert(e.name.clone(), r.state.clone());
                 if r.state == "rate-limited" && was.as_deref() != Some("rate-limited") {

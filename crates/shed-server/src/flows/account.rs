@@ -179,7 +179,7 @@ mod tests {
             store.add(&p, &add).unwrap();
         };
         add("a");
-        keys.mint("box/l", ("capped", "a"), true).unwrap();
+        keys.mint(("box/l", "rl"), ("capped", "a"), true).unwrap();
         let links = Links::default();
         let later = shed_core::clock::unix_now() + 3600;
         let a = limit(&registry, &p, later).await;

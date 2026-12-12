@@ -205,9 +205,6 @@ pub(crate) async fn dispatch(registry: &Shared, session: &mut Session, request: 
             return crate::proxy::run_on(registry, &session.links, &machine, params).await;
         }
         let value = session.links.call(&machine, method, params).await?;
-        if method == Method::Rm {
-            crate::proxy::removed(registry, request.params.get("name"));
-        }
         return Ok(crate::agents::for_client(method, session.protocol, value));
     }
     let mut cx = Call {

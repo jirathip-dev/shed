@@ -11,7 +11,7 @@ use serde_json::Value;
 use shed_client::Conn;
 use shed_core::clock::unix_now;
 use shed_proto::flow::link::{Action, Fact};
-use shed_proto::{Event, EventKind, EventsParams, Method};
+use shed_proto::{Event, EventKind, EventsParams, Method, TerminalInfo};
 
 use crate::links::Held;
 use crate::machines::{self, Said};
@@ -142,7 +142,9 @@ fn learn(held: &Arc<Held>) {
     link.home = home.map(PathBuf::from);
     drop(link);
     let state = lock(&held.registry).path.clone();
-    crate::proxy::sweep(&state, &held.machine.name, conn);
+    if let Ok(there) = conn.call::<_, Vec<TerminalInfo>>(Method::Ls, &serde_json::json!({})) {
+        crate::flows::key::listed(&state, &held.machine.name, &there);
+    }
     let relay = conn.call(Method::ProxyRelay, &serde_json::json!({})).ok();
     drop(calls);
     let (to, local) = (Arc::clone(held), crate::proxy::socket(&held.control));
@@ -200,10 +202,7 @@ fn event(held: &Held, line: &str) {
     let name = format!("{machine}/{}", e.name);
     let parent = e.parent.map(|p| format!("{machine}/{p}"));
     let e = Event { name, parent, ..e };
-    if matches!(
-        e.kind,
-        EventKind::Exited { .. } | EventKind::Killed | EventKind::State(_)
-    ) {
+    if matches!(e.kind, EventKind::Flow { .. } | EventKind::State(_)) {
         held.watched.send(e.clone()).ok();
     }
     lock(&held.registry).events.push_linked(e);

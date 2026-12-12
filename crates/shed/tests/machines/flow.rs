@@ -7,9 +7,22 @@ use shed_server::Paths;
 use crate::common::{Server, temp_dir};
 use crate::{SHED, fake_hosts, ok};
 
-fn key(id: &str, terminal: &str) -> Value {
-    json!({"sha": id, "id": id, "terminal": terminal, "provider": "fake", "account": "work",
-        "created": 0, "state": "live"})
+fn key(id: &str, terminal: &str, run: &Value) -> Value {
+    json!({"sha": id, "id": id, "terminal": terminal, "run": run, "provider": "fake",
+        "account": "work", "created": 0, "state": "live",
+        "flow": {"state": "issued", "since": 0, "row": ""}})
+}
+
+fn there(remote: &Path, args: &[&str]) -> Value {
+    let out = Command::new(SHED)
+        .arg("--dir")
+        .arg(remote)
+        .arg("--json")
+        .args(args)
+        .output()
+        .expect("shed on box");
+    assert!(out.status.success(), "{out:?}");
+    serde_json::from_slice(&out.stdout).expect("JSON")
 }
 
 fn flow(root: &Path, name: &str) -> Value {
@@ -30,22 +43,21 @@ fn saw(flow: &Value, fact: &str) -> bool {
 }
 
 #[test]
-fn keys_and_links_read_over_the_fake_link_agree_with_today_s_code_in_the_report() {
+fn keys_and_links_read_over_the_fake_link_drive_their_flows_in_the_report() {
     let root = temp_dir("flow-shadow");
     let (local, remote) = (root.join("local"), root.join("remote"));
     fake_hosts(&root);
     let _remote = Server::start(&remote);
-    let lane = Command::new(SHED)
-        .arg("--dir")
-        .arg(&remote)
-        .args(["run", "--name", "lane", "--", "sleep", "100"])
-        .output()
-        .expect("run on box");
-    assert!(lane.status.success(), "{lane:?}");
+    let lane = there(&remote, &["run", "--name", "lane", "--", "sleep", "100"]);
+    let done = there(&remote, &["run", "--name", "done", "--", "true"]);
+    let gone = shed_server::clock::poll(shed_server::clock::PATIENCE, || {
+        there(&remote, &["get", "done"])["flow"]["state"] == "gone"
+    });
+    assert!(gone, "done never went gone on box");
     let keys = json!([
-        key("aaaa", "box/lane"),
-        key("bbbb", "box/none"),
-        key("cccc", "old/x")
+        key("aaaa", "box/lane", &lane["id"]),
+        key("bbbb", "box/done", &done["id"]),
+        key("cccc", "old/x", &json!("r-old"))
     ]);
     let file = Paths::in_dir(&local)
         .state
@@ -68,27 +80,38 @@ fn keys_and_links_read_over_the_fake_link_agree_with_today_s_code_in_the_report(
         let args: Vec<&str> = args.into_iter().filter(|a| !a.is_empty()).collect();
         ok(&root, &[&["machine"][..], &args].concat());
     }
-    let ended = |id: &str| {
+    let key_at = |id: &str| {
         let keys: Value = serde_json::from_str(&ok(&root, &["--json", "proxy", "keys"])).unwrap();
         let all = keys.as_array().expect("keys").iter();
-        all.into_iter()
-            .any(|k| k["id"] == id && k["state"] == "ended")
+        let key = all.into_iter().find(|k| k["id"] == id).cloned();
+        key.map(|k| (k["flow"]["state"].clone(), k["state"].clone()))
     };
+    let state = |s: &str, old: &str| Some((json!(s), json!(old)));
     let counted = shed_server::clock::poll(shed_server::clock::PATIENCE * 3, || {
         shed_server::clock::sleep(std::time::Duration::from_millis(500));
         let (keys, links) = (flow(&root, "key"), flow(&root, "link"));
-        ["alive", "gone", "unknown"].iter().all(|f| saw(&keys, f))
+        ["alive", "gone"].iter().all(|f| saw(&keys, f))
             && saw(&links, "dialed")
             && saw(&links, "refused")
-            && ended("bbbb")
+            && key_at("bbbb") == state("ended", "ended")
     });
     assert!(counted, "the key and link facts never reached the report");
     let keys = flow(&root, "key");
-    assert_eq!(keys["subjects"], 3, "{keys}");
-    for row in ["K1", "K2", "K3"] {
+    assert_eq!(keys["mode"], "drive", "{keys}");
+    for row in ["K1", "K2"] {
         assert!(keys["fired"][row].is_u64(), "{row} in {keys}");
     }
     assert_eq!(keys["disagreements"], json!([]), "{keys}");
+    assert_eq!(
+        key_at("aaaa"),
+        state("in_use", "live"),
+        "its run is alive on box"
+    );
+    assert_eq!(
+        key_at("cccc"),
+        state("issued", "live"),
+        "a machine that never answers ends nothing"
+    );
     let links = flow(&root, "link");
     assert_eq!(links["subjects"], 2, "{links}");
     assert_eq!(links["mode"], "drive", "{links}");
@@ -96,7 +119,6 @@ fn keys_and_links_read_over_the_fake_link_agree_with_today_s_code_in_the_report(
         links["fired"]["L1"].is_u64() && links["fired"]["L2"].is_u64(),
         "{links}"
     );
-    assert!(!ended("aaaa") && !ended("cccc"));
     let machines = flow(&root, "machine");
     assert_eq!(machines["mode"], "drive", "{machines}");
     for fact in ["add", "change", "rm", "link_up"] {

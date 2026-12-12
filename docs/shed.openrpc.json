@@ -3,7 +3,7 @@
   "info": {
     "title": "shed",
     "version": "0.2.4",
-    "x-protocol": 10
+    "x-protocol": 11
   },
   "methods": [
     {
@@ -2527,7 +2527,7 @@
     },
     {
       "name": "proxy.keys",
-      "description": "The token proxy's per-run keys, newest first: each one's id, terminal, account and state; never a key.",
+      "description": "The token proxy's per-run keys, newest first: each one's id, terminal, run id, account, state and `flow` (issued, in use or ended); never a key.",
       "paramStructure": "by-name",
       "params": [],
       "result": {
@@ -9666,6 +9666,21 @@
           "state": {
             "$ref": "#/components/schemas/KeyState",
             "description": "Live, revoked or ended."
+          },
+          "run": {
+            "type": "string",
+            "description": "The id of the run it was made for, on its machine's shed: facts about the key are matched by it."
+          },
+          "flow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Flow5"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its place in the key flow: issued, in use or ended, since when and by which row."
           }
         },
         "required": [
@@ -9697,6 +9712,62 @@
           }
         ],
         "description": "A per-run key's state."
+      },
+      "Flow5": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/State6",
+            "description": "Its state."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it entered `state`, unix seconds."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row that put it there."
+          },
+          "stuck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stuck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an escalation stands; cleared when the state moves."
+          }
+        },
+        "required": [
+          "state",
+          "since",
+          "row"
+        ],
+        "description": "A subject's place in its flow, as every listing shows it."
+      },
+      "State6": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "issued",
+            "description": "`issued`"
+          },
+          {
+            "type": "string",
+            "const": "in_use",
+            "description": "`in_use`"
+          },
+          {
+            "type": "string",
+            "const": "ended",
+            "description": "`ended`"
+          }
+        ],
+        "description": "A state of the key flow; the wire value is its name."
       },
       "Relay": {
         "type": "object",

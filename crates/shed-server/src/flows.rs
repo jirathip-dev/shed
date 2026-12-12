@@ -1,93 +1,27 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Debug;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
 use shed_accounts::Store;
-use shed_accounts::keys::Keys;
 use shed_proto::flow::{
-    Differs, Disagreement, Flow, FlowReport, Mode, Step, Table, Tracker, Within, account::Account,
-    key::Key, link::Link, terminal::Terminal,
+    Flow, FlowReport, Mode, Step, Table, Tracker, Within, account::Account, key::Key, link::Link,
+    terminal::Terminal,
 };
-use shed_proto::{BUILD, Method, TerminalInfo};
 
 use crate::call::blocking;
 use crate::links::Links;
 use crate::{Shared, lock};
 
 pub(crate) mod account;
-mod key;
+pub(crate) mod key;
 pub(crate) mod link;
 pub(crate) mod machine;
 mod shadow;
 pub(crate) mod terminal;
 
 pub(crate) use shadow::report;
-
-const MODE: Mode = Mode::Shadow;
-
-pub(crate) struct Seen<T: Table> {
-    id: String,
-    view: String,
-    facts: Vec<T::Fact>,
-    code: &'static str,
-    agrees: &'static [T::State],
-}
-
-impl<T: Table> Seen<T> {
-    fn new(
-        id: String,
-        view: String,
-        facts: Vec<T::Fact>,
-        code: &'static str,
-        agrees: &'static [T::State],
-    ) -> Self {
-        Self {
-            id,
-            view,
-            facts,
-            code,
-            agrees,
-        }
-    }
-}
-
-pub(crate) trait Shadow: Table {
-    const GONE: Option<Self::Fact>;
-    const UNDONE: &'static [Self::Action];
-}
-
-struct Out {
-    now: u64,
-    lines: Vec<Disagreement>,
-}
-
-struct Subject<T: Table> {
-    tracker: Tracker<T>,
-    code: &'static str,
-    agrees: &'static [T::State],
-    fact: String,
-    differs: Option<u64>,
-    told: bool,
-}
-
-impl<T: Table> Subject<T> {
-    fn line(&self, id: &str, kind: Differs, row: &str, table: String, now: u64) -> Disagreement {
-        Disagreement {
-            at: now,
-            build: BUILD.to_owned(),
-            flow: T::NAME,
-            id: id.to_owned(),
-            kind,
-            row: row.to_owned(),
-            fact: self.fact.clone(),
-            table,
-            code: self.code.to_owned(),
-        }
-    }
-}
 
 pub(crate) fn name(debug: impl Debug, sep: char) -> String {
     let mut out = String::new();
@@ -194,299 +128,64 @@ pub(crate) fn driven<T: Table>() -> Arc<Mutex<FlowReport>> {
     Arc::new(Mutex::new(fresh::<T>(&[], Mode::Drive)))
 }
 
-fn record<T: Shadow>(
-    report: &mut FlowReport,
-    id: &str,
-    s: &Subject<T>,
-    step: &Step<T>,
-    tell: bool,
-    out: &mut Out,
-) {
-    count(report, step, &s.fact);
-    if let Some(act) = step.run.filter(|a| tell && T::UNDONE.contains(a)) {
-        let line = s.line(id, Differs::Action, step.row.id, name(act, '-'), out.now);
-        out.lines.push(line);
-    }
+fn reports(registry: &Shared, links: &Links) -> Vec<FlowReport> {
+    let terminal = lock(registry).flow();
+    vec![
+        terminal,
+        links.flow(),
+        links.machines.flow(),
+        account::report(),
+        key::report(),
+    ]
 }
 
-struct Shadowed<T: Shadow> {
-    subjects: BTreeMap<String, Subject<T>>,
-    seen: BTreeMap<String, String>,
-    report: FlowReport,
-}
-
-impl<T: Shadow> Shadowed<T> {
-    fn new(kept: &[FlowReport]) -> Self {
-        Self {
-            subjects: BTreeMap::new(),
-            seen: BTreeMap::new(),
-            report: fresh::<T>(kept, MODE),
-        }
-    }
-
-    fn step(&mut self, id: &str, s: &mut Subject<T>, fact: T::Fact, tell: bool, out: &mut Out) {
-        let step = s.tracker.on(fact, out.now);
-        s.fact = name(fact, '_');
-        record(&mut self.report, id, s, &step, tell, out);
-    }
-
-    fn observe(&mut self, all: Vec<Seen<T>>, out: &mut Out) {
-        let ids: BTreeSet<&str> = all.iter().map(|s| s.id.as_str()).collect();
-        let gone = self.seen.keys().filter(|k| !ids.contains(k.as_str()));
-        for id in gone.cloned().collect::<Vec<_>>() {
-            self.seen.remove(&id);
-            let (Some(mut s), Some(fact)) = (self.subjects.remove(&id), T::GONE) else {
-                continue;
-            };
-            s.code = "none";
-            self.step(&id, &mut s, fact, true, out);
-            let state = s.tracker.state();
-            if state != T::START {
-                let row = s.tracker.kept().row;
-                out.lines
-                    .push(s.line(&id, Differs::State, &row, wire(state), out.now));
-            }
-        }
-        for seen in all {
-            if self.seen.get(&seen.id) == Some(&seen.view) {
-                continue;
-            }
-            let old = self.subjects.remove(&seen.id);
-            let tell = old.is_some();
-            let mut s = old.unwrap_or_else(|| Subject {
-                tracker: Tracker::new(out.now),
-                code: "",
-                agrees: &[],
-                fact: String::new(),
-                differs: None,
-                told: false,
-            });
-            (s.code, s.agrees) = (seen.code, seen.agrees);
-            for fact in seen.facts {
-                self.step(&seen.id, &mut s, fact, tell, out);
-            }
-            self.subjects.insert(seen.id.clone(), s);
-            self.seen.insert(seen.id, seen.view);
-        }
-    }
-
-    fn tick(&mut self, out: &mut Out) {
-        let now = out.now;
-        for (id, s) in &mut self.subjects {
-            if let Some(step) = s.tracker.tick(now).filter(|st| st.stuck.is_some()) {
-                s.fact = name(T::GAVE_UP, '_');
-                record(&mut self.report, id, s, &step, true, out);
-            }
-            let state = s.tracker.state();
-            if s.agrees.contains(&state) {
-                (s.differs, s.told) = (None, false);
-                continue;
-            }
-            let since = *s.differs.get_or_insert(now);
-            if !s.told && now > since + 2 {
-                s.told = true;
-                let row = s.tracker.kept().row;
-                out.lines
-                    .push(s.line(id, Differs::State, &row, wire(state), now));
-            }
-        }
-        self.report.subjects = u64::try_from(self.subjects.len()).unwrap_or(u64::MAX);
-    }
-}
-
-struct Runner {
-    state: PathBuf,
-    key: Shadowed<Key>,
-}
-
-impl Runner {
-    fn new(state: &Path) -> Self {
-        let kept = shadow::counts(state);
-        Self {
-            state: state.to_owned(),
-            key: Shadowed::new(&kept),
-        }
-    }
-
-    fn reports(
-        &self,
-        terminal: &FlowReport,
-        link: &FlowReport,
-        machine: &FlowReport,
-    ) -> Vec<FlowReport> {
-        [
-            terminal,
-            link,
-            machine,
-            &account::report(),
-            &self.key.report,
-        ]
-        .map(FlowReport::clone)
-        .into()
-    }
-
-    fn tick(&mut self, out: &mut Out) {
-        self.key.tick(out);
-    }
-
-    async fn seldom(&mut self, registry: &Shared, links: &Links, out: &mut Out) {
-        let state = self.state.clone();
-        let dir = lock(registry).providers.clone();
-        let read = move || {
-            let store = Store::beside(&state);
-            let records = crate::accounts::records_in(&dir).into_iter();
-            let accounts: Vec<_> = records.map(|r| (store.ls(&r), r)).collect();
-            (accounts, Keys::beside(&state).ls())
-        };
-        let Ok((accounts, keys)) = blocking(read).await else {
-            return;
-        };
-        {
-            let reg = lock(registry);
-            for (all, record) in accounts {
-                crate::accounts::flowed(&reg, &record, all);
-            }
-        }
-        let mut there = BTreeMap::new();
-        let machines: BTreeSet<&str> = keys
-            .iter()
-            .filter_map(|k| Some(k.terminal.split_once('/')?.0))
-            .collect();
-        for m in machines {
-            let ls = links.call(m, Method::Ls, serde_json::json!({}));
-            let ls = tokio::time::timeout(Duration::from_secs(10), ls).await;
-            let ls = ls.ok().and_then(Result::ok);
-            let ls = ls.and_then(|v| serde_json::from_value::<Vec<TerminalInfo>>(v).ok());
-            there.insert(m.to_owned(), ls);
-        }
-        self.key.observe(key::observe(&keys, &there), out);
+async fn accounts(registry: &Shared) {
+    let state = lock(registry).path.clone();
+    let dir = lock(registry).providers.clone();
+    let read = move || {
+        let store = Store::beside(&state);
+        let records = crate::accounts::records_in(&dir).into_iter();
+        records.map(|r| (store.ls(&r), r)).collect::<Vec<_>>()
+    };
+    let Ok(accounts) = blocking(read).await else {
+        return;
+    };
+    let reg = lock(registry);
+    for (all, record) in accounts {
+        crate::accounts::flowed(&reg, &record, all);
     }
 }
 
 pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
     let state = lock(&registry).path.clone();
-    let mut runner = Runner::new(&state);
     let kept = shadow::counts(&state);
     links.resume(&fresh::<Link>(&kept, Mode::Drive));
     *lock(&lock(&registry).life) = fresh::<Terminal>(&kept, Mode::Drive);
     account::resume(&fresh::<Account>(&kept, Mode::Drive));
-    let mut up = Vec::new();
+    key::resume(&fresh::<Key>(&kept, Mode::Drive), &state);
     for n in 0u64.. {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let now = shed_core::clock::unix_now();
-        let mut out = Out {
-            now,
-            lines: Vec::new(),
-        };
         links.tick(now);
         terminal::drive(&registry, now, n % 2 == 0).await;
         machine::tick(&links, &registry, now, n % 60 == 0);
-        let was = std::mem::replace(&mut up, links.up());
-        let seldom = n % 60 == 0 || was != up;
-        if seldom {
-            runner.seldom(&registry, &links, &mut out).await;
-        }
-        runner.tick(&mut out);
+        key::tick(&state, now);
+        key::act(&registry, &links).await;
         account::tick(now);
         account::act(&registry, &links).await;
-        let counts = seldom.then(|| {
-            runner.reports(
-                &lock(&registry).flow(),
-                &links.flow(),
-                &links.machines.flow(),
-            )
-        });
-        let (file, found) = (state.clone(), out.lines);
-        blocking(move || shadow::write(&file, &found, counts.as_deref()).ok())
-            .await
-            .ok();
+        if n % 60 == 0 {
+            accounts(&registry).await;
+            let (file, counts) = (state.clone(), reports(&registry, &links));
+            blocking(move || shadow::write(&file, &counts).ok())
+                .await
+                .ok();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-    use shed_proto::flow::{Differs, FlowReport};
-    use shed_proto::{KeyState, ProxyKey};
-
     use super::*;
-
-    fn out(now: u64) -> Out {
-        Out {
-            now,
-            lines: Vec::new(),
-        }
-    }
-
-    fn flow(reports: &[FlowReport], name: shed_proto::flow::FlowName) -> &FlowReport {
-        reports.iter().find(|r| r.flow == name).unwrap()
-    }
-
-    fn key(state: KeyState) -> ProxyKey {
-        ProxyKey {
-            id: "3f9a1c2e".into(),
-            terminal: "box/lane".into(),
-            provider: "agent".into(),
-            account: "work".into(),
-            created: 0,
-            state,
-        }
-    }
-
-    #[test]
-    fn a_key_today_s_code_ends_under_a_running_lane_is_one_state_line_in_the_report() {
-        let state = crate::temp_dir("flows-key").join("state.json");
-        let lane = json!({"name": "box/lane", "labels": {}, "cwd": "/", "cmd": ["agent"],
-            "keep": false, "state": "running", "exit": null, "pid": 7});
-        let there = BTreeMap::from([(
-            "box".to_owned(),
-            Some(vec![serde_json::from_value(lane).unwrap()]),
-        )]);
-        let mut runner = Runner::new(&state);
-        let mut o = out(0);
-        runner
-            .key
-            .observe(key::observe(&[key(KeyState::Live)], &there), &mut o);
-        runner.tick(&mut o);
-        o.now = 60;
-        runner
-            .key
-            .observe(key::observe(&[key(KeyState::Ended)], &there), &mut o);
-        for now in 60..=70 {
-            o.now = now;
-            runner.tick(&mut o);
-        }
-        assert_eq!(o.lines.len(), 1, "{:?}", o.lines);
-        let got = &o.lines[0];
-        assert_eq!((got.kind, got.at), (Differs::State, 63));
-        assert_eq!((got.table.as_str(), got.code.as_str()), ("in_use", "ended"));
-        shadow::write(
-            &state,
-            &o.lines,
-            Some(
-                &runner.reports(
-                    &driven::<Terminal>().lock().unwrap(),
-                    &driven::<Link>().lock().unwrap(),
-                    &driven::<shed_proto::flow::machine::Machine>()
-                        .lock()
-                        .unwrap(),
-                ),
-            ),
-        )
-        .unwrap();
-        let shown = report(&state, Some(61), 70);
-        let keys = flow(&shown.flows, shed_proto::flow::FlowName::Key);
-        assert_eq!((keys.mode, keys.subjects), (Mode::Shadow, 1));
-        assert_eq!(keys.disagreements[0].count, 1);
-        assert!(!keys.never_seen.contains(&"alive".to_owned()));
-        assert!(keys.never_seen.contains(&"refused".to_owned()));
-        assert!(
-            report(&state, Some(64), 70)
-                .flows
-                .iter()
-                .all(|f| f.disagreements.is_empty())
-        );
-    }
 
     #[test]
     fn a_dropped_link_dials_three_times_twenty_seconds_apart_then_is_down_and_dials_each_minute() {

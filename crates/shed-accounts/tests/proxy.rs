@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
 use shed_accounts::proxy::Proxy;
-use shed_proto::{AccountAdd, Provider, ProxyRecord};
+use shed_proto::flow::{Flow, key::State};
+use shed_proto::{AccountAdd, KeyState, Provider, ProxyRecord};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{UnixListener, UnixStream};
 
@@ -129,7 +130,7 @@ async fn a_chunked_body_goes_upstream_whole_and_its_scratch_file_is_removed() {
     let (port, seen) = upstream("200 OK");
     let (state, socket) = served(&dir.0, &record(port));
     let (key, _) = Keys::beside(&state)
-        .mint("box/a", ("fake", "work"), false)
+        .mint(("box/a", "ra"), ("fake", "work"), false)
         .expect("minted");
     let request = format!(
         "POST /v1/messages HTTP/1.1\r\nx-api-key: {key}\r\ntransfer-encoding: chunked\r\n\r\n\
@@ -150,7 +151,7 @@ async fn an_oversized_or_malformed_body_is_refused_before_upstream() {
     let (port, seen) = upstream("200 OK");
     let (state, socket) = served(&dir.0, &record(port));
     let (key, _) = Keys::beside(&state)
-        .mint("box/a", ("fake", "work"), false)
+        .mint(("box/a", "ra"), ("fake", "work"), false)
         .expect("minted");
     let big = format!(
         "POST /v1/messages HTTP/1.1\r\nx-api-key: {key}\r\ncontent-length: {}\r\n\r\n",
@@ -183,9 +184,15 @@ async fn a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_re
     let (port, seen) = upstream("200 OK");
     let (state, socket) = served(&dir.0, &record(port));
     let keys = Keys::beside(&state);
-    let (live, _) = keys.mint("box/a", ("fake", "work"), false).expect("minted");
-    let (gone, gone_key) = keys.mint("box/b", ("fake", "work"), false).expect("minted");
-    let (ended, _) = keys.mint("box/c", ("fake", "work"), false).expect("minted");
+    let (live, _) = keys
+        .mint(("box/a", "ra"), ("fake", "work"), false)
+        .expect("minted");
+    let (gone, gone_key) = keys
+        .mint(("box/b", "rb"), ("fake", "work"), false)
+        .expect("minted");
+    let (ended, ended_key) = keys
+        .mint(("box/c", "rc"), ("fake", "work"), false)
+        .expect("minted");
 
     let (status, body) = call(&socket, &live, "/v1/messages").await;
     assert!(status.contains("200"), "{status} {body}");
@@ -232,8 +239,14 @@ async fn a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_re
             "{path}: {status} {body}"
         );
     }
-    keys.revoke(&gone_key.id).expect("revoked");
-    keys.end("box/c");
+    let ended_flow = |row: &str| Flow {
+        state: State::Ended,
+        since: 0,
+        row: row.into(),
+        stuck: None,
+    };
+    keys.flowed(&gone_key.id, &ended_flow("K4"), KeyState::Revoked, None);
+    keys.flowed(&ended_key.id, &ended_flow("K6"), KeyState::Ended, None);
     for key in [gone.as_str(), ended.as_str(), "shk-nope", ""] {
         let (status, body) = call(&socket, key, "/v1/messages").await;
         assert!(
@@ -254,7 +267,7 @@ async fn the_path_is_checked_before_the_token_file_opens() {
     let (port, seen) = upstream("200 OK");
     let (state, socket) = served(&dir.0, &record(port));
     let (key, _) = Keys::beside(&state)
-        .mint("box/a", ("fake", "work"), false)
+        .mint(("box/a", "ra"), ("fake", "work"), false)
         .expect("minted");
     let file = dir.0.join("accounts/fake/work.token");
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod");
@@ -278,8 +291,11 @@ async fn an_upstream_401_marks_the_token_rejected_once_not_per_lane() {
     let provider = record(port);
     let (state, socket) = served(&dir.0, &provider);
     let keys = Keys::beside(&state);
-    let lanes =
-        ["box/a", "box/b"].map(|t| keys.mint(t, ("fake", "work"), false).expect("minted").0);
+    let lanes = ["box/a", "box/b"].map(|t| {
+        keys.mint((t, "r"), ("fake", "work"), false)
+            .expect("minted")
+            .0
+    });
     for key in lanes.iter().chain(&lanes) {
         let (status, _) = call(&socket, key, "/v1/messages").await;
         assert!(status.contains("401"), "{status}");
