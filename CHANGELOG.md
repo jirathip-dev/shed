@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-12
+
+### Changed
+
+- The v-tag job that publishes all 13 shed crates to crates.io runs on the Mac mini's own runner instead of
+  GitLab's shared runners, whose free minutes ran out and kept 0.2.4 off crates.io (#734).
+
 ## [0.2.4] - 2026-12-12
 
 ### Added
