@@ -12,6 +12,7 @@ PATH="$(dirname "{tool:cargo-nextest}"):$PATH"
 export PATH
 set -- {--base}
 if [ $# -lt 2 ]; then echo "bench-drain: runs on a pull request, base against head"; exit 0; fi
+if [ "$(git rev-parse "$2")" = "$(git rev-parse HEAD)" ]; then echo "bench-drain: the base is the head, nothing to compare"; exit 0; fi
 base="${RUNNER_TEMP:-target}/bench-drain-base"
 git worktree add --detach "$base" "$2"
 trap 'git worktree remove --force "$base"' EXIT
