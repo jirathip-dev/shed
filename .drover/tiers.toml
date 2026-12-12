@@ -1,0 +1,5 @@
+fast  = ["core/arch", "rust/fmt", "rust/clippy", "core/test-sleeps"]
+daily = [
+    "local/bench-acp", "local/bench-drain", "local/bench-fanout", "local/idle-linux", "local/idle-macos",
+    "local/test-macos", "local/test-stable", "local/timing",
+]
