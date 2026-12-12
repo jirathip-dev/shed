@@ -128,7 +128,7 @@ pub fn save(path: &Path, machines: &[Machine]) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn add(path: &Path, name: &str, target: &str) -> Result<Machine, Error> {
+pub(crate) fn check(name: &str, target: &str) -> Result<Machine, Error> {
     if bad_name(name) {
         return Err(Error::Config(format!(
             "machine name {name:?}: use letters, digits, - and _"
@@ -139,34 +139,30 @@ pub fn add(path: &Path, name: &str, target: &str) -> Result<Machine, Error> {
             "ssh target {target:?}: use [user@]host, no spaces or quotes"
         )));
     }
-    let mut machines = load(path)?;
-    let machine = Machine {
+    Ok(Machine {
         name: name.to_owned(),
         target: target.to_owned(),
-    };
-    match machines.iter().find(|m| m.name == name) {
-        Some(m) if *m == machine => return Ok(machine),
-        Some(_) => {
-            return Err(Error::Config(format!(
-                "machine {name} exists; `shed machine rm {name}` first"
-            )));
-        }
-        None => {}
-    }
-    machines.push(machine.clone());
-    save(path, &machines)?;
-    Ok(machine)
+    })
 }
 
-pub fn remove(path: &Path, name: &str) -> Result<Machine, Error> {
+pub(crate) fn put(path: &Path, machine: &Machine) -> Result<(), Error> {
     let mut machines = load(path)?;
-    let at = machines
-        .iter()
-        .position(|m| m.name == name)
-        .ok_or_else(|| Error::NoMachine(name.to_owned()))?;
-    let machine = machines.remove(at);
-    save(path, &machines)?;
-    Ok(machine)
+    match machines.iter_mut().find(|m| m.name == machine.name) {
+        Some(m) if m == machine => return Ok(()),
+        Some(m) => m.clone_from(machine),
+        None => machines.push(machine.clone()),
+    }
+    save(path, &machines)
+}
+
+pub(crate) fn take(path: &Path, name: &str) -> Result<(), Error> {
+    let mut machines = load(path)?;
+    let before = machines.len();
+    machines.retain(|m| m.name != name);
+    if machines.len() == before {
+        return Ok(());
+    }
+    save(path, &machines)
 }
 
 pub fn find(path: &Path, name: &str) -> Result<Machine, Error> {
@@ -402,30 +398,33 @@ mod tests {
             format!("[machines]\nbox = \"box.example\"\n{script}"),
         )
         .unwrap();
-        add(&path, "b2", "b2.example").unwrap();
+        put(&path, &check("b2", "b2.example").unwrap()).unwrap();
         let names: Vec<String> = load(&path).unwrap().into_iter().map(|m| m.name).collect();
         assert_eq!(names, ["box", "b2"]);
         assert!(fs::read_to_string(&path).unwrap().ends_with(script));
     }
 
     #[test]
-    fn add_ls_rm_round_trip_through_the_file() {
+    fn put_ls_take_round_trip_through_the_file() {
         let path = dir("round").join("config.toml");
         assert_eq!(load(&path).unwrap(), vec![]);
-        add(&path, "box", "user@box.example").unwrap();
-        add(&path, "b2", "b2.example").unwrap();
+        let m = |name, target| check(name, target).unwrap();
+        put(&path, &m("box", "user@box.example")).unwrap();
+        put(&path, &m("b2", "b2.example")).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("[machines]\nbox = \"user@box.example\"\nb2 = \"b2.example\"\n"));
         assert_eq!(find(&path, "b2").unwrap().target, "b2.example");
-        assert!(matches!(add(&path, "box", "x"), Err(Error::Config(_))));
-        add(&path, "box", "user@box.example").unwrap();
+        put(&path, &m("box", "user@box.example")).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             text,
             "the same pair twice is one"
         );
-        assert_eq!(remove(&path, "box").unwrap().target, "user@box.example");
-        assert!(matches!(remove(&path, "box"), Err(Error::NoMachine(_))));
+        put(&path, &m("box", "other.example")).unwrap();
+        assert_eq!(find(&path, "box").unwrap().target, "other.example");
+        take(&path, "box").unwrap();
+        take(&path, "box").unwrap();
+        assert!(matches!(find(&path, "box"), Err(Error::NoMachine(_))));
         assert_eq!(load(&path).unwrap().len(), 1);
     }
 
@@ -479,7 +478,7 @@ mod tests {
             ("a", "h\""),
             ("a", "h x"),
         ] {
-            assert!(matches!(add(&path, name, target), Err(Error::Config(_))));
+            assert!(matches!(check(name, target), Err(Error::Config(_))));
         }
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         for (text, hint) in [
@@ -500,7 +499,7 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let initial = "[update]\nenabled = false\n[models]\ndays = 7\n[usage]\ndays = 30\n";
         fs::write(&path, initial).unwrap();
-        add(&path, "box", "user@box.example").unwrap();
+        put(&path, &check("box", "user@box.example").unwrap()).unwrap();
         let after = fs::read_to_string(&path).unwrap();
         assert!(after.contains("[update]"), "{after}");
         assert!(after.contains("enabled = false"), "{after}");

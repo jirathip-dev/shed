@@ -2,7 +2,7 @@
 
 <!-- Generated from crates/shed-proto by `SHED_BLESS=1 cargo test -p shed-proto --features schema`; do not edit. -->
 
-Version: `0.2.4`, protocol `8`, oldest served `1`.
+Version: `0.2.4`, protocol `9`, oldest served `1`.
 
 Newline-delimited [JSON-RPC 2.0](https://www.jsonrpc.org/specification) over a Unix socket, mode 0600:
 `$XDG_RUNTIME_DIR/shed.sock` (macOS: `~/Library/Caches/shed/shed.sock`). One request per line, one
@@ -317,8 +317,8 @@ Keep the connection alive. Once a connection sends one, the server closes it whe
 The handshake; must come first on every connection. Another product, or a protocol range that does not overlap the server's, is refused with `SHED_VERSION`. A client's `client` names it: the server stamps it as the `source` of each terminal the connection runs (else the `tool`'s name, else `unknown`).
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"build":"4254d78","oldest":7,"product":"shed","protocol":8,"version":"0.2.4"}}
-{"jsonrpc":"2.0","id":1,"result":{"build":"4254d78","oldest":7,"product":"shed","protocol":8,"version":"0.2.4"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"build":"4254d78","oldest":8,"product":"shed","protocol":9,"version":"0.2.4"}}
+{"jsonrpc":"2.0","id":1,"result":{"build":"4254d78","oldest":8,"product":"shed","protocol":9,"version":"0.2.4"}}
 ```
 
 ### `install.back`
@@ -404,7 +404,7 @@ List terminals, by name; `labels` keeps those that carry every given label, `par
 
 ### `machine.add`
 
-Add a machine to the config file, as `shed machine add` does, and start holding its link; the same name and target again is the same machine, another target under a taken name `INVALID_PARAMS`.
+Add a machine to the list, as `shed machine add` does: the server writes its line in the config file and starts holding its link. The same name and target again is the same machine; another target under a taken name replaces its line and links it again. `machine.ls` shows the caller as `by`.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"machine.add","params":{"name":"box","target":"user@box.example"}}
@@ -413,16 +413,25 @@ Add a machine to the config file, as `shed machine add` does, and start holding 
 
 ### `machine.links`
 
-Each configured machine's held link: `up`, `reconnecting` or `down`, since when, why it is down, and `down_since`, when it last left `up` (or was first tried; a retry does not move it); once up, the shed there (`hello`) and the machine's `os`, `arch` and `home`. A request naming `<machine>/<name>` (`get`, `read`, `send`, `keys`, `kill`, `rm`, `state`, `acp.model`, `terminal.procs`, `wait`; `run` with `machine`, ACP ones bridged by that server) goes over the link; `ls` and `events` include every machine, their names so prefixed. Reads the config again, linking machines added since.
+Each configured machine's held link: `up`, `reconnecting` or `down`, since when, why it is down, and `down_since`, when it last left `up` (or was first tried; a retry does not move it); once up, the shed there (`hello`) and the machine's `os`, `arch` and `home`. A request naming `<machine>/<name>` (`get`, `read`, `send`, `keys`, `kill`, `rm`, `state`, `acp.model`, `terminal.procs`, `wait`; `run` with `machine`, ACP ones bridged by that server) goes over the link; `ls` and `events` include every machine, their names so prefixed. `machine.ls` shows the same links with each machine's flow; this method stays for one protocol window.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"machine.links","params":{}}
-{"jsonrpc":"2.0","id":1,"result":{"box":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":8,"version":"0.2.4"},"home":"/home/user","os":"linux","proxy":41234,"since":1762416000,"state":"up"},"old":{"down_since":1762415000,"error":"SHED_VERSION: shed 0.1.0 here, 0.2.0 on old; install the same version on both","flow":{"row":"L2","since":1762416000,"state":"down"},"since":1762416000,"state":"down"}}}
+{"jsonrpc":"2.0","id":1,"result":{"box":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":9,"version":"0.2.4"},"home":"/home/user","os":"linux","proxy":41234,"since":1762416000,"state":"up"},"old":{"down_since":1762415000,"error":"SHED_VERSION: shed 0.1.0 here, 0.2.0 on old; install the same version on both","flow":{"row":"L2","since":1762416000,"state":"down"},"since":1762416000,"state":"down"}}}
+```
+
+### `machine.ls`
+
+Every machine in the list, and those removed in the last 24 h: its target, its place in the machine flow (`added`, `up`, `offline`, `draining`, `key_changed`, `removed`; since when, by which row), `by`, who last added or removed it (a caller's name, or `file` for a hand edit of the config file), and its held link's `flow`, `last_up`, `error` and, once up, the shed there (`hello`), `os`, `arch`, `home` and `proxy`. The server is the list's one writer: `machine.add` and `machine.rm` write the config file, and the file and the held links are compared each minute, and at once when the file's modified time moves, so a hand edit is seen and logged `by: file`.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"machine.ls","params":{}}
+{"jsonrpc":"2.0","id":1,"result":[{"by":"drover","flow":{"row":"M4","since":1762416000,"state":"up"},"link":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":9,"version":"0.2.4"},"home":"/home/user","os":"linux","proxy":41234},"name":"box","target":"user@box.example"},{"by":"file","flow":{"row":"M9","since":1762416000,"state":"removed"},"name":"old","target":"user@old.example"}]}
 ```
 
 ### `machine.rm`
 
-Remove a machine from the config file, as `shed machine rm` does, and drop its held link; removing one that is not there is a no-op.
+Remove a machine from the list, as `shed machine rm` does: the server drops its line from the config file and its held link, and `machine.ls` shows it `removed`, with the caller as `by`, for 24 h. Removing one that is not there is a no-op.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"machine.rm","params":{"name":"box"}}
@@ -507,7 +516,7 @@ The whole API as one OpenRPC document, as `shed schema` prints it (`docs/shed.op
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"rpc.discover","params":{}}
-{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.2.4","x-protocol":8},"openrpc":"1.3.2"}}
+{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.2.4","x-protocol":9},"openrpc":"1.3.2"}}
 ```
 
 ### `run`
@@ -779,5 +788,5 @@ An error's `message` starts with its name: `NAME: detail`.
 | -32700 | `PARSE` |
 
 ```json
-{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"SHED_VERSION: client 02fcf97 protocol 9-10 / server 56de739 protocol 7-8; update the server and restart shed serve"}}
+{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"SHED_VERSION: client 02fcf97 protocol 10-11 / server 56de739 protocol 8-9; update the server and restart shed serve"}}
 ```

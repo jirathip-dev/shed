@@ -185,7 +185,7 @@ pub(crate) async fn run(
             Some(c) => {
                 links.close_all();
                 let failed = runner::replace(&c.again.exe, &c.again.inherit, stdin);
-                links.sync(registry);
+                crate::flows::machine::tick(links, registry, shed_core::clock::unix_now(), true);
                 format!("exec: {failed}; restart serve when quiet, its signals may be reset")
             }
             None => "not a server".to_owned(),

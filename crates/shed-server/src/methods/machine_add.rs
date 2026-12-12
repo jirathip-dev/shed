@@ -1,12 +1,12 @@
 use crate::call::{Call, Reply, empty};
-use crate::machines;
+use crate::flows::machine;
+use crate::machines::{check, refusal};
 use crate::proto::MachineParams;
 
 pub(super) fn call(cx: &mut Call<'_>) -> Reply {
     let p: MachineParams = cx.params()?;
-    let links = &cx.session.links;
-    let added = machines::add(&links.config, &p.name, &p.target);
-    added.map_err(machines::refusal)?;
-    links.sync(cx.registry);
+    let m = check(&p.name, &p.target).map_err(refusal)?;
+    let by = &cx.session.source;
+    machine::add(&cx.session.links, cx.registry, &m, by).map_err(refusal)?;
     Ok(empty())
 }

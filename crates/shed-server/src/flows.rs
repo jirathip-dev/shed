@@ -10,18 +10,18 @@ use shed_accounts::keys::Keys;
 use shed_core::proctree::{self, ProcessTable as _};
 use shed_proto::flow::{
     Differs, Disagreement, Flow, FlowReport, Mode, Step, Table, Tracker, Within, account::Account,
-    key::Key, link::Link, machine::Machine, terminal::Terminal,
+    key::Key, link::Link, terminal::Terminal,
 };
 use shed_proto::{BUILD, LsParams, Method, State, TerminalInfo};
 
 use crate::call::blocking;
 use crate::links::Links;
-use crate::{Shared, lock, machines};
+use crate::{Shared, lock};
 
 pub(crate) mod account;
 mod key;
 pub(crate) mod link;
-mod machine;
+pub(crate) mod machine;
 mod shadow;
 mod terminal;
 
@@ -145,6 +145,12 @@ pub(crate) struct Driven<T: Table> {
 impl<T: Table> Driven<T> {
     pub(crate) fn new(report: &Arc<Mutex<FlowReport>>, now: u64) -> Self {
         let tracker = Mutex::new(Tracker::new(now));
+        let report = Arc::clone(report);
+        Self { tracker, report }
+    }
+
+    pub(crate) fn resume(report: &Arc<Mutex<FlowReport>>, kept: &Flow<T::State>) -> Self {
+        let tracker = Mutex::new(Tracker::resume(kept));
         let report = Arc::clone(report);
         Self { tracker, report }
     }
@@ -279,7 +285,6 @@ impl<T: Shadow> Shadowed<T> {
 struct Runner {
     state: PathBuf,
     terminal: Shadowed<Terminal>,
-    machine: Shadowed<Machine>,
     key: Shadowed<Key>,
 }
 
@@ -289,16 +294,15 @@ impl Runner {
         Self {
             state: state.to_owned(),
             terminal: Shadowed::new(&kept),
-            machine: Shadowed::new(&kept),
             key: Shadowed::new(&kept),
         }
     }
 
-    fn reports(&self, link: &FlowReport) -> Vec<FlowReport> {
+    fn reports(&self, link: &FlowReport, machine: &FlowReport) -> Vec<FlowReport> {
         [
             &self.terminal.report,
             link,
-            &self.machine.report,
+            machine,
             &account::report(),
             &self.key.report,
         ]
@@ -308,7 +312,6 @@ impl Runner {
 
     fn tick(&mut self, out: &mut Out) {
         self.terminal.tick(out);
-        self.machine.tick(out);
         self.key.tick(out);
     }
 
@@ -327,25 +330,17 @@ impl Runner {
     }
 
     async fn seldom(&mut self, registry: &Shared, links: &Links, out: &mut Out) {
-        let (config, state) = (links.config.clone(), self.state.clone());
+        let state = self.state.clone();
         let dir = lock(registry).providers.clone();
         let read = move || {
             let store = Store::beside(&state);
             let records = crate::accounts::records_in(&dir).into_iter();
             let accounts: Vec<_> = records.map(|r| (store.ls(&r), r)).collect();
-            (
-                machines::load(&config).ok(),
-                accounts,
-                Keys::beside(&state).ls(),
-            )
+            (accounts, Keys::beside(&state).ls())
         };
-        let Ok((listed, accounts, keys)) = blocking(read).await else {
+        let Ok((accounts, keys)) = blocking(read).await else {
             return;
         };
-        if let Some(listed) = listed {
-            let seen = machine::observe(&listed, &links.report(), &self.machine.seen);
-            self.machine.observe(seen, out);
-        }
         {
             let reg = lock(registry);
             for (all, record) in accounts {
@@ -383,6 +378,7 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
             lines: Vec::new(),
         };
         links.tick(now);
+        machine::tick(&links, &registry, now, n % 60 == 0);
         if n % 2 == 0 {
             runner.often(&registry, &mut out).await;
         }
@@ -394,7 +390,7 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
         runner.tick(&mut out);
         account::tick(now);
         account::act(&registry, &links).await;
-        let counts = seldom.then(|| runner.reports(&links.flow()));
+        let counts = seldom.then(|| runner.reports(&links.flow(), &links.machines.flow()));
         let (file, found) = (state.clone(), out.lines);
         blocking(move || shadow::write(&file, &found, counts.as_deref()).ok())
             .await
@@ -483,7 +479,14 @@ mod tests {
         shadow::write(
             &state,
             &o.lines,
-            Some(&runner.reports(&driven::<Link>().lock().unwrap())),
+            Some(
+                &runner.reports(
+                    &driven::<Link>().lock().unwrap(),
+                    &driven::<shed_proto::flow::machine::Machine>()
+                        .lock()
+                        .unwrap(),
+                ),
+            ),
         )
         .unwrap();
         let report = report(&state, None, 40);
@@ -535,7 +538,14 @@ mod tests {
         shadow::write(
             &state,
             &o.lines,
-            Some(&runner.reports(&driven::<Link>().lock().unwrap())),
+            Some(
+                &runner.reports(
+                    &driven::<Link>().lock().unwrap(),
+                    &driven::<shed_proto::flow::machine::Machine>()
+                        .lock()
+                        .unwrap(),
+                ),
+            ),
         )
         .unwrap();
         let shown = report(&state, Some(61), 70);

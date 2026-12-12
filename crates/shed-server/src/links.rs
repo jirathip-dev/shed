@@ -29,6 +29,7 @@ pub(crate) struct Links {
     watched: UnboundedSender<Event>,
     flow: Arc<Mutex<FlowReport>>,
     pub(crate) changes: Arc<crate::changes::Changes>,
+    pub(crate) machines: crate::flows::machine::Machines,
 }
 
 pub(crate) struct Held {
@@ -120,6 +121,11 @@ impl Held {
         }
     }
 
+    fn end(&self) {
+        self.gone.store(true, Ordering::Relaxed);
+        self.cut();
+    }
+
     pub(crate) fn cut(&self) {
         for line in lock(&self.lines).iter() {
             line.shutdown(Shutdown::Both).ok();
@@ -143,32 +149,34 @@ impl Links {
             watched,
             flow: driven::<link::Link>(),
             changes: Arc::default(),
+            machines: crate::flows::machine::Machines::default(),
         };
         (links, rx)
     }
 
-    pub(crate) fn sync(&self, registry: &Shared) {
-        let Ok(machines) = machines::load(&self.config) else {
-            return;
-        };
+    pub(crate) fn link_to(&self, registry: &Shared, machine: &Machine) {
         let mut held = lock(&self.held);
-        self.changes.links(&machines);
-        held.retain(|name, h| {
-            let kept = machines.iter().any(|m| m.name == *name);
-            if !kept {
-                h.gone.store(true, Ordering::Relaxed);
-                h.cut();
-            }
-            kept
-        });
-        let now = unix_now();
-        for machine in machines {
-            if held.contains_key(&machine.name) {
-                continue;
-            }
-            let link = Arc::new(Held::new(self, machine.clone(), registry, now));
-            held.insert(machine.name, Arc::clone(&link));
-            crate::flows::link::act(&link, link::Action::Dial);
+        if held
+            .get(&machine.name)
+            .is_some_and(|h| h.machine == *machine)
+        {
+            return;
+        }
+        let link = Arc::new(Held::new(self, machine.clone(), registry, unix_now()));
+        if let Some(old) = held.insert(machine.name.clone(), Arc::clone(&link)) {
+            old.end();
+        }
+        self.changes
+            .links(&held.values().map(|h| h.machine.clone()).collect::<Vec<_>>());
+        crate::flows::link::act(&link, link::Action::Dial);
+    }
+
+    pub(crate) fn unlink(&self, name: &str) {
+        let mut held = lock(&self.held);
+        if let Some(old) = held.remove(name) {
+            old.end();
+            self.changes
+                .links(&held.values().map(|h| h.machine.clone()).collect::<Vec<_>>());
         }
     }
 
@@ -201,8 +209,7 @@ impl Links {
     pub(crate) fn close_all(&self) {
         let mut held = lock(&self.held);
         for (_, h) in std::mem::take(&mut *held) {
-            h.gone.store(true, Ordering::Relaxed);
-            h.cut();
+            h.end();
         }
     }
 

@@ -5,7 +5,7 @@ use std::process::Command;
 
 use shed_client::{Calls as _, Shed};
 use shed_server::proto::{
-    ErrorCode, ExecParams, FileParams, LinkState, PROTOCOL, Proc, StatsParams,
+    ErrorCode, ExecParams, FileParams, LinkState, PROTOCOL, Proc, StatsParams, flow::Machine,
 };
 
 use crate::common::{self, Server, temp_dir};
@@ -27,8 +27,18 @@ fn machine_add_links_file_mode_exec_env_procs_and_top_then_machine_rm() {
     shed.machine_add("box", "user@box.example").expect("add");
     shed.machine_add("box", "user@box.example")
         .expect("the same pair twice is one machine");
-    let taken = shed.machine_add("box", "other.example").unwrap_err();
-    assert_eq!(taken.code(), Some(ErrorCode::InvalidParams), "{taken}");
+    let row = |name: &str| {
+        let all = shed.machines().expect("machine.ls");
+        all.into_iter().find(|m| m.name == name).expect("listed")
+    };
+    shed.machine_add("box", "other.example")
+        .expect("another target under a taken name changes it");
+    let changed = row("box");
+    assert_eq!(
+        (changed.target.as_str(), changed.flow.state),
+        ("other.example", Machine::Added)
+    );
+    shed.machine_add("box", "user@box.example").expect("back");
     common::eventually("the link to box", || {
         let link = &shed.links().expect("links")["box"];
         link.state == LinkState::Up && link.home.is_some()
@@ -53,6 +63,12 @@ fn machine_add_links_file_mode_exec_env_procs_and_top_then_machine_rm() {
     procs_and_top(&shed, &root);
     shed.machine_rm("box").expect("rm");
     assert!(!shed.links().expect("links").contains_key("box"));
+    let removed = row("box");
+    assert_eq!(
+        (removed.flow.state, removed.flow.row.as_str()),
+        (Machine::Removed, "M9")
+    );
+    assert!(removed.link.is_none());
     shed.machine_rm("box").expect("rm twice is a no-op");
 }
 

@@ -228,7 +228,7 @@ async fn start(
         Arc::clone(registry),
         paths.config.clone(),
     ));
-    links.sync(registry);
+    crate::flows::machine::start(&links, registry, &paths.state);
     tokio::spawn(crate::flows::run(Arc::clone(registry), Arc::clone(&links)));
     crate::proxy::start(registry, watched, bind(&crate::proxy::socket(control))?);
     if let Err(e) = crate::inside::listen(registry, &links, &paths.state) {

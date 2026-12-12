@@ -3,7 +3,7 @@
   "info": {
     "title": "shed",
     "version": "0.2.4",
-    "x-protocol": 8
+    "x-protocol": 9
   },
   "methods": [
     {
@@ -2272,7 +2272,7 @@
     },
     {
       "name": "machine.add",
-      "description": "Add a machine to the config file, as `shed machine add` does, and start holding its link; the same name and target again is the same machine, another target under a taken name `INVALID_PARAMS`.",
+      "description": "Add a machine to the list, as `shed machine add` does: the server writes its line in the config file and starts holding its link. The same name and target again is the same machine; another target under a taken name replaces its line and links it again. `machine.ls` shows the caller as `by`.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2301,7 +2301,7 @@
     },
     {
       "name": "machine.links",
-      "description": "Each configured machine's held link: `up`, `reconnecting` or `down`, since when, why it is down, and `down_since`, when it last left `up` (or was first tried; a retry does not move it); once up, the shed there (`hello`) and the machine's `os`, `arch` and `home`. A request naming `<machine>/<name>` (`get`, `read`, `send`, `keys`, `kill`, `rm`, `state`, `acp.model`, `terminal.procs`, `wait`; `run` with `machine`, ACP ones bridged by that server) goes over the link; `ls` and `events` include every machine, their names so prefixed. Reads the config again, linking machines added since.",
+      "description": "Each configured machine's held link: `up`, `reconnecting` or `down`, since when, why it is down, and `down_since`, when it last left `up` (or was first tried; a retry does not move it); once up, the shed there (`hello`) and the machine's `os`, `arch` and `home`. A request naming `<machine>/<name>` (`get`, `read`, `send`, `keys`, `kill`, `rm`, `state`, `acp.model`, `terminal.procs`, `wait`; `run` with `machine`, ACP ones bridged by that server) goes over the link; `ls` and `events` include every machine, their names so prefixed. `machine.ls` shows the same links with each machine's flow; this method stays for one protocol window.",
       "paramStructure": "by-name",
       "params": [],
       "result": {
@@ -2315,8 +2315,23 @@
       }
     },
     {
+      "name": "machine.ls",
+      "description": "Every machine in the list, and those removed in the last 24 h: its target, its place in the machine flow (`added`, `up`, `offline`, `draining`, `key_changed`, `removed`; since when, by which row), `by`, who last added or removed it (a caller's name, or `file` for a hand edit of the config file), and its held link's `flow`, `last_up`, `error` and, once up, the shed there (`hello`), `os`, `arch`, `home` and `proxy`. The server is the list's one writer: `machine.add` and `machine.rm` write the config file, and the file and the held links are compared each minute, and at once when the file's modified time moves, so a hand edit is seen and logged `by: file`.",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/MachineInfo"
+          }
+        }
+      }
+    },
+    {
       "name": "machine.rm",
-      "description": "Remove a machine from the config file, as `shed machine rm` does, and drop its held link; removing one that is not there is a no-op.",
+      "description": "Remove a machine from the list, as `shed machine rm` does: the server drops its line from the config file and its held link, and `machine.ls` shows it `removed`, with the caller as `by`, for 24 h. Removing one that is not there is a no-op.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -8789,6 +8804,189 @@
           }
         ],
         "description": "A state of the link flow; the wire value is its name."
+      },
+      "MachineInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name `--on` takes."
+          },
+          "target": {
+            "type": "string",
+            "description": "Its `ssh` target, `[user@]host`."
+          },
+          "flow": {
+            "$ref": "#/components/schemas/Flow3",
+            "description": "Its place in the machine flow: added, up, offline, draining, `key_changed` or removed."
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who last added or removed it: a caller's name, or `file` for a hand edit."
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its held link; none once removed or `key_changed`."
+          }
+        },
+        "required": [
+          "name",
+          "target",
+          "flow"
+        ],
+        "description": "One row of `machine.ls`: a machine in the list, or one removed in the last 24 h."
+      },
+      "Flow3": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/State4",
+            "description": "Its state."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it entered `state`, unix seconds."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row that put it there."
+          },
+          "stuck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stuck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an escalation stands; cleared when the state moves."
+          }
+        },
+        "required": [
+          "state",
+          "since",
+          "row"
+        ],
+        "description": "A subject's place in its flow, as every listing shows it."
+      },
+      "State4": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "removed",
+            "description": "`removed`"
+          },
+          {
+            "type": "string",
+            "const": "added",
+            "description": "`added`"
+          },
+          {
+            "type": "string",
+            "const": "up",
+            "description": "`up`"
+          },
+          {
+            "type": "string",
+            "const": "offline",
+            "description": "`offline`"
+          },
+          {
+            "type": "string",
+            "const": "draining",
+            "description": "`draining`"
+          },
+          {
+            "type": "string",
+            "const": "key_changed",
+            "description": "`key_changed`"
+          }
+        ],
+        "description": "A state of the machine flow; the wire value is its name."
+      },
+      "LinkInfo": {
+        "type": "object",
+        "properties": {
+          "flow": {
+            "$ref": "#/components/schemas/Flow2",
+            "description": "Its place in the link flow: down, reconnecting, up, slow or hung, since when and by which row."
+          },
+          "last_up": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it last left `up` or `slow` (or was first tried), unix seconds; none while up."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is not up: the cut's cause, the event stream's end or the last dial's error; cleared once up."
+          },
+          "proxy": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535,
+            "description": "The relay port of the forward to this host's token proxy, while it is up."
+          },
+          "home": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine's home folder, once up."
+          },
+          "arch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine's `uname -m` once up: `arm64`, `x86_64`."
+          },
+          "os": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine's `uname -s` once up, lowercase: `darwin`, `linux`."
+          },
+          "hello": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Hello"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The shed there once up, as its `hello` answered: version, build and protocol."
+          }
+        },
+        "required": [
+          "flow"
+        ],
+        "description": "One machine's held link, as `machine.ls` shows it."
       },
       "MachineStats": {
         "type": "object",

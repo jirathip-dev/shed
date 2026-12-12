@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The server is the machine list's one writer: `shed machine add|rm` go through it (starting it if needed), and `machine.ls` / `shed machine ls` show each machine's flow (`added`, `up`, `offline`, `draining`, `key_changed`, `removed`), who last added or removed it, and its link's flow. A removed machine stays listed for 24 h; a hand edit of the config file is picked up within a minute and shown `by file`. Adding a taken name with another target now replaces its line. `PROTOCOL` 9.
 - The account flow drives (protocol 8): `account.ls` and `account.status` give each account a `flow`
   (`signed_in`, `signed_out`, `at_limit` or `switched`, since when, the row, and `stuck` while an escalation
   stands). Moving `auto` runs off an account at its limit is the flow's `switch` action: tried again twice

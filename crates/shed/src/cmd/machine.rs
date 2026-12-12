@@ -2,12 +2,14 @@ use std::fmt::Write as _;
 
 use clap::Subcommand;
 use serde::Serialize;
+use serde_json::json;
 use shed_client::Calls as _;
-use shed_server::machines::{self, Machine};
-use shed_server::proto::{Link, MachineStats, StatsParams};
+use shed_server::clock;
+use shed_server::proto::flow::Machine;
+use shed_server::proto::{MachineInfo, MachineStats, StatsParams};
 use shed_server::runner::ExitCode;
 
-use crate::cx::{Cx, On, links};
+use crate::cx::{Cx, On};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -39,42 +41,20 @@ pub fn on(args: &Args) -> On {
 }
 
 pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
-    let paths = cx.paths;
+    let server = || crate::cx::connect(cx.paths, cx.dir, Some(true), None);
     match args.command {
         Action::Add { name, target } => {
-            let m = machines::add(&paths.config, &name, &target)?;
-            links(paths);
-            cx.print(&m, || format!("{} added\n", m.name))
+            server()?.machine_add(&name, &target)?;
+            let added = json!({"name": name, "target": target});
+            cx.print(&added, || format!("{name} added\n"))
         }
         Action::Ls => {
-            let links = links(paths);
-            let list: Vec<Listed> = machines::load(&paths.config)?
-                .into_iter()
-                .map(|machine| Listed {
-                    link: links.get(&machine.name).cloned(),
-                    machine,
-                })
-                .collect();
-            cx.print(&list, || {
-                let width = list.iter().map(|l| l.machine.name.len()).max();
-                let width = width.unwrap_or(0).max(4);
-                let mut out = format!("{:<width$}  TARGET\n", "NAME");
-                for Listed { machine: m, link } in &list {
-                    let link = link.as_ref().map_or_else(String::new, |l| {
-                        let state = l.flow.as_ref().map_or(format!("{:?}", l.state), |f| {
-                            format!("{:?}", f.state)
-                        });
-                        format!("  {state} since {}", l.since).to_lowercase()
-                    });
-                    writeln!(out, "{:<width$}  {}{link}", m.name, m.target).ok();
-                }
-                out
-            })
+            let list = server()?.machines()?;
+            cx.print(&list, || table(&list, clock::unix_now()))
         }
         Action::Rm { name } => {
-            let m = machines::remove(&paths.config, &name)?;
-            links(paths);
-            cx.print(&m, || format!("{} removed\n", m.name))
+            server()?.machine_rm(&name)?;
+            cx.print(&json!({"name": name}), || format!("{name} removed\n"))
         }
         Action::Stats { since } => {
             return stats(cx, since);
@@ -83,12 +63,46 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-#[derive(Serialize)]
-struct Listed {
-    #[serde(flatten)]
-    machine: Machine,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    link: Option<Link>,
+fn table(list: &[MachineInfo], now: u64) -> String {
+    let width = |f: fn(&MachineInfo) -> usize, min: usize| {
+        list.iter().map(f).max().unwrap_or(0).max(min)
+    };
+    let (name, target) = (width(|m| m.name.len(), 4), width(|m| m.target.len(), 6));
+    let mut out = format!(
+        "{:<name$}  {:<target$}  MACHINE      LINK          SINCE  NOTE\n",
+        "NAME", "TARGET"
+    );
+    for m in list {
+        let state = wire(m.flow.state);
+        let link = m.link.as_ref();
+        let link_state = link.map_or_else(|| "-".to_owned(), |l| wire(l.flow.state));
+        let note = match m.flow.state {
+            Machine::Removed | Machine::KeyChanged => m.by.as_ref().map(|b| format!("by {b}")),
+            _ => link.and_then(|l| l.error.clone()),
+        };
+        let since = age(now.saturating_sub(m.flow.since));
+        let note = note.unwrap_or_default();
+        let row = format!(
+            "{:<name$}  {:<target$}  {state:<11}  {link_state:<12}  {since:<5}  {note}",
+            m.name, m.target
+        );
+        writeln!(out, "{}", row.trim_end()).ok();
+    }
+    out
+}
+
+fn wire(state: impl Serialize) -> String {
+    let value = serde_json::to_value(state).unwrap_or_default();
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+fn age(secs: u64) -> String {
+    match secs {
+        s @ 0..60 => format!("{s}s"),
+        s @ 60..3600 => format!("{}m", s / 60),
+        s @ 3600..86_400 => format!("{}h", s / 3600),
+        s => format!("{}d", s / 86_400),
+    }
 }
 
 fn stats(cx: &Cx<'_>, since: Option<u64>) -> anyhow::Result<ExitCode> {

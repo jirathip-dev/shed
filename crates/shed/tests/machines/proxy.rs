@@ -85,13 +85,13 @@ fn lab(root: &Path, port: u16) -> [Server; 2] {
         "cmd": ["python3", agent]}]});
     let remote_server = Server::start(&remote);
     std::fs::write(remote.join("agents.json"), installed.to_string()).expect("agents.json");
-    ok(root, &["machine", "add", "box", "user@box.example"]);
     let path = format!(
         "{}:{}",
         root.join("bin").display(),
         std::env::var("PATH").unwrap()
     );
     let local_server = Server::with_env(&local, "3600", &[("PATH", &path)]);
+    ok(root, &["machine", "add", "box", "user@box.example"]);
     for (name, token) in TOKENS {
         let file = root.join(format!("{name}.token"));
         std::fs::write(&file, token).expect("write the token");
@@ -269,11 +269,9 @@ fn a_key_ends_with_its_terminal_not_with_one_links_guess() {
     let exec = format!("exec '{SHED}' --dir '{}' \"$@\"\n", moved.display());
     script(&root.join("new.example/shed"), &exec);
     fault(&root, "user@box.example cut\n");
-    common::eventually("the link cut", || link(&root, "box")["state"] != "up");
+    common::eventually("the link cut", || !crate::up(&root, "box"));
     fault(&root, "user@box.example moved new.example\n");
-    common::eventually("the link at the new address", || {
-        link(&root, "box")["state"] == "up"
-    });
+    common::eventually("the link at the new address", || crate::up(&root, "box"));
     let there = std::process::Command::new(SHED)
         .arg("--dir")
         .arg(root.join("remote"))

@@ -42,9 +42,6 @@ fn keys_and_links_read_over_the_fake_link_agree_with_today_s_code_in_the_report(
         .output()
         .expect("run on box");
     assert!(lane.status.success(), "{lane:?}");
-    for (name, target) in [("box", "user@box.example"), ("old", "old.example")] {
-        ok(&root, &["machine", "add", name, target]);
-    }
     let keys = json!([
         key("aaaa", "box/lane"),
         key("bbbb", "box/none"),
@@ -53,6 +50,7 @@ fn keys_and_links_read_over_the_fake_link_agree_with_today_s_code_in_the_report(
     let file = Paths::in_dir(&local)
         .state
         .with_file_name("proxy-keys.json");
+    std::fs::create_dir_all(file.parent().expect("the state folder")).expect("the state folder");
     std::fs::write(file, keys.to_string()).expect("the keys");
     let path = format!(
         "{}:{}",
@@ -60,6 +58,16 @@ fn keys_and_links_read_over_the_fake_link_agree_with_today_s_code_in_the_report(
         std::env::var("PATH").unwrap()
     );
     let _local = Server::with_env(&local, "3600", &[("PATH", &path)]);
+    for args in [
+        ["add", "old", "old.example"],
+        ["add", "old", "moved.example"],
+        ["rm", "old", ""],
+        ["add", "old", "old.example"],
+        ["add", "box", "user@box.example"],
+    ] {
+        let args: Vec<&str> = args.into_iter().filter(|a| !a.is_empty()).collect();
+        ok(&root, &[&["machine"][..], &args].concat());
+    }
     let ended = |id: &str| {
         let keys: Value = serde_json::from_str(&ok(&root, &["--json", "proxy", "keys"])).unwrap();
         let all = keys.as_array().expect("keys").iter();
@@ -89,4 +97,12 @@ fn keys_and_links_read_over_the_fake_link_agree_with_today_s_code_in_the_report(
         "{links}"
     );
     assert!(!ended("aaaa") && !ended("cccc"));
+    let machines = flow(&root, "machine");
+    assert_eq!(machines["mode"], "drive", "{machines}");
+    for fact in ["add", "change", "rm", "link_up"] {
+        assert!(saw(&machines, fact), "{fact} in {machines}");
+    }
+    for row in ["M1", "M8", "M9", "M4"] {
+        assert!(machines["fired"][row].is_u64(), "{row} in {machines}");
+    }
 }

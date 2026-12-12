@@ -4,7 +4,9 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use shed_proto::BUILD;
-use shed_proto::flow::{Class, Disagreement, FlowReport, Mode, Report, link::Link};
+use shed_proto::flow::{
+    Class, Disagreement, FlowReport, Mode, Report, link::Link, machine::Machine,
+};
 
 const MAX_BYTES: u64 = 10 << 20;
 const WEEK: u64 = 7 * 86_400;
@@ -29,7 +31,7 @@ pub(super) fn counts(state: &Path) -> Vec<FlowReport> {
         .unwrap_or_default()
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut tmp = path.as_os_str().to_os_string();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
@@ -66,8 +68,10 @@ pub(super) fn write(
 
 pub(crate) fn report(state: &Path, since: Option<u64>, now: u64) -> Report {
     let since = since.unwrap_or(now.saturating_sub(WEEK));
-    let link = super::fresh::<Link>(&counts(state), Mode::Drive);
-    let mut flows = super::Runner::new(state).reports(&link);
+    let kept = counts(state);
+    let link = super::fresh::<Link>(&kept, Mode::Drive);
+    let machine = super::fresh::<Machine>(&kept, Mode::Drive);
+    let mut flows = super::Runner::new(state).reports(&link, &machine);
     let text = fs::read_to_string(lines_file(state)).unwrap_or_default();
     let lines = text
         .lines()

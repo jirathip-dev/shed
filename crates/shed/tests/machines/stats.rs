@@ -3,7 +3,7 @@ use std::process::Stdio;
 use serde_json::{Value, json};
 
 use crate::common::{self, temp_dir};
-use crate::{fault, link, linked, ok, shed_on};
+use crate::{fault, linked, ok, shed_on};
 
 #[test]
 fn machine_stats_here_and_over_the_held_link_and_a_link_not_up_answers_no_link_at_once() {
@@ -55,7 +55,7 @@ fn machine_stats_here_and_over_the_held_link_and_a_link_not_up_answers_no_link_a
     check(&there);
     assert_eq!(there["terminals"], json!({}));
     fault(&root, "* cut\n");
-    common::eventually("box's link down", || link(&root, "box")["state"] != "up");
+    common::eventually("box's link down", || !crate::up(&root, "box"));
     let started = shed_server::clock::now();
     let out = shed_on(&root, &["--on", "box", "machine", "stats"])
         .output()
