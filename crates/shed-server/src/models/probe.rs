@@ -1,14 +1,16 @@
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use shed_accounts::Store;
 
 use super::load;
 use crate::call::blocking;
-use crate::proto::{AccountState, DriverKind, RunParams, State};
+use crate::proto::{Account, DriverKind, RunParams, State};
 use crate::{Shared, lock};
+use shed_proto::flow::account::State::SignedIn;
 
 const DAY: Duration = Duration::from_hours(24);
 const STALE_MS: u64 = 86_400_000;
@@ -25,13 +27,9 @@ pub(crate) async fn daily(registry: Shared, config: PathBuf) {
 }
 
 async fn pass(registry: &Shared, config: &Path) {
-    let (state, providers) = {
-        let reg = lock(registry);
-        (reg.path.clone(), reg.providers.clone())
-    };
-    let config = config.to_owned();
+    let (held, config) = (Arc::clone(registry), config.to_owned());
     let now = shed_core::clock::unix_ms();
-    let found = blocking(move || due(&state, &providers, &config, now)).await;
+    let found = blocking(move || due(&held, &config, now)).await;
     for (agent, account) in found.unwrap_or_default() {
         if let Err(why) = probe(registry, &agent, &account).await {
             let line = format!("shed serve: models probe {agent}/{account}: {why}");
@@ -40,15 +38,15 @@ async fn pass(registry: &Shared, config: &Path) {
     }
 }
 
-pub(super) fn due(
-    state: &Path,
-    providers: &Path,
-    config: &Path,
-    now: u64,
-) -> Vec<(String, String)> {
+pub(super) fn due(registry: &Shared, config: &Path, now: u64) -> Vec<(String, String)> {
     if !crate::config::models_probe(config) {
         return Vec::new();
     }
+    let (state, providers) = {
+        let reg = lock(registry);
+        (reg.path.clone(), reg.providers.clone())
+    };
+    let (state, providers) = (state.as_path(), providers.as_path());
     let installed = crate::agents::list(state).unwrap_or_default();
     let kept = load(state);
     let fresh = |agent: &str, account: &str| {
@@ -61,8 +59,9 @@ pub(super) fn due(
     let records = records.filter(|r| r.driver != DriverKind::Stream || r.stream.is_none());
     let records = records.filter(|r| installed.iter().any(|a| a.id == r.id));
     let ready = records.flat_map(|r| {
-        let accounts = store.ls(&r).into_iter();
-        let accounts = accounts.filter(|a| a.state == AccountState::Ready);
+        let accounts = crate::accounts::flowed(&lock(registry), &r, store.ls(&r)).into_iter();
+        let signed_in = |a: &Account| a.flow.as_ref().is_some_and(|f| f.state == SignedIn);
+        let accounts = accounts.filter(signed_in);
         accounts.map(move |a| (r.id.clone(), a.name))
     });
     let mut due: Vec<_> = ready.filter(|(g, a)| !fresh(g, a)).collect();

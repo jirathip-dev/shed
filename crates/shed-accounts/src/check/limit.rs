@@ -75,7 +75,6 @@ mod tests {
         fs::write(&usage, "Session: 100% used, resets in 2h").expect("write");
         let now = shed_core::clock::unix_now();
         let read = limit(&store, &p, "work", None).await.expect("limit");
-        assert_eq!(read.state, AccountState::Limited);
         let until = read.limited_until.expect("until");
         assert!((now + 7200..now + 7210).contains(&until), "{until}");
         let read = limit(&store, &p, "work", Some(now + 60))

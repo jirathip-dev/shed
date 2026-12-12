@@ -18,7 +18,7 @@ use crate::call::blocking;
 use crate::links::Links;
 use crate::{Shared, lock, machines};
 
-mod account;
+pub(crate) mod account;
 mod key;
 pub(crate) mod link;
 mod machine;
@@ -280,7 +280,6 @@ struct Runner {
     state: PathBuf,
     terminal: Shadowed<Terminal>,
     machine: Shadowed<Machine>,
-    account: Shadowed<Account>,
     key: Shadowed<Key>,
 }
 
@@ -291,7 +290,6 @@ impl Runner {
             state: state.to_owned(),
             terminal: Shadowed::new(&kept),
             machine: Shadowed::new(&kept),
-            account: Shadowed::new(&kept),
             key: Shadowed::new(&kept),
         }
     }
@@ -301,7 +299,7 @@ impl Runner {
             &self.terminal.report,
             link,
             &self.machine.report,
-            &self.account.report,
+            &account::report(),
             &self.key.report,
         ]
         .map(FlowReport::clone)
@@ -311,7 +309,6 @@ impl Runner {
     fn tick(&mut self, out: &mut Out) {
         self.terminal.tick(out);
         self.machine.tick(out);
-        self.account.tick(out);
         self.key.tick(out);
     }
 
@@ -335,9 +332,7 @@ impl Runner {
         let read = move || {
             let store = Store::beside(&state);
             let records = crate::accounts::records_in(&dir).into_iter();
-            let all =
-                records.flat_map(|r| store.ls(&r).into_iter().map(move |a| (r.id.clone(), a)));
-            let accounts: Vec<_> = all.collect();
+            let accounts: Vec<_> = records.map(|r| (store.ls(&r), r)).collect();
             (
                 machines::load(&config).ok(),
                 accounts,
@@ -351,12 +346,12 @@ impl Runner {
             let seen = machine::observe(&listed, &links.report(), &self.machine.seen);
             self.machine.observe(seen, out);
         }
-        let accounts: Vec<_> = {
+        {
             let reg = lock(registry);
-            let runs = |(id, a): (String, shed_proto::Account)| (reg.runs(&id, &a.name), a);
-            accounts.into_iter().map(runs).collect()
-        };
-        self.account.observe(account::observe(&accounts), out);
+            for (all, record) in accounts {
+                crate::accounts::flowed(&reg, &record, all);
+            }
+        }
         let mut there = BTreeMap::new();
         let machines: BTreeSet<&str> = keys
             .iter()
@@ -376,7 +371,9 @@ impl Runner {
 pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
     let state = lock(&registry).path.clone();
     let mut runner = Runner::new(&state);
-    links.resume(&fresh::<Link>(&shadow::counts(&state), Mode::Drive));
+    let kept = shadow::counts(&state);
+    links.resume(&fresh::<Link>(&kept, Mode::Drive));
+    account::resume(&fresh::<Account>(&kept, Mode::Drive));
     let mut up = Vec::new();
     for n in 0u64.. {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -395,6 +392,8 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
             runner.seldom(&registry, &links, &mut out).await;
         }
         runner.tick(&mut out);
+        account::tick(now);
+        account::act(&registry, &links).await;
         let counts = seldom.then(|| runner.reports(&links.flow()));
         let (file, found) = (state.clone(), out.lines);
         blocking(move || shadow::write(&file, &found, counts.as_deref()).ok())

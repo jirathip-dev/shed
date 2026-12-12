@@ -22,10 +22,7 @@ impl Registry {
         let (name, auto) = match Choice::from(asked.as_str()) {
             Choice::Named(name) => (name, false),
             Choice::Auto => {
-                let mut all = store.ls(provider);
-                for a in &mut all {
-                    a.runs = self.runs(&provider.id, &a.name);
-                }
+                let all = crate::accounts::flowed(self, provider, store.ls(provider));
                 let name = choice::pick(&all, None, shed_core::clock::unix_now())?;
                 p.account = Some(name.clone());
                 (name, true)

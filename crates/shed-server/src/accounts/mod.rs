@@ -52,13 +52,23 @@ pub(crate) fn records_in(dir: &Path) -> Vec<Provider> {
     held.cloned().collect()
 }
 
+pub(crate) fn flowed(reg: &Registry, provider: &Provider, accounts: Vec<Account>) -> Vec<Account> {
+    let runs = reg.run_counts(&provider.id);
+    let mut all: Vec<_> = (accounts.into_iter())
+        .map(|account| Account {
+            runs: runs.get(account.name.as_str()).copied().unwrap_or(0),
+            ..account
+        })
+        .collect();
+    crate::flows::account::read(reg, &mut all, clock::unix_now());
+    all
+}
+
 pub(crate) fn listed(reg: &Registry, provider: &Provider, accounts: Vec<Account>) -> Vec<Account> {
     let month = check::month();
-    let runs = reg.run_counts(&provider.id);
-    let mut shown: Vec<_> = (accounts.into_iter())
+    let mut shown: Vec<_> = (flowed(reg, provider, accounts).into_iter())
         .map(|account| Account {
             login: login_running(reg, &account.provider, &account.name),
-            runs: runs.get(account.name.as_str()).copied().unwrap_or(0),
             spend: account.spend.filter(|s| s.month == month),
             ..account
         })
@@ -86,10 +96,13 @@ pub(crate) fn login_running(reg: &Registry, provider: &str, name: &str) -> Optio
 }
 
 pub(crate) fn shown(reg: &Registry, id: &str, account: Account) -> Account {
-    Account {
+    let mut one = [Account {
         login: login_running(reg, &account.provider, &account.name),
         runs: reg.runs(id, &account.name),
         spend: account.spend.filter(|s| s.month == check::month()),
         ..account
-    }
+    }];
+    crate::flows::account::read(reg, &mut one, clock::unix_now());
+    let [account] = one;
+    account
 }

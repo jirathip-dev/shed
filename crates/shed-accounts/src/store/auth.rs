@@ -56,7 +56,7 @@ mod tests {
 
     use shed_proto::AccountState;
 
-    use crate::store::tests::{add, provider, temp};
+    use crate::store::tests::{add, provider, signed_in, temp};
     use crate::store::{Reading, Store};
 
     #[test]
@@ -75,7 +75,7 @@ mod tests {
             store.keep(&p, name, ready(100)).expect("kept");
         }
         store.prefer(&p, Some("a")).expect("preferred");
-        let pick = || crate::choice::pick(&store.ls(&p), None, 0).expect("picked");
+        let pick = || crate::choice::pick(&signed_in(store.ls(&p)), None, 0).expect("picked");
         assert_eq!(pick(), "a");
         store.unauthed(&p, "a", "l", 200).expect("marked");
         let a = || store.account(&p, "a").expect("read");

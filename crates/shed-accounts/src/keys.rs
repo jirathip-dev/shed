@@ -107,11 +107,21 @@ impl Keys {
         (found.state == KeyState::Live).then_some(found)
     }
 
-    /// The live key of `terminal`, and whether its run is on `auto`.
+    /// The terminals of the live keys of runs on `auto` that `account` signs now.
     #[must_use]
-    pub fn of(&self, terminal: &str) -> Option<(ProxyKey, bool)> {
-        let live = |k: &Kept| k.key.terminal == terminal && k.key.state == KeyState::Live;
-        self.all().into_iter().find(live).map(|k| (k.key, k.auto))
+    pub fn auto_on(&self, provider: &str, account: &str) -> Vec<String> {
+        let on = |k: &Kept| {
+            let key = &k.key;
+            k.auto
+                && key.state == KeyState::Live
+                && key.provider == provider
+                && key.account == account
+        };
+        self.all()
+            .into_iter()
+            .filter(on)
+            .map(|k| k.key.terminal)
+            .collect()
     }
 
     fn change(&self, pick: impl Fn(&ProxyKey) -> bool, f: impl Fn(&mut ProxyKey)) -> usize {
@@ -170,9 +180,10 @@ mod tests {
         assert!(!file.contains(&a) && !file.contains(&b), "{file}");
         assert!(file.contains(&kept.id));
         assert_eq!(keys.live(&a), Some(kept.clone()));
+        assert_eq!(keys.auto_on("fake", "work"), ["box/a"]);
         keys.repoint("box/a", "spare");
-        let (now, auto) = keys.of("box/a").expect("a's key");
-        assert_eq!((now.account.as_str(), auto), ("spare", true));
+        assert_eq!(keys.auto_on("fake", "spare"), ["box/a"]);
+        assert!(keys.auto_on("fake", "work").is_empty());
         keys.end("box/a");
         assert_eq!(keys.live(&a), None);
         assert!(keys.live(&b).is_some());

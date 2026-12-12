@@ -215,6 +215,24 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) fn signed_in(mut all: Vec<shed_proto::Account>) -> Vec<shed_proto::Account> {
+        use shed_proto::flow::{Flow, account::State};
+        for a in &mut all {
+            let state = match a.state {
+                AccountState::Ready => State::SignedIn,
+                _ => State::SignedOut,
+            };
+            let row = String::new();
+            a.flow = Some(Flow {
+                state,
+                since: 0,
+                row,
+                stuck: None,
+            });
+        }
+        all
+    }
+
     pub(crate) fn add(name: &str, folder: Option<&Path>) -> AccountAdd {
         AccountAdd {
             provider: "fake".into(),

@@ -230,12 +230,7 @@ async fn start(
     ));
     links.sync(registry);
     tokio::spawn(crate::flows::run(Arc::clone(registry), Arc::clone(&links)));
-    crate::proxy::start(
-        registry,
-        &links,
-        watched,
-        bind(&crate::proxy::socket(control))?,
-    );
+    crate::proxy::start(registry, watched, bind(&crate::proxy::socket(control))?);
     if let Err(e) = crate::inside::listen(registry, &links, &paths.state) {
         writeln!(io::stderr(), "shed serve: no inside socket: {e}").ok();
     }

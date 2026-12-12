@@ -87,12 +87,11 @@ impl Store {
         let ends = (reading.ends.as_ref()).and_then(|e| e.shown(token.as_ref(), now));
         let drifted = reading.drift == Some(Drift::Drifted);
         let unauthed = (reading.unauthed.as_ref()).filter(|u| !u.cleared(&reading, token.as_ref()));
-        let state = match reading.state {
-            _ if drifted => AccountState::Drifted,
-            _ if unauthed.is_some() => AccountState::SignedOut,
-            _ if limited_until.is_some() => AccountState::Limited,
-            AccountState::SignedOut if token.is_some_and(|t| !t.rejected) => AccountState::Ready,
-            state => state,
+        let signed = reading.state == AccountState::Ready || token.is_some_and(|t| !t.rejected);
+        let state = if signed && !drifted && unauthed.is_none() {
+            AccountState::Ready
+        } else {
+            AccountState::SignedOut
         };
         let status = match unauthed {
             Some(u) => format!("auth required (session {}, at {})", u.session, u.at),
@@ -109,6 +108,7 @@ impl Store {
                 .unwrap_or_default(),
             folder,
             state,
+            flow: None,
             who: reading.who,
             line,
             drift: reading.drift,
@@ -163,7 +163,7 @@ mod tests {
 
     use shed_proto::{AccountState, ErrorCode};
 
-    use crate::store::tests::{add, provider, temp};
+    use crate::store::tests::{add, provider, signed_in, temp};
     use crate::store::{Reading, Store};
 
     #[test]
@@ -238,9 +238,10 @@ mod tests {
         store.keep(&p, "jk", ready).expect("kept");
         let jk = || store.account(&p, "jk").expect("read");
         assert!(jk().setup.is_empty(), "{:?}", jk().setup);
+        let jk = || signed_in(vec![jk()]).remove(0);
         assert!(crate::choice::usable(&jk()).is_ok());
         assert_eq!(
-            crate::choice::pick(&store.ls(&p), None, 0).expect("picked"),
+            crate::choice::pick(&signed_in(store.ls(&p)), None, 0).expect("picked"),
             "jk"
         );
         fs::create_dir_all(folder.join("skills/mine")).expect("mkdir");
@@ -248,6 +249,6 @@ mod tests {
         assert_eq!(jk().setup, ["skills"]);
         let refused = crate::choice::usable(&jk()).expect_err("refused");
         assert_eq!(refused.code, ErrorCode::AccountSetup.code());
-        assert!(crate::choice::pick(&store.ls(&p), None, 0).is_err());
+        assert!(crate::choice::pick(&signed_in(store.ls(&p)), None, 0).is_err());
     }
 }

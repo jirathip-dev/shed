@@ -71,6 +71,9 @@ pub struct Account {
     pub adopted: bool,
     /// Signed out, ready, limited or drifted.
     pub state: AccountState,
+    /// Its place in the account flow: signed in, signed out, at its limit or switched, since when and by which row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<crate::flow::Flow<crate::flow::account::State>>,
     /// The email or organisation the status command reports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub who: Option<String>,

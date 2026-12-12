@@ -3,7 +3,7 @@
   "info": {
     "title": "shed",
     "version": "0.2.4",
-    "x-protocol": 7
+    "x-protocol": 8
   },
   "methods": [
     {
@@ -3828,6 +3828,17 @@
             "$ref": "#/components/schemas/AccountState",
             "description": "Signed out, ready, limited or drifted."
           },
+          "flow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Flow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its place in the account flow: signed in, signed out, at its limit or switched, since when and by which row."
+          },
           "who": {
             "type": [
               "string",
@@ -3982,6 +3993,92 @@
           }
         ],
         "description": "An account's state."
+      },
+      "Flow": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/State",
+            "description": "Its state."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it entered `state`, unix seconds."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row that put it there."
+          },
+          "stuck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stuck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an escalation stands; cleared when the state moves."
+          }
+        },
+        "required": [
+          "state",
+          "since",
+          "row"
+        ],
+        "description": "A subject's place in its flow, as every listing shows it."
+      },
+      "State": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "signed_out",
+            "description": "`signed_out`"
+          },
+          {
+            "type": "string",
+            "const": "signed_in",
+            "description": "`signed_in`"
+          },
+          {
+            "type": "string",
+            "const": "at_limit",
+            "description": "`at_limit`"
+          },
+          {
+            "type": "string",
+            "const": "switched",
+            "description": "`switched`"
+          }
+        ],
+        "description": "A state of the account flow; the wire value is its name."
+      },
+      "Stuck": {
+        "type": "object",
+        "properties": {
+          "why": {
+            "type": "string",
+            "description": "The row's `or`."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row whose time ran out."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it gave up, unix seconds."
+          }
+        },
+        "required": [
+          "why",
+          "row",
+          "since"
+        ],
+        "description": "An escalation that stands."
       },
       "Drift": {
         "oneOf": [
@@ -6205,7 +6302,7 @@
             "description": "Comes back as a shell after a server restart."
           },
           "state": {
-            "$ref": "#/components/schemas/State",
+            "$ref": "#/components/schemas/State2",
             "description": "Running or exited."
           },
           "exit": {
@@ -6337,7 +6434,7 @@
         ],
         "description": "A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `state` is `running` or `exited`; `exit` is the\nexit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;\n`pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC\n7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, or `stuck` while the program has left\ninput unread for over a second (`send`, `keys` and `acp.model` then fail, their input queued); `records` are\nits OSC 7501 reports with an `id`, one per id; `idle_after` is set when the `idle` fallback is on;\n`resources` is the process tree's memory (MiB) and CPU (percent of one core) at the last sample, while\nrunning; an ACP terminal's `session` is its agent session (`id`, for `run`'s `resume`; the current `model`\nand the `models`, `[id, name]`; `run`'s `mcp_servers` with each env and header value as `***`; the agent's\nslash `commands`, `[name, description, hint]`; its last `usage`: `used` and `size` of the context window in\ntokens, and the `cost` when sent); `parent` names the terminal that started it (absent without one), with\n`outlive` and `notify` as `run` set them; `redacted` (a login's terminal) means `read`, `screen.watch`,\n`wait`'s `output` and its events show its text with anything like a token as `[redacted]`, and `attach` is refused;\n`account` is the account it runs on."
       },
-      "State": {
+      "State2": {
         "oneOf": [
           {
             "type": "string",
@@ -8548,7 +8645,7 @@
           "flow": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Flow"
+                "$ref": "#/components/schemas/Flow2"
               },
               {
                 "type": "null"
@@ -8627,11 +8724,11 @@
         ],
         "description": "One machine's held link, as `machine.links` reports it."
       },
-      "Flow": {
+      "Flow2": {
         "type": "object",
         "properties": {
           "state": {
-            "$ref": "#/components/schemas/State2",
+            "$ref": "#/components/schemas/State3",
             "description": "Its state."
           },
           "since": {
@@ -8663,7 +8760,7 @@
         ],
         "description": "A subject's place in its flow, as every listing shows it."
       },
-      "State2": {
+      "State3": {
         "oneOf": [
           {
             "type": "string",
@@ -8692,31 +8789,6 @@
           }
         ],
         "description": "A state of the link flow; the wire value is its name."
-      },
-      "Stuck": {
-        "type": "object",
-        "properties": {
-          "why": {
-            "type": "string",
-            "description": "The row's `or`."
-          },
-          "row": {
-            "type": "string",
-            "description": "The row whose time ran out."
-          },
-          "since": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "When it gave up, unix seconds."
-          }
-        },
-        "required": [
-          "why",
-          "row",
-          "since"
-        ],
-        "description": "An escalation that stands."
       },
       "MachineStats": {
         "type": "object",
