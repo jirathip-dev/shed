@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::flow::{Flow, Life};
 use crate::{AcpSession, Parent};
 
 /// `state` params.
@@ -80,7 +81,9 @@ pub enum State {
     Exited,
 }
 
-/// A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `state` is `running` or `exited`; `exit` is the
+/// A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `id` is its run's id; `flow` is its place in the
+/// terminal flow (`starting`, `running`, `asleep`, `done`, `exited` while shed ends what the program left, `gone` once
+/// nothing of it runs) with `since`, `row` and `stuck` while a row gave up; `state` is `running` or `exited`; `exit` is the
 /// exit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;
 /// `pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC
 /// 7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, or `stuck` while the program has left
@@ -103,6 +106,9 @@ pub enum State {
 pub struct TerminalInfo {
     /// The unique name.
     pub name: String,
+    /// The run's id: `run`'s `id`, else one shed made; the same id again answers this run.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
     /// Labels, `k=v`.
     pub labels: BTreeMap<String, String>,
     /// The working directory.
@@ -111,8 +117,11 @@ pub struct TerminalInfo {
     pub cmd: Vec<String>,
     /// Comes back as a shell after a server restart.
     pub keep: bool,
-    /// Running or exited.
+    /// Running or exited: `running` while `flow.state` is `starting`, `running`, `asleep` or `done`.
     pub state: State,
+    /// Its place in the terminal flow: `starting`, `running`, `asleep`, `done`, `exited` or `gone`, since when, by which row.
+    #[serde(default = "super::life::free")]
+    pub flow: Flow<Life>,
     /// The exit status once exited (128 + N for signal N); `null` while running or when lost.
     pub exit: Option<i32>,
     /// The program's pid while running.

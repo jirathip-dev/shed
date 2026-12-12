@@ -37,6 +37,12 @@ impl Error {
         let Self::Rpc(e) = self else { return None };
         ErrorCode::ALL.into_iter().find(|c| c.code() == e.code)
     }
+
+    /// Whether the server answered with `code`.
+    #[must_use]
+    pub fn is(&self, code: ErrorCode) -> bool {
+        self.code() == Some(code)
+    }
 }
 
 fn io_text(socket: &Path, source: &io::Error) -> String {

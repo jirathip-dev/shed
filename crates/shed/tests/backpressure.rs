@@ -109,6 +109,9 @@ fn a_reconnect_with_since_after_5000_text_chunks_from_other_lanes_gets_every_sta
     let mut got = Vec::new();
     for line in reader.lines().map_while(Result::ok) {
         let event: Event = serde_json::from_str(&line).expect("an event");
+        if matches!(event.kind, EventKind::Flow { .. }) {
+            continue;
+        }
         let reply = matches!(event.kind, EventKind::Reply { .. });
         got.push(serde_json::to_value(&event.kind).expect("json")["event"].clone());
         if reply {

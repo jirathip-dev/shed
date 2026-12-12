@@ -20,6 +20,10 @@ pub const ON: On = On::Link;
 pub struct Args {
     #[arg(long)]
     name: Option<String>,
+    #[arg(long, value_name = "ID")]
+    id: Option<String>,
+    #[arg(long, requires = "name")]
+    replace: bool,
     #[arg(long = "label", value_name = "K=V", value_parser = label)]
     labels: Vec<(String, String)>,
     #[arg(long)]
@@ -106,6 +110,8 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     };
     let params = RunParams {
         name: args.name,
+        id: args.id,
+        replace: args.replace,
         labels: args.labels.into_iter().collect(),
         cwd,
         keep: args.keep,

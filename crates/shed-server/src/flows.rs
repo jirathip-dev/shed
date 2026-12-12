@@ -7,12 +7,11 @@ use std::time::Duration;
 use serde::Serialize;
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
-use shed_core::proctree::{self, ProcessTable as _};
 use shed_proto::flow::{
     Differs, Disagreement, Flow, FlowReport, Mode, Step, Table, Tracker, Within, account::Account,
     key::Key, link::Link, terminal::Terminal,
 };
-use shed_proto::{BUILD, LsParams, Method, State, TerminalInfo};
+use shed_proto::{BUILD, Method, TerminalInfo};
 
 use crate::call::blocking;
 use crate::links::Links;
@@ -23,7 +22,7 @@ mod key;
 pub(crate) mod link;
 pub(crate) mod machine;
 mod shadow;
-mod terminal;
+pub(crate) mod terminal;
 
 pub(crate) use shadow::report;
 
@@ -90,7 +89,7 @@ impl<T: Table> Subject<T> {
     }
 }
 
-fn name(debug: impl Debug, sep: char) -> String {
+pub(crate) fn name(debug: impl Debug, sep: char) -> String {
     let mut out = String::new();
     for c in format!("{debug:?}").chars() {
         if c.is_ascii_uppercase() && !out.is_empty() {
@@ -159,9 +158,18 @@ impl<T: Table> Driven<T> {
         lock(&self.tracker).kept()
     }
 
-    pub(crate) fn on(&self, fact: T::Fact, now: u64) -> Option<T::Action> {
+    pub(crate) fn state(&self) -> T::State {
+        lock(&self.tracker).state()
+    }
+
+    pub(crate) fn step(&self, fact: T::Fact, now: u64) -> Step<T> {
         let step = lock(&self.tracker).on(fact, now);
         count(&mut lock(&self.report), &step, &name(fact, '_'));
+        step
+    }
+
+    pub(crate) fn on(&self, fact: T::Fact, now: u64) -> Option<T::Action> {
+        let step = self.step(fact, now);
         let every = step
             .row
             .clock
@@ -169,12 +177,16 @@ impl<T: Table> Driven<T> {
         step.run.filter(|_| step.to != step.from || !every)
     }
 
-    pub(crate) fn tick(&self, now: u64) -> Option<T::Action> {
+    pub(crate) fn ticked(&self, now: u64) -> Option<Step<T>> {
         let step = lock(&self.tracker).tick(now)?;
         if step.stuck.is_some() {
             count(&mut lock(&self.report), &step, &name(T::GAVE_UP, '_'));
         }
-        step.run
+        Some(step)
+    }
+
+    pub(crate) fn tick(&self, now: u64) -> Option<T::Action> {
+        self.ticked(now)?.run
     }
 }
 
@@ -284,7 +296,6 @@ impl<T: Shadow> Shadowed<T> {
 
 struct Runner {
     state: PathBuf,
-    terminal: Shadowed<Terminal>,
     key: Shadowed<Key>,
 }
 
@@ -293,14 +304,18 @@ impl Runner {
         let kept = shadow::counts(state);
         Self {
             state: state.to_owned(),
-            terminal: Shadowed::new(&kept),
             key: Shadowed::new(&kept),
         }
     }
 
-    fn reports(&self, link: &FlowReport, machine: &FlowReport) -> Vec<FlowReport> {
+    fn reports(
+        &self,
+        terminal: &FlowReport,
+        link: &FlowReport,
+        machine: &FlowReport,
+    ) -> Vec<FlowReport> {
         [
-            &self.terminal.report,
+            terminal,
             link,
             machine,
             &account::report(),
@@ -311,22 +326,7 @@ impl Runner {
     }
 
     fn tick(&mut self, out: &mut Out) {
-        self.terminal.tick(out);
         self.key.tick(out);
-    }
-
-    async fn often(&mut self, registry: &Shared, out: &mut Out) {
-        let (infos, leaders) = {
-            let reg = lock(registry);
-            (reg.ls(&LsParams::default()), reg.leaders())
-        };
-        let seen = |t: &TerminalInfo| self.terminal.seen.get(&t.name).map(String::as_str);
-        let exited =
-            (infos.iter()).any(|t| t.state == State::Exited && seen(t) != Some("exited:true"));
-        let procs = blocking(move || exited.then(|| proctree::system().list().ok()).flatten());
-        let procs = procs.await.ok().flatten();
-        let seen = terminal::observe(&infos, &leaders, procs.as_deref(), &self.terminal.seen);
-        self.terminal.observe(seen, out);
     }
 
     async fn seldom(&mut self, registry: &Shared, links: &Links, out: &mut Out) {
@@ -368,6 +368,7 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
     let mut runner = Runner::new(&state);
     let kept = shadow::counts(&state);
     links.resume(&fresh::<Link>(&kept, Mode::Drive));
+    *lock(&lock(&registry).life) = fresh::<Terminal>(&kept, Mode::Drive);
     account::resume(&fresh::<Account>(&kept, Mode::Drive));
     let mut up = Vec::new();
     for n in 0u64.. {
@@ -378,10 +379,8 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
             lines: Vec::new(),
         };
         links.tick(now);
+        terminal::drive(&registry, now, n % 2 == 0).await;
         machine::tick(&links, &registry, now, n % 60 == 0);
-        if n % 2 == 0 {
-            runner.often(&registry, &mut out).await;
-        }
         let was = std::mem::replace(&mut up, links.up());
         let seldom = n % 60 == 0 || was != up;
         if seldom {
@@ -390,7 +389,13 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
         runner.tick(&mut out);
         account::tick(now);
         account::act(&registry, &links).await;
-        let counts = seldom.then(|| runner.reports(&links.flow(), &links.machines.flow()));
+        let counts = seldom.then(|| {
+            runner.reports(
+                &lock(&registry).flow(),
+                &links.flow(),
+                &links.machines.flow(),
+            )
+        });
         let (file, found) = (state.clone(), out.lines);
         blocking(move || shadow::write(&file, &found, counts.as_deref()).ok())
             .await
@@ -400,16 +405,11 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-    use std::time::Duration;
-
     use serde_json::json;
-    use shed_core::proctree::{self, ProcessTable as _};
     use shed_proto::flow::{Differs, FlowReport};
-    use shed_proto::{KeyState, LsParams, ProxyKey};
+    use shed_proto::{KeyState, ProxyKey};
 
     use super::*;
-    use crate::registry::Registry;
 
     fn out(now: u64) -> Out {
         Out {
@@ -420,81 +420,6 @@ mod tests {
 
     fn flow(reports: &[FlowReport], name: shed_proto::flow::FlowName) -> &FlowReport {
         reports.iter().find(|r| r.flow == name).unwrap()
-    }
-
-    fn group_alive(pgid: i32) -> bool {
-        let procs = proctree::system().list().unwrap();
-        procs.iter().any(|p| p.pgid == pgid && !p.zombie)
-    }
-
-    #[tokio::test]
-    async fn a_program_that_leaves_a_child_is_one_end_tree_line_then_stuck_then_gone() {
-        let state = crate::temp_dir("flows-terminal").join("state.json");
-        let mut reg = Registry::load(&state, Path::new("shed.sock"), Vec::new()).unwrap();
-        let cmd = ["sh", "-c", "trap '' HUP; sleep 60 & exit 3"];
-        let run = json!({"name": "left", "cwd": "/", "cmd": cmd});
-        reg.run(serde_json::from_value(run).unwrap(), "test")
-            .unwrap();
-        let mut runner = Runner::new(&state);
-        let observe = |reg: &Registry, runner: &mut Runner, out: &mut Out| {
-            let procs = proctree::system().list().unwrap();
-            let infos = reg.ls(&LsParams::default());
-            let seen =
-                terminal::observe(&infos, &reg.leaders(), Some(&procs), &runner.terminal.seen);
-            runner.terminal.observe(seen, out);
-        };
-        let mut o = out(0);
-        observe(&reg, &mut runner, &mut o);
-        let term = Arc::clone(reg.live("left").unwrap());
-        let leader = term.pid();
-        let deadline = shed_core::clock::now() + Duration::from_secs(10);
-        term.wait_until(|_| false, Some(deadline)).await.unwrap();
-        reg.refresh().unwrap();
-        assert!(group_alive(leader), "the child outlives its program");
-        let mut o = out(5);
-        observe(&reg, &mut runner, &mut o);
-        for now in [15, 25, 35] {
-            o.now = now;
-            runner.tick(&mut o);
-        }
-        proctree::kill_tree(&proctree::system(), leader, Duration::ZERO, || {});
-        for _ in 0..100 {
-            if !group_alive(leader) {
-                break;
-            }
-            shed_core::clock::sleep(Duration::from_millis(50));
-        }
-        o.now = 40;
-        observe(&reg, &mut runner, &mut o);
-        runner.tick(&mut o);
-        assert_eq!(o.lines.len(), 1, "{:?}", o.lines);
-        let got = &o.lines[0];
-        assert_eq!((got.kind, got.row.as_str()), (Differs::Action, "T9"));
-        assert_eq!(
-            (got.table.as_str(), got.code.as_str()),
-            ("end-tree", "exited")
-        );
-        let state_now = runner.terminal.subjects["left"].tracker.state();
-        assert_eq!(state_now, shed_proto::flow::Life::Gone);
-        shadow::write(
-            &state,
-            &o.lines,
-            Some(
-                &runner.reports(
-                    &driven::<Link>().lock().unwrap(),
-                    &driven::<shed_proto::flow::machine::Machine>()
-                        .lock()
-                        .unwrap(),
-                ),
-            ),
-        )
-        .unwrap();
-        let report = report(&state, None, 40);
-        let terminal = flow(&report.flows, shed_proto::flow::FlowName::Terminal);
-        assert_eq!(terminal.stuck.get("tree-left"), Some(&1));
-        assert_eq!(terminal.fired.get("T26"), Some(&1));
-        assert!(!terminal.never_seen.contains(&"empty".to_owned()));
-        assert_eq!(terminal.disagreements[0].sample, "left");
     }
 
     fn key(state: KeyState) -> ProxyKey {
@@ -540,6 +465,7 @@ mod tests {
             &o.lines,
             Some(
                 &runner.reports(
+                    &driven::<Terminal>().lock().unwrap(),
                     &driven::<Link>().lock().unwrap(),
                     &driven::<shed_proto::flow::machine::Machine>()
                         .lock()
@@ -613,30 +539,5 @@ mod tests {
         assert_eq!(link.tick(85), Some(Action::Cut), "the cut is tried again");
         assert_eq!(link.on(Fact::Closed, 86), Some(Action::Dial));
         assert_eq!(link.kept().state, State::Reconnecting);
-    }
-
-    #[test]
-    fn a_name_removed_and_run_again_between_two_looks_is_running_again_with_no_line() {
-        let state = crate::temp_dir("flows-reborn").join("state.json");
-        let info = |state: &str| {
-            let t = json!({"name": "build", "labels": {}, "cwd": "/", "cmd": ["make"],
-                "keep": false, "state": state, "exit": 0, "pid": null});
-            vec![serde_json::from_value::<TerminalInfo>(t).unwrap()]
-        };
-        let mut runner = Runner::new(&state);
-        let mut o = out(0);
-        for (now, state) in [(0, "exited"), (2, "running")] {
-            o.now = now;
-            let seen =
-                terminal::observe(&info(state), &BTreeMap::new(), None, &runner.terminal.seen);
-            runner.terminal.observe(seen, &mut o);
-            runner.tick(&mut o);
-        }
-        o.now = 10;
-        runner.tick(&mut o);
-        assert!(o.lines.is_empty(), "{:?}", o.lines);
-        let build = &runner.terminal.subjects["build"].tracker;
-        assert_eq!(build.state(), shed_proto::flow::Life::Running);
-        assert_eq!(runner.terminal.report.fired.get("T27"), Some(&1));
     }
 }

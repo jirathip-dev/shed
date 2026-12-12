@@ -5,6 +5,10 @@ fn bad(what: &str) -> RpcError {
 }
 
 pub(super) fn options(p: &RunParams) -> Result<(), RpcError> {
+    let id = |id: &String| id.len() <= 64 && super::name::valid_name(id);
+    if !p.id.as_ref().is_none_or(id) {
+        return Err(bad("id must match [A-Za-z0-9._-]{1,64}"));
+    }
     if p.warm && (p.acp.is_none() || p.resume.is_some() || !p.env.is_empty() || p.sandbox.is_some())
     {
         return Err(bad("warm needs acp and takes no resume, env or sandbox"));

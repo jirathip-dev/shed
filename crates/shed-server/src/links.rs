@@ -239,6 +239,7 @@ impl Links {
                 Some(message) if message.starts_with(ErrorCode::Version.name()) => RpcError {
                     code: ErrorCode::Version.code(),
                     message,
+                    data: None,
                 },
                 error => {
                     let state = flow

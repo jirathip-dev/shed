@@ -1,21 +1,23 @@
-use super::{Entry, Registry, family::note, internal, io::to_reported, not_found};
-use crate::events::Events;
+use super::{Registry, family::note, io::to_reported, life::report_fact, not_found};
+use crate::flows::Driven;
 use crate::lane::sessions;
 use shed_core::Terminal;
 use shed_core::runner::ExitStatus;
-use shed_proto::{ErrorCode, EventKind, Reported, RpcError, State, TerminalInfo};
+use shed_proto::flow::terminal::{Fact, Terminal as Table};
+use shed_proto::{EventKind, Reported, RpcError, TerminalInfo};
 use std::fs;
 use std::os::unix::process::ExitStatusExt as _;
 use std::sync::Arc;
 
-fn exit_code(status: ExitStatus) -> Option<i32> {
+pub(super) fn exit_code(status: ExitStatus) -> Option<i32> {
     status.code().or_else(|| status.signal().map(|s| 128 + s))
 }
 
 impl Registry {
     pub(crate) fn refresh(&mut self) -> Result<&mut Self, RpcError> {
-        let (mut changed, mut notes) = (false, Vec::new());
-        for entry in self.entries.values_mut() {
+        let (mut changed, mut notes, mut facts, mut exits) =
+            (false, Vec::new(), Vec::new(), Vec::new());
+        for (name, entry) in &mut self.entries {
             let Some(term) = &entry.term else { continue };
             let cur = term.changes();
             let idle_flip = term.idle_due() && entry.info.reported.is_none();
@@ -23,12 +25,9 @@ impl Registry {
                 continue;
             }
             entry.seen_changes = Some(cur);
-            let running = entry.info.state == State::Running;
-            let exit = if running {
-                term.try_wait().map_err(internal)?
-            } else {
-                None
-            };
+            if entry.live() && term.try_wait().map_err(super::internal)?.is_some() {
+                exits.push((name.clone(), Arc::clone(term)));
+            }
             let reported = term.report().map(to_reported);
             let records: Vec<Reported> = term.records().into_iter().map(to_reported).collect();
             if let Some(r) = reported
@@ -52,13 +51,23 @@ impl Registry {
                 self.events
                     .emit(&entry.info, EventKind::State(Box::new(r.clone())));
             }
+            let state = |r: &Option<Reported>| r.as_ref().map(|r| r.state.clone());
+            let fact = report_fact(
+                state(&entry.info.reported).as_deref(),
+                state(&reported).as_deref(),
+            );
+            facts.extend(fact.filter(|_| entry.live()).map(|f| (name.clone(), f)));
             if (&entry.info.reported, &entry.info.records) != (&reported, &records) {
                 (entry.info.reported, entry.info.records) = (reported, records);
                 changed = true;
             }
-            if let Some(status) = exit {
-                notes.extend(Self::exited(&mut self.events, entry, status));
-                changed = true;
+        }
+        for (name, fact) in facts {
+            self.fact(&name, fact).ok();
+        }
+        for (name, term) in exits {
+            if let Some(status) = term.try_wait().ok().flatten() {
+                self.ended(&name, &term, status);
             }
         }
         self.deliver(notes);
@@ -68,32 +77,9 @@ impl Registry {
         Ok(self)
     }
 
-    fn exited(
-        events: &mut Events,
-        entry: &mut Entry,
-        status: ExitStatus,
-    ) -> Option<(String, String)> {
-        let code = exit_code(status);
-        (entry.info.state, entry.info.exit) = (State::Exited, code);
-        entry.info.pid = None;
-        entry.exited_at = Some(shed_core::clock::unix_now());
-        entry.resources = None;
-        if let Some(term) = &entry.term {
-            entry.info.reported = term.report().map(to_reported);
-            entry.info.records = term.records().into_iter().map(to_reported).collect();
-        }
-        let (kind, what) = match code {
-            _ if entry.killing => (EventKind::Killed, "killed".to_owned()),
-            Some(n) => (EventKind::Exited { code }, format!("exited {n}")),
-            None => (EventKind::Exited { code }, "exited".to_owned()),
-        };
-        events.emit(&entry.info, kind);
-        note(&entry.info, &what)
-    }
-
     pub(crate) fn release_lanes(&self) -> Vec<Arc<Terminal>> {
         let (lanes, rest): (Vec<_>, Vec<_>) = (self.entries.values())
-            .filter(|e| e.info.state == State::Running)
+            .filter(|e| e.live())
             .filter_map(|e| Some((e.info.acp.is_some(), e.term.clone()?)))
             .partition(|(lane, _)| *lane);
         for (_, term) in &lanes {
@@ -105,7 +91,7 @@ impl Registry {
     pub(crate) fn running(&self) -> Vec<(String, Arc<Terminal>)> {
         self.entries
             .values()
-            .filter(|e| e.info.state == State::Running)
+            .filter(|e| e.live())
             .filter_map(|e| Some((e.info.name.clone(), e.term.clone()?)))
             .collect()
     }
@@ -118,43 +104,32 @@ impl Registry {
         Ok((entry.term.clone(), entry.info.clone()))
     }
 
-    pub(crate) fn mark_kill(&mut self, name: &str) -> Result<Option<Arc<Terminal>>, RpcError> {
-        self.refresh()?;
-        let entry = self.entries.get_mut(name).ok_or_else(|| not_found(name))?;
-        entry.killing = entry.info.state == State::Running;
-        Ok(entry.term.clone().filter(|_| entry.killing))
-    }
-
-    pub(crate) fn killed(
-        &mut self,
-        name: &str,
-        term: &Arc<Terminal>,
-        status: ExitStatus,
-    ) -> Result<TerminalInfo, RpcError> {
-        let entry = self.entries.get_mut(name).ok_or_else(|| not_found(name))?;
-        if entry.info.state == State::Running
-            && entry.term.as_ref().is_some_and(|t| Arc::ptr_eq(t, term))
-        {
-            let note = Self::exited(&mut self.events, entry, status);
-            self.deliver(note.into_iter().collect());
-        }
-        let info = self.entry(name)?.view();
-        Ok(self.saved(info))
-    }
-
     pub(crate) fn rm(
         &mut self,
         name: &str,
     ) -> Result<(TerminalInfo, impl FnOnce() + Send + use<>), RpcError> {
-        if self.entry(name)?.info.state == State::Running {
-            return Err(RpcError::new(ErrorCode::StillRunning, name));
-        }
-        let entry = self.entries.remove(name).ok_or_else(|| not_found(name))?;
+        self.fact(name, Fact::Rm)?;
+        let (info, _, clear) = self.clear(name).ok_or_else(|| not_found(name))?;
+        Ok((self.saved(info), clear))
+    }
+
+    pub(super) fn clear(
+        &mut self,
+        name: &str,
+    ) -> Option<(
+        TerminalInfo,
+        Driven<Table>,
+        impl FnOnce() + Send + 'static + use<>,
+    )> {
+        let mut entry = self.entries.remove(name)?;
         let files = self.files(name);
         let session = (entry.info.session.as_ref()).filter(|_| entry.info.acp.is_some());
         let (state, session) = (self.path.clone(), session.map(|s| s.id.clone()));
-        let named = name.to_owned();
-        Ok((self.saved(entry.info), move || {
+        let (named, leader) = (name.to_owned(), entry.leader);
+        entry.info.flow = entry.flow.kept();
+        self.save();
+        Some((entry.info, entry.flow, move || {
+            crate::flows::terminal::clear(leader);
             crate::sandbox::remove(&state, &named);
             crate::uploads::remove(&state, &named);
             for file in files.into_iter().flatten() {
@@ -169,7 +144,9 @@ impl Registry {
 
 #[cfg(kani)]
 mod laws {
-    use super::*;
+    use super::exit_code;
+    use shed_core::runner::ExitStatus;
+    use std::os::unix::process::ExitStatusExt as _;
 
     #[kani::proof]
     #[kani::unwind(2)]

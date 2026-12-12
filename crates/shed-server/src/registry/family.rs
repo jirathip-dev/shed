@@ -1,6 +1,6 @@
 use super::Registry;
 use shed_core::Report;
-use shed_proto::{State, TerminalInfo};
+use shed_proto::TerminalInfo;
 use std::sync::Arc;
 
 pub(super) fn note(child: &TerminalInfo, what: &str) -> Option<(String, String)> {
@@ -21,7 +21,7 @@ impl Registry {
         }
         for entry in self.entries.values_mut() {
             let Some(term) = &entry.term else { continue };
-            if entry.notes.is_empty() || entry.info.state == State::Exited || working(&entry.info) {
+            if entry.notes.is_empty() || !entry.live() || working(&entry.info) {
                 continue;
             }
             let notes = std::mem::take(&mut entry.notes);
@@ -46,13 +46,13 @@ impl Registry {
     }
 
     pub(crate) fn busy_children(&self, name: &str) -> bool {
-        let running = |t: &&TerminalInfo| t.state == State::Running;
+        let running = |t: &&TerminalInfo| t.live();
         (self.children(name).filter(running)).any(|t| t.reported.is_none() || working(t))
     }
 
     pub(crate) fn orphans(&self, name: &str) -> Vec<String> {
         let ended = (self.children(name)).filter(|t| t.parent.as_ref().is_some_and(|p| !p.outlive));
-        let running = ended.filter(|t| t.state == State::Running);
+        let running = ended.filter(|t| t.live());
         running.map(|t| t.name.clone()).collect()
     }
 }

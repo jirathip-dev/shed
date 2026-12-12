@@ -1,7 +1,9 @@
-use crate::registry::Registry;
-use shed_proto::{ErrorCode, RpcError, RunParams};
+use crate::flows::Driven;
+use crate::registry::{Entry, Registry};
+use shed_proto::flow::terminal::{Action, Fact, Terminal as Table};
+use shed_proto::{ErrorCode, RpcError, RunParams, TerminalInfo};
 
-fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
@@ -25,20 +27,46 @@ impl Registry {
         Ok(())
     }
 
-    pub(super) fn new_name(&self, name: Option<String>) -> Result<String, RpcError> {
+    pub(super) fn new_name(
+        &mut self,
+        name: Option<String>,
+        replace: bool,
+    ) -> Result<(String, Option<Driven<Table>>), RpcError> {
         match name {
             Some(name) if !valid_name(&name) => Err(RpcError::new(
                 ErrorCode::InvalidParams,
                 "name must match [A-Za-z0-9._-]+",
             )),
             Some(name) if self.entries.contains_key(&name) => {
-                Err(RpcError::new(ErrorCode::NameTaken, name))
+                let fact = if replace { Fact::Replace } else { Fact::Run };
+                if self.fact(&name, fact)? != Some(Action::Restart) {
+                    return Err(RpcError::new(ErrorCode::NameTaken, name));
+                }
+                let (_, flow, clear) = self
+                    .clear(&name)
+                    .ok_or_else(|| RpcError::new(ErrorCode::NameTaken, &name))?;
+                clear();
+                Ok((name, Some(flow)))
             }
-            Some(name) => Ok(name),
-            None => Ok((1..=self.entries.len() + 1)
-                .map(|n| format!("t{n}"))
-                .find(|n| !self.entries.contains_key(n))
-                .unwrap_or_default()),
+            Some(name) => Ok((name, None)),
+            None => Ok((
+                (1..=self.entries.len() + 1)
+                    .map(|n| format!("t{n}"))
+                    .find(|n| !self.entries.contains_key(n))
+                    .unwrap_or_default(),
+                None,
+            )),
         }
+    }
+
+    pub(super) fn same_run(&self, p: &RunParams) -> Option<TerminalInfo> {
+        let id = p.id.as_ref()?;
+        let named = |e: &&Entry| p.name.as_ref().is_none_or(|n| *n == e.info.name);
+        let entry = self
+            .entries
+            .values()
+            .filter(named)
+            .find(|e| e.info.id == *id)?;
+        Some(entry.view())
     }
 }

@@ -10,7 +10,7 @@ pub(super) fn call(cx: &mut Call<'_>) -> Reply {
     let spare = spare.and_then(|p| reg.warm_up(p, source));
     for name in [Some(info.name.clone()), spare].into_iter().flatten() {
         if let Some(term) = reg.fresh(&name) {
-            crate::serve::watch(cx.registry, name, term);
+            crate::serve::watch(cx.registry, term);
         }
     }
     json(&info)

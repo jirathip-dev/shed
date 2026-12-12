@@ -150,6 +150,9 @@ fn a_dropped_link_reconnects_and_the_merged_stream_loses_no_events() {
         (1..=u64::try_from(seqs.len()).unwrap()).collect::<Vec<_>>()
     );
     let ours = |e: &Value| {
+        if e["event"] == "flow" {
+            return None;
+        }
         let name = e["name"].as_str().unwrap().strip_prefix("box/")?;
         Some((name.to_owned(), e["event"].clone(), e["state"].clone()))
     };
@@ -163,10 +166,13 @@ fn a_dropped_link_reconnects_and_the_merged_stream_loses_no_events() {
         };
         let _: Value = client.call(Method::Events, &params).expect("events");
         let (reader, _writer) = client.split();
-        let lines = reader.lines().take(merged.len());
+        let lines = reader
+            .lines()
+            .map(|l| -> Value { serde_json::from_str(&l.unwrap()).unwrap() });
         lines
-            .map(|l| {
-                let e: Value = serde_json::from_str(&l.unwrap()).unwrap();
+            .filter(|e| e["event"] != "flow")
+            .take(merged.len())
+            .map(|e| {
                 (
                     e["name"].as_str().unwrap().to_owned(),
                     e["event"].clone(),
@@ -183,7 +189,7 @@ fn a_dropped_link_reconnects_and_the_merged_stream_loses_no_events() {
     assert_eq!(kinds, ["r1 started", "r2 started", "r1 state", "r2 killed"]);
 
     let mut resumed = local_events(&root, before.as_u64().unwrap());
-    let next = resumed.next().expect("an event");
+    let next = resumed.find(|e| e["event"] != "flow").expect("an event");
     assert_eq!(
         (&next["name"], &next["event"]),
         (&json!("box/r2"), &json!("started"))

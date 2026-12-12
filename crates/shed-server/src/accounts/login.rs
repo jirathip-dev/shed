@@ -72,7 +72,7 @@ pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcEr
         }
     };
     if let Some(term) = term.as_ref().filter(|_| fresh) {
-        crate::serve::watch(cx.registry, terminal.clone(), Arc::clone(term));
+        crate::serve::watch(cx.registry, Arc::clone(term));
         let (registry, name) = (Arc::clone(cx.registry), terminal.clone());
         let account = (store, provider, p.name);
         tokio::spawn(checked(registry, name, Arc::clone(term), account, prefix));

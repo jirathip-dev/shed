@@ -20,7 +20,7 @@ use crate::links::{Held, Links};
 use crate::machines::Machine;
 use crate::proto::{
     Account, ErrorCode, Event, EventKind, Input, KeyState, Method, Provider, ProxyKey, RpcError,
-    RunParams, State, TerminalInfo,
+    RunParams, TerminalInfo,
 };
 use crate::{Shared, accounts, lock, providers};
 
@@ -178,7 +178,7 @@ pub(crate) fn sweep(state: &Path, machine: &str, calls: &mut Conn) {
             .terminal
             .strip_prefix(machine)
             .and_then(|t| t.strip_prefix('/'));
-        let running = |t: &TerminalInfo| Some(t.name.as_str()) == name && t.state == State::Running;
+        let running = |t: &TerminalInfo| Some(t.name.as_str()) == name && t.live();
         if name.is_some_and(|n| !n.is_empty()) && !there.iter().any(running) {
             keys.end(&k.terminal);
         }

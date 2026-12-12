@@ -11,8 +11,8 @@ use rustix::termios::{isatty, tcgetwinsize};
 use serde_json::Value;
 use shed_client::{Conn, Streamed};
 use shed_server::proto::{
-    Color, Event, EventKind, EventsParams, LsParams, Method, Run, ScreenUpdate, State,
-    TerminalInfo, WatchParams,
+    Color, Event, EventKind, EventsParams, LsParams, Method, Run, ScreenUpdate, TerminalInfo,
+    WatchParams,
 };
 
 use crate::attach::{self, RawMode};
@@ -228,10 +228,10 @@ struct Watch {
 impl Watch {
     fn new(machine: Option<String>, list: Vec<TerminalInfo>, now: Instant) -> Self {
         let rows = list.into_iter().map(|t| {
+            let exited = (!t.live()).then_some(now);
             let (state, note) = t
                 .reported
                 .map_or(("idle".to_owned(), None), |r| (r.state, r.note));
-            let exited = (t.state == State::Exited).then_some(now);
             let row = Row {
                 labels: t.labels,
                 state,

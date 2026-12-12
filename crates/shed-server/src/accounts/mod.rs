@@ -16,7 +16,7 @@ pub(crate) use moves::moves;
 pub(crate) use usage::{quota, spent};
 
 use crate::call::{Call, blocking};
-use crate::proto::{Account, ErrorCode, Provider, RpcError, State};
+use crate::proto::{Account, ErrorCode, Provider, RpcError};
 use crate::registry::Registry;
 use crate::{lock, providers};
 
@@ -91,7 +91,7 @@ pub(crate) fn listed(reg: &Registry, provider: &Provider, accounts: Vec<Account>
 
 pub(crate) fn login_running(reg: &Registry, provider: &str, name: &str) -> Option<String> {
     let terminal = store::login_terminal(provider, name);
-    let running = reg.get(&terminal).is_ok_and(|t| t.state == State::Running);
+    let running = reg.get(&terminal).is_ok_and(|t| t.live());
     running.then_some(terminal)
 }
 

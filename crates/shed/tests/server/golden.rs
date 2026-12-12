@@ -22,17 +22,7 @@ impl Goldens {
                 .replace(&format!("\"{VERSION}\""), "\"$VERSION\"")
                 .replace(&format!("\"{BUILD}\""), "\"$BUILD\"")
                 .replace(&format!("server {BUILD}:"), "server $BUILD:");
-            let mut out = String::new();
-            let mut rest = s.as_str();
-            while let Some(at) = rest.find("\"pid\":") {
-                let (head, tail) = rest.split_at(at + 6);
-                out.push_str(head);
-                let digits =
-                    tail.len() - tail.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-                out.push_str(if digits > 0 { "0" } else { "" });
-                rest = &tail[digits..];
-            }
-            out + rest
+            crate::steady::steady(&s)
         };
         let text = format!("{}\n{}\n", normal(request), normal(response));
         match self.files.iter_mut().find(|(name, _)| name == file) {

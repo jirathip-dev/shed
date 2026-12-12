@@ -1,6 +1,7 @@
 use super::{Entry, Registry, not_found};
 use shed_accounts::store::DEFAULT;
-use shed_proto::{AcpSession, AcpUsage, EmitParams, ErrorCode, EventKind, RpcError, Usage};
+use shed_proto::flow::terminal::Fact;
+use shed_proto::{AcpSession, AcpUsage, EmitParams, ErrorCode, EventKind, Phase, RpcError, Usage};
 use std::path::Path;
 use std::time::Instant;
 
@@ -14,7 +15,18 @@ impl Registry {
             .get_mut(&p.name)
             .ok_or_else(|| not_found(&p.name))?;
         let noted = note(entry, &mut p, shed_core::clock::now());
+        let ready = !p.replay
+            && matches!(
+                p.kind,
+                EventKind::Phase {
+                    phase: Phase::Ready,
+                    ..
+                }
+            );
         self.events.emit_as(&entry.info, p.kind, p.replay);
+        if ready {
+            self.fact(&p.name, Fact::Ready)?;
+        }
         if noted.save {
             self.save();
         }

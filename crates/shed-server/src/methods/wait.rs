@@ -6,7 +6,7 @@ use shed_pattern::Pattern;
 
 use crate::call::{Call, Reply, json};
 use crate::proto::{
-    Children, ErrorCode, Event, EventKind, EventsParams, RpcError, State, WaitOutcome, WaitParams,
+    Children, ErrorCode, Event, EventKind, EventsParams, RpcError, TerminalInfo, WaitOutcome, WaitParams,
     WaitResult,
 };
 use crate::registry::Registry;
@@ -122,7 +122,7 @@ async fn wait_children(
             let mut reg = lock(registry);
             reg.refresh()?;
             let parent = reg.get(name)?;
-            let running = || reg.children(name).any(|t| t.state == State::Running);
+            let running = || reg.children(name).any(TerminalInfo::live);
             let ended = match (how, child) {
                 (Children::All, _) if !reg.busy_children(name) => {
                     Some((WaitOutcome::Matched, parent))

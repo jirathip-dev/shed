@@ -1,8 +1,8 @@
 use super::{Entry, Registry};
 use shed_core::proctree::{self, ProcessInfo};
-use shed_proto::{Proc, RpcError, State};
+use shed_proto::{Proc, RpcError};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 fn row(p: &ProcessInfo, depth: u32) -> Proc {
     let cpu = p.cpu.as_millis() * 100 / p.elapsed.as_millis().max(1000);
@@ -34,19 +34,14 @@ impl Entry {
     }
 
     fn tree(&self, procs: &[ProcessInfo]) -> Vec<ProcessInfo> {
-        match (self.info.state, self.info.pid) {
-            (State::Running, Some(pid)) => proctree::tree(procs, pid, &BTreeSet::new()),
-            _ => Vec::new(),
+        match self.info.pid.filter(|_| self.live()) {
+            Some(pid) => proctree::tree(procs, pid, &BTreeSet::new()),
+            None => Vec::new(),
         }
     }
 }
 
 impl Registry {
-    pub(crate) fn leaders(&self) -> BTreeMap<String, i32> {
-        let leader = |(n, e): (&String, &Entry)| Some((n.clone(), e.term.as_ref()?.pid()));
-        self.entries.iter().filter_map(leader).collect()
-    }
-
     pub(crate) fn procs(&self, name: &str, procs: &[ProcessInfo]) -> Result<Vec<Proc>, RpcError> {
         let entry = self.entry(name)?;
         let tree = entry.tree(procs);
@@ -85,7 +80,7 @@ impl Registry {
         let mut held = std::collections::HashMap::new();
         let mut queue = std::collections::VecDeque::new();
         for (name, entry) in &self.entries {
-            if let (State::Running, Some(root)) = (entry.info.state, entry.info.pid) {
+            if let Some(root) = entry.info.pid.filter(|_| entry.live()) {
                 queue.push_back(root);
                 while let Some(pid) = queue.pop_front() {
                     if held.contains_key(&pid) {

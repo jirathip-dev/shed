@@ -3,7 +3,7 @@ use std::io::BufRead as _;
 use shed_client::{Calls as _, Conn};
 use shed_server::proto::{
     Account, AccountAnswer, AccountLogin, AccountName, Drift, Login, LoginAnswer, Method,
-    SendParams, State,
+    SendParams,
 };
 use shed_server::runner::ExitCode;
 
@@ -89,8 +89,7 @@ fn remote_login(
     while shed
         .wait_state(&started.terminal, &["done"], 2.0)?
         .terminal
-        .state
-        != State::Exited
+        .live()
     {}
     Ok(())
 }
@@ -120,7 +119,7 @@ fn login(cx: &Cx<'_>, terminal: &str) -> anyhow::Result<()> {
             out::line(format_args!("\x1b[H\x1b[2J{screen}"));
             shown = screen;
         }
-        if waited.terminal.state == State::Exited {
+        if !waited.terminal.live() {
             return match waited.terminal.exit {
                 Some(code) if code != 0 => anyhow::bail!("login failed: it exited {code}"),
                 _ => Ok(()),

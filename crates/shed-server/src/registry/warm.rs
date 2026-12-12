@@ -1,5 +1,5 @@
 use super::{Entry, Registry, not_found};
-use shed_proto::{EventKind, Parent, RpcError, RunParams, State, TerminalInfo};
+use shed_proto::{EventKind, Parent, RpcError, RunParams, TerminalInfo};
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -7,6 +7,8 @@ pub(super) fn recipe(p: &RunParams) -> String {
     let (name, labels, parent, warm) = (None, BTreeMap::new(), None, false);
     let recipe = RunParams {
         name,
+        id: None,
+        replace: false,
         labels,
         parent,
         warm,
@@ -25,7 +27,7 @@ impl Registry {
     pub(super) fn take(
         &mut self,
         spare: &str,
-        name: String,
+        (name, id): (String, String),
         labels: BTreeMap<String, String>,
         parent: Option<Parent>,
         source: &str,
@@ -37,6 +39,7 @@ impl Registry {
             }
         }
         (entry.info.name, entry.info.labels, entry.info.parent) = (name.clone(), labels, parent);
+        entry.info.id = id;
         (entry.recipe, entry.was) = (None, Some(spare.to_owned()));
         entry.info.source = Some(source.to_owned());
         if let Some(session) = &mut entry.info.session {
@@ -54,7 +57,7 @@ impl Registry {
     }
 
     pub(super) fn spares(&self) -> impl Iterator<Item = &Entry> {
-        let running = |e: &&Entry| e.info.state == State::Running && !e.killing;
+        let running = |e: &&Entry| e.live() && !e.killing;
         self.entries
             .values()
             .filter(|e| e.recipe.is_some())

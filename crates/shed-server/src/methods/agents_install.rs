@@ -1,6 +1,6 @@
 use crate::agents;
 use crate::call::{Call, Reply, json};
-use crate::proto::{AgentsInstall, ErrorCode, RpcError, RunParams, State};
+use crate::proto::{AgentsInstall, ErrorCode, RpcError, RunParams};
 
 pub(super) fn call(cx: &mut Call<'_>) -> Reply {
     if cx.session.link {
@@ -15,7 +15,7 @@ pub(super) fn call(cx: &mut Call<'_>) -> Reply {
     let name = format!("agents-install-{}", p.id);
     let mut reg = cx.reg()?;
     match reg.get(&name) {
-        Ok(info) if info.state == State::Running => return json(&info),
+        Ok(info) if info.live() => return json(&info),
         Ok(_) => reg.rm(&name)?.1(),
         Err(_) => {}
     }
@@ -42,7 +42,7 @@ pub(super) fn call(cx: &mut Call<'_>) -> Reply {
     };
     let info = reg.run(run, &cx.session.source)?;
     if let Some(term) = reg.fresh(&name) {
-        crate::serve::watch(cx.registry, name, term);
+        crate::serve::watch(cx.registry, term);
     }
     json(&info)
 }

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use shed_proto::BUILD;
 use shed_proto::flow::{
-    Class, Disagreement, FlowReport, Mode, Report, link::Link, machine::Machine,
+    Class, Disagreement, FlowReport, Mode, Report, link::Link, machine::Machine, terminal::Terminal,
 };
 
 const MAX_BYTES: u64 = 10 << 20;
@@ -70,8 +70,9 @@ pub(crate) fn report(state: &Path, since: Option<u64>, now: u64) -> Report {
     let since = since.unwrap_or(now.saturating_sub(WEEK));
     let kept = counts(state);
     let link = super::fresh::<Link>(&kept, Mode::Drive);
+    let terminal = super::fresh::<Terminal>(&kept, Mode::Drive);
     let machine = super::fresh::<Machine>(&kept, Mode::Drive);
-    let mut flows = super::Runner::new(state).reports(&link, &machine);
+    let mut flows = super::Runner::new(state).reports(&terminal, &link, &machine);
     let text = fs::read_to_string(lines_file(state)).unwrap_or_default();
     let lines = text
         .lines()

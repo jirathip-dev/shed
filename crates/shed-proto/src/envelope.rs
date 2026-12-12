@@ -84,6 +84,9 @@ pub struct RpcError {
     pub code: i64,
     /// `NAME: detail`, where `NAME` is the [`ErrorCode::name`].
     pub message: String,
+    /// What the refusal found: `NAME_TAKEN`'s and `STILL_RUNNING`'s holder, `{id, flow}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Box<serde_json::Value>>,
 }
 
 impl RpcError {
@@ -93,7 +96,15 @@ impl RpcError {
         Self {
             code: code.code(),
             message: format!("{}: {detail}", code.name()),
+            data: None,
         }
+    }
+
+    /// The same error, carrying `data`.
+    #[must_use]
+    pub fn with_data(self, data: serde_json::Value) -> Self {
+        let data = Some(Box::new(data));
+        Self { data, ..self }
     }
 
     /// The protocol refusal: `SHED_VERSION: client <sha> protocol <a>-<b> / server <sha> protocol <c>-<d>; update the <side>`.

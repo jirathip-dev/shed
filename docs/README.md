@@ -121,7 +121,7 @@ One page per command; [All commands](commands.md) is the table built from these.
 - [`shed models ls [--agent <id>] [--account <name>]`](commands/models.md)
 - [`shed proxy keys|revoke`](commands/proxy.md)
 - [`shed read <t> [--lines N] [--screen|--history] [--events] [--before N]`](commands/read.md)
-- [`shed run [--name N] [--label k=v…] [--cwd D] [--keep] [--size RxC] [--mem-max SIZE] -- <cmd…>`](commands/run.md)
+- [`shed run [--name N] [--id ID] [--replace] [--label k=v…] [--cwd D] [--keep] [--size RxC] [--mem-max SIZE] -- <cmd…>`](commands/run.md)
 - [`shed script [--on M] (-f FILE | -) [--check] [--timeout S] [--role R]`](commands/script.md)
 - [`shed secret set|ls|rm`](commands/secret.md)
 - [`shed self-update [--dry-run] [--pause|--resume]` / `shed install ls`](commands/self-update.md)

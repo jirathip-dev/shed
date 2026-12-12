@@ -6,8 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A terminal carries its run's `id` and its `flow`: `starting`, `running`, `asleep`, `done`, `exited` (shed is
+  ending what its program left) or `gone` (nothing of it runs), with `since`, the row that put it there and
+  `stuck` when a row gave up. Every change is a `flow` event and every escalation a `stuck` event. `run` takes
+  `id` (the same id again answers the same run) and `replace` (`shed run --replace`: take the name from an
+  `exited` or `gone` holder in the same call). `NAME_TAKEN` and `STILL_RUNNING` name the holder's state and run
+  id, in the message and in `data`. Protocol 10 (#718).
+
 ### Changed
 
+- When a program exits, shed ends the processes it left behind (SIGTERM, SIGKILL 2 s later) and its child
+  terminals that do not outlive it. A finished terminal keeps its name until it is removed, expires 24 h after
+  it is `gone`, or a `run --replace` takes it over. `machine.stats` counts terminals by flow state (#718).
 - The server is the machine list's one writer: `shed machine add|rm` go through it (starting it if needed), and `machine.ls` / `shed machine ls` show each machine's flow (`added`, `up`, `offline`, `draining`, `key_changed`, `removed`), who last added or removed it, and its link's flow. A removed machine stays listed for 24 h; a hand edit of the config file is picked up within a minute and shown `by file`. Adding a taken name with another target now replaces its line. `PROTOCOL` 9.
 - The account flow drives (protocol 8): `account.ls` and `account.status` give each account a `flow`
   (`signed_in`, `signed_out`, `at_limit` or `switched`, since when, the row, and `stuck` while an escalation

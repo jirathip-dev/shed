@@ -4,7 +4,7 @@ use super::{
 use crate::handover::Control;
 use serde::{Deserialize, Serialize};
 use shed_core::{Detached, Report, Terminal};
-use shed_proto::{State, TerminalInfo};
+use shed_proto::TerminalInfo;
 use std::collections::BTreeMap;
 use std::io;
 use std::os::fd::OwnedFd;
@@ -59,7 +59,7 @@ pub(super) fn picked_up(
     masters: Vec<OwnedFd>,
 ) -> BTreeMap<String, Terminal> {
     let running = |name: &str| {
-        let running = |s: &&Saved| s.info.state == State::Running && s.info.name == name;
+        let running = |s: &&Saved| s.info.live() && s.info.name == name;
         file.terminals.iter().find(running).map(|s| &s.info)
     };
     let screens = handed.iter().flat_map(|h| h.screens.iter()).zip(masters);
@@ -72,7 +72,7 @@ pub(super) fn picked_up(
         })
         .collect();
     let lanes: Vec<_> = (file.terminals.iter())
-        .filter(|s| s.info.state == State::Running && s.info.acp.is_some())
+        .filter(|s| s.info.live() && s.info.acp.is_some())
         .filter(|s| !adopted.contains_key(&s.info.name))
         .filter_map(|s| Some((s.info.name.clone(), adopt(socket, path, &s.info)?)))
         .collect();
@@ -83,7 +83,7 @@ pub(super) fn picked_up(
 impl Registry {
     pub(crate) fn bridges(&self) -> impl Iterator<Item = (&str, u32)> {
         let lanes = self.entries.values().filter(|e| e.info.acp.is_some());
-        let live = lanes.filter(|e| e.info.state == State::Running);
+        let live = lanes.filter(|e| e.live());
         live.map(|e| {
             (
                 e.info.name.as_str(),

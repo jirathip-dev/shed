@@ -18,7 +18,7 @@ use crate::proto::{DoctorCheck, ErrorCode, LONG_VERSION, RpcError, TerminalInfo}
 use crate::registry::{self, Registry};
 use crate::{Error, Paths, Shared, handover, links, lock, proctree, runner, stats};
 
-pub(crate) fn watch(registry: &Shared, name: String, term: Arc<Terminal>) {
+pub(crate) fn watch(registry: &Shared, term: Arc<Terminal>) {
     let registry = Arc::clone(registry);
     tokio::spawn(async move {
         loop {
@@ -29,15 +29,7 @@ pub(crate) fn watch(registry: &Shared, name: String, term: Arc<Terminal>) {
                     .await,
                 Ok(Wake::Matched)
             ) {
-                let orphans = {
-                    let mut reg = lock(&registry);
-                    reg.refresh().ok();
-                    reg.orphans(&reg.named(&name))
-                };
-                for child in orphans {
-                    let registry = Arc::clone(&registry);
-                    tokio::spawn(async move { kill(&registry, &child).await });
-                }
+                lock(&registry).refresh().ok();
                 return;
             }
         }
@@ -45,14 +37,16 @@ pub(crate) fn watch(registry: &Shared, name: String, term: Arc<Terminal>) {
 }
 
 pub(crate) async fn kill(registry: &Shared, name: &str) -> Result<TerminalInfo, RpcError> {
-    let term = lock(registry).mark_kill(name)?;
-    let Some(term) = term else {
-        return lock(registry).get(name);
-    };
-    let killing = Arc::clone(&term);
-    let status = blocking(move || killing.kill(registry::GRACE)).await?;
-    let status = status.map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
-    lock(registry).killed(name, &term, status)
+    let term = lock(registry).kill(name)?;
+    if let Some(term) = term {
+        let killing = Arc::clone(&term);
+        let status = blocking(move || killing.kill(registry::GRACE)).await?;
+        let status = status.map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
+        lock(registry).ended(name, &term, status);
+    }
+    let mut reg = lock(registry);
+    let info = reg.get(name)?;
+    Ok(reg.saved(info))
 }
 
 async fn sample(registry: Shared, every: Duration) {
@@ -192,8 +186,8 @@ fn load(
     let (asked, handovers) = tokio::sync::mpsc::unbounded_channel();
     loaded.control = Some(Arc::new(handover::Control { again, asked }));
     let registry = Arc::new(Mutex::new(loaded));
-    for (name, term) in lock(&registry).running() {
-        watch(&registry, name, term);
+    for (_, term) in lock(&registry).running() {
+        watch(&registry, term);
     }
     Ok((registry, handovers))
 }
@@ -281,8 +275,8 @@ async fn serving(
             () = &mut stop => break,
             Some(()) = handovers.recv() => {
                 let (why, back) = handover::run(registry, links, listener).await;
-                for (name, term) in back {
-                    watch(registry, name, term);
+                for (_, term) in back {
+                    watch(registry, term);
                 }
                 writeln!(io::stderr(), "shed serve: no handover: {why}").ok();
             }

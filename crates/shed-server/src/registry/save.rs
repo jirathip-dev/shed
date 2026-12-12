@@ -27,7 +27,7 @@ pub(super) struct Saved {
     #[serde(flatten)]
     pub(super) info: TerminalInfo,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) exited_at: Option<u64>,
+    pub(super) leader: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) recipe: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,6 +95,9 @@ pub(crate) async fn keep_saved(registry: Arc<Mutex<Registry>>) {
         let (path, file, generation, closing) = {
             let reg = crate::lock(&registry);
             let saver = &reg.saver;
+            if saver.changes == *saver.written.borrow() && !saver.closing {
+                continue;
+            }
             (
                 reg.path.clone(),
                 reg.state_file(),
@@ -165,11 +168,12 @@ impl Entry {
                 stats: s.stats,
                 capabilities: s.capabilities,
             }),
+            flow: self.flow.kept(),
             ..self.info.clone()
         };
         Saved {
             info,
-            exited_at: self.exited_at,
+            leader: self.leader,
             recipe: self.recipe.clone(),
             was: self.was.clone(),
             notes: self.notes.clone(),
@@ -192,7 +196,7 @@ impl Registry {
         self.saver.changed(false);
     }
 
-    pub(super) fn saved<T>(&mut self, value: T) -> T {
+    pub(crate) fn saved<T>(&mut self, value: T) -> T {
         self.saver.changed(true);
         value
     }

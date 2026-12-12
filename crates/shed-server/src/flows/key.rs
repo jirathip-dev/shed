@@ -19,7 +19,7 @@ pub(crate) fn observe(
         let listed = machine.and_then(|m| there.get(m)?.as_ref());
         let fact = match listed.map(|ts| ts.iter().find(|t| t.name == k.terminal)) {
             None => Fact::Unknown,
-            Some(Some(t)) if t.state == shed_proto::State::Running => Fact::Alive,
+            Some(Some(t)) if t.live() => Fact::Alive,
             Some(_) => Fact::Gone,
         };
         let (code, agrees): (_, &'static [State]) = match k.state {

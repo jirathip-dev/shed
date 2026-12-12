@@ -8,7 +8,7 @@ use shed_accounts::Store;
 
 use super::load;
 use crate::call::blocking;
-use crate::proto::{Account, DriverKind, RunParams, State};
+use crate::proto::{Account, DriverKind, RunParams};
 use crate::{Shared, lock};
 use shed_proto::flow::account::State::SignedIn;
 
@@ -83,7 +83,7 @@ async fn probe(registry: &Shared, agent: &str, account: &str) -> Result<(), Stri
     let reported = match started {
         Ok(info) => {
             if let Some(term) = lock(registry).fresh(&info.name) {
-                crate::serve::watch(registry, info.name.clone(), term);
+                crate::serve::watch(registry, term);
             }
             let reported = seen(registry, &info.name).await;
             close(registry, &info.name).await;
@@ -103,7 +103,7 @@ async fn seen(registry: &Shared, name: &str) -> Result<(), String> {
             return Ok(());
         }
         let failed = (info.reported.as_ref()).is_some_and(|r| FAILED.contains(&r.state.as_str()));
-        if failed || info.state != State::Running {
+        if failed || !info.live() {
             let why = info.reported.and_then(|r| r.note);
             return Err(why.unwrap_or_else(|| "it ended before it reported models".to_owned()));
         }

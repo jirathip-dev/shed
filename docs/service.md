@@ -66,8 +66,8 @@ atomically (temp file, then rename). When the server starts again, terminals run
 as a shell (`$SHELL`, else `/bin/sh`) in the cwd they were started in; their task never runs again.
 ACP terminals (`run --acp`) keep running while the server is down and are taken back when it starts
 (see [ADR 0003](decisions/0003-acp-bridge.md)); one whose bridge ended meanwhile is `exited`. The others are
-listed as `exited` with no exit status. `shed hello` exits 1 when the running server is another build.
+listed as `exited` with no exit status while shed ends what they left running, then `gone`. `shed hello` exits 1 when the running server is another build.
 
 The file is written compactly at most every 500 ms, so a killed server loses at most the last half second;
-it is written at once on a normal stop, and before `run`, `kill` and `rm` answer. An exited terminal is
-dropped from the list `$SHED_PRUNE_AFTER` seconds (default a day) after it ended; its log stays on disk until the server next starts.
+it is written at once on a normal stop, and before `run`, `kill` and `rm` answer. A terminal that is `gone`
+(nothing of it runs) is dropped from the list with its log `$SHED_PRUNE_AFTER` seconds (default a day) after it went.

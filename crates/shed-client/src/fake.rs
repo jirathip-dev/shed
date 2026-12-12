@@ -12,6 +12,7 @@ use std::{fs, thread};
 
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use shed_proto::flow::{Flow, Life};
 use shed_proto::{
     ErrorCode, Event, EventKind, EventsParams, ExecParams, ExecResult, FileParams, Hello, Input,
     Line, LsParams, Method, ReadParams, ReadResult, Reported, Request, Response, RpcError, Run,
@@ -243,24 +244,43 @@ impl Drop for Server {
     }
 }
 
+fn flow(state: Life, row: &str) -> Flow<Life> {
+    Flow {
+        state,
+        since: 0,
+        row: row.to_owned(),
+        stuck: None,
+    }
+}
+
 impl World {
     pub fn run(&mut self, params: RunParams) -> Result<TerminalInfo, RpcError> {
         let next = self.terminals.len() + 1;
         let name = params.name.unwrap_or_else(|| format!("t{next}"));
-        if self
-            .terminal(&name)
-            .is_ok_and(|t| t.state == State::Running)
+        let same = |t: &&TerminalInfo| params.id.as_ref().is_some_and(|id| *id == t.id);
+        if let Some(t) = self.terminals.get(&name).filter(same) {
+            return Ok(t.clone());
+        }
+        if let Some(t) = self
+            .terminals
+            .get(&name)
+            .filter(|t| t.live() || !params.replace)
         {
-            return Err(RpcError::new(ErrorCode::NameTaken, name));
+            let data = json!({"id": t.id, "flow": t.flow});
+            let state = json!(t.flow.state);
+            let refusal = RpcError::new(ErrorCode::NameTaken, format!("{name} is {state}"));
+            return Err(refusal.with_data(data));
         }
         self.pids += 1;
         let info = TerminalInfo {
             name: name.clone(),
+            id: params.id.unwrap_or_else(|| format!("r{}", self.pids)),
             labels: params.labels,
             cwd: params.cwd,
             cmd: params.cmd,
             keep: params.keep,
             state: State::Running,
+            flow: flow(Life::Running, "T4"),
             exit: None,
             pid: Some(self.pids),
             reported: None,
@@ -290,6 +310,13 @@ impl World {
     pub fn report(&mut self, name: &str, report: Reported) -> Result<TerminalInfo, RpcError> {
         let terminal = self.terminal(name)?;
         terminal.reported = Some(report.clone());
+        if terminal.live() {
+            terminal.flow = match report.state.as_str() {
+                "done" => flow(Life::Done, "T16"),
+                "hibernated" => flow(Life::Asleep, "T17"),
+                _ => flow(Life::Running, "T20"),
+            };
+        }
         let info = terminal.clone();
         self.emit(name, EventKind::State(Box::new(report)));
         Ok(info)
@@ -372,6 +399,7 @@ impl World {
     ) -> Result<TerminalInfo, RpcError> {
         let terminal = self.terminal(name)?;
         (terminal.state, terminal.exit, terminal.pid) = (State::Exited, exit, None);
+        terminal.flow = flow(Life::Gone, "T26");
         let info = terminal.clone();
         self.emit(name, kind);
         Ok(info)
@@ -387,7 +415,7 @@ impl World {
     }
 
     fn rm(&mut self, name: &str) -> Result<TerminalInfo, RpcError> {
-        if self.terminal(name)?.state == State::Running {
+        if self.terminal(name)?.live() {
             return Err(RpcError::new(ErrorCode::StillRunning, name));
         }
         self.terminal(name).cloned().inspect(|_| {
@@ -461,7 +489,7 @@ impl World {
         let reported = terminal.reported.as_ref().map(|r| &r.state);
         let outcome = if printed || reported.is_some_and(|s| params.until.contains(s)) {
             WaitOutcome::Matched
-        } else if terminal.state == State::Running {
+        } else if terminal.live() {
             return Ok(None);
         } else {
             WaitOutcome::Exited
@@ -686,8 +714,8 @@ fn watch(hub: &Hub, id: Value, raw: Value, mut writer: UnixStream) -> Option<()>
             writeln!(writer, "{}", json!(update)).ok()?;
             shown = Some(rows);
         }
-        let running = book.world.terminal(&name).map(|t| t.state);
-        if running != Ok(State::Running) || book.stopped {
+        let running = book.world.terminal(&name).is_ok_and(|t| t.live());
+        if !running || book.stopped {
             return writer.shutdown(Shutdown::Both).ok();
         }
         book = wait(hub, book);

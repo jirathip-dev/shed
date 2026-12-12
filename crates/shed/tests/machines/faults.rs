@@ -267,17 +267,21 @@ fn a_changed_host_key_keeps_the_link_down_until_it_is_fixed() {
 }
 
 #[test]
-#[ignore = "TODO(#309): a finished terminal still holds its name"]
 fn a_finished_terminal_is_not_ambiguous_its_name_runs_again() {
     let root = temp_dir("symptom-finished");
     let _servers = two(&root);
-    ok(&root, &["kill", "b2/t1"]);
     let cwd = root.join("remote");
     let cwd = cwd.to_str().expect("utf-8 dir");
-    let run = [
-        "--on", "b2", "run", "--name", "t1", "--cwd", cwd, "--", "true",
-    ];
-    let (out, _) = within(CALL_BOUND, &root, &run);
+    let run = ["--on", "b2", "run", "--name", "t1", "--cwd", cwd];
+    let (out, _) = within(CALL_BOUND, &root, &[&run[..], &["--", "true"]].concat());
+    refused(&out, "NAME_TAKEN: t1 is running");
+    ok(&root, &["send", "b2/t1", "x"]);
+    ok(&root, &["kill", "b2/t1"]);
+    let (out, _) = within(
+        CALL_BOUND,
+        &root,
+        &[&run[..], &["--replace", "--", "true"]].concat(),
+    );
     assert!(out.status.success(), "{out:?}");
 }
 

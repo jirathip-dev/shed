@@ -129,8 +129,8 @@ impl Registry {
         Ok(())
     }
 
-    pub(crate) fn send(&self, mut p: SendParams) -> Result<Input, RpcError> {
-        let term = Arc::clone(self.live(&p.name)?);
+    pub(crate) fn send(&mut self, mut p: SendParams) -> Result<Input, RpcError> {
+        let term = self.input(&p.name)?;
         self.with_attachments(&mut p)?;
         let entry = self.entry(&p.name)?;
         if entry.info.acp.is_some() {
@@ -152,22 +152,22 @@ impl Registry {
         })
     }
 
-    pub(crate) fn typed(&self, mut p: SendParams) -> Result<Input, RpcError> {
-        let term = Arc::clone(self.live(&p.name)?);
+    pub(crate) fn typed(&mut self, mut p: SendParams) -> Result<Input, RpcError> {
+        let term = self.input(&p.name)?;
         self.with_attachments(&mut p)?;
         let draft = Arc::clone(&self.entry(&p.name)?.draft);
         Ok(Input::Typed(term, p.text.into_bytes(), draft))
     }
 
-    pub(crate) fn keys(&self, p: &KeysParams, person: bool) -> Result<Input, RpcError> {
-        let term = self.live(&p.name)?;
+    pub(crate) fn keys(&mut self, p: &KeysParams, person: bool) -> Result<Input, RpcError> {
+        let term = self.input(&p.name)?;
         let bytes = p
             .keys
             .iter()
             .map(|k| shed_core::keys::encode(k))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
-        let (term, bytes) = (Arc::clone(term), bytes.concat());
+        let bytes = bytes.concat();
         Ok(if person {
             Input::Typed(term, bytes, Arc::clone(&self.entry(&p.name)?.draft))
         } else {
