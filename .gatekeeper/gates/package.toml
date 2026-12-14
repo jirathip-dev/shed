@@ -10,9 +10,9 @@ key=$(find crates Cargo.toml Cargo.lock -type f | sort | xargs cksum | cksum | c
 dir=${CARGO_TARGET_DIR:-target}/package-$key-$$
 trap 'rm -rf "${dir:?}"' EXIT
 cargo fetch --locked
-mkdir -p "$dir/home/registry" "$shared/registry/index" "$shared/registry/cache"
-ln -s "$shared/registry/index" "$shared/registry/cache" "$dir/home/registry/"
-for f in config.toml config; do [ ! -f "$shared/$f" ] || ln -s "$shared/$f" "$dir/home/"; done
-CARGO_HOME=$dir/home cargo package --locked --offline --target-dir "$dir" --workspace
+mkdir -p "$dir/cargo-home/registry" "$shared/registry/index" "$shared/registry/cache"
+ln -s "$shared/registry/index" "$shared/registry/cache" "$dir/cargo-home/registry/"
+for f in config.toml config; do [ ! -f "$shared/$f" ] || ln -s "$shared/$f" "$dir/cargo-home/"; done
+CARGO_HOME=$dir/cargo-home cargo package --locked --offline --target-dir "$dir" --workspace
 cargo publish --dry-run --locked --no-verify --target-dir "$dir" --workspace
 """
