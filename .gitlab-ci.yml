@@ -21,7 +21,8 @@ release:
   script:
     - sh scripts/gitlab-release.sh
 
-# Nightly Linux gates (#707) on GitLab SaaS shared runners: the staging schedule or Run pipeline on staging only.
+# Nightly Linux gates (#707, #743) on GitLab SaaS shared runners: only drover's API dispatch (NIGHTLY=1) or Run pipeline
+# on staging, never a push, tag or schedule, so the GitHub and GitLab mirrors never both run the nightly.
 # The macos leg (idle-macos, test-macos) stays on the Mac mini's local nightly.
 stages:
   - test
@@ -31,7 +32,7 @@ stages:
   stage: nightly
   image: rust:1.97-bookworm
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(api|trigger)$/ && $NIGHTLY == "1" && $CI_COMMIT_BRANCH == "staging"'
     - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "staging"'
   variables:
     CARGO_HOME: "$CI_PROJECT_DIR/.cache/cargo"

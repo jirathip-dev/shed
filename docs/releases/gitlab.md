@@ -31,6 +31,7 @@ The shell executor runs the job as the owner's user, so `$HOME/forge/releases/sh
 
 `.gitlab-ci.yml`'s `nightly-linux` (the `idle-linux`, `test-stable` and `timing` gates) and `nightly-bench` (the
 `bench-acp`, `bench-drain` and `bench-fanout` legs) run every Linux nightly gate on GitLab's shared Linux runners,
-only on `staging` and only from the pipeline schedule or a manual run. To run them by hand: on the mirror, Build →
-Pipelines → Run pipeline, pick `staging`, Run. Each job keeps `target/gatekeeper/` as an artifact for 14 days. The
+only on `staging` and only from drover's API dispatch (`NIGHTLY=1`, #743) or a manual run; a push, tag or schedule never
+starts them, so they never race GitHub's dispatch-only `.github/workflows/nightly.yml`. To run them by hand: on the
+mirror, Build → Pipelines → Run pipeline, pick `staging`, Run. Each job keeps `target/gatekeeper/` as an artifact for 14 days. The
 macOS nightly gates (`idle-macos`, `test-macos`) stay on the Mac mini's local nightly. Tags never start them.

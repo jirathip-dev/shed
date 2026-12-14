@@ -1,0 +1,22 @@
+name: nightly
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label for the nightly gates
+        required: false
+        default: ubuntu-latest
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  nightly:
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+        with:
+          fetch-depth: 0
+      - run: ./.gatekeeper/run check --ci --nightly
