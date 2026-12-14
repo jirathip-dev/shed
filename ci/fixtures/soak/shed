@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""A fake `shed` for scripts/soak.py's gate (#759): its JSON answers are the examples in the generated docs/protocol.md."""
+
+import json
+import os
+import re
+import sys
+
+DOC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "docs", "protocol.md")
+
+
+def example(method):
+    text = open(DOC).read()
+    section = text.split(f"### `{method}`\n", 1)[1].split("\n### ", 1)[0]
+    return json.loads(re.findall(r'^\{"jsonrpc":"2\.0","id":1,"result":.*$', section, re.M)[0])["result"]
+
+
+args, flags = sys.argv[1:], {}
+while args and args[0] in ("--dir", "--on", "--json"):
+    flags[args[0]] = True if args[0] == "--json" else args[1]
+    args = args[1 if args[0] == "--json" else 2 :]
+verb, rest = (args[0], args[1:]) if args else ("", [])
+state = flags.get("--dir", "")
+mark = lambda name: os.path.join(state, "killed-" + name.rsplit("/", 1)[-1])
+
+if verb == "--version":
+    print("shed 0.0.0 (fake)")
+elif verb == "serve":
+    os.makedirs(rest[rest.index("--dir") + 1], exist_ok=True)
+elif verb == "read":
+    print(rest[0].rsplit("/", 1)[-1] + "-ready")
+elif verb == "kill":
+    open(mark(rest[0]), "w").close()
+    if "/" in rest[0]:
+        open(os.path.join(state, "link-down"), "w").close()
+elif verb == "get" and "--json" in flags:
+    terminal = example("kill" if os.path.exists(mark(rest[0])) else "get")
+    print(json.dumps({**terminal, "name": rest[0]}))
+elif verb == "machine" and rest[:1] == ["ls"] and "--json" in flags:
+    machines = example("machine.ls")
+    for m in machines:
+        if "link" in m and os.path.exists(os.path.join(state, "link-down")):
+            m["link"]["flow"]["state"] = "down"
+    print(json.dumps(machines))

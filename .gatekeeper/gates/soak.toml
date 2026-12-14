@@ -1,0 +1,10 @@
+about = "scripts/soak.py reads the wire shape shed answers (#759): it runs on a fake shed whose JSON is docs/protocol.md's generated examples, so a protocol change that breaks the nightly soak fails the PR"
+fix = "make scripts/soak.py read the fields docs/protocol.md's `get`, `kill` and `machine.ls` examples carry"
+budget_secs = 30
+paths = ["scripts/soak.py", "docs/protocol.md", "ci/soak.toml", "ci/fixtures/soak/**", ".gatekeeper/gates/soak.toml"]
+run = """
+set -eu
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+PATH="$PWD/ci/fixtures/soak:$PATH" scripts/soak.py --config ci/fixtures/soak/soak.toml --out "$out" main box=user@box.example
+"""

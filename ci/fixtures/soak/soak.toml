@@ -1,0 +1,9 @@
+# scripts/soak.py's gate (#759): two terminals a machine against the soak's own targets, on the fake shed beside it.
+terminals = 2
+
+[targets]
+link_up_s = 30
+start_ms = 2000
+read_ms = 3000
+dead_link_s = 20
+stuck = 0

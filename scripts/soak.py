@@ -76,7 +76,7 @@ class Soak:
 
     def state(self, label):
         listed = self.shed("--json", "machine", "ls").stdout or "[]"
-        return next((m.get("link", {}).get("state") for m in json.loads(listed) if m["name"] == label), None)
+        return next((m.get("link", {}).get("flow", {}).get("state") for m in json.loads(listed) if m["name"] == label), None)
 
     def terminals(self, label, n, remote):
         on = ["--on", label] if remote else []
@@ -94,7 +94,8 @@ class Soak:
         for i in range(n):
             self.shed("kill", full(i))
         for i in range(n):
-            exited = lambda: json.loads(self.shed("--json", "get", full(i)).stdout or "{}").get("state") == "exited"
+            flow = lambda: json.loads(self.shed("--json", "get", full(i)).stdout or "{}").get("flow", {}).get("state")
+            exited = lambda: flow() in ("exited", "gone")
             if self.shed("get", full(i)).returncode == 0 and self.until(exited, 10) is None:
                 stuck += 1
             self.shed("rm", full(i))
