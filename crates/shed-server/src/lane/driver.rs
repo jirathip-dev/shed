@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use shed_proto::{AcpUsage, ApprovalOption, Capabilities, Input, Usage};
+use shed_proto::{AcpUsage, ApprovalOption, Capabilities, Input, Tokens, Usage};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -39,6 +39,8 @@ pub(crate) enum Heard {
     TurnEnd {
         stop: String,
         error: Option<String>,
+        #[serde(default)]
+        tokens: Option<Tokens>,
         meta: Option<Map<String, Value>>,
     },
     Skipped(String),

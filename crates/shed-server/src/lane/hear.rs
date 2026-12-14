@@ -3,7 +3,7 @@ use super::transcript::clean;
 use super::writer::Out;
 use super::{Ask, Driver, Heard, Lane, Policy, Tool};
 use serde_json::{Map, Value};
-use shed_proto::{EventKind, Phase};
+use shed_proto::{EventKind, Phase, Tokens};
 
 impl Lane {
     pub(super) async fn hear(
@@ -68,12 +68,17 @@ impl Lane {
             Heard::Quota(usage) => self.emit(EventKind::Quota(usage)),
             Heard::Limit(resets) => self.limited(resets),
             Heard::Ask(ask) => return self.ask(ask, driver).await,
-            Heard::TurnEnd { stop, error, meta } => {
+            Heard::TurnEnd {
+                stop,
+                error,
+                tokens,
+                meta,
+            } => {
                 self.turns = self.turns.saturating_sub(1);
                 self.awaits = self.awaits.filter(|p| *p == Phase::Ready);
                 match error {
                     Some(why) => return self.fail(why, driver),
-                    None => self.turn_end(stop, meta.as_ref()),
+                    None => self.turn_end(stop, tokens, meta.as_ref()),
                 }
             }
             Heard::Skipped(why) => {
@@ -90,12 +95,17 @@ impl Lane {
         Ok(())
     }
 
-    pub(super) fn turn_end(&mut self, stop_reason: String, meta: Option<&Map<String, Value>>) {
+    pub(super) fn turn_end(
+        &mut self,
+        stop_reason: String,
+        tokens: Option<Tokens>,
+        meta: Option<&Map<String, Value>>,
+    ) {
         self.auth_checked = 0;
         let text = std::mem::take(&mut self.reply);
         let limited = self.rules.limit_hit(&text).map(|(_, at)| at);
         let stop = stop_reason.clone();
-        let tokens = meta.and_then(|m| self.rules.tokens(m));
+        let tokens = tokens.or_else(|| meta.and_then(|m| self.rules.tokens(m)));
         if let Some(turn) = tokens {
             let total = self.tokens.map_or(turn, |(_, t)| t.plus(turn));
             self.tokens = Some((turn, total));

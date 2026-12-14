@@ -9,12 +9,12 @@ use agent_client_protocol::v1::schema::{
     SelectedPermissionOutcome, SessionConfigKind as Kind, SessionConfigOption,
     SessionConfigOptionCategory as Category, SessionConfigSelectOption,
     SessionConfigSelectOptions as Choices, SessionMode, SessionModeState, SessionNotification,
-    SessionUpdate, ToolCallUpdate,
+    SessionUpdate, ToolCallUpdate, Usage as PromptUsage,
 };
 use agent_client_protocol::{Agent, JsonRpcMessage as _};
 use serde::Serialize;
 use serde_json::Value;
-use shed_proto::ApprovalOption;
+use shed_proto::{ApprovalOption, Tokens};
 
 pub fn mcp_servers(entries: &[Value]) -> Result<Vec<McpServer>, String> {
     let parse = |(i, e): (usize, &Value)| {
@@ -117,6 +117,16 @@ fn exit_code(call: &ToolCallUpdate) -> Option<i32> {
     code.and_then(|c| i32::try_from(c).ok())
 }
 
+fn turn_tokens(usage: &PromptUsage) -> Option<Tokens> {
+    let tokens = Tokens {
+        input: usage.input_tokens,
+        cache_read: usage.cached_read_tokens.unwrap_or_default(),
+        cache_write: usage.cached_write_tokens.unwrap_or_default(),
+        output: usage.output_tokens,
+    };
+    (tokens != Tokens::default()).then_some(tokens)
+}
+
 impl Acp {
     pub(super) fn hear(&mut self, m: FromAgent) -> Option<Heard> {
         Some(match m {
@@ -127,11 +137,13 @@ impl Acp {
                 Err(e) => Heard::TurnEnd {
                     stop: String::new(),
                     error: Some(e.message),
+                    tokens: None,
                     meta: None,
                 },
                 Ok(r) => Heard::TurnEnd {
                     stop: wire(&r.stop_reason),
                     error: None,
+                    tokens: r.usage.as_ref().and_then(turn_tokens),
                     meta: r.meta,
                 },
             },

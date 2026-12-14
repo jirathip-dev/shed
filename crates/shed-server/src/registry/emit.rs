@@ -453,4 +453,77 @@ mod tests {
         lane.kill(Duration::ZERO).unwrap();
         fs::remove_dir_all(reg.path.parent().unwrap()).ok();
     }
+
+    #[tokio::test]
+    async fn config_dir_account_without_cost_records_daily_rollup_without_double_counting() {
+        let record = "id = \"plan-acp\"\nagent = \"plan-acp\"\nconfig_dir_var = \"PLAN_HOME\"\n";
+        let path = dir("spend-plan-daily").join("state.json");
+        let mut reg = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
+        fs::create_dir_all(&reg.providers).unwrap();
+        fs::write(reg.providers.join("plan-acp.toml"), record).unwrap();
+        let store = Store::beside(&path);
+        let catalog = crate::providers::Catalog::load(&reg.providers).0;
+        let provider = catalog.by_id("plan-acp").unwrap();
+        let add = AccountAdd {
+            provider: "plan-acp".into(),
+            name: "work".into(),
+            folder: None,
+            token_file: None,
+            machine: None,
+        };
+        store.add(provider, &add).unwrap();
+        let lane = sleeper(&mut reg, "lane-work");
+        let entry = reg.entries.get_mut("lane-work").unwrap();
+        (entry.info.acp, entry.info.account) = (Some("plan-acp".into()), Some("work".into()));
+        let emit_usage = |reg: &mut Registry, used: u64, total: Option<Tokens>| {
+            reg.emit(EmitParams {
+                name: "lane-work".into(),
+                kind: EventKind::Usage(AcpUsage {
+                    used,
+                    size: 1_048_576,
+                    cost: None,
+                    turn: total,
+                    total,
+                }),
+                replay: false,
+            })
+            .unwrap();
+        };
+        let t1 = Tokens {
+            input: 1_200,
+            cache_read: 48_000,
+            cache_write: 0,
+            output: 800,
+        };
+        let t2 = Tokens {
+            input: 1_500,
+            cache_read: 48_500,
+            cache_write: 100,
+            output: 900,
+        };
+        emit_usage(&mut reg, 50_000, None);
+        emit_usage(&mut reg, 50_000, Some(t1));
+        emit_usage(&mut reg, 60_000, Some(t1));
+        emit_usage(&mut reg, 60_000, Some(t2));
+        let today = shed_accounts::check::today();
+        let days = store.days(&shed_proto::UsageParams {
+            from: today.clone(),
+            to: today.clone(),
+            account: Some("work".into()),
+            agent: Some("plan-acp".into()),
+        });
+        assert_eq!(
+            serde_json::to_value(days).unwrap(),
+            json!([{
+                "day": today,
+                "provider": "plan-acp",
+                "account": "work",
+                "agent": "plan-acp",
+                "tokens": {"input": 1_500, "cache_read": 48_500, "cache_write": 100, "output": 900},
+                "cost": "unknown"
+            }])
+        );
+        lane.kill(Duration::ZERO).unwrap();
+        fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
 }

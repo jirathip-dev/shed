@@ -1,6 +1,7 @@
 mod judge;
 mod limit;
 mod permission;
+mod usage;
 mod watchdog;
 
 use std::collections::BTreeSet;
@@ -35,6 +36,16 @@ fn below(pid: i32) -> Vec<i32> {
     tree.iter().map(|p| p.pid).filter(|&p| p != pid).collect()
 }
 
+fn handshake(msg: &Value) -> Option<Value> {
+    let result = match msg["method"].as_str()? {
+        "initialize" => json!({"protocolVersion": 1,
+            "agentCapabilities": {"loadSession": true}, "authMethods": []}),
+        "session/new" => json!({"sessionId": "s"}),
+        _ => return None,
+    };
+    Some(json!({"id": msg["id"], "result": result}))
+}
+
 async fn scripted(stdio: tokio::io::DuplexStream, mut steps: Vec<Step>, pid: i32) {
     let (read, mut write) = tokio::io::split(stdio);
     let mut lines = BufReader::new(read).lines();
@@ -45,15 +56,10 @@ async fn scripted(stdio: tokio::io::DuplexStream, mut steps: Vec<Step>, pid: i32
     while let Ok(Some(line)) = lines.next_line().await {
         let msg: Value = serde_json::from_str(&line).unwrap();
         let mut sent = Vec::new();
-        match msg["method"].as_str() {
-            Some("initialize") => sent.push(json!({"id": msg["id"], "result": {
-                    "protocolVersion": 1, "agentCapabilities": {"loadSession": true},
-                    "authMethods": []}})),
-            Some("session/new") => {
-                sent.push(json!({"id": msg["id"], "result": {"sessionId": "s"}}));
-            }
-            Some("session/prompt") => {}
-            _ => continue,
+        if let Some(reply) = handshake(&msg) {
+            sent.push(reply);
+        } else if msg["method"] != "session/prompt" {
+            continue;
         }
         let prompt = msg["method"] == "session/prompt";
         let script = if prompt {

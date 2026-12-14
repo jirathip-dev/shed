@@ -33,3 +33,37 @@ fn claude_usage_from_its_probe_lines() {
     assert_eq!(c.read_usage("extra usage: in use", now), None);
     assert_eq!(c.read_usage("", now), None);
 }
+
+#[test]
+fn antigravity_usage_probe_sets_user_agent_and_reads_quota_or_permission_denied() {
+    let agy = record("antigravity-acp");
+    let probe = agy.usage.as_ref().expect("usage probe");
+    assert!(
+        probe.command.contains("User-Agent:")
+            && probe.command.contains("antigravity/acp/")
+            && probe.command.contains("--config -"),
+        "{}",
+        probe.command
+    );
+    let now = 1_796_000_000;
+    assert_eq!(
+        agy.read_usage("quota window: 52% used, resets 2026-12-13T10:33:03Z\n", now),
+        Some(Usage {
+            windows: vec![Window {
+                id: "quota".to_owned(),
+                used_pct: 52,
+                resets_at: Some(1_797_157_983),
+            }],
+            read_at: now,
+            extra: None,
+        })
+    );
+    assert_eq!(
+        agy.read_usage("usage: not read (PERMISSION_DENIED)\n", now),
+        None
+    );
+    assert_eq!(
+        agy.read_usage("usage: not exposed (no project in acp_token.json)\n", now),
+        None
+    );
+}

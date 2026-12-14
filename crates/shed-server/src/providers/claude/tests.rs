@@ -33,8 +33,8 @@ pub(super) fn show(heard: &Heard, provider: &Provider) -> String {
         Heard::Usage(u) => format!("usage {}", serde_json::to_string(u).unwrap_or_default()),
         Heard::Limit(at) => format!("limit {at:?}"),
         Heard::Quota(u) => format!("quota {:?} {:?}", u.windows, u.extra),
-        Heard::TurnEnd { stop, error, meta } => {
-            let tokens = meta.as_ref().and_then(|m| provider.tokens(m));
+        Heard::TurnEnd { stop, error, tokens, meta } => {
+            let tokens = tokens.or_else(|| meta.as_ref().and_then(|m| provider.tokens(m)));
             format!("end {stop} {error:?} {tokens:?}")
         }
         Heard::Ask(_) | Heard::Skipped(_) | Heard::Note(_) => "other".to_owned(),

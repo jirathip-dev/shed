@@ -153,7 +153,7 @@ impl Claude {
         });
         let stop = line["stop_reason"].as_str().unwrap_or("end_turn").to_owned();
         let meta = meta.as_object().cloned();
-        let end = Heard::TurnEnd { stop, error, meta };
+        let end = Heard::TurnEnd { stop, error, tokens: None, meta };
         usage.map(|u| Heard::Usage(Some(u))).into_iter().chain([end]).collect()
     }
 }

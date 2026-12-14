@@ -15,8 +15,12 @@ a=$(printf 'data-urlencode = "%s=%s"\n' client_id "$(v client_id)" client_secret
   curl -sS --max-time 30 --config - "${u:-https://oauth2.googleapis.com/token}" 2>/dev/null |
   tr -d '\n' | sed -n 's/.*"access_token" *: *"\([^"]*\)".*/\1/p')
 [ -n "$a" ] || { echo 'usage: not read (the token did not refresh)'; exit 0; }
+os=$(uname -s | tr A-Z a-z)
+arch=$(uname -m)
+case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+ua="antigravity/acp/1.5.2 (aidev_client; os_type=$os; arch=$arch; host_path=shed/0; proxy_client=antigravity/sdk)"
 printf 'header = "Authorization: Bearer %s"\n' "$a" |
-  curl -sS --max-time 30 --config - -H 'Content-Type: application/json' -d "{\"project\":\"$p\"}" \
+  curl -sS --max-time 30 --config - -H 'Content-Type: application/json' -H "User-Agent: $ua" -d "{\"project\":\"$p\"}" \
     https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels 2>/dev/null |
   awk '
 { s = s $0 }

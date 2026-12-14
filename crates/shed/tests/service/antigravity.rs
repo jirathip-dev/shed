@@ -115,7 +115,11 @@ echo \"$*\" >> \"$GEMINI_HOME/curl-args\"\n\
 cat >> \"$GEMINI_HOME/curl-stdin\"\n\
 case \"$*\" in\n\
   *oauth2.example*) echo '{\"access_token\": \"ya29.fake\", \"expires_in\": 3599}' ;;\n\
-  *v1internal:fetchAvailableModels*) cat \"$GEMINI_HOME/models.json\" ;;\n\
+  *v1internal:fetchAvailableModels*)\n\
+    case \"$*\" in\n\
+      *'User-Agent: antigravity/acp/'*) cat \"$GEMINI_HOME/models.json\" ;;\n\
+      *) echo '{\"error\": {\"code\": 403, \"message\": \"The caller does not have permission\", \"status\": \"PERMISSION_DENIED\"}}' ;;\n\
+    esac ;;\n\
 esac\n";
 
 const TOKEN: &str = r#"{"client_id": "cid.apps.googleusercontent.com", "client_secret": "GOCSPX-fake",
@@ -174,12 +178,15 @@ fn antigravity_reads_its_fullest_model_quota_from_cloud_code_and_auto_ranks_by_i
     let args = std::fs::read_to_string(work.join("curl-args")).expect("curl ran");
     let stdin = std::fs::read_to_string(work.join("curl-stdin")).expect("curl read");
     assert!(
-        !args.contains("1//0gFAKErefresh") && !args.contains("ya29.fake"),
+        !args.contains("1//0gFAKErefresh")
+            && !args.contains("ya29.fake")
+            && !args.contains("GOCSPX-fake"),
         "{args}"
     );
     assert!(
         stdin.contains("refresh_token=1//0gFAKErefresh")
             && stdin.contains("Authorization: Bearer ya29.fake")
+            && args.contains("User-Agent: antigravity/acp/")
             && args.contains(r#"{"project":"fake-project-1"}"#),
         "{stdin}{args}"
     );
@@ -235,5 +242,57 @@ fn an_antigravity_account_without_readable_usage_shows_none_and_says_why() {
             "{P}/bare  signed_in  -    -  {line} not exposed (no project in acp_token.json)\n"
         )),
         "{ls}"
+    );
+}
+
+#[test]
+fn antigravity_acp_session_records_daily_account_usage_rollup_with_unknown_cost() {
+    let home = temp_dir("antigravity-rollup");
+    let h = home.to_str().expect("utf-8");
+    let _server = Server::with_env(&home, "3600", &[("HOME", h)]);
+    agents(&home, &[]);
+    signed_in(&home, "work", TOKEN, None);
+    run(
+        &home,
+        &["run", "--acp", P, "--account", "work", "--name", "lane"],
+    );
+    let socket = shed_server::Paths::in_dir(&home).socket;
+    crate::common::eventually("acp ready", || {
+        let mut c = shed_client::Conn::connect(&socket).expect("connect");
+        let info: shed_server::proto::TerminalInfo = c
+            .call(shed_server::proto::Method::Get, &json!({"name": "lane"}))
+            .expect("get");
+        info.session.is_some()
+    });
+    run(&home, &["send", "lane", "hi\n"]);
+    let mut rows: Vec<Value> = Vec::new();
+    crate::common::eventually("account.usage rollup", || {
+        let mut c = shed_client::Conn::connect(&socket).expect("connect");
+        rows = c
+            .call(
+                shed_server::proto::Method::AccountUsage,
+                &json!({"from": "2000-01-01", "to": "2099-12-31", "agent": P}),
+            )
+            .expect("account.usage");
+        !rows.is_empty()
+    });
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let row = rows.first().expect("row");
+    assert_eq!(
+        (
+            &row["provider"],
+            &row["account"],
+            &row["agent"],
+            &row["tokens"],
+            &row["cost"]
+        ),
+        (
+            &json!(P),
+            &json!("work"),
+            &json!(P),
+            &json!({"input": 1200, "cache_read": 48000, "cache_write": 0, "output": 800}),
+            &json!("unknown")
+        ),
+        "{row}"
     );
 }

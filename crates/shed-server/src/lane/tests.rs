@@ -95,6 +95,7 @@ fn end(output: u64) -> Step {
     Step::Hear(Heard::TurnEnd {
         stop: "end_turn".into(),
         error: None,
+        tokens: None,
         meta: meta.as_object().cloned(),
     })
 }
