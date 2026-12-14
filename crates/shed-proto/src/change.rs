@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{AccountState, LinkState};
+use crate::flow::{Link, account::State as AccountFlow};
 
 /// One server-wide change; it names what changed and never carries a token, key or secret value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,17 +17,17 @@ pub enum Change {
         provider: String,
         /// The account's name.
         name: String,
-        /// Its state.
-        state: AccountState,
+        /// Its flow state.
+        state: AccountFlow,
     },
-    /// An account's state changed: signed in or out, ready, limited or drifted.
+    /// An account's flow state changed: `signed_out`, `signed_in`, `at_limit` or `switched`.
     AccountState {
         /// The record's `agent` name.
         provider: String,
         /// The account's name.
         name: String,
-        /// Its new state.
-        state: AccountState,
+        /// Its new flow state.
+        state: AccountFlow,
     },
     /// An account went.
     AccountRemoved {
@@ -40,15 +40,15 @@ pub enum Change {
     LinkAdded {
         /// The machine.
         machine: String,
-        /// Its link's state.
-        state: LinkState,
+        /// Its link's flow state.
+        state: Link,
     },
-    /// A link went up, down or reconnecting.
+    /// A link's flow state changed: `down`, `reconnecting`, `up`, `slow` or `hung`.
     LinkState {
         /// The machine.
         machine: String,
-        /// Its link's new state.
-        state: LinkState,
+        /// Its link's new flow state.
+        state: Link,
     },
     /// A machine's link was removed.
     LinkRemoved {

@@ -5,7 +5,7 @@ use shed_core::runner::ExitStatus;
 use shed_proto::flow::FlowReport;
 use shed_proto::flow::terminal::{Action, Fact, Terminal as Table};
 use shed_proto::flow::{FlowName, Life, Owner, Step, Table as _};
-use shed_proto::{ErrorCode, EventKind, RpcError, State, TerminalInfo};
+use shed_proto::{ErrorCode, EventKind, RpcError, TerminalInfo};
 use std::io::Write as _;
 use std::sync::Arc;
 
@@ -64,11 +64,6 @@ impl Entry {
         if step.to == step.from {
             return None;
         }
-        self.info.state = if live(step.to) {
-            State::Running
-        } else {
-            State::Exited
-        };
         Some(EventKind::Flow {
             flow: FlowName::Terminal,
             id: self.info.id.clone(),

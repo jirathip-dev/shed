@@ -38,7 +38,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::fs;
 
-    use shed_proto::{AccountAdd, AccountState, UsageProbe, WindowRead};
+    use shed_proto::flow::account::State;
+    use shed_proto::{AccountAdd, UsageProbe, WindowRead};
 
     use super::limit;
     use crate::check::{stale, status};
@@ -86,8 +87,8 @@ mod tests {
             .await
             .expect("status");
         assert_eq!(
-            (read.state, read.limited_until),
-            (AccountState::Ready, None)
+            (read.flow.as_ref().map(|f| f.state), read.limited_until),
+            (Some(State::SignedIn), None)
         );
         let at = read.checked_at.expect("checked");
         assert!(!stale(&p, &read, at) && stale(&p, &read, at + 300));

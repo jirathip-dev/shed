@@ -3,13 +3,17 @@ use std::path::PathBuf;
 
 use serde_json::{Value, to_value};
 use shed_proto::flow::{Flow, Life};
-use shed_proto::{Parent, Reported, Resources, RunParams, State, Target, TerminalInfo};
+use shed_proto::{Parent, Reported, Resources, RunParams, Target, TerminalInfo};
 
-pub(crate) fn info(state: State) -> TerminalInfo {
-    let (life, row) = match state {
-        State::Running => (Life::Running, "T4"),
-        State::Exited => (Life::Gone, "T26"),
+pub(crate) fn info(state: Life) -> TerminalInfo {
+    let row = match state {
+        Life::Running => "T4",
+        _ => "T26",
     };
+    let running = matches!(
+        state,
+        Life::Starting | Life::Running | Life::Asleep | Life::Done
+    );
     TerminalInfo {
         name: "build".into(),
         id: "lane-7".into(),
@@ -17,19 +21,18 @@ pub(crate) fn info(state: State) -> TerminalInfo {
         cwd: PathBuf::from("/home/user/project"),
         cmd: vec!["make".into(), "test".into()],
         keep: true,
-        state,
         flow: Flow {
-            state: life,
+            state,
             since: 1_765_432_100,
             row: row.into(),
             stuck: None,
         },
-        exit: (state == State::Exited).then_some(0),
-        pid: (state == State::Running).then_some(4242),
+        exit: (!running).then_some(0),
+        pid: running.then_some(4242),
         reported: None,
         records: Vec::new(),
         idle_after: None,
-        resources: (state == State::Running).then_some(RESOURCES),
+        resources: running.then_some(RESOURCES),
         acp: None,
         session: None,
         parent: Some(lead()),
@@ -77,7 +80,7 @@ pub(crate) fn run_params() -> Value {
         name: Some("build".into()),
         id: Some("lane-7".into()),
         replace: true,
-        labels: info(State::Running).labels,
+        labels: info(Life::Running).labels,
         cwd: PathBuf::from("/home/user/project"),
         keep: true,
         idle_after: None,
@@ -107,9 +110,9 @@ pub(crate) fn run_params() -> Value {
 }
 
 pub(crate) fn running() -> Value {
-    to_value(info(State::Running)).unwrap()
+    to_value(info(Life::Running)).unwrap()
 }
 
 pub(crate) fn exited() -> Value {
-    to_value(info(State::Exited)).unwrap()
+    to_value(info(Life::Gone)).unwrap()
 }

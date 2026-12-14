@@ -26,6 +26,8 @@ pub(super) struct StateFile {
 pub(super) struct Saved {
     #[serde(flatten)]
     pub(super) info: TerminalInfo,
+    #[serde(default, skip_serializing)]
+    pub(super) state: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) leader: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -173,6 +175,7 @@ impl Entry {
         };
         Saved {
             info,
+            state: None,
             leader: self.leader,
             recipe: self.recipe.clone(),
             was: self.was.clone(),

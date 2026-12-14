@@ -3,7 +3,7 @@
   "info": {
     "title": "shed",
     "version": "0.2.5",
-    "x-protocol": 11
+    "x-protocol": 12
   },
   "methods": [
     {
@@ -673,7 +673,7 @@
     },
     {
       "name": "changes",
-      "description": "Stream server-wide changes: accounts added, removed or changing state, links added, removed, up, down or reconnecting, and secrets set or removed, each one line by name only, never a token, key or secret value. After the response the server writes one change per line as it happens, and never closes the connection; closing it unsubscribes. Nothing is replayed: read `account.ls`, `machine.links` and `secret.ls` once after subscribing. Account states are checked after each `account.*` call and once a minute. A client more than 1,024 changes behind gets `{\"jsonrpc\":\"2.0\",\"method\":\"lagged\"}` and the connection is closed; it subscribes again and reads the lists again. A connection that sent `heartbeat` gets `{\"jsonrpc\":\"2.0\",\"method\":\"heartbeat\"}` lines when idle.",
+      "description": "Stream server-wide changes: accounts added, removed or changing flow state, links added, removed or changing flow state (`down`, `reconnecting`, `up`, `slow`, `hung`), and secrets set or removed, each one line by name only, never a token, key or secret value. After the response the server writes one change per line as it happens, and never closes the connection; closing it unsubscribes. Nothing is replayed: read `account.ls`, `machine.ls` and `secret.ls` once after subscribing. Account states are checked after each `account.*` call and once a minute. A client more than 1,024 changes behind gets `{\"jsonrpc\":\"2.0\",\"method\":\"lagged\"}` and the connection is closed; it subscribes again and reads the lists again. A connection that sent `heartbeat` gets `{\"jsonrpc\":\"2.0\",\"method\":\"heartbeat\"}` lines when idle.",
       "paramStructure": "by-name",
       "params": [],
       "result": {
@@ -1862,7 +1862,7 @@
     },
     {
       "name": "flow.report",
-      "description": "Each flow's table as it ran beside today's code (#309): its mode, the subjects it tracks, how often each row fired, the facts it never took, the `never` rows that fired and the `stuck` reasons, all kept in `flow-counts.json` since they were first kept; and the lines of `flow-shadow.jsonl` from `since` on (default the last 7 days), by class: `state` when the table and today's code showed different states for more than 2 s, `action` when the table's row would have acted and today's code did not. `machine` asks that machine, over its held link.",
+      "description": "Each flow's table counts (#309): its mode, the subjects it tracks, how often each row fired, the facts it never took, the `never` rows that fired and the `stuck` reasons, all kept in `flow-counts.json` since they were first kept. `machine` asks that machine, over its held link.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -1875,7 +1875,7 @@
             ],
             "format": "uint64",
             "minimum": 0,
-            "description": "Disagreements from this time on, unix seconds; default the last 7 days."
+            "description": "Kept for older callers, unix seconds; default the last 7 days."
           }
         },
         {
@@ -2383,21 +2383,6 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/Empty"
-        }
-      }
-    },
-    {
-      "name": "machine.links",
-      "description": "Each configured machine's held link: `up`, `reconnecting` or `down`, since when, why it is down, and `down_since`, when it last left `up` (or was first tried; a retry does not move it); once up, the shed there (`hello`) and the machine's `os`, `arch` and `home`. A request naming `<machine>/<name>` (`get`, `read`, `send`, `keys`, `kill`, `rm`, `state`, `acp.model`, `terminal.procs`, `wait`; `run` with `machine`, ACP ones bridged by that server) goes over the link; `ls` and `events` include every machine, their names so prefixed. `machine.ls` shows the same links with each machine's flow; this method stays for one protocol window.",
-      "paramStructure": "by-name",
-      "params": [],
-      "result": {
-        "name": "result",
-        "schema": {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/components/schemas/Link"
-          }
         }
       }
     },
@@ -2994,7 +2979,7 @@
               "string",
               "null"
             ],
-            "description": "Start it on this machine, over its held link (`machine.links`)."
+            "description": "Start it on this machine, over its held link (`machine.ls`)."
           }
         },
         {
@@ -3113,7 +3098,7 @@
     },
     {
       "name": "script",
-      "description": "Run a program in shed's JavaScript subset (the body of an async function, at most 256 KiB) beside the terminals: `shed.<method>(params)` calls a method by its wire name through the same path a request takes, and what the program returns is `result`. A read (`ls`, `get`, `read`, `wait`, `machine.stats`, `machine.links`, `agents`, `agents.match`, `rpc.discover`, `sessions.ls`, `doctor`, `terminal.procs`) is called as it is; any other method that acts is first shown to the guard of `[script]` in the server's config file (one process for the run, one JSON line each way per call, or with `guard_per = \"call\"` a process per call), and with none configured it is refused; streams, a person's input and the connection's own methods are refused (`NOT_IN_SCRIPT`). `caller` goes to the guard unchanged. Steps, live memory, calls, logs and the deadline (`timeout`, 60 s, at most 600) bound a run. The reply is `{result, logs, calls, acting, ms}` or, when the program failed, `{error, …}`; `acting` lists every guarded call with its params and its result or error. With `check` it is parsed and compiled only. Closing the connection cancels the calls in flight; `machine` runs it there, over the held link.",
+      "description": "Run a program in shed's JavaScript subset (the body of an async function, at most 256 KiB) beside the terminals: `shed.<method>(params)` calls a method by its wire name through the same path a request takes, and what the program returns is `result`. A read (`ls`, `get`, `read`, `wait`, `machine.stats`, `machine.ls`, `agents`, `agents.match`, `rpc.discover`, `sessions.ls`, `doctor`, `terminal.procs`) is called as it is; any other method that acts is first shown to the guard of `[script]` in the server's config file (one process for the run, one JSON line each way per call, or with `guard_per = \"call\"` a process per call), and with none configured it is refused; streams, a person's input and the connection's own methods are refused (`NOT_IN_SCRIPT`). `caller` goes to the guard unchanged. Steps, live memory, calls, logs and the deadline (`timeout`, 60 s, at most 600) bound a run. The reply is `{result, logs, calls, acting, ms}` or, when the program failed, `{error, …}`; `acting` lists every guarded call with its params and its result or error. With `check` it is parsed and compiled only. Closing the connection cancels the calls in flight; `machine` runs it there, over the held link.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -3945,10 +3930,6 @@
             "description": "An adopted folder, linked in: `account.rm` removes the link, never the folder.",
             "default": false
           },
-          "state": {
-            "$ref": "#/components/schemas/AccountState",
-            "description": "Signed out, ready, limited or drifted."
-          },
           "flow": {
             "anyOf": [
               {
@@ -3999,7 +3980,7 @@
             ],
             "format": "uint64",
             "minimum": 0,
-            "description": "While `state` is `limited`: when the limit ends."
+            "description": "While `flow.state` is `at_limit` or `switched`: when the limit ends."
           },
           "usage": {
             "anyOf": [
@@ -4069,7 +4050,7 @@
           },
           "preferred": {
             "type": "boolean",
-            "description": "`auto` picks it first while it is ready (`account.use`)."
+            "description": "`auto` picks it first while it is signed in (`account.use`)."
           },
           "ends": {
             "anyOf": [
@@ -4085,35 +4066,9 @@
         },
         "required": [
           "provider",
-          "name",
-          "state"
+          "name"
         ],
         "description": "An account: a provider's login in a config folder shed keeps, and what shed last read of it."
-      },
-      "AccountState": {
-        "oneOf": [
-          {
-            "type": "string",
-            "const": "signed-out",
-            "description": "Neither signed in nor holding a token."
-          },
-          {
-            "type": "string",
-            "const": "ready",
-            "description": "The status command says signed in, or it has a token."
-          },
-          {
-            "type": "string",
-            "const": "limited",
-            "description": "It hit a limit."
-          },
-          {
-            "type": "string",
-            "const": "drifted",
-            "description": "Its keychain item and credentials file hold different logins."
-          }
-        ],
-        "description": "An account's state."
       },
       "Flow": {
         "type": "object",
@@ -5096,7 +5051,7 @@
             "items": {
               "type": "string"
             },
-            "description": "paths under `setup_files` the agent writes itself (Claude: `skills/synced`, `plugins/synced`, `plugins/store`, `plugins/.last_inuse_sweep`); a `setup_files` folder holding only these is no setup",
+            "description": "paths under `setup_files` the agent writes itself (Claude: `<setup>/skills/synced`, `<setup>/plugins/synced`, `<setup>/plugins/store`, `<setup>/plugins/.last_inuse_sweep`); a `setup_files` folder holding only these is no setup",
             "default": []
           },
           "stale_lock": {
@@ -6426,10 +6381,6 @@
             "type": "boolean",
             "description": "Comes back as a shell after a server restart."
           },
-          "state": {
-            "$ref": "#/components/schemas/State2",
-            "description": "Running or exited: `running` while `flow.state` is `starting`, `running`, `asleep` or `done`."
-          },
           "flow": {
             "$ref": "#/components/schemas/Flow2",
             "description": "Its place in the terminal flow: `starting`, `running`, `asleep`, `done`, `exited` or `gone`, since when, by which row.",
@@ -6563,31 +6514,15 @@
           "labels",
           "cwd",
           "cmd",
-          "keep",
-          "state"
+          "keep"
         ],
-        "description": "A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `id` is its run's id; `flow` is its place in the\nterminal flow (`starting`, `running`, `asleep`, `done`, `exited` while shed ends what the program left, `gone` once\nnothing of it runs) with `since`, `row` and `stuck` while a row gave up; `state` is `running` or `exited`; `exit` is the\nexit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;\n`pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC\n7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, or `stuck` while the program has left\ninput unread for over a second (`send`, `keys` and `acp.model` then fail, their input queued); `records` are\nits OSC 7501 reports with an `id`, one per id; `idle_after` is set when the `idle` fallback is on;\n`resources` is the process tree's memory (MiB) and CPU (percent of one core) at the last sample, while\nrunning; an ACP terminal's `session` is its agent session (`id`, for `run`'s `resume`; the current `model`\nand the `models`, `[id, name]`; `run`'s `mcp_servers` with each env and header value as `***`; the agent's\nslash `commands`, `[name, description, hint]`; its last `usage`: `used` and `size` of the context window in\ntokens, and the `cost` when sent); `parent` names the terminal that started it (absent without one), with\n`outlive` and `notify` as `run` set them; `redacted` (a login's terminal) means `read`, `screen.watch`,\n`wait`'s `output` and its events show its text with anything like a token as `[redacted]`, and `attach` is refused;\n`account` is the account it runs on."
-      },
-      "State2": {
-        "oneOf": [
-          {
-            "type": "string",
-            "const": "running",
-            "description": "The program runs."
-          },
-          {
-            "type": "string",
-            "const": "exited",
-            "description": "The program has exited, or was lost in a server restart."
-          }
-        ],
-        "description": "Whether a terminal's program runs."
+        "description": "A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `id` is its run's id; `flow` is its place in the\nterminal flow (`starting`, `running`, `asleep`, `done`, `exited` while shed ends what the program left, `gone` once\nnothing of it runs) with `since`, `row` and `stuck` while a row gave up; `exit` is the\nexit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;\n`pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC\n7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, or `stuck` while the program has left\ninput unread for over a second (`send`, `keys` and `acp.model` then fail, their input queued); `records` are\nits OSC 7501 reports with an `id`, one per id; `idle_after` is set when the `idle` fallback is on;\n`resources` is the process tree's memory (MiB) and CPU (percent of one core) at the last sample, while\nrunning; an ACP terminal's `session` is its agent session (`id`, for `run`'s `resume`; the current `model`\nand the `models`, `[id, name]`; `run`'s `mcp_servers` with each env and header value as `***`; the agent's\nslash `commands`, `[name, description, hint]`; its last `usage`: `used` and `size` of the context window in\ntokens, and the `cost` when sent); `parent` names the terminal that started it (absent without one), with\n`outlive` and `notify` as `run` set them; `redacted` (a login's terminal) means `read`, `screen.watch`,\n`wait`'s `output` and its events show its text with anything like a token as `[redacted]`, and `attach` is refused;\n`account` is the account it runs on."
       },
       "Flow2": {
         "type": "object",
         "properties": {
           "state": {
-            "$ref": "#/components/schemas/State3",
+            "$ref": "#/components/schemas/State2",
             "description": "Its state."
           },
           "since": {
@@ -6619,7 +6554,7 @@
         ],
         "description": "A subject's place in its flow, as every listing shows it."
       },
-      "State3": {
+      "State2": {
         "oneOf": [
           {
             "type": "string",
@@ -7121,8 +7056,8 @@
                 "description": "The account's name."
               },
               "state": {
-                "$ref": "#/components/schemas/AccountState",
-                "description": "Its state."
+                "$ref": "#/components/schemas/State",
+                "description": "Its flow state."
               }
             },
             "required": [
@@ -7149,8 +7084,8 @@
                 "description": "The account's name."
               },
               "state": {
-                "$ref": "#/components/schemas/AccountState",
-                "description": "Its new state."
+                "$ref": "#/components/schemas/State",
+                "description": "Its new flow state."
               }
             },
             "required": [
@@ -7159,7 +7094,7 @@
               "name",
               "state"
             ],
-            "description": "An account's state changed: signed in or out, ready, limited or drifted."
+            "description": "An account's flow state changed: `signed_out`, `signed_in`, `at_limit` or `switched`."
           },
           {
             "type": "object",
@@ -7196,8 +7131,8 @@
                 "description": "The machine."
               },
               "state": {
-                "$ref": "#/components/schemas/LinkState",
-                "description": "Its link's state."
+                "$ref": "#/components/schemas/State3",
+                "description": "Its link's flow state."
               }
             },
             "required": [
@@ -7219,8 +7154,8 @@
                 "description": "The machine."
               },
               "state": {
-                "$ref": "#/components/schemas/LinkState",
-                "description": "Its link's new state."
+                "$ref": "#/components/schemas/State3",
+                "description": "Its link's new flow state."
               }
             },
             "required": [
@@ -7228,7 +7163,7 @@
               "machine",
               "state"
             ],
-            "description": "A link went up, down or reconnecting."
+            "description": "A link's flow state changed: `down`, `reconnecting`, `up`, `slow` or `hung`."
           },
           {
             "type": "object",
@@ -7287,25 +7222,35 @@
         ],
         "description": "One server-wide change; it names what changed and never carries a token, key or secret value."
       },
-      "LinkState": {
+      "State3": {
         "oneOf": [
           {
             "type": "string",
-            "const": "up",
-            "description": "Connected."
+            "const": "down",
+            "description": "`down`"
           },
           {
             "type": "string",
             "const": "reconnecting",
-            "description": "Dropped or silent; dialed again."
+            "description": "`reconnecting`"
           },
           {
             "type": "string",
-            "const": "down",
-            "description": "Never connected, refused (another version), or three dials failed; dialed every 60 s."
+            "const": "up",
+            "description": "`up`"
+          },
+          {
+            "type": "string",
+            "const": "slow",
+            "description": "`slow`"
+          },
+          {
+            "type": "string",
+            "const": "hung",
+            "description": "`hung`"
           }
         ],
-        "description": "A held link's state."
+        "description": "A state of the link flow; the wire value is its name."
       },
       "FindResult": {
         "type": "object",
@@ -8578,7 +8523,7 @@
             "type": "integer",
             "format": "uint64",
             "minimum": 0,
-            "description": "Disagreements from this time on, unix seconds."
+            "description": "Echoed window start, unix seconds."
           },
           "flows": {
             "type": "array",
@@ -8645,14 +8590,6 @@
               "minimum": 0
             },
             "description": "`stuck` reasons, to times."
-          },
-          "disagreements": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Class2"
-            },
-            "description": "The shadow lines, by class.",
-            "default": []
           }
         },
         "required": [
@@ -8664,14 +8601,14 @@
           "unexpected",
           "stuck"
         ],
-        "description": "One flow in a [`Report`]: its counts since they were first kept, and its disagreements since `since`."
+        "description": "One flow in a [`Report`]: its counts since they were first kept."
       },
       "Mode": {
         "oneOf": [
           {
             "type": "string",
             "const": "shadow",
-            "description": "Facts step the table, no action runs, and today's code is compared."
+            "description": "Facts step the table, no action runs."
           },
           {
             "type": "string",
@@ -8680,75 +8617,6 @@
           }
         ],
         "description": "Whether a flow's table only watches today's code or drives."
-      },
-      "Class2": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/Differs",
-            "description": "How they differ."
-          },
-          "row": {
-            "type": "string",
-            "description": "The table's row."
-          },
-          "table": {
-            "type": "string",
-            "description": "The table's state or action."
-          },
-          "code": {
-            "type": "string",
-            "description": "What today's code showed or did."
-          },
-          "count": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "How many lines."
-          },
-          "first": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "The first line's time."
-          },
-          "last": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "The last line's time."
-          },
-          "sample": {
-            "type": "string",
-            "description": "One subject it was seen on."
-          }
-        },
-        "required": [
-          "kind",
-          "row",
-          "table",
-          "code",
-          "count",
-          "first",
-          "last",
-          "sample"
-        ],
-        "description": "Shadow lines that differ the same way."
-      },
-      "Differs": {
-        "oneOf": [
-          {
-            "type": "string",
-            "const": "state",
-            "description": "They showed different states for more than 2 s."
-          },
-          {
-            "type": "string",
-            "const": "action",
-            "description": "The table's row would have acted and today's code did not."
-          }
-        ],
-        "description": "How the table and today's code differ."
       },
       "Handover": {
         "type": "object",
@@ -8932,94 +8800,46 @@
         ],
         "description": "Where a release is: `<releases>/<tag>/SHA256SUMS` and `<releases>/<tag>/<tool>-<arch>-<os>`."
       },
-      "Link": {
+      "MachineInfo": {
         "type": "object",
         "properties": {
-          "state": {
-            "$ref": "#/components/schemas/LinkState",
-            "description": "Up, reconnecting or down."
+          "name": {
+            "type": "string",
+            "description": "The name `--on` takes."
+          },
+          "target": {
+            "type": "string",
+            "description": "Its `ssh` target, `[user@]host`."
           },
           "flow": {
+            "$ref": "#/components/schemas/Flow3",
+            "description": "Its place in the machine flow: added, up, offline, draining, `key_changed` or removed."
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who last added or removed it: a caller's name, or `file` for a hand edit."
+          },
+          "link": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Flow3"
+                "$ref": "#/components/schemas/LinkInfo"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Its place in the link flow: down, reconnecting, up, slow or hung, since when and by which row."
-          },
-          "since": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "Since when, unix seconds."
-          },
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why it is not up: the cut's cause, the event stream's end or the last dial's error; cleared once up."
-          },
-          "down_since": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint64",
-            "minimum": 0,
-            "description": "When it last left `up` (or was first tried), unix seconds; a retry does not move it, `up` clears it."
-          },
-          "hello": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Hello"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The shed there, as its `hello` answered: version, build and protocol."
-          },
-          "os": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Its `uname -s`, lowercase: `darwin`, `linux`."
-          },
-          "arch": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Its `uname -m`: `arm64`, `x86_64`."
-          },
-          "home": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Its `HOME`."
-          },
-          "proxy": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint16",
-            "minimum": 0,
-            "maximum": 65535,
-            "description": "Its relay port, while the forward to this host's token proxy is up."
+            "description": "Its held link; none once removed or `key_changed`."
           }
         },
         "required": [
-          "state",
-          "since"
+          "name",
+          "target",
+          "flow"
         ],
-        "description": "One machine's held link, as `machine.links` reports it."
+        "description": "One row of `machine.ls`: a machine in the list, or one removed in the last 24 h."
       },
       "Flow3": {
         "type": "object",
@@ -9061,113 +8881,6 @@
         "oneOf": [
           {
             "type": "string",
-            "const": "down",
-            "description": "`down`"
-          },
-          {
-            "type": "string",
-            "const": "reconnecting",
-            "description": "`reconnecting`"
-          },
-          {
-            "type": "string",
-            "const": "up",
-            "description": "`up`"
-          },
-          {
-            "type": "string",
-            "const": "slow",
-            "description": "`slow`"
-          },
-          {
-            "type": "string",
-            "const": "hung",
-            "description": "`hung`"
-          }
-        ],
-        "description": "A state of the link flow; the wire value is its name."
-      },
-      "MachineInfo": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "The name `--on` takes."
-          },
-          "target": {
-            "type": "string",
-            "description": "Its `ssh` target, `[user@]host`."
-          },
-          "flow": {
-            "$ref": "#/components/schemas/Flow4",
-            "description": "Its place in the machine flow: added, up, offline, draining, `key_changed` or removed."
-          },
-          "by": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Who last added or removed it: a caller's name, or `file` for a hand edit."
-          },
-          "link": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LinkInfo"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Its held link; none once removed or `key_changed`."
-          }
-        },
-        "required": [
-          "name",
-          "target",
-          "flow"
-        ],
-        "description": "One row of `machine.ls`: a machine in the list, or one removed in the last 24 h."
-      },
-      "Flow4": {
-        "type": "object",
-        "properties": {
-          "state": {
-            "$ref": "#/components/schemas/State5",
-            "description": "Its state."
-          },
-          "since": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "When it entered `state`, unix seconds."
-          },
-          "row": {
-            "type": "string",
-            "description": "The row that put it there."
-          },
-          "stuck": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Stuck"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Set while an escalation stands; cleared when the state moves."
-          }
-        },
-        "required": [
-          "state",
-          "since",
-          "row"
-        ],
-        "description": "A subject's place in its flow, as every listing shows it."
-      },
-      "State5": {
-        "oneOf": [
-          {
-            "type": "string",
             "const": "removed",
             "description": "`removed`"
           },
@@ -9203,7 +8916,7 @@
         "type": "object",
         "properties": {
           "flow": {
-            "$ref": "#/components/schemas/Flow3",
+            "$ref": "#/components/schemas/Flow4",
             "description": "Its place in the link flow: down, reconnecting, up, slow or hung, since when and by which row."
           },
           "last_up": {
@@ -9269,6 +8982,42 @@
           "flow"
         ],
         "description": "One machine's held link, as `machine.ls` shows it."
+      },
+      "Flow4": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/State3",
+            "description": "Its state."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it entered `state`, unix seconds."
+          },
+          "row": {
+            "type": "string",
+            "description": "The row that put it there."
+          },
+          "stuck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stuck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an escalation stands; cleared when the state moves."
+          }
+        },
+        "required": [
+          "state",
+          "since",
+          "row"
+        ],
+        "description": "A subject's place in its flow, as every listing shows it."
       },
       "MachineStats": {
         "type": "object",
@@ -9663,10 +9412,6 @@
             "minimum": 0,
             "description": "When it was made."
           },
-          "state": {
-            "$ref": "#/components/schemas/KeyState",
-            "description": "Live, revoked or ended."
-          },
           "run": {
             "type": "string",
             "description": "The id of the run it was made for, on its machine's shed: facts about the key are matched by it."
@@ -9688,36 +9433,15 @@
           "terminal",
           "provider",
           "account",
-          "created",
-          "state"
+          "created"
         ],
         "description": "A per-run key of the token proxy; never the key itself."
-      },
-      "KeyState": {
-        "oneOf": [
-          {
-            "type": "string",
-            "const": "live",
-            "description": "It signs its run's calls."
-          },
-          {
-            "type": "string",
-            "const": "revoked",
-            "description": "`proxy.revoke` ended it."
-          },
-          {
-            "type": "string",
-            "const": "ended",
-            "description": "Its terminal exited, was killed or was removed."
-          }
-        ],
-        "description": "A per-run key's state."
       },
       "Flow5": {
         "type": "object",
         "properties": {
           "state": {
-            "$ref": "#/components/schemas/State6",
+            "$ref": "#/components/schemas/State5",
             "description": "Its state."
           },
           "since": {
@@ -9749,7 +9473,7 @@
         ],
         "description": "A subject's place in its flow, as every listing shows it."
       },
-      "State6": {
+      "State5": {
         "oneOf": [
           {
             "type": "string",

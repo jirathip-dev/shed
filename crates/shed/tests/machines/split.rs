@@ -5,7 +5,8 @@ use std::process::Command;
 
 use shed_client::{Calls as _, Shed};
 use shed_server::proto::{
-    ErrorCode, ExecParams, FileParams, LinkState, PROTOCOL, Proc, StatsParams, flow::Machine,
+    ErrorCode, ExecParams, FileParams, PROTOCOL, Proc, StatsParams,
+    flow::{Link, Machine},
 };
 
 use crate::common::{self, Server, temp_dir};
@@ -40,10 +41,11 @@ fn machine_add_links_file_mode_exec_env_procs_and_top_then_machine_rm() {
     );
     shed.machine_add("box", "user@box.example").expect("back");
     common::eventually("the link to box", || {
-        let link = &shed.links().expect("links")["box"];
-        link.state == LinkState::Up && link.home.is_some()
+        row("box")
+            .link
+            .is_some_and(|l| l.flow.state == Link::Up && l.home.is_some())
     });
-    let link = shed.links().expect("links").remove("box").expect("box");
+    let link = row("box").link.expect("box link");
     let uname = |flag| {
         let out = Command::new("uname").arg(flag).output().expect("uname");
         String::from_utf8(out.stdout)
@@ -51,7 +53,7 @@ fn machine_add_links_file_mode_exec_env_procs_and_top_then_machine_rm() {
             .trim()
             .to_owned()
     };
-    assert_eq!(link.down_since, None);
+    assert_eq!(link.last_up, None);
     assert_eq!(link.hello.map(|h| h.protocol), Some(PROTOCOL));
     assert_eq!(link.os, Some(uname("-s").to_lowercase()));
     assert_eq!(link.arch, Some(uname("-m")));
@@ -62,7 +64,6 @@ fn machine_add_links_file_mode_exec_env_procs_and_top_then_machine_rm() {
     }
     procs_and_top(&shed, &root);
     shed.machine_rm("box").expect("rm");
-    assert!(!shed.links().expect("links").contains_key("box"));
     let removed = row("box");
     assert_eq!(
         (removed.flow.state, removed.flow.row.as_str()),

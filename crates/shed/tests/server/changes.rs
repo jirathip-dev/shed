@@ -35,10 +35,11 @@ fn changes_stream_account_added_state_and_removed_by_name() {
 
     c.result("account.add", &name);
     let added =
-        json!({"kind": "account_added", "provider": "fake", "name": "c", "state": "signed-out"});
+        json!({"kind": "account_added", "provider": "fake", "name": "c", "state": "signed_out"});
     assert_eq!(stream.event(), added);
     c.result("account.status", &name);
-    let ready = json!({"kind": "account_state", "provider": "fake", "name": "c", "state": "ready"});
+    let ready =
+        json!({"kind": "account_state", "provider": "fake", "name": "c", "state": "signed_in"});
     assert_eq!(stream.event(), ready);
     c.result("account.rm", &name);
     let removed = json!({"kind": "account_removed", "provider": "fake", "name": "c"});

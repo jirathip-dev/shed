@@ -6,7 +6,7 @@ use crate::flows::Driven;
 use shed_core::{History, Report, Terminal};
 use shed_proto::flow::terminal::{Action, Fact};
 use shed_proto::flow::{Flow, FlowReport, Life};
-use shed_proto::{EventKind, Reported, State, TerminalInfo};
+use shed_proto::{EventKind, Reported, TerminalInfo};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -89,6 +89,7 @@ impl Revive {
     ) -> Entry {
         let Saved {
             mut info,
+            state,
             leader,
             recipe,
             was,
@@ -97,7 +98,7 @@ impl Revive {
             tools,
         } = saved;
         if info.flow.state == Life::Free {
-            let state = if info.state == State::Running {
+            let state = if state.as_deref() == Some("running") {
                 Life::Running
             } else {
                 Life::Gone

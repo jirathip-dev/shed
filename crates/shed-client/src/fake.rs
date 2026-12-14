@@ -16,7 +16,7 @@ use shed_proto::flow::{Flow, Life};
 use shed_proto::{
     ErrorCode, Event, EventKind, EventsParams, ExecParams, ExecResult, FileParams, Hello, Input,
     Line, LsParams, Method, ReadParams, ReadResult, Reported, Request, Response, RpcError, Run,
-    RunParams, ScreenUpdate, SendParams, State, StateParams, Target, TerminalInfo, WaitOutcome,
+    RunParams, ScreenUpdate, SendParams, StateParams, Target, TerminalInfo, WaitOutcome,
     WaitParams, WaitResult, WatchParams,
 };
 
@@ -279,7 +279,6 @@ impl World {
             cwd: params.cwd,
             cmd: params.cmd,
             keep: params.keep,
-            state: State::Running,
             flow: flow(Life::Running, "T4"),
             exit: None,
             pid: Some(self.pids),
@@ -398,7 +397,7 @@ impl World {
         kind: EventKind,
     ) -> Result<TerminalInfo, RpcError> {
         let terminal = self.terminal(name)?;
-        (terminal.state, terminal.exit, terminal.pid) = (State::Exited, exit, None);
+        (terminal.exit, terminal.pid) = (exit, None);
         terminal.flow = flow(Life::Gone, "T26");
         let info = terminal.clone();
         self.emit(name, kind);

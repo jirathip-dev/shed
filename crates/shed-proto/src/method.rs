@@ -1,9 +1,6 @@
 //! The methods and error codes, collected from `methods/*.md` and `errors/*.md`, and the `OpenRPC` document.
 
 #[cfg(feature = "schema")]
-use std::collections::BTreeMap;
-
-#[cfg(feature = "schema")]
 use schemars::generate::SchemaSettings;
 #[cfg(feature = "schema")]
 use schemars::{JsonSchema, Schema, SchemaGenerator};

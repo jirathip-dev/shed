@@ -1,2 +1,2 @@
 {"jsonrpc":"2.0","id":15,"method":"rm","params":{"name":"build"}}
-{"jsonrpc":"2.0","id":15,"result":{"name":"build","id":"$RUN","labels":{"issue":"7","role":"impl"},"cwd":"$DIR","cmd":["sh","-c","printf 'hello\\n'; exec sleep 100"],"keep":false,"state":"exited","flow":{"state":"free","since":0,"row":"T34"},"exit":143,"pid":null,"source":"unknown"}}
+{"jsonrpc":"2.0","id":15,"result":{"name":"build","id":"$RUN","labels":{"issue":"7","role":"impl"},"cwd":"$DIR","cmd":["sh","-c","printf 'hello\\n'; exec sleep 100"],"keep":false,"flow":{"state":"free","since":0,"row":"T34"},"exit":143,"pid":null,"source":"unknown"}}

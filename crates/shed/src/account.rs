@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
-use shed_server::proto::Account;
+use shed_server::proto::flow::account::State;
+use shed_server::proto::{Account, Drift};
 use shed_server::runner::ExitCode;
 
 use crate::cx::Cx;
@@ -21,7 +22,18 @@ pub fn table(list: &[Account]) -> String {
         });
         let ends =
             (a.ends.as_ref()).map_or(String::new(), |e| format!(" ({:?} {})", e.phase, e.on));
-        let state = format!("{:?}{ends}", a.state).to_lowercase();
+        let base = if a.drift == Some(Drift::Drifted) {
+            "drifted"
+        } else {
+            match a.flow.as_ref().map(|f| f.state) {
+                Some(State::SignedIn) => "signed_in",
+                Some(State::AtLimit) => "at_limit",
+                Some(State::Switched) => "switched",
+                Some(State::SignedOut) => "signed_out",
+                None => "-",
+            }
+        };
+        let state = format!("{base}{ends}").to_lowercase();
         let who = a.who.as_deref().unwrap_or("-");
         let preferred = if a.preferred { " (preferred)" } else { "" };
         let account = format!("{}/{}{preferred}", a.provider, a.name);
@@ -43,8 +55,12 @@ pub fn shown(cx: &Cx<'_>, account: &Account) -> anyhow::Result<ExitCode> {
 
 #[cfg(test)]
 fn listed(ends: serde_json::Value) -> String {
-    let mut a =
-        serde_json::json!({"provider": "fake", "name": "work", "state": "ready", "line": "in"});
+    let mut a = serde_json::json!({
+        "provider": "fake",
+        "name": "work",
+        "flow": {"state": "signed_in", "since": 0, "row": "A1"},
+        "line": "in",
+    });
     a["ends"] = ends;
     table(&[serde_json::from_value(a).expect("an account")])
 }
@@ -57,10 +73,10 @@ fn ls_shows_the_end_date_and_ending_then_ended() {
     assert_eq!(
         rows.collect::<Vec<_>>(),
         [
-            "fake/work  ready (ends 2027-01-01)  -    -  in",
-            "fake/work  ready (ending 2027-01-01)  -    -  in",
-            "fake/work  ready (ended 2027-01-01)  -    -  in",
+            "fake/work  signed_in (ends 2027-01-01)  -    -  in",
+            "fake/work  signed_in (ending 2027-01-01)  -    -  in",
+            "fake/work  signed_in (ended 2027-01-01)  -    -  in",
         ]
     );
-    assert!(listed(serde_json::Value::Null).contains("fake/work  ready  -"));
+    assert!(listed(serde_json::Value::Null).contains("fake/work  signed_in  -"));
 }

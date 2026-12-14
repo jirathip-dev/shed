@@ -10,14 +10,14 @@ use shed_client::fake::Server;
 use shed_client::proto::flow::Life;
 use shed_client::proto::{
     ErrorCode, Event, EventKind, EventsParams, ExecParams, ExecResult, FileParams, Hello, LsParams,
-    Method, Reported, RpcError, RunParams, ScreenUpdate, SendParams, State, TerminalInfo,
-    WaitOutcome, WaitParams, WaitResult,
+    Method, Reported, RpcError, RunParams, ScreenUpdate, SendParams, TerminalInfo, WaitOutcome,
+    WaitParams, WaitResult,
 };
 use shed_client::{Calls as _, Error, Shed, Streamed};
 
 fn terminal(name: &str) -> Value {
     json!({"name": name, "labels": {}, "cwd": "/", "cmd": ["sh"], "keep": false,
-        "state": "running", "exit": null, "pid": 7})
+        "flow": {"state": "running", "since": 0, "row": "T4"}, "exit": null, "pid": 7})
 }
 
 #[test]
@@ -27,8 +27,8 @@ fn an_answer_comes_back_typed_and_the_call_is_seen_with_its_params() {
     let shed = Shed::at(fake.socket());
     let info = shed.get("t1").unwrap();
     assert_eq!(
-        (info.name.as_str(), info.state, info.pid),
-        ("t1", State::Running, Some(7))
+        (info.name.as_str(), info.flow.state, info.pid),
+        ("t1", Life::Running, Some(7))
     );
     assert_eq!(shed.hello().unwrap(), Hello::ours());
     shed.keys("t1", &["Enter"]).ok();
@@ -155,7 +155,7 @@ fn the_run_lifecycle_is_shed_s_run_state_kill_rm_with_its_events() {
     let shed = Shed::at(fake.socket());
     let mut stream = events(&shed, None);
     let info = run(&shed, "t1", &[("fleet", "a")]);
-    assert_eq!((info.state, info.pid), (State::Running, Some(1)));
+    assert_eq!((info.flow.state, info.pid), (Life::Running, Some(1)));
     let taken = shed.run(&RunParams {
         name: Some("t1".into()),
         ..RunParams::default()
@@ -170,7 +170,7 @@ fn the_run_lifecycle_is_shed_s_run_state_kill_rm_with_its_events() {
     let still = shed.rm("t1").unwrap_err();
     assert_eq!(still.code(), Some(ErrorCode::StillRunning));
     let killed = shed.kill("t1").unwrap();
-    assert_eq!((killed.state, killed.pid), (State::Exited, None));
+    assert_eq!((killed.flow.state, killed.pid), (Life::Gone, None));
     assert_eq!(next(&mut stream).kind, EventKind::Killed);
     shed.close("t1").unwrap();
     assert_eq!(shed.ls(&LsParams::default()).unwrap(), []);
@@ -312,7 +312,7 @@ fn a_restart_ends_streams_but_keeps_terminals_and_a_forgotten_ring_resets_old_re
     let mut stream = events(&shed, None);
     fake.restart();
     assert_eq!(stream.next(), None);
-    assert_eq!(shed.get("t1").unwrap().state, State::Running);
+    assert_eq!(shed.get("t1").unwrap().flow.state, Life::Running);
     let floor = fake.with(|world| world.forget(10));
     assert_eq!(floor, 11);
     let mut resumed = events(&shed, Some(1));
@@ -407,7 +407,7 @@ fn a_wait_for_exit_is_answered_once_the_terminal_exits() {
         move || wait_exit(&shed, "t1")
     });
     arrived(&fake, Method::Wait);
-    assert_eq!(shed.get("t1").unwrap().state, State::Running);
+    assert_eq!(shed.get("t1").unwrap().flow.state, Life::Running);
     assert!(!waiting.is_finished());
     fake.with(|world| world.exit("t1", 3)).unwrap();
     let done = waiting.join().unwrap();

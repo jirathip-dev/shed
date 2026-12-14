@@ -44,7 +44,7 @@ fn list(client: &mut Conn) -> Vec<Value> {
 fn running_count(client: &mut Conn) -> usize {
     list(client)
         .iter()
-        .filter(|t| t["state"] == "running")
+        .filter(|t| t["flow"]["state"] == "running")
         .count()
 }
 
@@ -116,8 +116,9 @@ fn exited_sessions_release_their_fds() {
         spawn(&mut c, &dir, &name, &["true"]).unwrap_or_else(|e| panic!("cycle {i}: {e}"));
         eventually("the session exited", || {
             let list = list(&mut c);
-            list.iter()
-                .any(|t| t["name"] == name && t["state"] == "exited")
+            list.iter().any(|t| {
+                t["name"] == name && matches!(t["flow"]["state"].as_str(), Some("exited" | "gone"))
+            })
         });
     }
     eventually("the fd count back to its baseline", || count() <= baseline);

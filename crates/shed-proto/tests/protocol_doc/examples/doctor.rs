@@ -17,7 +17,7 @@ pub(crate) fn example() -> (Value, Value) {
         check(
             "flows",
             CheckStatus::Warn,
-            "2 shadow disagreements in 24 h; see shed flow report",
+            "1 stuck or unexpected flow row; see shed flow report",
         ),
     ];
     let params = DoctorParams {

@@ -30,7 +30,16 @@ pub(crate) async fn noted(registry: &Shared, changes: &Changes) {
     let now = {
         let reg = lock(registry);
         let all = all.into_iter().flat_map(|(a, r)| flowed(&reg, &r, a));
-        all.map(|a| ((a.provider, a.name), a.state)).collect()
+        let state = |a: &Account| {
+            a.flow
+                .as_ref()
+                .map_or(shed_proto::flow::account::State::SignedOut, |f| f.state)
+        };
+        all.map(|a| {
+            let s = state(&a);
+            ((a.provider, a.name), s)
+        })
+        .collect()
     };
     changes.accounts(now);
 }

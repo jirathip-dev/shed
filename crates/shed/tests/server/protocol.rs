@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use shed_client::Conn as Client;
 use shed_server::Paths;
 use shed_server::proto::{
-    BUILD, Method, OLDEST_PROTOCOL, PROTOCOL, ReadParams, ReadResult, SendParams, State,
-    TerminalInfo,
+    BUILD, Method, OLDEST_PROTOCOL, PROTOCOL, ReadParams, ReadResult, SendParams, TerminalInfo,
+    flow::Life,
 };
 
 use crate::common::{Server, eventually, temp_dir};
@@ -36,7 +36,7 @@ fn a_kept_terminal_comes_back_as_a_shell_in_its_cwd() {
     let killed: TerminalInfo = client
         .call(Method::Kill, &json!({"name": "killed"}))
         .expect("kill");
-    assert_eq!(killed.state, State::Exited);
+    assert!(matches!(killed.flow.state, Life::Exited | Life::Gone));
     let state_mode = std::fs::metadata(&paths.state)
         .expect("state")
         .permissions()
@@ -67,7 +67,7 @@ fn a_kept_terminal_comes_back_as_a_shell_in_its_cwd() {
     let back: TerminalInfo = client
         .call(Method::Get, &json!({"name": "kept"}))
         .expect("get");
-    assert_eq!(back.state, State::Running);
+    assert_eq!(back.flow.state, Life::Running);
     assert_eq!(back.cmd, ["/bin/sh"]);
     assert_eq!((back.cwd, back.labels), (work.clone(), kept.labels));
     assert_ne!(back.pid, kept.pid);
@@ -82,10 +82,8 @@ fn a_kept_terminal_comes_back_as_a_shell_in_its_cwd() {
     let lost: TerminalInfo = client
         .call(Method::Get, &json!({"name": "lost"}))
         .expect("get");
-    assert_eq!(
-        (lost.state, lost.exit, lost.pid),
-        (State::Exited, None, None)
-    );
+    assert!(matches!(lost.flow.state, Life::Exited | Life::Gone));
+    assert_eq!((lost.exit, lost.pid), (None, None));
 
     let still: TerminalInfo = client
         .call(Method::Get, &json!({"name": "killed"}))

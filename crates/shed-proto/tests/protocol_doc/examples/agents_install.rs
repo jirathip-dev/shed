@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json, to_value};
-use shed_proto::{State, TerminalInfo};
+use shed_proto::TerminalInfo;
+use shed_proto::flow::Life;
 
 pub(crate) fn example() -> (Value, Value) {
     (json!({"id": "claude-acp"}), agents_install())
@@ -22,7 +23,7 @@ fn agents_install() -> Value {
         keep: false,
         parent: None,
         source: Some("shed-desktop".into()),
-        ..crate::terminal::info(State::Running)
+        ..crate::terminal::info(Life::Running)
     })
     .unwrap()
 }

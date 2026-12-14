@@ -70,5 +70,8 @@ fn codex_reads_its_windows_from_the_app_server_in_the_account_s_folder() {
         ])
     );
     let ls = run(&home, &["account", "ls"]);
-    assert!(ls.contains("codex/work  ready  -  5h 83%,7d 4%"), "{ls}");
+    assert!(
+        ls.contains("codex/work  signed_in  -  5h 83%,7d 4%"),
+        "{ls}"
+    );
 }

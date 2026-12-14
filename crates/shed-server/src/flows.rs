@@ -1,13 +1,18 @@
 use std::collections::BTreeMap;
 use std::fmt::Debug;
+use std::fs;
+use std::io::{self, Write as _};
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
 use shed_accounts::Store;
+use shed_proto::BUILD;
 use shed_proto::flow::{
-    Flow, FlowReport, Mode, Step, Table, Tracker, Within, account::Account, key::Key, link::Link,
-    terminal::Terminal,
+    Flow, FlowReport, Mode, Report, Step, Table, Tracker, Within, account::Account, key::Key,
+    link::Link, machine::Machine, terminal::Terminal,
 };
 
 use crate::call::blocking;
@@ -18,10 +23,54 @@ pub(crate) mod account;
 pub(crate) mod key;
 pub(crate) mod link;
 pub(crate) mod machine;
-mod shadow;
 pub(crate) mod terminal;
 
-pub(crate) use shadow::report;
+const WEEK: u64 = 7 * 86_400;
+
+fn counts_file(state: &Path) -> PathBuf {
+    state.with_file_name("flow-counts.json")
+}
+
+fn open(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).write(true).mode(0o600);
+    options.truncate(true).open(path)
+}
+
+pub(super) fn counts(state: &Path) -> Vec<FlowReport> {
+    let kept = fs::read(counts_file(state)).ok();
+    kept.and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    open(&tmp)?.write_all(bytes)?;
+    fs::rename(&tmp, path)
+}
+
+fn write(state: &Path, counts: &[FlowReport]) -> io::Result<()> {
+    write_atomic(&counts_file(state), &serde_json::to_vec(counts)?)
+}
+
+pub(crate) fn report(state: &Path, since: Option<u64>, now: u64) -> Report {
+    let since = since.unwrap_or(now.saturating_sub(WEEK));
+    let kept = counts(state);
+    let flows = vec![
+        fresh::<Terminal>(&kept, Mode::Drive),
+        fresh::<Link>(&kept, Mode::Drive),
+        fresh::<Machine>(&kept, Mode::Drive),
+        account::report(),
+        fresh::<Key>(&kept, Mode::Drive),
+    ];
+    Report {
+        build: BUILD.to_owned(),
+        since,
+        flows,
+    }
+}
 
 pub(crate) fn name(debug: impl Debug, sep: char) -> String {
     let mut out = String::new();
@@ -65,7 +114,6 @@ fn fresh<T: Table>(kept: &[FlowReport], mode: Mode) -> FlowReport {
             .collect(),
         unexpected: BTreeMap::new(),
         stuck: BTreeMap::new(),
-        disagreements: Vec::new(),
     });
     FlowReport { mode, ..report }
 }
@@ -158,7 +206,7 @@ async fn accounts(registry: &Shared) {
 
 pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
     let state = lock(&registry).path.clone();
-    let kept = shadow::counts(&state);
+    let kept = counts(&state);
     links.resume(&fresh::<Link>(&kept, Mode::Drive));
     *lock(&lock(&registry).life) = fresh::<Terminal>(&kept, Mode::Drive);
     account::resume(&fresh::<Account>(&kept, Mode::Drive));
@@ -176,16 +224,34 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
         if n % 60 == 0 {
             accounts(&registry).await;
             let (file, counts) = (state.clone(), reports(&registry, &links));
-            blocking(move || shadow::write(&file, &counts).ok())
-                .await
-                .ok();
+            blocking(move || write(&file, &counts).ok()).await.ok();
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read as _;
+
     use super::*;
+
+    #[test]
+    fn counts_are_replaced_whole_so_a_reader_of_the_old_file_never_sees_a_torn_one() {
+        let state = crate::temp_dir("counts-atomic").join("state.json");
+        let mut one = crate::links::Links::default().flow();
+        one.subjects = 1;
+        write(&state, std::slice::from_ref(&one)).unwrap();
+        let mut old = fs::File::open(counts_file(&state)).unwrap();
+        let mut two = one.clone();
+        two.subjects = 2;
+        write(&state, std::slice::from_ref(&two)).unwrap();
+        let mut seen = Vec::new();
+        old.read_to_end(&mut seen).unwrap();
+        let seen: Vec<FlowReport> = serde_json::from_slice(&seen).unwrap();
+        assert_eq!(seen, [one], "the old file was never rewritten in place");
+        assert_eq!(counts(&state), [two]);
+        assert!(!state.with_file_name("flow-counts.json.tmp").exists());
+    }
 
     #[test]
     fn a_dropped_link_dials_three_times_twenty_seconds_apart_then_is_down_and_dials_each_minute() {

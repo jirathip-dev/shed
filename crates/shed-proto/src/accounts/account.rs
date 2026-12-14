@@ -69,8 +69,6 @@ pub struct Account {
     /// An adopted folder, linked in: `account.rm` removes the link, never the folder.
     #[serde(default)]
     pub adopted: bool,
-    /// Signed out, ready, limited or drifted.
-    pub state: AccountState,
     /// Its place in the account flow: signed in, signed out, at its limit or switched, since when and by which row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<crate::flow::Flow<crate::flow::account::State>>,
@@ -86,7 +84,7 @@ pub struct Account {
     /// When the status command last ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<u64>,
-    /// While `state` is `limited`: when the limit ends.
+    /// While `flow.state` is `at_limit` or `switched`: when the limit ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limited_until: Option<u64>,
     /// The last usage reading.
@@ -110,7 +108,7 @@ pub struct Account {
     /// Its login terminal, while one runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<String>,
-    /// `auto` picks it first while it is ready (`account.use`).
+    /// `auto` picks it first while it is signed in (`account.use`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub preferred: bool,
     /// Its end date (`account.set`); `auto` skips it from the day before.
@@ -159,22 +157,6 @@ pub fn day_start(date: &str) -> Option<u64> {
     let shaped = date.len() == 10 && date.bytes().all(|b| b.is_ascii_digit() || b == b'-');
     shaped.then_some(())?;
     iso(&format!("{date}t00:00:00z"))
-}
-
-/// An account's state.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum AccountState {
-    /// Neither signed in nor holding a token.
-    #[default]
-    SignedOut,
-    /// The status command says signed in, or it has a token.
-    Ready,
-    /// It hit a limit.
-    Limited,
-    /// Its keychain item and credentials file hold different logins.
-    Drifted,
 }
 
 /// What the drift check found.

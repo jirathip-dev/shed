@@ -55,7 +55,7 @@ fn antigravity_signs_in_over_acp_into_the_account_s_folder_and_doctor_names_the_
     run(&home, &["account", "add", P, "work"]);
     let token = home.join("accounts/antigravity-acp/work/antigravity-acp/acp_token.json");
 
-    assert_eq!(status(&home)["state"], "signed-out");
+    assert_eq!(status(&home)["flow"]["state"], "signed_out");
     let doctor = text(&shed(&home, &["--dir", h, "doctor"]));
     let row = format!("FAIL  account  {P}/work signed out; fix: shed account login {P} work\n");
     assert!(doctor.contains(&row), "{doctor}");
@@ -81,18 +81,18 @@ fn antigravity_signs_in_over_acp_into_the_account_s_folder_and_doctor_names_the_
     assert_server_stopped(&home, &login);
     let ready = status(&home);
     assert_eq!(
-        (&ready["state"], &ready["line"]),
+        (&ready["flow"]["state"], &ready["line"]),
         (
-            &json!("ready"),
+            &json!("signed_in"),
             &json!("signed in with Google · usage: not exposed (no project in acp_token.json)")
         ),
         "{ready}"
     );
     let ls = run(&home, &["account", "ls"]);
-    assert!(ls.contains("antigravity-acp/work  ready  "), "{ls}");
+    assert!(ls.contains("antigravity-acp/work  signed_in  "), "{ls}");
 
     std::fs::remove_file(&token).expect("rm token");
-    assert_eq!(status(&home)["state"], "signed-out");
+    assert_eq!(status(&home)["flow"]["state"], "signed_out");
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn a_failed_antigravity_sign_in_exits_non_zero_with_the_error_and_stops_the_acp_
     assert!(!out.status.success(), "{login}");
     assert!(login.contains("sign-in failed: "), "{login}");
     assert_server_stopped(&home, &login);
-    assert_eq!(status(&home)["state"], "signed-out");
+    assert_eq!(status(&home)["flow"]["state"], "signed_out");
 }
 
 const CURL: &str = "#!/bin/sh\n\
@@ -201,10 +201,10 @@ fn antigravity_reads_its_fullest_model_quota_from_cloud_code_and_auto_ranks_by_i
     assert_eq!(
         rows,
         [
-            format!("{P}/default  signedout  -    -  "),
-            format!("{P}/spare  ready  -  quota 40%  -  {line}"),
-            format!("{P}/work  ready  -  quota 75%  -  {line}"),
-            format!("{P}/full  ready  -  quota 100%  -  {line}"),
+            format!("{P}/default  signed_out  -    -  "),
+            format!("{P}/spare  signed_in  -  quota 40%  -  {line}"),
+            format!("{P}/work  signed_in  -  quota 75%  -  {line}"),
+            format!("{P}/full  signed_in  -  quota 100%  -  {line}"),
         ],
         "{ls}"
     );
@@ -232,7 +232,7 @@ fn an_antigravity_account_without_readable_usage_shows_none_and_says_why() {
     let ls = run(&home, &["account", "ls", P]);
     assert!(
         ls.contains(&format!(
-            "{P}/bare  ready  -    -  {line} not exposed (no project in acp_token.json)\n"
+            "{P}/bare  signed_in  -    -  {line} not exposed (no project in acp_token.json)\n"
         )),
         "{ls}"
     );

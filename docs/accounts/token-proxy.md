@@ -13,7 +13,7 @@ protocol 5, is `NO_PROXY`.
   port for good (`relay-port` beside its state file) and passes the bytes to the newest forward's socket; it holds
   no key and no token.
 - The main host asks the machine `proxy.relay` when its link comes up and holds `ssh -R <socket>:proxy.sock` beside
-  the link, restarting it with a fresh socket whenever it ends. `machine.links` shows the relay port as `proxy`
+  the link, restarting it with a fresh socket whenever it ends. `machine.ls` shows the relay port as `link.proxy`
   while that `ssh` runs. It ends with the link, and with the server.
 - `proxy.sock` (0600, beside `shed.sock`) is the proxy. It finds the key by its sha256 in `proxy-keys.json`
   (0600; the key itself is kept nowhere), checks the path against the record's `paths` before any token file

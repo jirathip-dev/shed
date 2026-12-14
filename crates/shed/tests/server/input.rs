@@ -82,7 +82,7 @@ fn terminal_input_and_keys_arrive_and_a_readonly_client_is_refused() {
     let text = c.result("read", &json!({"name": "w"}))["text"].clone();
     assert!(!text.as_str().is_some_and(|t| t.contains("nope")), "{text}");
     let size = c.result("get", &json!({"name": "w"}));
-    assert_eq!(size["state"], "running");
+    assert_eq!(size["flow"]["state"], "running");
 }
 
 #[test]

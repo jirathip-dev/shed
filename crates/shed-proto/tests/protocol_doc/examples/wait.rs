@@ -1,5 +1,6 @@
 use serde_json::{Value, to_value};
-use shed_proto::{Reported, State, TerminalInfo, WaitOutcome, WaitParams, WaitResult};
+use shed_proto::flow::Life;
+use shed_proto::{Reported, TerminalInfo, WaitOutcome, WaitParams, WaitResult};
 
 pub(crate) fn example() -> (Value, Value) {
     (
@@ -36,6 +37,6 @@ fn asking() -> TerminalInfo {
             id: Some("build/tests".into()),
             ..Reported::default()
         }],
-        ..crate::terminal::info(State::Running)
+        ..crate::terminal::info(Life::Running)
     }
 }

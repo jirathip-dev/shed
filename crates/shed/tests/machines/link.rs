@@ -57,7 +57,7 @@ fn over_a_held_link_remote_terminals_are_listed_and_controlled_and_another_versi
     });
     let got: Value = serde_json::from_str(&ok(&root, &["get", "box/t1"])).expect("JSON");
     assert_eq!(
-        (&got["name"], &got["state"]),
+        (&got["name"], &got["flow"]["state"]),
         (&json!("box/t1"), &json!("running"))
     );
 

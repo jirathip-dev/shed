@@ -662,7 +662,7 @@ mod tests {
 
     fn terminal(name: &str, state: &str, reported: Option<&str>, labels: &Value) -> Value {
         let mut t = json!({"name": name, "labels": labels, "cwd": "/", "cmd": ["sh"], "keep": false,
-            "state": state, "exit": null, "pid": null});
+            "flow": {"state": state, "since": 0, "row": "T4"}, "exit": null, "pid": null});
         if let Some(r) = reported {
             t["reported"] = json!({"state": r});
         }

@@ -7,7 +7,7 @@ use super::*;
 
 fn terminal(name: &str, id: &str, life: &str) -> TerminalInfo {
     let t = json!({"name": name, "id": id, "labels": {}, "cwd": "/", "cmd": ["agent"],
-        "keep": false, "state": "running", "exit": null, "pid": 7,
+        "keep": false, "exit": null, "pid": 7,
         "flow": {"state": life, "since": 0, "row": "T4"}});
     serde_json::from_value(t).unwrap()
 }
@@ -35,10 +35,10 @@ fn shown(state: &Path, id: &str) -> ProxyKey {
     keys.into_iter().find(|k| k.id == id).unwrap()
 }
 
-fn at(state: &Path, id: &str) -> (State, String, KeyState) {
+fn at(state: &Path, id: &str) -> (State, String) {
     let k = shown(state, id);
     let flow = k.flow.unwrap();
-    (flow.state, flow.row, k.state)
+    (flow.state, flow.row)
 }
 
 fn owes(id: &str) -> bool {
@@ -53,10 +53,7 @@ fn a_key_ends_only_when_the_shed_there_says_its_run_id_is_gone() {
     let state = crate::temp_dir("flows-key-ends").join("state.json");
     let who = ("agent", "work");
     let (secret, key) = issue(&state, ("box", "lane", "r1"), who, false).unwrap();
-    assert_eq!(
-        at(&state, &key.id),
-        (State::Issued, String::new(), KeyState::Live)
-    );
+    assert_eq!(at(&state, &key.id), (State::Issued, String::new()));
     listed(&state, "box", &[terminal("lane", "r1", "gone")]);
     moved(&state, &flowed("box/lane", "r1", "gone"));
     assert_eq!(
@@ -65,10 +62,7 @@ fn a_key_ends_only_when_the_shed_there_says_its_run_id_is_gone() {
         "only the run's answer speaks while it flies"
     );
     answered(&state, &key, &Ok(json!({"name": "box/lane", "id": "r1"})));
-    assert_eq!(
-        at(&state, &key.id),
-        (State::InUse, "K1".into(), KeyState::Live)
-    );
+    assert_eq!(at(&state, &key.id), (State::InUse, "K1".into()));
     assert_eq!(shown(&state, &key.id).terminal, "box/lane");
     listed(&state, "box", &[terminal("lane", "r0", "gone")]);
     listed(&state, "box", &[]);
@@ -88,27 +82,18 @@ fn a_key_ends_only_when_the_shed_there_says_its_run_id_is_gone() {
     );
     assert!(Keys::beside(&state).live(&secret).is_some());
     moved(&state, &flowed("box/lane", "r1", "gone"));
-    assert_eq!(
-        at(&state, &key.id),
-        (State::Ended, "K6".into(), KeyState::Ended)
-    );
+    assert_eq!(at(&state, &key.id), (State::Ended, "K6".into()));
     assert_eq!(Keys::beside(&state).live(&secret), None);
 
     let (_, refused) = issue(&state, ("box", "lane", "r2"), who, false).unwrap();
     let taken = RpcError::new(ErrorCode::NameTaken, "lane is running");
     answered(&state, &refused, &Err(taken));
-    assert_eq!(
-        at(&state, &refused.id),
-        (State::Ended, "K2".into(), KeyState::Ended)
-    );
+    assert_eq!(at(&state, &refused.id), (State::Ended, "K2".into()));
 
     let (_, revoked) = issue(&state, ("box", "other", "r3"), who, false).unwrap();
     answered(&state, &revoked, &Ok(json!({"name": "box/other"})));
     revoke(&state, &revoked.id).unwrap();
-    assert_eq!(
-        at(&state, &revoked.id),
-        (State::Ended, "K4".into(), KeyState::Revoked)
-    );
+    assert_eq!(at(&state, &revoked.id), (State::Ended, "K4".into()));
     revoke(&state, &revoked.id).unwrap();
     let unknown = revoke(&state, "nope").unwrap_err();
     assert_eq!(unknown.code, ErrorCode::InvalidParams.code());
@@ -132,10 +117,7 @@ fn a_run_whose_answer_was_lost_is_looked_for_never_revoked_and_is_stuck_after_th
     let t0 = unix_now();
     let lost = RpcError::new(ErrorCode::NoLink, "box: no answer in 10 s");
     answered(&state, &key, &Err(lost));
-    assert_eq!(
-        at(&state, &key.id),
-        (State::Issued, String::new(), KeyState::Live)
-    );
+    assert_eq!(at(&state, &key.id), (State::Issued, String::new()));
     assert!(owes(&key.id), "find at once");
     assert!(
         Keys::beside(&state).live(&secret).is_some(),
@@ -158,10 +140,7 @@ fn a_run_whose_answer_was_lost_is_looked_for_never_revoked_and_is_stuck_after_th
         "K5: the caller's to route"
     );
     listed(&state, "box", &[terminal("lane", "r9", "running")]);
-    assert_eq!(
-        at(&state, &key.id),
-        (State::InUse, "K1".into(), KeyState::Live)
-    );
+    assert_eq!(at(&state, &key.id), (State::InUse, "K1".into()));
     let report = report();
     assert_eq!(report.stuck.get("key-unknown"), Some(&1));
     assert!(

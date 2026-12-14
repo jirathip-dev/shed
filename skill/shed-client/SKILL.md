@@ -41,7 +41,7 @@ your own.
   request)`, `cancel`, `model`. `run` takes `acp`, `model`, `effort` and `env`: shed turns the model and
   effort into the agent record's words and keeps `env`'s values in memory only.
 - Agents: `agents()`, `matched(id, text)` (an agent's limit and sign-in rules on a text).
-- Machines: `links()`, `exec`, `stats`; files: `file_read`, `file_write`; `emit`, `handover_check`,
+- Machines: `machines()`, `exec`, `stats`; files: `file_read`, `file_write`; `emit`, `handover_check`,
   `handover`.
 - Every params type derives `Default`: name the fields you set and end with `..RunParams::default()`.
 

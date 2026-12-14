@@ -411,7 +411,7 @@ setup_files = ["settings.json"]
         let work = serde_json::json!({"provider": "fake", "name": "work"});
         let add = serde_json::json!({"provider": "fake", "name": "work", "token_file": given});
         let added = call(&mut peer, Method::AccountAdd, add).await;
-        assert_eq!(added["result"]["state"], "ready", "{added}");
+        assert_eq!(added["result"]["flow"]["state"], "signed_in", "{added}");
         assert!(added["result"]["token"]["saved_at"].is_u64(), "{added}");
         let adopt = serde_json::json!({"provider": "fake", "name": "mine", "folder": setup});
         let refused = call(&mut peer, Method::AccountAdd, adopt).await;
@@ -444,7 +444,7 @@ setup_files = ["settings.json"]
         assert_eq!(checked["result"][0]["name"], "default", "{checked}");
         assert_eq!(checked["result"][1]["line"], "signed in", "{checked}");
         let status = call(&mut peer, Method::AccountStatus, work.clone()).await;
-        assert_eq!(status["result"]["state"], "ready", "{status}");
+        assert_eq!(status["result"]["flow"]["state"], "signed_in", "{status}");
         let gone = call(&mut peer, Method::AccountRm, work.clone()).await;
         assert!(gone["result"].is_object(), "{gone}");
         assert!(!dir.join("accounts/fake/work").exists());

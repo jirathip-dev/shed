@@ -70,20 +70,9 @@ pub struct Resources {
     pub work_mb: Option<u64>,
 }
 
-/// Whether a terminal's program runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "lowercase")]
-pub enum State {
-    /// The program runs.
-    Running,
-    /// The program has exited, or was lost in a server restart.
-    Exited,
-}
-
 /// A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `id` is its run's id; `flow` is its place in the
 /// terminal flow (`starting`, `running`, `asleep`, `done`, `exited` while shed ends what the program left, `gone` once
-/// nothing of it runs) with `since`, `row` and `stuck` while a row gave up; `state` is `running` or `exited`; `exit` is the
+/// nothing of it runs) with `since`, `row` and `stuck` while a row gave up; `exit` is the
 /// exit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;
 /// `pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC
 /// 7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, or `stuck` while the program has left
@@ -117,8 +106,6 @@ pub struct TerminalInfo {
     pub cmd: Vec<String>,
     /// Comes back as a shell after a server restart.
     pub keep: bool,
-    /// Running or exited: `running` while `flow.state` is `starting`, `running`, `asleep` or `done`.
-    pub state: State,
     /// Its place in the terminal flow: `starting`, `running`, `asleep`, `done`, `exited` or `gone`, since when, by which row.
     #[serde(default = "super::life::free")]
     pub flow: Flow<Life>,

@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use shed_accounts::{Store, check};
-use shed_proto::{AccountAdd, AccountState, BalanceProbe, ErrorCode, Money, Provider, Tokens};
+use shed_proto::flow::account::State;
+use shed_proto::{AccountAdd, BalanceProbe, ErrorCode, Money, Provider, Tokens};
 
 const KEY: &str = "sk-fake-balance-0123456789abcdef";
 
@@ -109,8 +110,8 @@ async fn a_key_only_account_reads_its_balance_and_shows_no_key() {
         .add(&provider, &add("work", Some(file), None))
         .expect("added");
     assert_eq!(
-        (added.folder.clone(), added.state),
-        (None, AccountState::Ready)
+        (added.folder.clone(), added.flow.as_ref().map(|f| f.state)),
+        (None, Some(State::SignedIn))
     );
     assert!(!dir.0.join("accounts/fake/work").exists());
     assert!(check::stale(&provider, &added, 0));
@@ -150,7 +151,7 @@ async fn a_key_only_account_reads_its_balance_and_shows_no_key() {
         .await
         .expect("status");
     assert!(refused.token.is_some_and(|t| t.rejected), "{refused:?}");
-    assert_eq!(refused.state, AccountState::SignedOut);
+    assert_eq!(refused.flow.map(|f| f.state), Some(State::SignedOut));
     assert_eq!(refused.balance.map(|b| b.total), Some(42.5));
     check::status(&store, &provider, "work", "/".as_ref())
         .await

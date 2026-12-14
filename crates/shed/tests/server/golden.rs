@@ -104,7 +104,7 @@ fn run_ls_read_kill_over_the_socket_match_the_goldens() {
         }),
     );
     goldens.record("run", &run);
-    assert_eq!(run.2["result"]["state"], "running");
+    assert_eq!(run.2["result"]["flow"]["state"], "running");
 
     let other = record_child(&mut c, &mut goldens, &dir);
 
@@ -172,7 +172,7 @@ fn run_ls_read_kill_over_the_socket_match_the_goldens() {
 
     let kill = c.call(14, "kill", &json!({"name": "build"}));
     goldens.record("kill", &kill);
-    assert_eq!(kill.2["result"]["state"], "exited");
+    assert_eq!(kill.2["result"]["flow"]["state"], "gone");
     assert_eq!(kill.2["result"]["exit"], 143);
     let rm = c.call(15, "rm", &json!({"name": "build"}));
     goldens.record("rm", &rm);

@@ -208,7 +208,8 @@ fn agents_install_runs_add_for_a_local_client_and_refuses_a_link() {
             let info: Value =
                 serde_json::from_str(&ok(&dir, &["--json", "get", "agents-install-fake"]))
                     .expect("JSON");
-            (info["state"] == "exited").then(|| info["exit"].clone())
+            matches!(info["flow"]["state"].as_str(), Some("exited" | "gone"))
+                .then(|| info["exit"].clone())
         };
         eventually("the install's exit", || exited().is_some());
         assert_eq!(exited(), Some(json!(0)));

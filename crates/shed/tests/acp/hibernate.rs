@@ -62,8 +62,8 @@ fn an_idle_agent_hibernates_but_not_mid_turn_or_while_a_request_waits() {
     );
     let info: Value = serde_json::from_str(&ok(&dir, &["get", "h"])).expect("JSON");
     assert_eq!(
-        (&info["state"], &info["session"]["id"]),
-        (&json!("running"), &json!("sess-1"))
+        (&info["flow"]["state"], &info["session"]["id"]),
+        (&json!("asleep"), &json!("sess-1"))
     );
     ok(&dir, &["send", "h", "slow"]);
     past_the_delay();

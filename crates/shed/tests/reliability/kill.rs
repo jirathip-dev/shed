@@ -16,7 +16,7 @@ fn kill_ends_only_its_own_tree_and_the_other_terminals_survive() {
     for (name, (pid, child)) in [("a", &a), ("c", &c)] {
         assert!(alive(pid) && alive(child), "{name} survives");
         let info: Value = serde_json::from_str(&ok(&dir, &["--json", "get", name])).expect("json");
-        assert_eq!(info["state"], "running", "{name}");
+        assert_eq!(info["flow"]["state"], "running", "{name}");
     }
 }
 

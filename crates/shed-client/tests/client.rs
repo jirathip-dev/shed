@@ -306,7 +306,7 @@ fn the_pool_keeps_at_most_four_idle_connections() {
 #[test]
 fn a_prompt_reports_working_then_sends_the_framed_text() {
     let lane = json!({"name": "lane", "labels": {}, "cwd": "/", "cmd": [], "keep": false,
-        "state": "running", "exit": null, "pid": 7});
+        "flow": {"state": "running", "since": 0, "row": "T4"}, "exit": null, "pid": 7});
     let fake = fake("prompt", move |method, params, _| match method {
         "state" => json!({"result": lane}),
         _ => hello_or(method, params, &json!({})),

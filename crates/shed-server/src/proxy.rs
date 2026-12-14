@@ -18,8 +18,7 @@ use crate::call::{io_error, json};
 use crate::links::{Held, Links};
 use crate::machines::Machine;
 use crate::proto::{
-    Account, ErrorCode, Event, EventKind, Input, KeyState, Method, Provider, ProxyKey, RpcError,
-    RunParams,
+    Account, ErrorCode, Event, EventKind, Input, Method, Provider, ProxyKey, RpcError, RunParams,
 };
 use crate::{Shared, accounts, lock, providers};
 
@@ -177,7 +176,12 @@ async fn watch(registry: Shared, mut watched: UnboundedReceiver<Event>) {
 
 async fn limited(registry: &Shared, terminal: &str, note: Option<&str>) {
     let keys = Keys::beside(&state(registry)).ls();
-    let live = |k: &&ProxyKey| k.terminal == terminal && k.state == KeyState::Live;
+    let live = |k: &&ProxyKey| {
+        k.terminal == terminal
+            && k.flow
+                .as_ref()
+                .is_some_and(|f| f.state != shed_proto::flow::key::State::Ended)
+    };
     let Some(key) = keys.iter().find(live) else {
         return;
     };

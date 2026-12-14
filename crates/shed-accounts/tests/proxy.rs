@@ -10,7 +10,7 @@ use shed_accounts::Store;
 use shed_accounts::keys::Keys;
 use shed_accounts::proxy::Proxy;
 use shed_proto::flow::{Flow, key::State};
-use shed_proto::{AccountAdd, KeyState, Provider, ProxyRecord};
+use shed_proto::{AccountAdd, Provider, ProxyRecord};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{UnixListener, UnixStream};
 
@@ -245,8 +245,8 @@ async fn a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_re
         row: row.into(),
         stuck: None,
     };
-    keys.flowed(&gone_key.id, &ended_flow("K4"), KeyState::Revoked, None);
-    keys.flowed(&ended_key.id, &ended_flow("K6"), KeyState::Ended, None);
+    keys.flowed(&gone_key.id, &ended_flow("K4"), None);
+    keys.flowed(&ended_key.id, &ended_flow("K6"), None);
     for key in [gone.as_str(), ended.as_str(), "shk-nope", ""] {
         let (status, body) = call(&socket, key, "/v1/messages").await;
         assert!(

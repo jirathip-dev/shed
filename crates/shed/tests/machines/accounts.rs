@@ -126,7 +126,7 @@ fn account_calls_on_a_linked_machine_act_on_its_accounts_only() {
         &["--json", "--on", "box", "account", "status", "fake", "work"],
     );
     let status: Value = serde_json::from_str(&status).expect("JSON");
-    assert_eq!(status["state"], "signed-out", "{status}");
+    assert_eq!(status["flow"]["state"], "signed_out", "{status}");
     let ends = [
         "--on",
         "box",
@@ -190,7 +190,7 @@ fn a_browser_login_on_a_linked_machine_hands_the_link_back_and_takes_the_answer_
     assert!(out.status.success(), "{shown}");
     let link = format!("Open on any device: https://fake.example/oauth?state={STATE}");
     assert!(shown.contains(&link), "{shown}");
-    assert!(shown.contains("ready"), "{shown}");
+    assert!(shown.contains("signed_in"), "{shown}");
     assert!(
         root.join("remote/accounts/fake/work/in").exists(),
         "{shown}"

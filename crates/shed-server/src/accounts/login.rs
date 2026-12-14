@@ -214,7 +214,10 @@ async fn checked(
         store.save_token(&provider, &name, &token).ok();
     }
     let read = check::status(&store, &provider, &name, &home()).await;
-    if read.is_ok_and(|a| a.state == crate::proto::AccountState::Ready) {
+    if read.is_ok_and(|a| {
+        a.flow
+            .is_some_and(|f| f.state == shed_proto::flow::account::State::SignedIn)
+    }) {
         store.signed_in(&provider, &name, clock::unix_now()).ok();
     }
 }

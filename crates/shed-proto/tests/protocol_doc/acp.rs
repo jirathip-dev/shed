@@ -1,7 +1,8 @@
 use serde_json::{Value, json, to_value};
+use shed_proto::flow::Life;
 use shed_proto::{
     AcpSession, AcpStats, AcpUsage, ApprovalOption, EmitParams, Event, EventKind, SessionRecord,
-    State, Tokens, TurnTime,
+    Tokens, TurnTime,
 };
 
 use crate::events::terminal_events;
@@ -165,7 +166,7 @@ pub(crate) fn events() -> Vec<Event> {
         .map(|(kind, seq)| Event {
             seq,
             name: "build".into(),
-            labels: info(State::Running).labels,
+            labels: info(Life::Running).labels,
             parent: Some("lead".into()),
             kind,
             replay: false,

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use shed_proto::{AccountState, EndPhase, Provider, RpcError, TokenInfo, day_start};
+use shed_proto::{EndPhase, Provider, RpcError, TokenInfo, day_start};
 
 use super::{Reading, Store};
 
@@ -14,8 +14,7 @@ pub struct Unauthed {
 
 impl Unauthed {
     pub(super) fn cleared(&self, reading: &Reading, token: Option<&TokenInfo>) -> bool {
-        let signed_in =
-            reading.state == AccountState::Ready && reading.checked_at.is_some_and(|t| t > self.at);
+        let signed_in = reading.signed_in && reading.checked_at.is_some_and(|t| t > self.at);
         signed_in || token.is_some_and(|t| t.saved_at > self.at)
     }
 }
@@ -54,9 +53,9 @@ impl Store {
 mod tests {
     use std::fs;
 
-    use shed_proto::AccountState;
+    use shed_proto::flow::account::State;
 
-    use crate::store::tests::{add, provider, signed_in, temp};
+    use crate::store::tests::{add, provider, temp};
     use crate::store::{Reading, Store};
 
     #[test]
@@ -65,7 +64,7 @@ mod tests {
         let store = Store::beside(&dir.path().join("state.json"));
         let p = provider();
         let ready = |checked_at| Reading {
-            state: AccountState::Ready,
+            signed_in: true,
             checked_at: Some(checked_at),
             line: "in".into(),
             ..Reading::default()
@@ -75,19 +74,20 @@ mod tests {
             store.keep(&p, name, ready(100)).expect("kept");
         }
         store.prefer(&p, Some("a")).expect("preferred");
-        let pick = || crate::choice::pick(&signed_in(store.ls(&p)), None, 0).expect("picked");
+        let pick = || crate::choice::pick(&store.ls(&p), None, 0).expect("picked");
         assert_eq!(pick(), "a");
         store.unauthed(&p, "a", "l", 200).expect("marked");
         let a = || store.account(&p, "a").expect("read");
-        assert_eq!(a().state, AccountState::SignedOut);
+        let state = |acct: shed_proto::Account| acct.flow.map(|f| f.state);
+        assert_eq!(state(a()), Some(State::SignedOut));
         assert_eq!(a().line, "auth required (session l, at 200)");
         assert_eq!(pick(), "b");
         assert_eq!(
-            store.account(&p, "b").expect("b").state,
-            AccountState::Ready
+            state(store.account(&p, "b").expect("b")),
+            Some(State::SignedIn)
         );
         store.keep(&p, "a", ready(150)).expect("an earlier reading");
-        assert_eq!(a().state, AccountState::SignedOut);
+        assert_eq!(state(a()), Some(State::SignedOut));
         let token = store.token_file(&p, "a");
         let saved = |at| {
             fs::write(&token, "t").expect("token");
@@ -96,15 +96,15 @@ mod tests {
             file.set_modified(at).expect("mtime");
         };
         saved(190);
-        assert_eq!(a().state, AccountState::SignedOut, "a token already there");
+        assert_eq!(state(a()), Some(State::SignedOut), "a token already there");
         saved(250);
-        assert_eq!(a().state, AccountState::Ready, "a new token");
+        assert_eq!(state(a()), Some(State::SignedIn), "a new token");
         fs::remove_file(&token).expect("rm");
-        assert_eq!(a().state, AccountState::SignedOut);
+        assert_eq!(state(a()), Some(State::SignedOut));
         store.keep(&p, "a", ready(201)).expect("a later reading");
         assert_eq!(
-            (a().state, a().line),
-            (AccountState::Ready, "in".to_owned())
+            (state(a()), a().line),
+            (Some(State::SignedIn), "in".to_owned())
         );
         assert_eq!(pick(), "a");
     }

@@ -1,7 +1,8 @@
 use std::fs;
 use std::path::Path;
 
-use shed_proto::{Account, AccountState, Drift, Provider, RpcError, Spend, TokenInfo};
+use shed_proto::flow::{Flow, account::State};
+use shed_proto::{Account, Drift, Provider, RpcError, Spend, TokenInfo};
 
 use super::{DEFAULT, Store, valid};
 use crate::token;
@@ -87,12 +88,20 @@ impl Store {
         let ends = (reading.ends.as_ref()).and_then(|e| e.shown(token.as_ref(), now));
         let drifted = reading.drift == Some(Drift::Drifted);
         let unauthed = (reading.unauthed.as_ref()).filter(|u| !u.cleared(&reading, token.as_ref()));
-        let signed = reading.state == AccountState::Ready || token.is_some_and(|t| !t.rejected);
-        let state = if signed && !drifted && unauthed.is_none() {
-            AccountState::Ready
+        let signed = reading.signed_in || token.is_some_and(|t| !t.rejected);
+        let state = if !signed || drifted || unauthed.is_some() {
+            State::SignedOut
+        } else if limited_until.is_some() {
+            State::AtLimit
         } else {
-            AccountState::SignedOut
+            State::SignedIn
         };
+        let flow = Some(Flow {
+            state,
+            since: reading.checked_at.unwrap_or(0),
+            row: String::new(),
+            stuck: None,
+        });
         let status = match unauthed {
             Some(u) => format!("auth required (session {}, at {})", u.session, u.at),
             None => reading.line,
@@ -107,8 +116,7 @@ impl Store {
                 .map(|f| setup(provider, f))
                 .unwrap_or_default(),
             folder,
-            state,
-            flow: None,
+            flow,
             who: reading.who,
             line,
             drift: reading.drift,
@@ -161,9 +169,9 @@ impl Store {
 mod tests {
     use std::fs;
 
-    use shed_proto::{AccountState, ErrorCode};
+    use shed_proto::ErrorCode;
 
-    use crate::store::tests::{add, provider, signed_in, temp};
+    use crate::store::tests::{add, provider, temp};
     use crate::store::{Reading, Store};
 
     #[test]
@@ -232,16 +240,15 @@ mod tests {
         fs::create_dir_all(folder.join("plugins/store")).expect("mkdir");
         fs::write(folder.join("plugins/store/y.json"), "{}").expect("write");
         let ready = Reading {
-            state: AccountState::Ready,
+            signed_in: true,
             ..Reading::default()
         };
         store.keep(&p, "jk", ready).expect("kept");
         let jk = || store.account(&p, "jk").expect("read");
         assert!(jk().setup.is_empty(), "{:?}", jk().setup);
-        let jk = || signed_in(vec![jk()]).remove(0);
         assert!(crate::choice::usable(&jk()).is_ok());
         assert_eq!(
-            crate::choice::pick(&signed_in(store.ls(&p)), None, 0).expect("picked"),
+            crate::choice::pick(&store.ls(&p), None, 0).expect("picked"),
             "jk"
         );
         fs::create_dir_all(folder.join("skills/mine")).expect("mkdir");
@@ -249,6 +256,6 @@ mod tests {
         assert_eq!(jk().setup, ["skills"]);
         let refused = crate::choice::usable(&jk()).expect_err("refused");
         assert_eq!(refused.code, ErrorCode::AccountSetup.code());
-        assert!(crate::choice::pick(&signed_in(store.ls(&p)), None, 0).is_err());
+        assert!(crate::choice::pick(&store.ls(&p), None, 0).is_err());
     }
 }

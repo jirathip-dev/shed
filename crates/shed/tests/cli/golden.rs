@@ -78,7 +78,7 @@ fn run_read_send_exit_ls_and_labels_match_the_golden() {
     t.run(&["--json", "read", "shell", "--lines", "1"]);
     t.run(&["send", "shell", "exit"]);
     eventually("the shell to exit", || {
-        stdout(&shed_in(&dir, &["get", "shell"])).contains("\"exited\"")
+        stdout(&shed_in(&dir, &["get", "shell"])).contains("\"gone\"")
     });
     t.run(&["ls"]);
 

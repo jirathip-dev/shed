@@ -4,18 +4,32 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use shed_proto::{AccountState, Balance, Drift, ErrorCode, Provider, RpcError, Spend, Usage};
+use shed_proto::{Balance, Drift, ErrorCode, Provider, RpcError, Spend, Usage};
 
 use super::{Ends, Store, Unauthed, Used, io, write_private};
 use crate::token;
 
 static KEEPING: Mutex<()> = Mutex::new(());
 
+fn read_signed_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Value {
+        Bool(bool),
+        State(String),
+    }
+    match Value::deserialize(d)? {
+        Value::Bool(v) => Ok(v),
+        Value::State(s) => Ok(s == "ready"),
+    }
+}
+
 /// What shed last read of one account.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Reading {
     /// Signed in or out.
-    pub state: AccountState,
+    #[serde(default, deserialize_with = "read_signed_in", alias = "state")]
+    pub signed_in: bool,
     /// Who it is signed in as.
     pub who: Option<String>,
     /// The status line, redacted.
@@ -160,5 +174,19 @@ mod tests {
         assert_eq!(preferred(&store), ["b"]);
         store.prefer(&p, None).expect("cleared");
         assert!(preferred(&store).is_empty());
+    }
+
+    #[test]
+    fn legacy_accounts_json_state_strings_deserialize_into_signed_in() {
+        let ready: super::Reading = serde_json::from_str(
+            r#"{"state":"ready","who":null,"line":"","checked_at":1,"usage":null}"#,
+        )
+        .expect("ready");
+        let out: super::Reading = serde_json::from_str(
+            r#"{"state":"signed-out","who":null,"line":"","checked_at":1,"usage":null}"#,
+        )
+        .expect("signed-out");
+        assert!(ready.signed_in);
+        assert!(!out.signed_in);
     }
 }

@@ -83,7 +83,7 @@ fn a_pasted_code_signs_in_and_the_link_comes_back_with_no_browser_opened() {
         shown.contains(&format!("Open on any device: {link}")),
         "{shown}"
     );
-    assert!(shown.contains("ready"), "{shown}");
+    assert!(shown.contains("signed_in"), "{shown}");
     assert!(dir.join("accounts/paste/work/in").exists(), "{shown}");
     let read = text(&shed(&dir, &["read", "login-paste-work"], ""));
     assert!(
@@ -132,7 +132,7 @@ fn a_callback_address_is_fetched_on_the_host_and_only_a_localhost_one() {
         shown.contains("https://accounts.fake.example/auth?redirect_uri="),
         "{shown}"
     );
-    assert!(shown.contains("ready"), "{shown}");
+    assert!(shown.contains("signed_in"), "{shown}");
     served.join().expect("the listener");
     let got = std::fs::read_to_string(dir.join("accounts/callback/work/in")).expect("in");
     assert!(got.starts_with("GET /cb?code=abc "), "{got}");
@@ -177,5 +177,5 @@ fn a_device_code_login_shows_the_code_and_takes_no_answer() {
     std::fs::write(dir.join("accounts/device/work/in"), "").expect("approved");
     let rest: Vec<String> = lines.map_while(Result::ok).collect();
     assert!(child.wait().expect("shed ends").success(), "{rest:?}");
-    assert!(rest.iter().any(|l| l.contains("ready")), "{rest:?}");
+    assert!(rest.iter().any(|l| l.contains("signed_in")), "{rest:?}");
 }

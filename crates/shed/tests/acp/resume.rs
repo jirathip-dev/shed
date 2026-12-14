@@ -31,8 +31,8 @@ fn resume_replays_the_history_once_marked_replay() {
     let _server = Server::start(&dir);
     let info: Value = serde_json::from_str(&ok(&dir, &["get", "r1"])).expect("JSON");
     assert_eq!(
-        (&info["state"], &info["session"]["id"]),
-        (&json!("running"), &json!("sess-1"))
+        (&info["flow"]["state"], &info["session"]["id"]),
+        (&json!("done"), &json!("sess-1"))
     );
     ok(&dir, &["kill", "r1"]);
     let agent_only = json!({"sessionUpdate": "user_message_chunk",

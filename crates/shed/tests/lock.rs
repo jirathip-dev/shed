@@ -137,7 +137,10 @@ fn killing_a_program_that_ignores_sigterm_and_sighup_holds_up_no_list() {
     );
     assert!(rounds > 5, "only {rounds} rounds during the kill");
     let stubborn = call(&mut c, Method::Get, &json!({"name": "stubborn"}));
-    assert_eq!(stubborn["state"], "exited", "{stubborn}");
+    assert!(
+        matches!(stubborn["flow"]["state"].as_str(), Some("exited" | "gone")),
+        "{stubborn}"
+    );
 }
 
 #[test]

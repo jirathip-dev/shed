@@ -7,13 +7,13 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use shed_core::clock::unix_now;
-use shed_proto::flow::{FlowReport, link};
+use shed_proto::flow::{Flow, FlowReport, link};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::call::blocking;
 use crate::flows::{Driven, driven, link::Pace};
 use crate::machines::{self, Machine};
-use crate::proto::{ErrorCode, Event, Link, LinkState, Method, RpcError};
+use crate::proto::{ErrorCode, Event, LinkInfo, Method, RpcError};
 use crate::{Error, Shared, lock};
 use shed_client::Conn;
 
@@ -38,7 +38,7 @@ pub(crate) struct Held {
     pub(crate) registry: Shared,
     pub(crate) watched: UnboundedSender<Event>,
     pub(crate) calls: Mutex<Option<Conn>>,
-    pub(crate) link: Mutex<Link>,
+    pub(crate) link: Mutex<LinkInfo>,
     pub(crate) lines: Mutex<Vec<UnixStream>>,
     flow: Driven<link::Link>,
     pub(crate) dialing: Mutex<()>,
@@ -57,9 +57,20 @@ impl Held {
             registry: Arc::clone(registry),
             watched: links.watched.clone(),
             calls: Mutex::new(None),
-            link: Mutex::new(Link {
-                down_since: Some(now),
-                ..Link::default()
+            link: Mutex::new(LinkInfo {
+                flow: Flow {
+                    state: link::State::Down,
+                    since: now,
+                    row: String::new(),
+                    stuck: None,
+                },
+                last_up: Some(now),
+                error: None,
+                proxy: None,
+                home: None,
+                arch: None,
+                os: None,
+                hello: None,
             }),
             lines: Mutex::default(),
             flow: Driven::new(&links.flow, now),
@@ -84,12 +95,12 @@ impl Held {
 
     fn moved(self: &Arc<Self>, action: Option<link::Action>, now: u64) {
         let up = self.up();
-        let state = self.state();
+        let flow = self.flow.kept();
         let mut link = lock(&self.link);
-        link.down_since = (!up).then(|| link.down_since.unwrap_or(now));
-        if link.state != state {
-            link.state = state;
-            self.changes.link(&self.machine.name, state);
+        link.last_up = (!up).then(|| link.last_up.unwrap_or(now));
+        if link.flow.state != flow.state {
+            link.flow = flow;
+            self.changes.link(&self.machine.name, link.flow.state);
         }
         drop(link);
         if let Some(action) = action {
@@ -101,22 +112,9 @@ impl Held {
         matches!(self.flow.kept().state, link::State::Up | link::State::Slow)
     }
 
-    fn state(&self) -> LinkState {
-        match self.flow.kept().state {
-            link::State::Up | link::State::Slow => LinkState::Up,
-            link::State::Hung | link::State::Reconnecting => LinkState::Reconnecting,
-            link::State::Down => LinkState::Down,
-        }
-    }
-
-    fn report(&self) -> Link {
-        let flow = self.flow.kept();
-        let state = self.state();
-        let since = flow.since;
-        Link {
-            state,
-            since,
-            flow: Some(flow),
+    fn report(&self) -> LinkInfo {
+        LinkInfo {
+            flow: self.flow.kept(),
             ..lock(&self.link).clone()
         }
     }
@@ -201,7 +199,7 @@ impl Links {
         }
     }
 
-    pub(crate) fn report(&self) -> BTreeMap<String, Link> {
+    pub(crate) fn report(&self) -> BTreeMap<String, LinkInfo> {
         let held = lock(&self.held);
         held.iter().map(|(m, h)| (m.clone(), h.report())).collect()
     }
@@ -232,9 +230,7 @@ impl Links {
             return Err(no_link("no such machine; see `shed machine ls`"));
         };
         if !held.up() {
-            let Link {
-                flow, since, error, ..
-            } = held.report();
+            let LinkInfo { flow, error, .. } = held.report();
             return Err(match error {
                 Some(message) if message.starts_with(ErrorCode::Version.name()) => RpcError {
                     code: ErrorCode::Version.code(),
@@ -242,11 +238,9 @@ impl Links {
                     data: None,
                 },
                 error => {
-                    let state = flow
-                        .map(|f| crate::flows::wire(f.state))
-                        .unwrap_or_default();
+                    let state = crate::flows::wire(flow.state);
                     let why = error.map(|e| format!(": {e}")).unwrap_or_default();
-                    no_link(&format!("link {state} since {since}{why}"))
+                    no_link(&format!("link {state} since {}{why}", flow.since))
                 }
             });
         }

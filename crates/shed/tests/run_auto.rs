@@ -108,12 +108,18 @@ fn a_lane_on_auto_moves_to_the_next_account_on_a_limit_and_goes_on() {
     assert_eq!(json_of(&dir, &["get", "l"])["account"], json!("b"));
     let listed = json_of(&dir, &["account", "ls", "fake", "--json"]);
     let shown: Vec<_> = (listed.as_array().expect("a list").iter())
-        .map(|a| (a["name"].clone(), a["state"].clone(), a["runs"].clone()))
+        .map(|a| {
+            (
+                a["name"].clone(),
+                a["flow"]["state"].clone(),
+                a["runs"].clone(),
+            )
+        })
         .collect();
     let want = [
-        (json!("default"), json!("signed-out"), json!(0)),
-        (json!("b"), json!("ready"), json!(1)),
-        (json!("a"), json!("limited"), json!(0)),
+        (json!("default"), json!("signed_out"), json!(0)),
+        (json!("b"), json!("signed_in"), json!(1)),
+        (json!("a"), json!("switched"), json!(0)),
     ];
     assert_eq!(shown, want);
     assert!(listed[2]["limited_until"].is_u64(), "{listed}");
@@ -173,14 +179,16 @@ fn a_session_s_auth_error_marks_its_account_signed_out_and_auto_skips_it() {
             .find(|a| a["name"] == "a")
             .expect("a listed")
     };
-    common::eventually("a marked signed out", || a()["state"] == "signed-out");
+    common::eventually("a marked signed out", || {
+        a()["flow"]["state"] == "signed_out"
+    });
     let line = a()["line"].as_str().unwrap_or_default().to_owned();
     assert!(line.starts_with("auth required (session l, "), "{line}");
     start(&dir, "m", "auto");
     assert_eq!(json_of(&dir, &["get", "m"])["account"], json!("b"));
     let x = json_of(&dir, &["get", "x"]);
     assert_eq!(
-        (&x["account"], &x["state"]),
+        (&x["account"], &x["flow"]["state"]),
         (&json!("a"), &json!("running"))
     );
     assert_ne!(x["reported"]["state"], json!("error"), "{x}");

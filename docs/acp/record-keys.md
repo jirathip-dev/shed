@@ -45,7 +45,7 @@ optional. The accounts' design is [docs/architecture/accounts/](../architecture/
 | `session_files` | where a session's transcript lives in the config folder; `{session}` is its id |
 | `settings_var` | the variable that names its settings |
 | `setup_files` | the entries of the config folder that are a setup (instructions, settings, hooks, skills), not a login |
-| `setup_ignore` | paths under `setup_files` the agent writes itself (Claude: `skills/synced`, `plugins/synced`, `plugins/store`, `plugins/.last_inuse_sweep`); a `setup_files` folder holding only these is no setup |
+| `setup_ignore` | paths under `setup_files` the agent writes itself (Claude: `<setup>/skills/synced`, `<setup>/plugins/synced`, `<setup>/plugins/store`, `<setup>/plugins/.last_inuse_sweep`); a `setup_files` folder holding only these is no setup |
 | `[stale_lock]` | a lock a killed agent leaves in its config folder: its `file` and the `secs` after which an empty one unchanged is stale, cleared before a start |
 | `status` | the agent's own command to print who is signed in |
 | `[status_read]` | how to read `status`: its `format` (`json`), the `signed_in` key whose `true` means signed in, the `who` keys (the first one set wins) and the `how` key (how it signed in); see [Reading the status](../accounts/status-read.md) |

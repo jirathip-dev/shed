@@ -9,7 +9,7 @@ use crate::{SHED, fake_hosts, ok};
 
 fn key(id: &str, terminal: &str, run: &Value) -> Value {
     json!({"sha": id, "id": id, "terminal": terminal, "run": run, "provider": "fake",
-        "account": "work", "created": 0, "state": "live",
+        "account": "work", "created": 0,
         "flow": {"state": "issued", "since": 0, "row": ""}})
 }
 
@@ -44,7 +44,7 @@ fn saw(flow: &Value, fact: &str) -> bool {
 
 #[test]
 fn keys_and_links_read_over_the_fake_link_drive_their_flows_in_the_report() {
-    let root = temp_dir("flow-shadow");
+    let root = temp_dir("flow-drive");
     let (local, remote) = (root.join("local"), root.join("remote"));
     fake_hosts(&root);
     let _remote = Server::start(&remote);
@@ -84,16 +84,15 @@ fn keys_and_links_read_over_the_fake_link_drive_their_flows_in_the_report() {
         let keys: Value = serde_json::from_str(&ok(&root, &["--json", "proxy", "keys"])).unwrap();
         let all = keys.as_array().expect("keys").iter();
         let key = all.into_iter().find(|k| k["id"] == id).cloned();
-        key.map(|k| (k["flow"]["state"].clone(), k["state"].clone()))
+        key.map(|k| k["flow"]["state"].clone())
     };
-    let state = |s: &str, old: &str| Some((json!(s), json!(old)));
     let counted = shed_server::clock::poll(shed_server::clock::PATIENCE * 3, || {
         shed_server::clock::sleep(std::time::Duration::from_millis(500));
         let (keys, links) = (flow(&root, "key"), flow(&root, "link"));
         ["alive", "gone"].iter().all(|f| saw(&keys, f))
             && saw(&links, "dialed")
             && saw(&links, "refused")
-            && key_at("bbbb") == state("ended", "ended")
+            && key_at("bbbb") == Some(json!("ended"))
     });
     assert!(counted, "the key and link facts never reached the report");
     let keys = flow(&root, "key");
@@ -101,15 +100,14 @@ fn keys_and_links_read_over_the_fake_link_drive_their_flows_in_the_report() {
     for row in ["K1", "K2"] {
         assert!(keys["fired"][row].is_u64(), "{row} in {keys}");
     }
-    assert_eq!(keys["disagreements"], json!([]), "{keys}");
     assert_eq!(
         key_at("aaaa"),
-        state("in_use", "live"),
+        Some(json!("in_use")),
         "its run is alive on box"
     );
     assert_eq!(
         key_at("cccc"),
-        state("issued", "live"),
+        Some(json!("issued")),
         "a machine that never answers ends nothing"
     );
     let links = flow(&root, "link");

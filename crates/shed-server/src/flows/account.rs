@@ -5,7 +5,7 @@ use shed_accounts::Store;
 use shed_accounts::keys::Keys;
 use shed_proto::flow::FlowReport;
 use shed_proto::flow::account::{self as table, Action, Fact, State};
-use shed_proto::{Account, AccountState, Drift, Event, EventKind};
+use shed_proto::{Account, Event, EventKind};
 
 use super::{Driven, driven};
 use crate::links::Links;
@@ -25,7 +25,7 @@ static ACCOUNTS: LazyLock<Accounts> = LazyLock::new(|| Accounts {
 });
 
 fn facts(a: &Account, moved: bool) -> Vec<Fact> {
-    let signed_in = matches!(a.state, AccountState::Ready | AccountState::Limited);
+    let signed_in = a.flow.as_ref().is_some_and(|f| f.state != State::SignedOut);
     let mut facts = vec![
         if signed_in { Fact::In } else { Fact::Out },
         if a.limited_until.is_some() {
@@ -38,15 +38,6 @@ fn facts(a: &Account, moved: bool) -> Vec<Fact> {
         facts.push(Fact::Moved);
     }
     facts
-}
-
-fn old(state: State, drift: Option<Drift>) -> AccountState {
-    match state {
-        State::SignedIn => AccountState::Ready,
-        State::AtLimit | State::Switched => AccountState::Limited,
-        State::SignedOut if drift == Some(Drift::Drifted) => AccountState::Drifted,
-        State::SignedOut => AccountState::SignedOut,
-    }
 }
 
 pub(crate) fn read(reg: &Registry, accounts: &mut [Account], now: u64) {
@@ -64,9 +55,7 @@ pub(crate) fn read(reg: &Registry, accounts: &mut [Account], now: u64) {
                 lock(&ACCOUNTS.owed).push((id.clone(), action));
             }
         }
-        let flow = driven.kept();
-        a.state = old(flow.state, a.drift);
-        a.flow = Some(flow);
+        a.flow = Some(driven.kept());
     }
 }
 
@@ -185,7 +174,6 @@ mod tests {
         let a = limit(&registry, &p, later).await;
         let flow = a.flow.unwrap();
         assert_eq!((flow.state, flow.row.as_str()), (State::AtLimit, "A4"));
-        assert_eq!(a.state, AccountState::Limited);
         let mut tries = Vec::new();
         for now in 0..=100 {
             tick(now);
@@ -224,6 +212,5 @@ mod tests {
         let a = limit(&registry, &p, later).await;
         let flow = a.flow.unwrap();
         assert_eq!((flow.state, flow.row.as_str()), (State::Switched, "A6"));
-        assert_eq!(a.state, AccountState::Limited);
     }
 }

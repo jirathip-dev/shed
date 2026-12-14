@@ -100,7 +100,7 @@ pub struct RunParams {
     /// The most memory the terminal's process tree may hold, in MB; default the server's `$SHED_MEM_MAX`, else none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mem_max_mb: Option<u64>,
-    /// Start it on this machine, over its held link (`machine.links`).
+    /// Start it on this machine, over its held link (`machine.ls`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     /// The terminal that started it (`shed run` sends `$SHED`).

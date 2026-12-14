@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use shed_proto::{AccountState, ErrorCode, Provider, RpcError};
+use shed_proto::{ErrorCode, Provider, RpcError};
 
 use crate::store::Store;
 use crate::token::Token;
@@ -75,7 +75,7 @@ impl Injected {
             (Some(var), None) => run.unset.push(var.clone()),
             (None, _) => {}
         }
-        let signed_out = key_only || store.reading(provider, name).state == AccountState::SignedOut;
+        let signed_out = key_only || !store.reading(provider, name).signed_in;
         let token = account.token.filter(|t| !t.rejected);
         if let (Some(var), Some(_), true) = (&provider.token_var, token, signed_out) {
             let token = Token::read(&store.token_file(provider, name))?;
@@ -92,7 +92,7 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
 
-    use shed_proto::{AccountAdd, AccountState, Cache, ErrorCode, Provider};
+    use shed_proto::{AccountAdd, Cache, ErrorCode, Provider};
 
     use super::Injected;
     use crate::store::{Reading, Store, tests::temp};
@@ -139,7 +139,7 @@ mod tests {
         );
         assert_eq!(run.unset, ["FAKE_SCRUB", "FAKE_API_KEY"]);
         let ready = Reading {
-            state: AccountState::Ready,
+            signed_in: true,
             ..Reading::default()
         };
         store.keep(&provider, "work", ready).expect("kept");

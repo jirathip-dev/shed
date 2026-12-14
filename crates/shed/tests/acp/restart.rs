@@ -26,10 +26,11 @@ fn a_lane_runs_on_across_a_serve_restart_and_its_client_reattaches() {
     shed_server::clock::sleep(std::time::Duration::from_secs(3));
     let _server = Server::start(&dir);
     let after: Value = serde_json::from_str(&ok(&dir, &["get", "r"])).expect("JSON");
-    assert_eq!(
-        (&after["state"], &after["pid"]),
-        (&json!("running"), &before["pid"])
+    assert!(
+        matches!(after["flow"]["state"].as_str(), Some("running" | "done")),
+        "{after}"
     );
+    assert_eq!(after["pid"], before["pid"]);
     until(&dir, "r", "done");
     assert_eq!(
         ok(&dir, &["read", "r"]),
@@ -91,7 +92,7 @@ fn a_lane_saved_by_the_previous_release_is_taken_back_takes_a_turn_and_closes_on
     let _server = Server::start(&dir);
     let after: Value = serde_json::from_str(&ok(&dir, &["get", "old"])).expect("JSON");
     assert_eq!(
-        (&after["state"], &after["pid"], &after["cmd"]),
+        (&after["flow"]["state"], &after["pid"], &after["cmd"]),
         (&json!("running"), &before["pid"], &json!(old))
     );
     first_turn(&dir, "old");
@@ -126,12 +127,14 @@ fn a_lane_whose_bridge_died_while_serve_was_down_comes_back_exited() {
     let _server = Server::start(&dir);
     let state = |name| {
         let info: Value = serde_json::from_str(&ok(&dir, &["get", name])).expect("JSON");
-        info["state"].clone()
+        info["flow"]["state"].clone()
     };
-    assert_eq!(
-        (state("gone"), state("live")),
-        (json!("exited"), json!("running"))
+    assert!(
+        matches!(state("gone").as_str(), Some("exited" | "gone")),
+        "{}",
+        state("gone")
     );
+    assert_eq!(state("live"), json!("running"));
     ok(&dir, &["kill", "live"]);
 }
 

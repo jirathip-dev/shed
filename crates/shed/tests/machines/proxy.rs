@@ -145,8 +145,8 @@ fn a_run_on_a_machine_gets_a_key_never_the_token_and_the_key_moves_on_a_limit_an
     );
     let key = &keys(&root)[0];
     assert_eq!(
-        (&key["terminal"], &key["state"], &key["flow"]["state"]),
-        (&json!("box/a"), &json!("live"), &json!("in_use")),
+        (&key["terminal"], &key["flow"]["state"]),
+        (&json!("box/a"), &json!("in_use")),
         "{key}"
     );
     let there: Value = serde_json::from_str(&ok(&root, &["--json", "get", "box/a"])).expect("JSON");
@@ -188,8 +188,8 @@ fn a_run_on_a_machine_gets_a_key_never_the_token_and_the_key_moves_on_a_limit_an
         .iter()
         .find(|a| a["name"] == first.as_str());
     assert_eq!(
-        marked.expect("the first account")["state"],
-        "limited",
+        marked.expect("the first account")["flow"]["state"],
+        "switched",
         "{accounts}"
     );
     common::eventually("the go-on prompt", || {
@@ -228,7 +228,7 @@ fn ended_key_is_refused(root: &Path, seen: &Seen, secret: &str) {
     assert_eq!(ok(root, &["kill", "box/a"]), "box/a exited 143\n");
     common::eventually("the key ended with its terminal", || {
         let key = &keys(root)[0];
-        key["state"] == "ended" && key["flow"]["row"] == "K6"
+        key["flow"]["state"] == "ended" && key["flow"]["row"] == "K6"
     });
     let relay = link(root, "box")["proxy"].as_u64().expect("the relay port");
     let mut call = std::net::TcpStream::connect(("127.0.0.1", u16::try_from(relay).unwrap()))
@@ -265,7 +265,10 @@ fn a_key_ends_with_its_terminal_not_with_one_links_guess() {
         "auto",
     ];
     assert_eq!(ok(&root, &[&run[..], &["--cwd", cwd]].concat()), "box/a\n");
-    common::eventually("a live key", || keys(&root)[0]["state"] == "live");
+    common::eventually("a live key", || {
+        let state = &keys(&root)[0]["flow"]["state"];
+        state == "issued" || state == "in_use"
+    });
     let moved = root.join("moved");
     let _moved = Server::start(&moved);
     let exec = format!("exec '{SHED}' --dir '{}' \"$@\"\n", moved.display());
@@ -280,9 +283,9 @@ fn a_key_ends_with_its_terminal_not_with_one_links_guess() {
         .args(["get", "a"])
         .output();
     assert!(String::from_utf8_lossy(&there.expect("shed get").stdout).contains("running"));
-    assert_eq!(
-        keys(&root)[0]["state"],
-        "live",
+    assert_ne!(
+        keys(&root)[0]["flow"]["state"],
+        "ended",
         "a still runs where it started"
     );
 }

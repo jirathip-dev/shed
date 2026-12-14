@@ -4,16 +4,18 @@ use std::sync::Mutex;
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::broadcast::{self, Receiver, Sender, error::RecvError};
 
+use shed_proto::flow::{Link, account::State};
+
 use crate::events::Line;
 use crate::machines::Machine;
-use crate::proto::{AccountState, Change, LinkState};
+use crate::proto::Change;
 use crate::{HEARTBEAT, lock, send};
 
 const BACKLOG: usize = 1_024;
 const BEAT: &[u8] = b"{\"jsonrpc\":\"2.0\",\"method\":\"heartbeat\"}\n";
 const LAGGED: &[u8] = b"{\"jsonrpc\":\"2.0\",\"method\":\"lagged\"}\n";
 
-pub(crate) type Accounts = BTreeMap<(String, String), AccountState>;
+pub(crate) type Accounts = BTreeMap<(String, String), State>;
 
 pub(crate) struct Changes {
     sent: Sender<Line>,
@@ -50,13 +52,13 @@ impl Changes {
             self.send(&Change::LinkRemoved { machine });
         }
         for machine in now.difference(&held) {
-            let (machine, state) = (machine.clone(), LinkState::Down);
+            let (machine, state) = (machine.clone(), Link::Down);
             self.send(&Change::LinkAdded { machine, state });
         }
         *held = now;
     }
 
-    pub(crate) fn link(&self, machine: &str, state: LinkState) {
+    pub(crate) fn link(&self, machine: &str, state: Link) {
         if lock(&self.links).contains(machine) {
             let machine = machine.to_owned();
             self.send(&Change::LinkState { machine, state });

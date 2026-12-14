@@ -1,15 +1,14 @@
+use crate::TerminalInfo;
 use crate::flow::{Flow, Life};
-use crate::{State, TerminalInfo};
 
 impl TerminalInfo {
-    /// Whether its program runs: `flow.state` is `starting`, `running`, `asleep` or `done`; from a server before the flow, `state` is `running`.
+    /// Whether its program runs: `flow.state` is `starting`, `running`, `asleep` or `done`.
     #[must_use]
     pub fn live(&self) -> bool {
-        match self.flow.state {
-            Life::Free => self.state == State::Running,
-            Life::Starting | Life::Running | Life::Asleep | Life::Done => true,
-            Life::Exited | Life::Gone => false,
-        }
+        matches!(
+            self.flow.state,
+            Life::Starting | Life::Running | Life::Asleep | Life::Done
+        )
     }
 }
 

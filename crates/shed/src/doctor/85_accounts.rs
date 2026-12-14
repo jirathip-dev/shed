@@ -1,7 +1,8 @@
 use std::os::unix::fs::PermissionsExt as _;
 
 use shed_client::Calls as _;
-use shed_server::proto::{Account, AccountState};
+use shed_server::proto::flow::account::State;
+use shed_server::proto::{Account, Drift};
 
 use crate::service::{Checks, Row};
 
@@ -37,14 +38,14 @@ pub(super) fn rows(cx: &Checks<'_>) -> Vec<Row> {
     let mut rows = Vec::new();
     for a in &accounts {
         let (p, n) = (&a.provider, &a.name);
-        if a.state == AccountState::Drifted {
+        if a.drift == Some(Drift::Drifted) {
             rows.push(Row::of("account", Err(format!("{p}/{n} drifted: {}", a.line))));
         } else if a.folder.is_none() {
             continue;
         } else if let Some(file) = a.setup.first() {
             let why = format!("{p}/{n} holds {file}, a setup: no run on it; move it out");
             rows.push(Row::of("account", Err(why)));
-        } else if a.state == AccountState::SignedOut {
+        } else if a.flow.as_ref().is_none_or(|f| f.state == State::SignedOut) {
             let why = format!("{p}/{n} signed out; fix: shed account login {p} {n}");
             rows.push(Row::of("account", Err(why)));
         }

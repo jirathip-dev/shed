@@ -82,9 +82,9 @@ impl Store {
 mod tests {
     use std::fs;
 
-    use shed_proto::{AccountState, EndPhase};
+    use shed_proto::EndPhase;
 
-    use crate::store::tests::{add, provider, signed_in, temp};
+    use crate::store::tests::{add, provider, temp};
     use crate::store::{DAY, Reading, Store};
 
     #[test]
@@ -93,7 +93,7 @@ mod tests {
         let store = Store::beside(&dir.path().join("state.json"));
         let p = provider();
         let ready = Reading {
-            state: AccountState::Ready,
+            signed_in: true,
             checked_at: Some(100),
             ..Reading::default()
         };
@@ -104,8 +104,7 @@ mod tests {
         store.prefer(&p, Some("a")).expect("preferred");
         let end = shed_proto::day_start("2027-01-01").expect("a date");
         let (before, inside) = (end - DAY - 1, end - DAY);
-        let pick =
-            |now| crate::choice::pick(&signed_in(store.ls_at(&p, now)), None, now).expect("picked");
+        let pick = |now| crate::choice::pick(&store.ls_at(&p, now), None, now).expect("picked");
         let phase = |now| {
             store
                 .account_at(&p, "a", now)

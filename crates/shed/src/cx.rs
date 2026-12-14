@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::io::{self, BufRead as _, Read as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -11,7 +10,7 @@ use serde_json::json;
 use shed_client::{Calls as _, Conn, Shed};
 use shed_server::Paths;
 use shed_server::machines::{self, Machine};
-use shed_server::proto::{Link, LinkState};
+use shed_server::proto::flow::Link;
 
 use crate::{out, service};
 
@@ -73,7 +72,15 @@ impl Server<'_> {
         let on = on
             .map(|name| machines::find(&paths.config, &name))
             .transpose()?;
-        let up = |m: &Machine| links(paths).get(&m.name).map(|l| l.state) == Some(LinkState::Up);
+        let up = |m: &Machine| {
+            let list = Shed::at(&paths.socket).machines().unwrap_or_default();
+            list.into_iter().any(|info| {
+                info.name == m.name
+                    && info
+                        .link
+                        .is_some_and(|l| matches!(l.flow.state, Link::Up | Link::Slow))
+            })
+        };
         let linked = matches!(reach, On::Link) && on.as_ref().is_some_and(up);
         Ok(Server {
             paths,
@@ -147,10 +154,6 @@ impl Server<'_> {
         }
         Ok(call(&client)?)
     }
-}
-
-pub fn links(paths: &Paths) -> BTreeMap<String, Link> {
-    Shed::at(&paths.socket).links().unwrap_or_default()
 }
 
 pub fn stdin_bytes() -> anyhow::Result<Vec<u8>> {

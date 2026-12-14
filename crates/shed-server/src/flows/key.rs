@@ -7,7 +7,7 @@ use serde_json::Value;
 use shed_accounts::keys::Keys;
 use shed_proto::flow::key::{self as table, Action, Fact, State};
 use shed_proto::flow::{Flow, FlowName, FlowReport, Life};
-use shed_proto::{ErrorCode, Event, EventKind, KeyState, Method, ProxyKey, RpcError, TerminalInfo};
+use shed_proto::{ErrorCode, Event, EventKind, Method, ProxyKey, RpcError, TerminalInfo};
 
 use super::{Driven, driven};
 use crate::links::Links;
@@ -27,14 +27,14 @@ static KEYS: LazyLock<Held> = LazyLock::new(|| Held {
     owed: Mutex::default(),
 });
 
+fn is_live(k: &ProxyKey) -> bool {
+    k.flow.as_ref().is_some_and(|f| f.state != State::Ended)
+}
+
 fn tracker(k: &ProxyKey) -> Arc<Driven<table::Key>> {
     let resume = || {
         let flow = k.flow.clone().unwrap_or_else(|| Flow {
-            state: if k.state == KeyState::Live {
-                State::InUse
-            } else {
-                State::Ended
-            },
+            state: State::Ended,
             since: k.created,
             row: String::new(),
             stuck: None,
@@ -54,19 +54,14 @@ fn step(keys: &Keys, k: &ProxyKey, fact: Fact, terminal: Option<&str>) {
 
 fn save(keys: &Keys, id: &str, driven: &Driven<table::Key>, terminal: Option<&str>) {
     let flow = driven.kept();
-    let state = match (flow.state, flow.row.as_str()) {
-        (State::Issued | State::InUse, _) => KeyState::Live,
-        (State::Ended, "K4") => KeyState::Revoked,
-        (State::Ended, _) => KeyState::Ended,
-    };
-    if state != KeyState::Live {
+    if flow.state == State::Ended {
         lock(&KEYS.keys).remove(id);
     }
-    keys.flowed(id, &flow, state, terminal);
+    keys.flowed(id, &flow, terminal);
 }
 
 fn on(k: &ProxyKey, machine: &str) -> bool {
-    k.state == KeyState::Live
+    is_live(k)
         && k.terminal
             .split_once('/')
             .is_some_and(|(m, _)| m == machine)
@@ -208,7 +203,7 @@ pub(crate) async fn act(registry: &Shared, links: &Links) {
 pub(crate) fn resume(kept: &FlowReport, state: &Path) {
     *lock(&KEYS.report) = kept.clone();
     for k in Keys::beside(state).ls() {
-        if k.state == KeyState::Live {
+        if is_live(&k) {
             tracker(&k);
         }
     }

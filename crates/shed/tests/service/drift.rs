@@ -101,14 +101,14 @@ fn drift_between_the_keychain_and_the_credentials_file_marks_the_account() {
     std::fs::write(&item, format!("{SAME}\n")).expect("item");
     let same = status(&home, "default", &mut seen);
     assert_eq!(
-        (&same["state"], &same["drift"]),
-        (&"ready".into(), &"clear".into()),
+        (&same["flow"]["state"], &same["drift"]),
+        (&"signed_in".into(), &"clear".into()),
         "{same}"
     );
 
     std::fs::write(&item, OTHER).expect("item");
     let drifted = status(&home, "default", &mut seen);
-    assert_eq!(drifted["state"], "drifted", "{drifted}");
+    assert_eq!(drifted["drift"], "drifted", "{drifted}");
     assert_eq!(drifted["line"], fix(&home, None));
     let d = home.to_str().expect("utf-8");
     let ls = text(&shed(&home, &["--dir", d, "account", "ls"]));
@@ -126,8 +126,8 @@ fn drift_between_the_keychain_and_the_credentials_file_marks_the_account() {
     std::fs::remove_file(&cred).expect("rm file");
     let missing = status(&home, "default", &mut seen);
     assert_eq!(
-        (&missing["state"], &missing["drift"]),
-        (&"ready".into(), &"clear".into())
+        (&missing["flow"]["state"], &missing["drift"]),
+        (&"signed_in".into(), &"clear".into())
     );
 
     std::fs::write(&cred, SAME).expect("file");
@@ -193,7 +193,7 @@ fn a_login_that_leaves_the_keychain_behind_fails_with_its_cause() {
     assert!(said.contains(&fix(&home, None)), "{said}");
     assert_eq!(std::fs::read_to_string(&cred).expect("file"), NEW);
     let drifted = status(&home, "default", &mut seen);
-    assert_eq!(drifted["state"], "drifted", "{drifted}");
+    assert_eq!(drifted["drift"], "drifted", "{drifted}");
     assert_eq!(drifted["line"], fix(&home, None), "{drifted}");
     assert!(
         !drifted["line"]
@@ -213,8 +213,8 @@ fn a_login_that_leaves_the_keychain_behind_fails_with_its_cause() {
     assert!(out.status.success(), "{said}");
     let ready = status(&home, "default", &mut seen);
     assert_eq!(
-        (&ready["state"], &ready["drift"]),
-        (&"ready".into(), &"clear".into()),
+        (&ready["flow"]["state"], &ready["drift"]),
+        (&"signed_in".into(), &"clear".into()),
         "{ready}"
     );
 

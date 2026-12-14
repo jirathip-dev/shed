@@ -128,7 +128,7 @@ fn killing_the_parent_ends_a_child_and_spares_one_started_to_outlive_it() {
         stdout_code(&ended),
         ("kid exited 143\n".to_owned(), Some(1))
     );
-    assert_eq!(info(&dir, "free")["state"], "running");
+    assert_eq!(info(&dir, "free")["flow"]["state"], "running");
 
     start(&dir, "quits", &[], &["sh", "-c", "read x"]);
     start(&dir, "kid2", &["--parent", "quits"], &["sleep", "100"]);

@@ -2,7 +2,7 @@ use crate::flows::Driven;
 use crate::registry::{Entry, Registry};
 use shed_core::Terminal;
 use shed_proto::flow::terminal::{Fact, Terminal as Table};
-use shed_proto::{EventKind, RunParams, State, TerminalInfo};
+use shed_proto::{EventKind, RunParams, TerminalInfo};
 use std::sync::Arc;
 
 pub(super) fn running(
@@ -20,7 +20,6 @@ pub(super) fn running(
         cwd: p.cwd,
         cmd: p.cmd,
         keep: p.keep,
-        state: State::Running,
         flow: shed_proto::flow::Flow {
             state: shed_proto::flow::Life::Free,
             since: 0,

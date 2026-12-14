@@ -12,7 +12,12 @@ use crate::{events_until, fake_agent, first_turn, ok, until};
 fn spares(dir: &Path) -> Vec<(String, Value)> {
     let ls: Value = serde_json::from_str(&ok(dir, &["ls", "--json"])).expect("JSON");
     let ls = ls.as_array().expect("a list").iter();
-    let running = ls.filter(|t| t["state"] == "running");
+    let running = ls.filter(|t| {
+        matches!(
+            t["flow"]["state"].as_str(),
+            Some("starting" | "running" | "done" | "asleep")
+        )
+    });
     let spare = running.filter(|t| t["name"].as_str().is_some_and(|n| n.starts_with(".warm-")));
     spare
         .map(|t| {
@@ -115,6 +120,12 @@ fn a_warm_spare_is_taken_renamed_and_replaced_within_its_limits_and_hibernates_a
     assert_eq!(spares(&dir), [], "no spare left");
     for name in ["a", "b", "c"] {
         let info: Value = serde_json::from_str(&ok(&dir, &["get", name])).expect("JSON");
-        assert_eq!(info["state"], "running", "{name}");
+        assert!(
+            matches!(
+                info["flow"]["state"].as_str(),
+                Some("starting" | "running" | "done" | "asleep")
+            ),
+            "{name}: {info}"
+        );
     }
 }

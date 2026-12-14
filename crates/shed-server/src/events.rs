@@ -274,7 +274,7 @@ mod tests {
 
     pub(super) fn t(labels: &Labels) -> TerminalInfo {
         let t = serde_json::json!({"name": "t", "labels": labels, "cwd": "/", "cmd": [], "keep": false,
-            "state": "running", "exit": null, "pid": null});
+            "flow": {"state": "running", "since": 0, "row": "T4"}, "exit": null, "pid": null});
         serde_json::from_value(t).expect("a terminal")
     }
 

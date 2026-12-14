@@ -32,11 +32,6 @@ fn text(report: &Report) -> String {
         let (never, odd, stuck) = (&f.never_seen, &f.unexpected, &f.stuck);
         let counts = format!("never seen {never:?}, unexpected {odd:?}, stuck {stuck:?}");
         writeln!(out, "{flow}: {} subjects, {fired} rows fired, {counts}", f.subjects).ok();
-        for c in &f.disagreements {
-            let (kind, from, to) = (format!("{:?}", c.kind).to_lowercase(), c.first, c.last);
-            let what = format!("table {}, code {}: {} times", c.table, c.code, c.count);
-            writeln!(out, "  {kind} at {}: {what}, {from} to {to}, e.g. {}", c.row, c.sample).ok();
-        }
     }
     out
 }

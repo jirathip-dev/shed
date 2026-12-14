@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json, to_value};
-use shed_proto::{AccountState, Change, Handover, LinkState, MemLevel, Proc, Sample};
+use shed_proto::flow::{Link, account::State as AccountFlow};
+use shed_proto::{Change, Handover, MemLevel, Proc, Sample};
 
 pub(crate) fn changes() -> Vec<Change> {
     let (provider, name, machine) = ("claude".to_owned(), "work".to_owned(), "box".to_owned());
@@ -9,21 +10,21 @@ pub(crate) fn changes() -> Vec<Change> {
         Change::AccountAdded {
             provider: provider.clone(),
             name: name.clone(),
-            state: AccountState::SignedOut,
+            state: AccountFlow::SignedOut,
         },
         Change::AccountState {
             provider: provider.clone(),
             name: name.clone(),
-            state: AccountState::Limited,
+            state: AccountFlow::AtLimit,
         },
         Change::AccountRemoved { provider, name },
         Change::LinkAdded {
             machine: machine.clone(),
-            state: LinkState::Down,
+            state: Link::Down,
         },
         Change::LinkState {
             machine: machine.clone(),
-            state: LinkState::Up,
+            state: Link::Up,
         },
         Change::LinkRemoved { machine },
         Change::SecretSet {

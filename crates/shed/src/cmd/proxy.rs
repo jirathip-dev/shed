@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use clap::Subcommand;
 use shed_client::Calls as _;
 use shed_server::proto::ProxyKey;
+use shed_server::proto::flow::key::State;
 use shed_server::runner::ExitCode;
 
 use crate::cx::{Cx, On};
@@ -25,7 +26,12 @@ enum Action {
 fn table(list: &[ProxyKey]) -> String {
     let mut out = String::from("ID  STATE  TERMINAL  ACCOUNT  CREATED\n");
     for k in list {
-        let state = format!("{:?}", k.state).to_lowercase();
+        let state = match k.flow.as_ref().map(|f| f.state) {
+            Some(State::Issued) => "issued",
+            Some(State::InUse) => "in_use",
+            Some(State::Ended) => "ended",
+            None => "-",
+        };
         let account = format!("{}/{}", k.provider, k.account);
         writeln!(out, "{}  {state}  {}  {account}  {}", k.id, k.terminal, k.created).ok();
     }

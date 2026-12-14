@@ -147,7 +147,12 @@ fn a_turn_and_a_tool_call_run_on_the_agent_s_own_lines_under_an_id_shed_made() {
         "the bridge and the agent, no adapter"
     );
     ok(&lab.dir, &["kill", "s"]);
-    eventually("the kill", || get(&lab.dir, "s")["state"] == "exited");
+    eventually("the kill", || {
+        matches!(
+            get(&lab.dir, "s")["flow"]["state"].as_str(),
+            Some("exited" | "gone")
+        )
+    });
     ok(&lab.dir, &["rm", "s"]);
     assert_eq!(
         lab.starts().len(),

@@ -7,7 +7,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use shed_proto::flow::{Flow, key::State};
-use shed_proto::{ErrorCode, KeyState, ProxyKey, RpcError};
+use shed_proto::{ErrorCode, ProxyKey, RpcError};
 
 use crate::store::write_private;
 
@@ -43,6 +43,10 @@ fn hex(bytes: &[u8]) -> String {
 
 fn sha(key: &str) -> String {
     hex(&Sha256::digest(key.as_bytes()))
+}
+
+fn is_live(key: &ProxyKey) -> bool {
+    key.flow.as_ref().is_some_and(|f| f.state != State::Ended)
 }
 
 impl Keys {
@@ -91,7 +95,6 @@ impl Keys {
             provider: provider.to_owned(),
             account: account.to_owned(),
             created,
-            state: KeyState::Live,
             run: run.to_owned(),
             flow: Some(flow),
         };
@@ -115,7 +118,7 @@ impl Keys {
     pub fn live(&self, secret: &str) -> Option<ProxyKey> {
         let sha = sha(secret);
         let found = self.all().into_iter().find(|k| k.sha == sha)?.key;
-        (found.state == KeyState::Live).then_some(found)
+        is_live(&found).then_some(found)
     }
 
     /// The terminals of the live keys of runs on `auto` that `account` signs now.
@@ -123,10 +126,7 @@ impl Keys {
     pub fn auto_on(&self, provider: &str, account: &str) -> Vec<String> {
         let on = |k: &Kept| {
             let key = &k.key;
-            k.auto
-                && key.state == KeyState::Live
-                && key.provider == provider
-                && key.account == account
+            k.auto && is_live(key) && key.provider == provider && key.account == account
         };
         self.all()
             .into_iter()
@@ -138,17 +138,17 @@ impl Keys {
     fn change(&self, pick: impl Fn(&ProxyKey) -> bool, f: impl Fn(&mut ProxyKey)) -> usize {
         let changed = self.update(|all| {
             let live = all.iter_mut().map(|k| &mut k.key);
-            let live = live.filter(|k| k.state == KeyState::Live && pick(k));
+            let live = live.filter(|k| is_live(k) && pick(k));
             live.map(f).count()
         });
         changed.unwrap_or_default()
     }
 
-    /// Key `id` moved to `flow`, which shows as `state`; its run answered with the terminal `terminal`.
-    pub fn flowed(&self, id: &str, flow: &Flow<State>, state: KeyState, terminal: Option<&str>) {
+    /// Key `id` moved to `flow`; its run answered with the terminal `terminal`.
+    pub fn flowed(&self, id: &str, flow: &Flow<State>, terminal: Option<&str>) {
         let moved = self.update(|all| {
             for k in all.iter_mut().map(|k| &mut k.key).filter(|k| k.id == id) {
-                (k.flow, k.state) = (Some(flow.clone()), state);
+                k.flow = Some(flow.clone());
                 if let Some(terminal) = terminal {
                     terminal.clone_into(&mut k.terminal);
                 }
@@ -168,7 +168,6 @@ impl Keys {
 
 #[cfg(test)]
 mod tests {
-    use shed_proto::KeyState;
     use shed_proto::flow::{Flow, key::State};
 
     use super::Keys;
@@ -199,13 +198,13 @@ mod tests {
         assert_eq!(keys.live(&a), Some(kept.clone()));
         assert_eq!(kept.flow.map(|f| f.state), Some(State::Issued));
         let in_use = at(State::InUse, "K1");
-        keys.flowed(&kept.id, &in_use, KeyState::Live, Some("box/a"));
+        keys.flowed(&kept.id, &in_use, Some("box/a"));
         assert_eq!(keys.auto_on("fake", "work"), ["box/a"]);
         keys.repoint("box/a", "spare");
         assert_eq!(keys.auto_on("fake", "spare"), ["box/a"]);
         assert!(keys.auto_on("fake", "work").is_empty());
         let ended = at(State::Ended, "K6");
-        keys.flowed(&kept.id, &ended, KeyState::Ended, None);
+        keys.flowed(&kept.id, &ended, None);
         assert_eq!(keys.live(&a), None);
         assert!(keys.live(&b).is_some());
         let shown = keys.ls().pop().expect("a's key");

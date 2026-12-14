@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use shed_core::{clock, redact};
-use shed_proto::{Account, AccountState, Provider, RpcError};
+use shed_proto::flow::account::State;
+use shed_proto::{Account, Provider, RpcError};
 
 use super::balance::{balance, fell};
 use super::drift::compare;
@@ -34,18 +35,14 @@ pub async fn status(
         let (ok, out, err) = run(&command(provider, folder.as_deref(), line, &none, &[])).await;
         let status = provider.read_status(ok, &out, &err);
         reading = Reading {
-            state: if status.signed_in {
-                AccountState::Ready
-            } else {
-                AccountState::SignedOut
-            },
+            signed_in: status.signed_in,
             who: status.who.as_deref().map(|w| redact(w, None)),
             line: redact(&status.line, None).chars().take(LINE).collect(),
             checked_at: Some(now),
             ..reading
         };
     }
-    if provider.usage.is_some() && reading.state != AccountState::SignedOut {
+    if provider.usage.is_some() && reading.signed_in {
         let read = usage(provider, folder.as_deref(), now).await;
         let why = read.as_ref().and_then(|r| r.as_ref().err());
         reading.line = with_why(&reading.line, why.map(|w| redact(w, None)).as_deref());
@@ -69,7 +66,10 @@ pub async fn status(
 pub fn stale(provider: &Provider, account: &Account, now: u64) -> bool {
     let at = (account.checked_at).max(account.usage.as_ref().map(|u| u.read_at));
     let read = |fresh| at.is_none_or(|t| t + fresh <= now);
-    let signed_in = account.state != AccountState::SignedOut;
+    let signed_in = account
+        .flow
+        .as_ref()
+        .is_some_and(|f| f.state != State::SignedOut);
     let usage = provider.usage.as_ref().map(|u| u.fresh);
     let fresh = usage
         .into_iter()
@@ -81,7 +81,8 @@ pub fn stale(provider: &Provider, account: &Account, now: u64) -> bool {
 mod tests {
     use std::fs;
 
-    use shed_proto::{AccountAdd, AccountState};
+    use shed_proto::AccountAdd;
+    use shed_proto::flow::account::State;
 
     use super::status;
     use crate::check::logout;
@@ -105,12 +106,12 @@ mod tests {
         let out = status(&store, &p, "work", "/".as_ref())
             .await
             .expect("status");
-        assert_eq!(out.state, AccountState::SignedOut);
+        assert_eq!(out.flow.map(|f| f.state), Some(State::SignedOut));
         fs::write(folder.join("in"), "").expect("write");
         let read = status(&store, &p, "work", "/".as_ref())
             .await
             .expect("status");
-        assert_eq!(read.state, AccountState::Ready);
+        assert_eq!(read.flow.as_ref().map(|f| f.state), Some(State::SignedIn));
         assert_eq!(read.line, "in as a@b.c [redacted]");
         assert!(read.checked_at.is_some());
         assert_eq!(store.account(&p, "work").expect("kept"), read);

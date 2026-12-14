@@ -10,7 +10,7 @@ use shed_proto::flow::machine::{Action, Fact, Machine, State};
 use shed_proto::flow::{Flow, FlowReport, Link, Mode};
 use shed_proto::{LinkInfo, MachineInfo};
 
-use super::{Driven, fresh, shadow};
+use super::{Driven, counts, fresh, write_atomic};
 use crate::links::Links;
 use crate::{Error, Shared, lock, machines};
 
@@ -70,7 +70,7 @@ fn kept_file(state: &Path) -> PathBuf {
 
 pub(crate) fn start(links: &Links, registry: &Shared, state: &Path) {
     let m = &links.machines;
-    *lock(&m.report) = fresh::<Machine>(&shadow::counts(state), Mode::Drive);
+    *lock(&m.report) = fresh::<Machine>(&counts(state), Mode::Drive);
     let file = kept_file(state);
     let kept: BTreeMap<String, Kept> = fs::read(&file)
         .ok()
@@ -166,9 +166,9 @@ fn stamp(config: &Path) -> Stamp {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-fn link_fact(link: Option<&shed_proto::Link>) -> Option<Fact> {
+fn link_fact(link: Option<&LinkInfo>) -> Option<Fact> {
     let link = link?;
-    match link.flow.as_ref()?.state {
+    match link.flow.state {
         Link::Up | Link::Slow => Some(Fact::LinkUp),
         Link::Down if link.error.is_some() => Some(Fact::LinkDown),
         _ => None,
@@ -218,10 +218,7 @@ fn save(m: &Machines, all: &BTreeMap<String, Entry>) {
         return;
     };
     let written = serde_json::to_vec(&kept).map_err(std::io::Error::from);
-    if written
-        .and_then(|b| shadow::write_atomic(&file, &b))
-        .is_ok()
-    {
+    if written.and_then(|b| write_atomic(&file, &b)).is_ok() {
         *saved = kept;
     }
 }
@@ -275,25 +272,13 @@ pub(crate) fn rm(links: &Links, registry: &Shared, name: &str, by: &str) -> Resu
 pub(crate) fn ls(links: &Links) -> Vec<MachineInfo> {
     let all = lock(&links.machines.all);
     let held = links.report();
-    let info = |l: &shed_proto::Link| {
-        Some(LinkInfo {
-            flow: l.flow.clone()?,
-            last_up: l.down_since,
-            error: l.error.clone(),
-            hello: l.hello.clone(),
-            os: l.os.clone(),
-            arch: l.arch.clone(),
-            home: l.home.clone(),
-            proxy: l.proxy,
-        })
-    };
     let one = |(name, e): (&String, &Entry)| {
         let flow = e.flow.kept();
         let linked = !matches!(flow.state, State::Removed | State::KeyChanged);
         MachineInfo {
             name: name.clone(),
             target: e.target.clone(),
-            link: held.get(name).filter(|_| linked).and_then(info),
+            link: held.get(name).filter(|_| linked).cloned(),
             flow,
             by: e.by.clone(),
         }
