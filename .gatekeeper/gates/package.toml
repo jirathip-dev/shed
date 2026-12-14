@@ -1,14 +1,18 @@
-about = "every workspace crate packages and builds from its tarball alone, and cargo publish --dry-run --workspace orders and passes them all (#640, #673, #675, #691, #745)"
+about = "every workspace crate packages and builds from its tarball alone, and cargo publish --dry-run --workspace orders and passes them all (#640, #673, #675, #691, #745), unpacking them in a CARGO_HOME of its own so no stale shed-* source shadows a crate and parallel runs never touch the shared registry (#751)"
 fix = "keep every file the crate builds from inside its folder (a symlink to a shared file is fine) and give a path dependency between them a version"
 budget_secs = 600
 setup = ["rust"]
 paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "release/allowed_signers", "skill/shed-client/**", "scripts/crates-publish.sh", ".gitlab-ci.yml"]
 run = """
 set -eu
-rm -rf "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/shed-*-[0-9]*
+shared=${CARGO_HOME:-$HOME/.cargo}
 key=$(find crates Cargo.toml Cargo.lock -type f | sort | xargs cksum | cksum | cut -d' ' -f1)
-dir=${CARGO_TARGET_DIR:-target}/package-$key
+dir=${CARGO_TARGET_DIR:-target}/package-$key-$$
 trap 'rm -rf "${dir:?}"' EXIT
-cargo package --locked --target-dir "$dir" --workspace
+cargo fetch --locked
+mkdir -p "$dir/home/registry" "$shared/registry/index" "$shared/registry/cache"
+ln -s "$shared/registry/index" "$shared/registry/cache" "$dir/home/registry/"
+for f in config.toml config; do [ ! -f "$shared/$f" ] || ln -s "$shared/$f" "$dir/home/"; done
+CARGO_HOME=$dir/home cargo package --locked --offline --target-dir "$dir" --workspace
 cargo publish --dry-run --locked --no-verify --target-dir "$dir" --workspace
 """

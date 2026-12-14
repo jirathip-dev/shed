@@ -1,0 +1,6 @@
+about = "the package gate keeps the shared cargo registry, passes a crate built from its own folder and refuses one that reads a file outside it (#751, scripts/package-test.sh)"
+fix = "give the package gate's cargo package run its own CARGO_HOME instead of deleting from the shared one"
+budget_secs = 120
+setup = ["rust"]
+paths = [".gatekeeper/gates/package.toml", "scripts/package-test.sh"]
+run = "scripts/package-test.sh"
