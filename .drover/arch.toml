@@ -73,6 +73,8 @@ shared = [
     "crates/shed/tests/machines/faults.rs",
     "crates/shed-client/src/lib.rs",
     "README.md",
+    "crates/shed-proto/src/acp/mod.rs",
+    "crates/shed-proto/src/acp/session.rs",
 ]
 
 [[layer]]
@@ -800,3 +802,15 @@ reason = "a typed call goes through call_raw, so it works over every transport"
 [[size]]
 paths = ["README.md"]
 max_file_lines = 80
+
+[[collect]]
+dir = "crates/shed-proto/src/acp"
+glob = "*.rs"
+
+[[size]]
+paths = ["crates/shed-proto/src/acp/mod.rs"]
+max_file_lines = 40
+
+[[size]]
+paths = ["crates/shed-proto/src/acp/session.rs"]
+max_file_lines = 140
