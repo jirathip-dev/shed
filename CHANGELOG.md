@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Releases (signed binaries, `SHA256SUMS` and the crates.io publish) are made by the dispatch-only
+  `.github/workflows/release.yml` on the GitHub mirror; the GitLab mirror is a push-only backup and GitHub runs no
+  push or pull request CI (#757).
+
 ### Removed
 
 - Protocol 12 drops the pre-flow wire fields and types (`TerminalInfo.state`/`State`, `Link`/`LinkState`,

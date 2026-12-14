@@ -144,7 +144,7 @@ How shed is built, signed and published.
 - [Publishing a sha by hand (#356)](releases/by-hand.md)
 - [Client releases (#267)](releases/client.md)
 - [crates.io releases (#640, #673, #675, #691)](releases/crates.md)
-- [GitLab releases (#658)](releases/gitlab.md)
+- [GitHub releases and nightly (#757)](releases/github.md)
 - [The release pipeline (#600)](releases/pipeline.md)
 - [Secrets](releases/secrets.md)
 - [History cleanup before the GitLab mirror goes public (#639)](release/history-cleanup.md)

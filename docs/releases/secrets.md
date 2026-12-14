@@ -1,7 +1,8 @@
 # Secrets
 
 The `sign-macos` steps and the tag pipeline's `sign-sums` step get these as step secrets; the owner enters each with
-the orchestrator's secret request. The five Apple ones are the same certificate and key as the orchestrator's:
+the orchestrator's secret request. `release.yml` on the GitHub mirror ([github.md](github.md)) reads the same six
+names as the mirror's Actions secrets. The five Apple ones are the same certificate and key as the orchestrator's:
 
 | Name | What |
 |---|---|

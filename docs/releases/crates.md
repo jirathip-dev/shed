@@ -27,46 +27,40 @@ the shed crates it depends on.
 
 ## The publish job
 
-The release tag is the main `v<semver>` tag ([pipeline.md](pipeline.md)); there are no per-crate tags. Build and test
-stay on the local pipeline. The mirror push carries the tag to the GitLab.com mirror, whose only job,
-`publish-crates` in `.gitlab-ci.yml`, runs on the Mac mini's shell runner (`tags: [mini]`, like the release job, #734)
-and calls `scripts/crates-publish.sh`. That runner ignores the job's `image:` and builds with the host's cargo; the
-OIDC id token works the same there:
+The release tag is the main `v<semver>` tag ([pipeline.md](pipeline.md)); there are no per-crate tags. The `crates`
+job of `.github/workflows/release.yml` on the GitHub mirror ([github.md](github.md)) runs after the GitHub Release
+is made. It has `permissions: id-token: write`; `rust-lang/crates-io-auth-action` trades the job's OIDC token for a
+short-lived crates.io token (trusted publishing) and revokes it when the job ends, and the job hands it to
+`scripts/crates-publish.sh` as `CARGO_REGISTRY_TOKEN`. No registry token is stored in the mirror's secrets.
 
 1. It reads the workspace's crates from `crates/*/Cargo.toml`, reads each crate's version and asks crates.io
    whether that version exists; one that does is skipped, so a re-run publishes nothing twice.
-2. If any crate is left, it trades the job's OIDC id token (`CRATES_IO_ID_TOKEN`, audience `crates.io`) for a
-   short-lived crates.io token (trusted publishing); no token is stored in the mirror's variables. The token is
-   revoked when the script exits.
+2. With no `CARGO_REGISTRY_TOKEN` it stops before publishing anything.
 3. One `cargo publish --locked -p <crate> -p <crate> …` publishes the rest; cargo orders them by dependency and
    waits until crates.io serves each before publishing the crates that depend on it.
 
 ## Owner steps
 
-Each crate on crates.io has its own GitLab trusted publisher with the fields below: namespace `guyjrt`, project
-`shed`, workflow file `.gitlab-ci.yml`, environment empty.
+Each crate on crates.io has its own GitHub trusted publisher with the fields below: owner `jirathip-dev`, repository
+`shed`, workflow `release.yml`, environment empty.
 
 - A crate added later is first published by hand, since crates.io's trusted publishing can only be set up on a crate
   that exists: `cargo publish --locked -p <crate>` with a crates.io token, after every shed crate it depends on. Then,
-  before the next tag, add its GitLab trusted publisher on crates.io with the same fields.
+  before the next tag, add its GitHub trusted publisher on crates.io with the same fields.
 - On crates.io, turn off token publishing for each crate once the first job has published it through the trusted
   publisher.
 
 ## Trusted publisher fields
 
-crates.io trades the id token only when one of the crate's GitLab trusted publishers matches the job that made it,
+crates.io trades the OIDC token only when one of the crate's GitHub trusted publishers matches the job that made it,
 field for field:
 
-- **Namespace**: the mirror's GitLab group or user, as in its URL (`guyjrt`).
-- **Project**: the mirror's project name, as in its URL (`shed`).
-- **Workflow file**: `.gitlab-ci.yml`, the file at the repository root that defines `publish-crates`.
-- **Environment**: left empty, since `publish-crates` sets no `environment:`. If the job ever sets one, the
+- **Repository owner**: the mirror's GitHub user or organisation (`jirathip-dev`).
+- **Repository name**: `shed`.
+- **Workflow filename**: `release.yml`, the file under `.github/workflows/` that holds the `crates` job.
+- **Environment**: left empty, since the `crates` job sets no `environment:`. If the job ever sets one, the
   publisher must name the same environment.
 
-The id token's audience must be `crates.io` (`id_tokens: CRATES_IO_ID_TOKEN: aud: crates.io` in `.gitlab-ci.yml`).
-
-When the exchange fails, the job log shows the line `crates.io refused the token exchange: HTTP <status>: <body>`
-and the job stops before publishing anything. The body is crates.io's JSON error, for example
-`{"errors":[{"detail":"No matching Trusted Publishing config found"}]}`. That error means one of the fields above
-differs from the job, or the publisher is missing on the crate being published. Compare each field with the crate's
-Trusted Publishing settings on crates.io. The log never shows the id token itself.
+When the exchange fails, the `crates-io-auth-action` step fails with crates.io's error, for example
+`No matching Trusted Publishing config found`, and nothing is published. That error means one of the fields above
+differs from the job, or the publisher is missing on the crate being published.

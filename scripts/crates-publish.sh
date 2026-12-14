@@ -1,11 +1,11 @@
 #!/bin/sh
-# Publishes every workspace crate to crates.io (#640, #673, #675, #691, #745, docs/releases/crates.md): the GitLab job on a
-# v<semver> tag. The members are read from crates/*/Cargo.toml and cargo orders them by dependency in one publish.
-# A version already on crates.io is skipped, so a re-run publishes nothing twice. The token is crates.io trusted
-# publishing's: the job's OIDC id token (CRATES_IO_ID_TOKEN, audience crates.io) traded for a short-lived token, revoked at exit.
+# Publishes every workspace crate to crates.io (#640, #673, #675, #691, #745, #757, docs/releases/crates.md): the release
+# workflow's crates job. The members are read from crates/*/Cargo.toml and cargo orders them by dependency in one publish.
+# A version already on crates.io is skipped, so a re-run publishes nothing twice. CARGO_REGISTRY_TOKEN is crates.io trusted
+# publishing's short-lived token from rust-lang/crates-io-auth-action, which revokes it when the job ends.
 set -eu
 api=https://crates.io/api/v1
-agent="shed-publish (https://gitlab.com/guyjrt/shed)"
+agent="shed-publish (https://github.com/jirathip-dev/shed)"
 
 version() { id=$(cargo pkgid --locked -p "$1"); echo "${id##*[#@]}"; }
 
@@ -16,22 +16,6 @@ on_crates_io() {
     404) return 1 ;;
     *) echo "crates.io answered $code for $1 $2" >&2; exit 1 ;;
   esac
-}
-
-revoke() { curl -fsS -X DELETE -A "$agent" -H "Authorization: Bearer $CARGO_REGISTRY_TOKEN" "$api/trusted_publishing/tokens" >/dev/null || true; }
-
-login() {
-  [ -n "${CARGO_REGISTRY_TOKEN:-}" ] && return 0
-  : "${CRATES_IO_ID_TOKEN:?no id token: the job needs id_tokens CRATES_IO_ID_TOKEN with aud crates.io}"
-  answer=$(curl -sS -w '\n%{http_code}' -X POST -A "$agent" -H 'Content-Type: application/json' \
-    -d "{\"jwt\":\"$CRATES_IO_ID_TOKEN\"}" "$api/trusted_publishing/tokens")
-  code=$(printf '%s' "$answer" | tail -n 1)
-  answer=$(printf '%s' "$answer" | sed '$d')
-  [ "$code" = 200 ] || { echo "crates.io refused the token exchange: HTTP $code: $answer" >&2; exit 1; }
-  CARGO_REGISTRY_TOKEN=$(printf '%s' "$answer" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
-  [ -n "$CARGO_REGISTRY_TOKEN" ] || { echo "crates.io gave no token" >&2; exit 1; }
-  export CARGO_REGISTRY_TOKEN
-  trap revoke EXIT
 }
 
 cd "$(dirname "$0")/.."
@@ -47,5 +31,5 @@ for crate in $members; do
   fi
 done
 [ -n "$todo" ] || { echo "every crate is on crates.io already"; exit 0; }
-login
+: "${CARGO_REGISTRY_TOKEN:?no token: the job passes the token of rust-lang/crates-io-auth-action in CARGO_REGISTRY_TOKEN}"
 cargo publish --locked $todo

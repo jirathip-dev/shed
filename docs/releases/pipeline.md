@@ -37,8 +37,8 @@ and its log's tail. Rerunning the run tries again.
 ## Cutting a release (#637)
 
 A `v<semver>` tag on main is a release; the `build-<sha7>` and `build-staging-<sha7>` builds are internal, not the
-public feed. The public feed is the GitLab releases of [gitlab.com/guyjrt/shed](https://gitlab.com/guyjrt/shed/-/releases):
-the mirror push carries each `v` tag there and makes its GitLab release with the tag's files.
+public feed. The public feed is the GitHub Releases of the GitHub mirror, made by
+`.github/workflows/release.yml` ([github.md](github.md)) once the mirror push has carried the `v` tag there.
 
 1. On staging, bump `version` under `[workspace.package]` in `Cargo.toml` (shed follows SemVer), run
    `python3 -I scripts/changelog.py --release <version>` to move the Unreleased fragments under `## [<version>] - <date>`
@@ -48,11 +48,10 @@ the mirror push carries each `v` tag there and makes its GitLab release with the
 3. The tag run builds, signs and notarizes `shed-aarch64-apple-darwin` and signs `SHA256SUMS` into
    `SHA256SUMS.sig`. A missing `SHED_RELEASE_KEY`, or a signature `release/allowed_signers` does not accept, fails the
    run and publishes nothing.
-4. The mirror push carries the tag to gitlab.com/guyjrt/shed, and the mirror makes the GitLab release
-   `v<version>` with `shed-aarch64-apple-darwin`, `shed-fake-link.py`, `SHA256SUMS` and `SHA256SUMS.sig` as its
-   files.
+4. The mirror push carries the tag to the GitHub mirror, and drover's release cut dispatches `release.yml` for it,
+   which builds, signs and publishes the GitHub Release `v<version>` and the crates ([github.md](github.md)).
 
-Anyone can check a release: download its files from the GitLab release page, then, with `release/allowed_signers`
+Anyone can check a release: download its files from the GitHub release page, then, with `release/allowed_signers`
 from the repo at that tag, in the folder holding them:
 
 ```sh

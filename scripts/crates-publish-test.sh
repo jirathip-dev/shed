@@ -1,8 +1,8 @@
 #!/bin/sh
-# crates-publish-test (#689): scripts/crates-publish.sh against a stub crates.io on 127.0.0.1 (a curl wrapper points
-# crates.io's URL at it, then runs the real curl) whose token exchange answers 400 with a JSON error. It checks the job
-# fails, prints the status and crates.io's error, never prints the JWT, and publishes nothing. #747: with shed-core already on
-# crates.io and the exchange accepted, it prints shed-core's skip line and publishes the rest in one cargo publish.
+# crates-publish-test (#689, #757): scripts/crates-publish.sh against a stub crates.io on 127.0.0.1 (a curl wrapper points
+# crates.io's URL at it, then runs the real curl). With no CARGO_REGISTRY_TOKEN it fails naming crates-io-auth-action and
+# publishes nothing. #747: with shed-core already on crates.io and a token, it prints shed-core's skip line and publishes
+# the rest in one cargo publish with that token.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d)
@@ -24,11 +24,6 @@ class H(http.server.BaseHTTPRequestHandler):
             self.answer(200, b'{"version":{}}')
         else:
             self.answer(404, b'{"errors":[{"detail":"Not Found"}]}')
-    def do_POST(self):
-        if b"accepted" in self.rfile.read(int(self.headers.get("Content-Length", 0))):
-            self.answer(200, b'{"token":"cio-short-lived"}')
-        else:
-                self.answer(400, b'{"errors":[{"detail":"No matching Trusted Publishing config found"}]}')
     def log_message(self, *a):
         pass
 s = http.server.HTTPServer(("127.0.0.1", 0), H)
@@ -49,15 +44,12 @@ python3 "$t/server.py" "$t/port" &
 pid=$!
 read -r port < "$t/port"
 
-jwt=eyJ.secret-id-token.sig
-! env -u CARGO_REGISTRY_TOKEN T="$t" PORT="$port" PATH="$t/bin:$PATH" CRATES_IO_ID_TOKEN="$jwt" \
-	sh "$root/scripts/crates-publish.sh" > "$t/out" 2>&1 || fail "a refused token exchange passed"
-grep -qF 'HTTP 400' "$t/out" || fail "no HTTP status: $(cat "$t/out")"
-grep -qF '"detail":"No matching Trusted Publishing config found"' "$t/out" || fail "no crates.io error: $(cat "$t/out")"
-! grep -qF "$jwt" "$t/out" || fail "the JWT was printed"
-[ ! -e "$t/published" ] || fail "it published after a refused exchange: $(cat "$t/published")"
+! env -u CARGO_REGISTRY_TOKEN T="$t" PORT="$port" PATH="$t/bin:$PATH" \
+	sh "$root/scripts/crates-publish.sh" > "$t/out" 2>&1 || fail "a publish with no token passed"
+grep -qF 'crates-io-auth-action' "$t/out" || fail "no hint at the auth action: $(cat "$t/out")"
+[ ! -e "$t/published" ] || fail "it published with no token: $(cat "$t/published")"
 
-env -u CARGO_REGISTRY_TOKEN T="$t" PORT="$port" PATH="$t/bin:$PATH" CRATES_IO_ID_TOKEN=accepted \
+env T="$t" PORT="$port" PATH="$t/bin:$PATH" CARGO_REGISTRY_TOKEN=cio-short-lived \
 	sh "$root/scripts/crates-publish.sh" > "$t/out" 2>&1 || fail "an accepted publish failed: $(cat "$t/out")"
 grep -qxF "shed-core 0.9.0 is on crates.io already: skipped" "$t/out" || fail "no skip line for shed-core: $(cat "$t/out")"
 [ "$(wc -l < "$t/published")" -eq 1 ] || fail "not one cargo publish: $(cat "$t/published")"

@@ -5,10 +5,10 @@ CI is the forge's check: at each PR head it runs `./.gatekeeper/run check` (the 
 requires. It runs the core and rust packs of the gatekeeper pinned in `.gatekeeper/run` (`./.gatekeeper/run pin
 <version>` moves it) and shed's own gates in `.gatekeeper/gates/`, the macOS ones included: the host is a Mac.
 
-After a merge, `staging`, `main` and the tags are pushed, fast-forward only, to the public GitLab mirror
-(`gitlab.com/guyjrt/shed`). The mirror runs no gates: on a `v<semver>` tag its `.gitlab-ci.yml` only publishes
-the crates (`docs/releases/crates.md`) and the GitLab release (`docs/releases/gitlab.md`).
-`.github/workflows/ci.yml` is kept and `local/self-hosted` still checks it, but no GitHub runner runs it.
+After a merge, `staging`, `main` and the tags are pushed, fast-forward only, to the public GitHub and GitLab
+mirrors. No push or pull request runs anything on either. The nightly gates and the releases run on the GitHub
+mirror, each started by drover's `workflow_dispatch` of `.github/workflows/nightly.yml` or `release.yml`
+(`docs/releases/github.md`); the GitLab mirror is a push-only backup with no `.gitlab-ci.yml`.
 
 ## The multi-host fault gate and the nightly soak (#308)
 

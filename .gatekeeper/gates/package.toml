@@ -2,7 +2,7 @@ about = "every workspace crate packages and builds from its tarball alone, and c
 fix = "keep every file the crate builds from inside its folder (a symlink to a shared file is fine) and give a path dependency between them a version"
 budget_secs = 600
 setup = ["rust"]
-paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "release/allowed_signers", "skill/shed-client/**", "scripts/crates-publish.sh", ".gitlab-ci.yml"]
+paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "release/allowed_signers", "skill/shed-client/**", "scripts/crates-publish.sh", ".github/workflows/release.yml"]
 run = """
 set -eu
 shared=${CARGO_HOME:-$HOME/.cargo}
