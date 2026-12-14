@@ -290,8 +290,8 @@ reason = "a token leaves its type only into a main-host run's environment or the
 [[ban]]
 pattern = "TcpListener"
 paths = ["crates/*/src/**"]
-except = ["crates/shed-accounts/src/relay.rs"]
-reason = "shed listens on Unix sockets; the one TCP listener is the relay, on loopback"
+except = ["crates/shed-accounts/src/relay.rs", "crates/shed-server/src/signals.rs"]
+reason = "shed listens on Unix sockets; the TCP listeners are the relay and beacon's `/status` heartbeat, both on loopback"
 
 [[ban]]
 pattern = "SHED_ACP_"

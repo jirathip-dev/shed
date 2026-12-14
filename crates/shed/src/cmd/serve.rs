@@ -44,6 +44,7 @@ pub fn run(cx: &Cx<'_>, Args { detach, sample, inherit, preflight }: Args) -> an
         out::banner();
     }
     let doctor = |paths: &_| crate::service::doctor(paths).map_err(|e| format!("{e:#}"));
-    shed_server::serve(paths, every, inherit, again, doctor).context("shed serve")?;
+    let status = shed_server::config::status_port(dir.is_none());
+    shed_server::serve(paths, every, inherit, again, doctor, status).context("shed serve")?;
     Ok(ExitCode::SUCCESS)
 }

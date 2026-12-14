@@ -9,6 +9,7 @@ mod golden;
 mod hello;
 mod resources;
 mod serve;
+mod signals;
 mod skill;
 mod state;
 #[path = "../common/steady.rs"]

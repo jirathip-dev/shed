@@ -26,3 +26,12 @@ pub fn var(key: &str) -> Option<String> {
 pub fn var_os(key: &str) -> Option<OsString> {
     std::env::var_os(key)
 }
+
+/// The loopback port `GET /status` answers on: `SHED_STATUS_PORT` (`0`: none), else 7870 for the user's own server.
+#[must_use]
+pub fn status_port(own: bool) -> Option<u16> {
+    match var("SHED_STATUS_PORT") {
+        Some(port) => port.parse().ok().filter(|&p| p != 0),
+        None => own.then_some(7870),
+    }
+}

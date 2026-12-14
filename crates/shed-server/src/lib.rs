@@ -29,6 +29,7 @@ mod screen;
 mod script;
 pub mod secrets;
 pub mod serve;
+pub mod signals;
 pub mod stale_lock;
 mod stats;
 pub mod tools;

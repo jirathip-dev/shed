@@ -98,6 +98,7 @@ pub fn serve(
     inherit: bool,
     again: handover::Restart,
     doctor: Doctor,
+    status: Option<u16>,
 ) -> Result<(), Error> {
     let inherited = inherit.then(|| handover::take(io::stdin())).flatten();
     if inherited.is_none() && UnixStream::connect(&paths.socket).is_ok() {
@@ -122,7 +123,14 @@ pub fn serve(
         .worker_threads(workers)
         .enable_all()
         .build()?;
-    let served = runtime.block_on(listen(paths, sample_every, inherited, again, doctor));
+    let served = runtime.block_on(listen(
+        paths,
+        sample_every,
+        inherited,
+        again,
+        doctor,
+        status,
+    ));
     runtime.shutdown_background();
     served
 }
@@ -159,8 +167,12 @@ async fn listen(
     inherited: Option<handover::Inherited>,
     again: handover::Restart,
     doctor: Doctor,
+    status: Option<u16>,
 ) -> Result<(), Error> {
     let stop = stop_signals()?;
+    if let Some(port) = status {
+        crate::signals::heartbeat(port);
+    }
     let (listener, masters, early) = match inherited {
         Some(i) => (Some(i.listener), i.masters, i.early),
         None => (None, Vec::new(), Vec::new()),
