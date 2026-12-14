@@ -1,5 +1,5 @@
 # The GitLab.com mirror's jobs: publish-crates and release on a v tag only, and the nightly Linux gates below.
-# publish-crates (#640, #691, docs/releases/crates.md): the 13 shed crates to crates.io with trusted publishing
+# publish-crates (#640, #691, docs/releases/crates.md): every workspace crate to crates.io with trusted publishing
 # (OIDC, no stored token), on the Mac mini's shell runner (#734).
 publish-crates:
   image: rust:1.97

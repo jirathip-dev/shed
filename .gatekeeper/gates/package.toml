@@ -1,5 +1,5 @@
-about = "all 13 crates package and build from their tarballs alone, cargo publish --dry-run passes for all 13, and scripts/crates-publish.sh lists them all, each after every crate it depends on (#640, #673, #675, #691)"
-fix = "keep every file the crate builds from inside its folder (a symlink to a shared file is fine), give a path dependency between them a version, and list a crate in scripts/crates-publish.sh after its shed dependencies"
+about = "every workspace crate packages and builds from its tarball alone, and cargo publish --dry-run --workspace orders and passes them all (#640, #673, #675, #691, #745)"
+fix = "keep every file the crate builds from inside its folder (a symlink to a shared file is fine) and give a path dependency between them a version"
 budget_secs = 600
 setup = ["rust"]
 paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "release/allowed_signers", "skill/shed-client/**", "scripts/crates-publish.sh", ".gitlab-ci.yml"]
@@ -11,14 +11,4 @@ dir=${CARGO_TARGET_DIR:-target}/package-$key
 trap 'rm -rf "${dir:?}"' EXIT
 cargo package --locked --target-dir "$dir" --workspace
 cargo publish --dry-run --locked --no-verify --target-dir "$dir" --workspace
-crates=$(sed -n 's/^crates="\\(.*\\)"$/\\1/p' scripts/crates-publish.sh)
-listed=$(($(echo $crates | wc -w))) members=$(($(ls -d crates/*/ | wc -l)))
-[ "$listed" -eq "$members" ] || { echo "scripts/crates-publish.sh lists $listed crates, the workspace has $members" >&2; exit 1; }
-seen=" "
-for c in $crates; do
-  for d in $(cargo tree --locked -p "$c" -e normal,build,dev --depth 1 --prefix none | sed 1d | grep -o '^shed-[a-z-]*' | sort -u); do
-    case "$seen$c " in *" $d "*) ;; *) echo "scripts/crates-publish.sh publishes $c before $d, which it depends on" >&2; exit 1 ;; esac
-  done
-  seen="$seen$c "
-done
 """

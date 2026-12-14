@@ -1,32 +1,16 @@
 # crates.io releases (#640, #673, #675, #691)
 
-The 13 workspace crates are published to crates.io: the libraries shed-proto, shed-tools, shed-client, shed-catalog,
-shed-skills and shed-secrets, which an orchestrator, cooee and any other client depend on (`shed-client = "0.2"` instead of a git pin),
-and the program as `shed-cli` with the six crates it needs: shed-core, shed-pattern, shed-search, shed-script,
-shed-accounts and shed-server. The name `shed` on crates.io is an unrelated crate, so the program's package is
-`shed-cli`; its binary is still `shed`, so `cargo install --locked shed-cli` installs `shed`. That build is from
-source with no signature check; the signed release with `shed self-update` stays the recommended install
-([install.md](install.md)). Every crate's full source is public on crates.io for good.
-
-| Crate | Depends on (shed crates) |
-| --- | --- |
-| shed-tools | none |
-| shed-proto | shed-tools |
-| shed-core | none |
-| shed-pattern | none |
-| shed-secrets | none |
-| shed-skills | none |
-| shed-client | shed-proto |
-| shed-catalog | shed-proto |
-| shed-search | shed-pattern, shed-proto |
-| shed-script | shed-pattern |
-| shed-accounts | shed-core, shed-proto |
-| shed-server | shed-accounts, shed-catalog, shed-client, shed-core, shed-pattern, shed-proto, shed-script, shed-search, shed-secrets |
-| shed-cli | shed-client, shed-server, shed-skills (shed-core for its tests) |
+Every workspace crate (each folder under `crates/`) is published to crates.io: the libraries an orchestrator, cooee
+and any other client depend on (`shed-client = "0.2"` instead of a git pin), and the program as `shed-cli` with the
+crates it needs. `cargo tree -p <crate> --depth 1` lists a crate's shed dependencies. The name `shed` on crates.io is
+an unrelated crate, so the program's package is `shed-cli`; its binary is still `shed`, so
+`cargo install --locked shed-cli` installs `shed`. That build is from source with no signature check; the signed
+release with `shed self-update` stays the recommended install ([install.md](install.md)). Every crate's full source
+is public on crates.io for good.
 
 ## Versions
 
-The 13 crates share one version, the workspace's (`version.workspace = true`): shed's release version is theirs,
+The crates share one version, the workspace's (`version.workspace = true`): shed's release version is theirs,
 so `0.2.0` is shed 0.2.0 and every crate at 0.2.0. Their `[workspace.dependencies]` path entries carry the same
 `version`, so `cargo publish` accepts the crates that depend on them; a release bumps the workspace version and those
 entries together. The wire `PROTOCOL` moves on its own. The protocol compatibility rule and window are in
@@ -38,8 +22,8 @@ the release's `allowed_signers`, the client skill shed-cli writes) is a symlink 
 
 The `package` gate runs `cargo package --workspace` (each crate built from its tarball, against its dependencies'
 tarballs) and `cargo publish --dry-run --workspace` on every change to a crate, so a file outside a crate's folder or
-a path dependency without a version fails before a release. It also checks that `scripts/crates-publish.sh` lists
-every crate and each one after every shed crate it depends on.
+a path dependency without a version fails before a release. The dry run also proves cargo can order every crate after
+the shed crates it depends on.
 
 ## The publish job
 
@@ -49,25 +33,24 @@ stay on the local pipeline. The mirror push carries the tag to the GitLab.com mi
 and calls `scripts/crates-publish.sh`. That runner ignores the job's `image:` and builds with the host's cargo; the
 OIDC id token works the same there:
 
-1. For each crate in the table's order (each after every crate it depends on), it reads the crate's version and
-   asks crates.io whether that version exists; one that does is skipped, so a re-run publishes nothing twice.
-2. Before the first crate it publishes, it trades the job's OIDC id token (`CRATES_IO_ID_TOKEN`, audience
-   `crates.io`) for a short-lived crates.io token (trusted publishing); no token is stored in the mirror's
-   variables. The token is revoked when the script exits.
-3. `cargo publish --locked -p <crate>` publishes it; cargo waits until crates.io serves it before the next crate is
-   published against it.
+1. It reads the workspace's crates from `crates/*/Cargo.toml`, reads each crate's version and asks crates.io
+   whether that version exists; one that does is skipped, so a re-run publishes nothing twice.
+2. If any crate is left, it trades the job's OIDC id token (`CRATES_IO_ID_TOKEN`, audience `crates.io`) for a
+   short-lived crates.io token (trusted publishing); no token is stored in the mirror's variables. The token is
+   revoked when the script exits.
+3. One `cargo publish --locked -p <crate> -p <crate> …` publishes the rest; cargo orders them by dependency and
+   waits until crates.io serves each before publishing the crates that depend on it.
 
 ## Owner steps
 
-All 13 crates exist on crates.io (the first 12 published by hand at 0.2.1, shed-tools, #716, by hand at 0.2.4) and
-each has its own GitLab trusted publisher with the fields below: namespace `guyjrt`, project `shed`, workflow file `.gitlab-ci.yml`, environment empty. Token
-publishing is still on for every crate.
+Each crate on crates.io has its own GitLab trusted publisher with the fields below: namespace `guyjrt`, project
+`shed`, workflow file `.gitlab-ci.yml`, environment empty.
 
 - A crate added later is first published by hand, since crates.io's trusted publishing can only be set up on a crate
   that exists: `cargo publish --locked -p <crate>` with a crates.io token, after every shed crate it depends on. Then,
   before the next tag, add its GitLab trusted publisher on crates.io with the same fields.
 - On crates.io, turn off token publishing for each crate once the first job has published it through the trusted
-  publisher. For the current crates that is the next `v` tag's job, expected at v0.2.2.
+  publisher.
 
 ## Trusted publisher fields
 
