@@ -16,7 +16,9 @@ or a CLI that skipped the fetch) leaves no reading, never the old one.
 
 A reading stands for `usage.fresh` seconds. Every minute shed reads again each signed-in account that has a
 run and a reading older than that (a lane's `quota` counts as one); `account.ls` reads a stale account again in the background, so the next
-call shows it. `checked_at` is when it last read one.
+call shows it. `checked_at` is when it last read one. A status check that did not complete (timed out, did not
+start) keeps the account's state and `checked_at` and sets `retry_at`: the account is read again then, whatever its
+state, a minute after the first such check and doubling up to half an hour.
 
 An account becomes `limited` when a lane on it reports `rate-limited`. It stays limited until
 `limited_until`: the reset the lane's limit line carries (read by `when`), else the reset of the fullest

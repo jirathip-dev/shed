@@ -84,6 +84,9 @@ pub struct Account {
     /// When the status command last ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<u64>,
+    /// After a status check that did not complete: when it is checked again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<u64>,
     /// While `flow.state` is `at_limit` or `switched`: when the limit ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limited_until: Option<u64>,

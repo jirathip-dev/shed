@@ -121,6 +121,7 @@ impl Store {
             line,
             drift: reading.drift,
             checked_at: reading.checked_at,
+            retry_at: reading.unanswered.map(crate::store::Unanswered::retry_at),
             limited_until,
             usage: reading.usage,
             balance: reading.balance,

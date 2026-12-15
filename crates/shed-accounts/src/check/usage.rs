@@ -12,7 +12,7 @@ pub(super) async fn usage(
     now: u64,
 ) -> Option<Result<Usage, String>> {
     let probe = provider.usage.as_ref()?;
-    let (_, out, _) = run(&command(
+    let ran = run(&command(
         provider,
         folder,
         &probe.command,
@@ -20,6 +20,10 @@ pub(super) async fn usage(
         &probe.unset,
     ))
     .await;
+    let out = match ran {
+        Ok((_, out, _)) => out,
+        Err(e) => return Some(Err(format!("{WHY} {e}"))),
+    };
     Some(provider.read_usage(&out, now).ok_or_else(|| {
         let why = out.lines().map(str::trim).find(|l| l.starts_with(WHY));
         why.unwrap_or("usage: not read").to_owned()

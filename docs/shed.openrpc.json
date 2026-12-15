@@ -3973,6 +3973,15 @@
             "minimum": 0,
             "description": "When the status command last ran."
           },
+          "retry_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "After a status check that did not complete: when it is checked again."
+          },
           "limited_until": {
             "type": [
               "integer",

@@ -12,6 +12,24 @@ pub struct Unauthed {
     pub at: u64,
 }
 
+/// Status checks in a row that did not complete: timed out or did not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unanswered {
+    /// When the last one was tried, in unix seconds.
+    pub at: u64,
+    /// How many in a row.
+    pub tries: u32,
+}
+
+impl Unanswered {
+    /// When the next check is due: a minute after the first, doubling up to half an hour.
+    #[must_use]
+    pub fn retry_at(self) -> u64 {
+        let wait = 60_u64 << self.tries.saturating_sub(1).min(5);
+        self.at.saturating_add(wait.min(1800))
+    }
+}
+
 impl Unauthed {
     pub(super) fn cleared(&self, reading: &Reading, token: Option<&TokenInfo>) -> bool {
         let signed_in = reading.signed_in && reading.checked_at.is_some_and(|t| t > self.at);

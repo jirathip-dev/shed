@@ -45,16 +45,15 @@ pub fn command(
     cmd
 }
 
-async fn run(cmd: &[String]) -> (bool, String, String) {
+async fn run(cmd: &[String]) -> Result<(bool, String, String), String> {
     let env = BTreeMap::new();
-    match runner::exec(cmd, Path::new("/"), &env, Vec::new(), TIMEOUT, LIMIT).await {
-        Ok((status, out, err)) => (
-            status.success(),
-            String::from_utf8_lossy(&out).into_owned(),
-            String::from_utf8_lossy(&err).into_owned(),
-        ),
-        Err(e) => (false, String::new(), e.to_string()),
-    }
+    let ran = runner::exec(cmd, Path::new("/"), &env, Vec::new(), TIMEOUT, LIMIT).await;
+    let (status, out, err) = ran.map_err(|e| e.to_string())?;
+    Ok((
+        status.success(),
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    ))
 }
 
 pub async fn logout(store: &Store, provider: &Provider, name: &str) -> Result<(), RpcError> {
@@ -67,7 +66,8 @@ pub async fn logout(store: &Store, provider: &Provider, name: &str) -> Result<()
             &BTreeMap::new(),
             &[],
         ))
-        .await;
+        .await
+        .ok();
     }
     Ok(())
 }

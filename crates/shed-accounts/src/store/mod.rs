@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use shed_proto::{Account, AccountAdd, ErrorCode, Provider, RpcError};
 
 pub use account::setup;
-pub use auth::Unauthed;
+pub use auth::{Unanswered, Unauthed};
 pub use days::Used;
 pub use ends::Ends;
 pub use reading::Reading;

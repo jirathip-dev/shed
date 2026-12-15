@@ -38,7 +38,7 @@ jobs:
           cargo build --release --locked -p shed-cli
           mkdir -p dist
           cp target/release/shed dist/shed-aarch64-apple-darwin
-          dist/shed-aarch64-apple-darwin --version | grep -qF "($(git rev-parse HEAD | cut -c1-7)"
+          grep -qF "($(git rev-parse HEAD | cut -c1-7)" <<< "$(dist/shed-aarch64-apple-darwin --version)"
           cp scripts/fake-link.py dist/shed-fake-link.py
       - name: sign
         env:
@@ -73,7 +73,7 @@ jobs:
           cargo build --release --locked -p shed-cli
           mkdir -p dist
           cp target/release/shed dist/shed-x86_64-unknown-linux-gnu
-          dist/shed-x86_64-unknown-linux-gnu --version | grep -qF "($(git rev-parse HEAD | cut -c1-7)"
+          grep -qF "($(git rev-parse HEAD | cut -c1-7)" <<< "$(dist/shed-x86_64-unknown-linux-gnu --version)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux

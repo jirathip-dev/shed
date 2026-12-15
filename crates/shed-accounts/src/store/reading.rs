@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use shed_proto::{Balance, Drift, ErrorCode, Provider, RpcError, Spend, Usage};
 
-use super::{Ends, Store, Unauthed, Used, io, write_private};
+use super::{Ends, Store, Unanswered, Unauthed, Used, io, write_private};
 use crate::token;
 
 static KEEPING: Mutex<()> = Mutex::new(());
@@ -68,6 +68,9 @@ pub struct Reading {
     /// Its end date; only `set_ends`, `signed_in` and `ending` write it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends: Option<Ends>,
+    /// Its last status checks that did not complete; only `status` writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unanswered: Option<Unanswered>,
 }
 
 impl Store {
