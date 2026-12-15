@@ -1,0 +1,36 @@
+{
+  "info": {
+    "title": "shed",
+    "x-protocol": 11,
+    "x-oldest": 1
+  },
+  "methods": [
+    {
+      "name": "ls",
+      "params": [],
+      "result": {
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TerminalInfo"
+          }
+        }
+      }
+    }
+  ],
+  "components": {
+    "schemas": {
+      "TerminalInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

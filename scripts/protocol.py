@@ -5,6 +5,9 @@
 `protocol.py DIR` compares DIR/base.json with DIR/head.json. A field's or type's shape is its schema's
 `type`, `$ref`, `format` and `items`; descriptions and defaults may change freely, and additions never
 need a raise. PROTOCOL is the document's `info.x-protocol`.
+
+A field gone from a type a method returns, while the head's `info.x-oldest` (OLDEST_PROTOCOL) still covers
+the base's protocol, fails too: a client on that protocol is still accepted and would no longer decode it (#767).
 """
 
 import json
@@ -36,6 +39,34 @@ def surface(doc):
     return out
 
 
+def returned(doc):
+    schemas = doc.get("components", {}).get("schemas", {})
+    seen, todo = set(), [m.get("result", {}).get("schema", {}) for m in doc.get("methods", [])]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, dict):
+            ref = node.get("$ref", "").rpartition("/")[2]
+            if ref in schemas and ref not in seen:
+                seen.add(ref)
+                todo.append(schemas[ref])
+            todo.extend(node.values())
+        elif isinstance(node, list):
+            todo.extend(node)
+    return seen
+
+
+def dropped(base, head, was):
+    if head.get("info", {}).get("x-oldest", 1) > was:
+        return []
+    old, new = (d.get("components", {}).get("schemas", {}) for d in (base, head))
+    return [
+        f"{name}.{field}"
+        for name in sorted(returned(base) & returned(head))
+        for field in old[name].get("properties", {})
+        if field not in new[name].get("properties", {})
+    ]
+
+
 def docs(args):
     if args and args[0] != "--base":
         folder = pathlib.Path(args[0])
@@ -59,6 +90,12 @@ def main(args):
     if broken and was == now:
         print(f"protocol: these break protocol {now}; raise PROTOCOL in crates/shed-proto/src/lib.rs:")
         print("\n".join(f"  {line}" for line in broken))
+        return 1
+    gone = dropped(base, head, was)
+    if gone:
+        print(f"protocol: OLDEST_PROTOCOL still accepts protocol {was} clients, which decode these returned fields;")
+        print(f"keep them, or raise OLDEST_PROTOCOL past {was} in crates/shed-proto/src/lib.rs:")
+        print("\n".join(f"  {line}" for line in gone))
         return 1
     print(f"protocol: {len(broken)} breaking change(s), protocol {was} -> {now}")
     return 0

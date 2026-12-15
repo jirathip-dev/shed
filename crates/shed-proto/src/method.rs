@@ -8,7 +8,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde_json::{Value, json};
 
 #[cfg(feature = "schema")]
-use crate::{PROTOCOL, SessionRecord, VERSION};
+use crate::{OLDEST_PROTOCOL, PROTOCOL, SessionRecord, VERSION};
 
 include!(concat!(env!("OUT_DIR"), "/methods.rs"));
 include!(concat!(env!("OUT_DIR"), "/errors.rs"));
@@ -71,7 +71,7 @@ pub fn openrpc() -> Value {
             )
         })
         .collect();
-    json!({"openrpc": "1.3.2", "info": {"title": "shed", "version": VERSION, "x-protocol": PROTOCOL}, "methods": methods,
+    json!({"openrpc": "1.3.2", "info": {"title": "shed", "version": VERSION, "x-protocol": PROTOCOL, "x-oldest": OLDEST_PROTOCOL}, "methods": methods,
         "x-files": {"sessions/<id>.json": record}, "components": {"schemas": g.take_definitions(true), "errors": errors}})
 }
 

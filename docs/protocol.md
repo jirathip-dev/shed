@@ -12,6 +12,11 @@ Every connection starts with `hello`. Any other method first is refused with `NO
 sends its `protocol` and the `oldest` it still speaks: a server the oldest protocol it serves, a client
 the oldest server protocol it accepts. A server on protocol N serves N and N-1 for one release window,
 and answers an N-1 client in N-1's shapes: its `hello` result carries `protocol` N-1 and no `oldest`.
+A field a method returns is never dropped while `oldest served` still covers a protocol that had it: it
+stays, or `oldest served` is raised past that protocol so the handshake refuses those clients instead
+of answering in a shape they can't decode (`scripts/protocol.py` fails the change). A client before
+protocol 12 still gets `state`, read off `flow`: a terminal's `running` or `exited`, an account's
+`signed-out`, `ready` or `limited`, a proxy key's `live` or `ended`.
 Another product, or ranges that don't overlap, are refused with `SHED_VERSION: client <sha> protocol
 <a>-<b> / server <sha> protocol <c>-<d>; update <side>` (a peer that sends no `product` shows as
 `unnamed`, no `protocol` as 0, no `oldest` as its `protocol`).
@@ -509,7 +514,7 @@ The whole API as one OpenRPC document, as `shed schema` prints it (`docs/shed.op
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"rpc.discover","params":{}}
-{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.3.0","x-protocol":12},"openrpc":"1.3.2"}}
+{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.3.0","x-oldest":1,"x-protocol":12},"openrpc":"1.3.2"}}
 ```
 
 ### `run`

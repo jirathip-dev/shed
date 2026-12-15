@@ -3,7 +3,8 @@
   "info": {
     "title": "shed",
     "version": "0.3.0",
-    "x-protocol": 12
+    "x-protocol": 12,
+    "x-oldest": 1
   },
   "methods": [
     {

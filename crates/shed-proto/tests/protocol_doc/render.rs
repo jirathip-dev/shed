@@ -46,6 +46,11 @@ fn markdown() -> String {
          sends its `protocol` and the `oldest` it still speaks: a server the oldest protocol it serves, a client\n\
          the oldest server protocol it accepts. A server on protocol N serves N and N-1 for one release window,\n\
          and answers an N-1 client in N-1's shapes: its `hello` result carries `protocol` N-1 and no `oldest`.\n\
+         A field a method returns is never dropped while `oldest served` still covers a protocol that had it: it\n\
+         stays, or `oldest served` is raised past that protocol so the handshake refuses those clients instead\n\
+         of answering in a shape they can't decode (`scripts/protocol.py` fails the change). A client before\n\
+         protocol 12 still gets `state`, read off `flow`: a terminal's `running` or `exited`, an account's\n\
+         `signed-out`, `ready` or `limited`, a proxy key's `live` or `ended`.\n\
          Another product, or ranges that don't overlap, are refused with `SHED_VERSION: client <sha> protocol\n\
          <a>-<b> / server <sha> protocol <c>-<d>; update <side>` (a peer that sends no `product` shows as\n\
          `unnamed`, no `protocol` as 0, no `oldest` as its `protocol`).\n\n\
