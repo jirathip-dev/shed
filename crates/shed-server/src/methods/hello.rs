@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 
 use crate::call::{Call, Reply, json};
-use crate::proto::{ErrorCode, Hello, RpcError};
+use crate::proto::{BUILD, ErrorCode, Hello, RpcError};
 
 pub(super) fn call(cx: &mut Call<'_>) -> Reply {
     let p: Hello = cx.params()?;
@@ -15,7 +15,13 @@ pub(super) fn call(cx: &mut Call<'_>) -> Reply {
         return Err(RpcError::new(ErrorCode::InvalidParams, why));
     }
     let mut answer = Hello::answer(&p);
-    answer.exe = (crate::lock(cx.registry).control.as_ref()).map(|c| c.again.exe.clone());
+    let mut reg = crate::lock(cx.registry);
+    answer.exe = (reg.control.as_ref()).map(|c| c.again.exe.clone());
+    if p.build != BUILD {
+        let who = format!("{} ({})", p.source(), p.label());
+        reg.clients.insert(who, (p.protocol, shed_core::clock::unix_now()));
+    }
+    drop(reg);
     cx.session.protocol = Some(answer.protocol);
     cx.session.source = p.source();
     cx.session.tool = p.tool;

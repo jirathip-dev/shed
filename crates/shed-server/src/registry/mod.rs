@@ -73,6 +73,7 @@ pub(crate) struct Registry {
     pub(crate) life: Arc<Mutex<FlowReport>>,
     acts: Vec<(String, Option<i32>, Action)>,
     runs: u64,
+    pub(crate) clients: BTreeMap<String, (u32, u64)>,
 }
 
 impl Registry {
@@ -91,6 +92,7 @@ impl Registry {
             life: crate::flows::driven::<Table>(),
             acts: Vec::new(),
             runs: 0,
+            clients: BTreeMap::new(),
         }
     }
 }

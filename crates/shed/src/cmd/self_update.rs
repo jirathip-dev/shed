@@ -15,15 +15,30 @@ pub const ON: On = On::No;
 
 #[derive(clap::Args)]
 pub struct Args {
-    #[arg(long, conflicts_with_all = ["pause", "resume"])]
-    dry_run: bool,
+    #[command(flatten)]
+    pass: Pass,
     #[arg(long, conflicts_with = "resume")]
     pause: bool,
     #[arg(long)]
     resume: bool,
 }
 
-pub fn run(cx: &Cx<'_>, Args { dry_run, pause, resume }: Args) -> anyhow::Result<ExitCode> {
+#[derive(clap::Args)]
+struct Pass {
+    #[arg(long, conflicts_with_all = ["pause", "resume"])]
+    dry_run: bool,
+    #[arg(long, conflicts_with_all = ["pause", "resume"])]
+    force: bool,
+}
+
+pub fn run(
+    cx: &Cx<'_>,
+    Args {
+        pass: Pass { dry_run, force },
+        pause,
+        resume,
+    }: Args,
+) -> anyhow::Result<ExitCode> {
     let paths = cx.paths;
     let dir = paths.state.with_file_name("update");
     fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
@@ -53,7 +68,7 @@ pub fn run(cx: &Cx<'_>, Args { dry_run, pause, resume }: Args) -> anyhow::Result
         let serve = serve.unwrap_or_else(|_| "not running".to_owned());
         crate::out::line(format_args!("current  {BUILD}, serve {serve}"));
     }
-    let (ok, line, unreachable) = match pass(paths, &dir, &exe, dry) {
+    let (ok, line, unreachable) = match pass(paths, &dir, &exe, dry, force) {
         Ok(line) => (true, line, None),
         Err(e) if e.is::<Unreachable>() => (false, format!("unreachable: {e}"), Some(e)),
         Err(e) => (false, format!("rejected: {e:#}; the live binary stays"), None),

@@ -101,6 +101,23 @@ fn releases(source: &str) -> Result<Vec<Version>, Unreachable> {
     Ok(tags.collect())
 }
 
+fn published(to: Version) -> Result<(), String> {
+    let url = format!("{}/sh/ed/shed-client", config::update_crates());
+    let index = get(&url).map_err(|e| e.0.replacen("update source", "crates index", 1))?;
+    let vers = |line: &str| {
+        let entry: Value = serde_json::from_str(line).ok()?;
+        entry.get("vers")?.as_str().map(str::to_owned)
+    };
+    let to = to.to_string();
+    if index
+        .lines()
+        .any(|line| vers(line).as_deref() == Some(to.as_str()))
+    {
+        return Ok(());
+    }
+    Err(format!("shed-client {to} is not in {url}"))
+}
+
 fn signers(dir: &Path) -> anyhow::Result<PathBuf> {
     if let Some(file) = config::update_signers() {
         return Ok(file);
@@ -153,7 +170,13 @@ fn target(paths: &Paths, dry: bool) -> anyhow::Result<Target> {
     }
 }
 
-pub fn pass(paths: &Paths, dir: &Path, exe: &Path, dry: bool) -> anyhow::Result<String> {
+pub fn pass(
+    paths: &Paths,
+    dir: &Path,
+    exe: &Path,
+    dry: bool,
+    force: bool,
+) -> anyhow::Result<String> {
     if let Ok(meta) = fs::metadata(dir.join("paused")) {
         let since = meta.modified()?.duration_since(UNIX_EPOCH)?.as_secs();
         return Ok(format!("paused since {since}; shed self-update --resume"));
@@ -177,6 +200,11 @@ pub fn pass(paths: &Paths, dir: &Path, exe: &Path, dry: bool) -> anyhow::Result<
     let tag = format!("v{to}");
     if dry {
         crate::out::line(format_args!("target   {tag}"));
+    }
+    if !force && let Err(why) = published(to) {
+        return Ok(format!(
+            "held: crates not published: {tag}: {why}; shed self-update --force installs it anyway"
+        ));
     }
     let source = Source {
         tool: "shed".to_owned(),
@@ -218,8 +246,7 @@ pub fn pass(paths: &Paths, dir: &Path, exe: &Path, dry: bool) -> anyhow::Result<
     let mut candidate = exe.as_os_str().to_os_string();
     candidate.push(".new");
     let check = json!({"build": build, "candidate": PathBuf::from(candidate)});
-    let checked = serve
-        .as_mut()
+    let checked = (serve.as_mut().filter(|_| !force))
         .map(|c| c.call::<_, Handover>(Method::HandoverCheck, &check));
     if let Some(Err(e)) = checked {
         return Ok(format!("deferred {tag}: {e}; staged, nothing swapped"));

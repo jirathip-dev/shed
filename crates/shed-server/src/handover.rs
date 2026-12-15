@@ -25,6 +25,7 @@ pub const FORMAT: u32 = 1;
 const BATCH: usize = 64;
 const DRAIN: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(5);
+const RECENT_SECS: u64 = 24 * 60 * 60;
 
 static DRAINING: AtomicBool = AtomicBool::new(false);
 static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
@@ -151,6 +152,14 @@ pub(crate) async fn answer(
         if let Some((name, speaks)) = reg.bridges().find(|(_, s)| *s < oldest) {
             let why =
                 format!("ACP terminal {name} speaks protocol {speaks}, the binary {oldest} up");
+            return Err(refused(why));
+        }
+        let since = shed_core::clock::unix_now().saturating_sub(RECENT_SECS);
+        let stale = (reg.clients.iter()).find(|(_, (p, at))| *p < oldest && *at >= since);
+        if let Some((who, (speaks, _))) = stale.filter(|_| method == Method::HandoverCheck) {
+            let why = format!(
+                "client {who}, connected in the last day, speaks protocol {speaks}, the binary {oldest} up"
+            );
             return Err(refused(why));
         }
         reg.running().len()

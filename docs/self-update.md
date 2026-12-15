@@ -45,7 +45,10 @@ place of the release key built into the binary (the tests use both, with a `file
    answer is one line, `shed: update source <url>: <reason>`, naming the exact URL tried, and exit 1.
 3. No newer release: up to date (`up to date on <version> (<sha7>)`, `, pinned to <pin>` when pinned), or, when
    serve still runs the build before, it asks serve to hand over.
-4. No `SHA256SUMS` on that release yet: it waits (`waiting for v<x.y.z>`) and changes nothing.
+4. Its `shed-client` version not on crates.io yet (the sparse index `https://index.crates.io/sh/ed/shed-client`,
+   `$SHED_UPDATE_CRATES` in its place for the tests): it holds (`held: crates not published: …`) and changes
+   nothing, so no client is left on a protocol it cannot be rebuilt past. No `SHA256SUMS` on that release yet: it
+   waits (`waiting for v<x.y.z>`) and changes nothing.
 5. It stages the release through [installs](hosts/installs.md): `SHA256SUMS` must verify against
    `SHA256SUMS.sig` with `ssh-keygen -Y verify` and the public key compiled in from `release/allowed_signers`
    (namespace `shed-release`), then `shed-<arch>-<os>` goes to `<binary>.new`, its sha256 checked against
@@ -53,7 +56,8 @@ place of the release key built into the binary (the tests use both, with a `file
    wrong version removes the download and exits 1 (`rejected`, naming the check: `signature`, `checksum`,
    `version`); nothing is swapped.
 6. It asks serve `handover.check` on `<binary>.new`. A refusal (an older serve, a busy one, an ACP session
-   the new build cannot serve) is `deferred`: nothing is swapped, `<binary>.new` stays staged and the next
+   the new build cannot serve, a client that said hello in the last day on a protocol under the new build's oldest,
+   named with its build) is `deferred`: nothing is swapped, `<binary>.new` stays staged and the next
    pass asks again without fetching it.
 7. It keeps the live binary as `<binary>.prev` (a hard link, for a manual rollback) and renames
    `<binary>.new` over the binary, so a running binary is never written over.
@@ -71,11 +75,15 @@ current  e55a367, serve e55a367
 source   https://gitlab.com/guyjrt/shed/-/releases
 target   v0.2.0
 would    fetch shed-aarch64-apple-darwin, verify, check, swap, hand over
+$ shed self-update --force      # by hand only: past a crates or client hold
 $ shed self-update --pause
 $ shed self-update --resume
 ```
 
-`shed doctor`'s `update` row shows the last pass and the source, says `off` when `enabled = false`, and fails on
+`--dry-run` (`dry_run`) and `--force` are one pass's flags and neither goes with `--pause` or `--resume`; the
+command reads its paths from its `cx` (crates/shed/src/cmd/self_update.rs).
+
+`shed doctor`'s `update` row shows the last pass (a `held` one with its reason) and the source, says `off` when `enabled = false`, and fails on
 a `rejected`, `deferred` or `unreachable` one with its reason (an unreachable one names the URL and the error,
 for example a 404).
 A serve from before the handover cannot take over: run `shed install` once, which restarts it cold.

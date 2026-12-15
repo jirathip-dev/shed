@@ -11,8 +11,8 @@ use common::{Server, eventually, temp_dir};
 use shed_client::{Calls as _, Conn};
 use shed_server::Paths;
 use shed_server::proto::{
-    BUILD, Dest, ErrorCode, Install, LsParams, Method, Source, Stage, Swap, TerminalInfo, Tool,
-    VERSION,
+    BUILD, Dest, ErrorCode, Install, LsParams, Method, PROTOCOL, Source, Stage, Swap, TerminalInfo,
+    Tool, VERSION,
 };
 
 const SHED: &str = env!("CARGO_BIN_EXE_shed");
@@ -95,6 +95,10 @@ impl Host {
             .env_remove("XDG_CONFIG_HOME");
         shed.env("SHED_UPDATE_SIGNERS", self.dir.join("allowed_signers"))
             .env("SHED_UPDATE_RELEASES", releases)
+            .env(
+                "SHED_UPDATE_CRATES",
+                format!("file://{}", self.crates_dir().display()),
+            )
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         shed
@@ -106,6 +110,28 @@ impl Host {
 
     fn release(&self, tag: &str, binary: &Path, sum: Option<&str>) {
         self.release_of(&asset(), tag, binary, sum);
+        if let Some(version) = tag.strip_prefix('v') {
+            self.publish(version);
+        }
+    }
+
+    fn crates_dir(&self) -> PathBuf {
+        self.dir.join("crates")
+    }
+
+    fn index(&self) -> PathBuf {
+        self.crates_dir().join("sh/ed/shed-client")
+    }
+
+    fn publish(&self, version: &str) {
+        std::fs::create_dir_all(self.crates_dir().join("sh/ed")).expect("index dir");
+        let line = format!("{{\"name\":\"shed-client\",\"vers\":\"{version}\"}}\n");
+        let mut index = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.index())
+            .expect("index");
+        index.write_all(line.as_bytes()).expect("published");
     }
 
     fn release_of(&self, asset: &str, tag: &str, binary: &Path, sum: Option<&str>) {
@@ -250,6 +276,7 @@ fn unsigned_wrongly_signed_checksum_bad_and_other_build_releases_change_nothing(
 
     let tag = format!("v{}", newer(1));
     std::fs::create_dir(host.dir.join("releases").join(&tag)).expect("a release on its way");
+    host.publish(&newer(1));
     let out = host.shed(&["self-update"]);
     assert!(out.status.success(), "{out:?}");
     assert!(
@@ -875,4 +902,91 @@ fn doctor_names_an_unreachable_gitlab_feed_and_its_error() {
     );
     assert!(row.contains("404"), "{row}");
     assert!(row.contains(&format!("; source {feed};")), "{row}");
+}
+
+#[test]
+fn a_release_whose_shed_client_is_not_on_crates_io_is_held_until_forced() {
+    let host = Host::new("update-crates");
+    let to = newer(1);
+    let tag = format!("v{to}");
+    host.release(&tag, &host.stamped(&to), None);
+    std::fs::write(
+        host.index(),
+        "{\"name\":\"shed-client\",\"vers\":\"0.0.1\"}\n",
+    )
+    .expect("index");
+    let installed = host.shed(&["install"]);
+    assert!(installed.status.success(), "{installed:?}");
+    let before = host.version();
+
+    let out = host.shed(&["self-update"]);
+    assert!(out.status.success(), "{out:?}");
+    let held = format!("held: crates not published: {tag}: shed-client {to} is not in ");
+    assert!(says(&out).contains(&held), "{out:?}");
+    assert_eq!(host.version(), before, "the live binary stays");
+    let report = says(&host.shed(&["doctor"]));
+    let row = report
+        .lines()
+        .find(|l| l.contains(" update "))
+        .unwrap_or_default();
+    assert!(row.contains("held: crates not published"), "{report}");
+
+    let forced = host.shed(&["self-update", "--force"]);
+    assert!(forced.status.success(), "{forced:?}");
+    let line = format!("updated {VERSION} ({BUILD}) -> {to} ({})", host.main);
+    assert!(says(&forced).contains(&line), "{forced:?}");
+    assert!(
+        host.version().contains(&format!("{to} (")),
+        "{}",
+        host.version()
+    );
+}
+
+#[test]
+fn a_release_above_a_recent_clients_protocol_is_deferred_naming_it_until_forced() {
+    let mut host = Host::new("update-protocol");
+    host.serve();
+    let to = newer(1);
+    let candidate = host.dir.join("candidate");
+    let preflight = format!(
+        r#"{{"build":"{}","oldest":{},"inherits":[1]}}"#,
+        host.main,
+        PROTOCOL + 1
+    );
+    let body = format!(
+        "#!/bin/sh\ncase \"$*\" in *--preflight*) echo '{preflight}' ;; *) echo 'shed {to} ({})' ;; esac\n",
+        host.main
+    );
+    std::fs::write(&candidate, body).expect("candidate");
+    std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let tag = format!("v{to}");
+    host.release(&tag, &candidate, None);
+    let mut drover = std::os::unix::net::UnixStream::connect(host.socket()).expect("socket");
+    let hello = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"method":"hello","params":{{"product":"shed","version":"0.0.1","build":"d0e1234","protocol":{PROTOCOL},"client":"drover"}}}}"#
+    );
+    writeln!(drover, "{hello}").expect("hello");
+    let mut answer = String::new();
+    BufReader::new(&drover)
+        .read_line(&mut answer)
+        .expect("answer");
+    assert!(answer.contains("\"result\""), "{answer}");
+    let before = host.version();
+
+    let out = host.shed(&["self-update"]);
+    assert!(out.status.success(), "{out:?}");
+    let why = format!(
+        "deferred {tag}: HANDOVER_REFUSED: client drover (d0e1234), connected in the last day, speaks protocol {PROTOCOL}, the binary {} up",
+        PROTOCOL + 1
+    );
+    assert!(says(&out).contains(&why), "{out:?}");
+    assert_eq!(host.version(), before, "the live binary stays");
+
+    let forced = host.shed(&["self-update", "--force"]);
+    assert!(forced.status.success(), "{forced:?}");
+    assert!(
+        says(&forced).contains(&format!("-> {to} ({})", host.main)),
+        "{forced:?}"
+    );
+    assert_eq!(host.version(), format!("shed {to} ({})", host.main));
 }

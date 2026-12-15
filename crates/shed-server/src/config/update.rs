@@ -58,3 +58,9 @@ pub fn update(config: &Path) -> Result<Update, String> {
 pub fn update_signers() -> Option<PathBuf> {
     var_os("SHED_UPDATE_SIGNERS").map(PathBuf::from)
 }
+
+/// The crates.io sparse index a release's `shed-client` must be on: `$SHED_UPDATE_CRATES`, else `https://index.crates.io`.
+#[must_use]
+pub fn update_crates() -> String {
+    var("SHED_UPDATE_CRATES").unwrap_or_else(|| "https://index.crates.io".to_owned())
+}
