@@ -65,7 +65,7 @@ Its providers, today three layers merged by cooee (`provider.rs`: `specs`, `fact
 
 ```rust
 let served = Catalog::served(&shed.agents()?);        // the built-in records under the host's files
-let catalog = served.over("codex", r#"login = "codex login --device-auth""#)?;   // a row of cooee's own config
+let catalog = served.over("codex", r#"login = "codex login""#)?;   // a row of cooee's own config
 let record = catalog.by_id(agent).ok_or(NoAgent)?;    // login, status, logout, config_dir_var, token_var, install
 let persona = providers::of(&record.agent).session(&want);   // cooee's own: what a persona session is told
 ```

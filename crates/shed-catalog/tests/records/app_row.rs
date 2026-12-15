@@ -14,10 +14,10 @@ fn an_apps_row_sets_its_keys_over_the_served_record_and_an_unknown_key_names_the
         })
         .collect();
     let catalog = Catalog::served(&served);
-    let row = r#"login = "codex login --device-auth""#;
+    let row = r#"login = "codex login""#;
     let catalog = catalog.over("codex", row).unwrap_or_default();
     let codex = catalog.by_agent("codex").cloned().unwrap_or_default();
-    assert_eq!(codex.login.as_deref(), Some("codex login --device-auth"));
+    assert_eq!(codex.login.as_deref(), Some("codex login"));
     assert_eq!(codex.config_dir_var.as_deref(), Some("CODEX_HOME"));
     let source = catalog
         .iter()
