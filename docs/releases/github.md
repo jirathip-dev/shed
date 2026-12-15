@@ -23,5 +23,6 @@ release is kept, its files are replaced and crates already on crates.io are skip
 
 ## nightly.yml
 
-`.github/workflows/nightly.yml` runs `./.gatekeeper/run check --ci --nightly` on the `runner` input (default
-`ubuntu-latest`).
+`.github/workflows/nightly.yml` runs the nightly gates once per leg (#773): the Linux legs (`local`, `bench-acp`,
+`bench-drain`, `bench-fanout`) on `ubuntu-latest`, the `macos` leg on the `macos_runner` input (default
+`macos-latest`). Each job keeps `target/gatekeeper/` as an artifact, pass or fail.
