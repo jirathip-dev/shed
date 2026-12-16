@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-16
+
 ### Fixed
 
 - A status check that times out or does not start no longer marks the account signed out: it keeps its state, says why on its line, and is checked
