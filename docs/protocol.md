@@ -249,7 +249,7 @@ Stream events. After the response the server writes one event per line (see Even
 
 ### `exec`
 
-Run a program without a terminal in a process group of its own, `stdin` fed to it and `env` over the server's variables (kept in memory only), and answer with its exit code (128 + the signal when one ended it) and the exact bytes it wrote. The group is ended when the program returns or `timeout` seconds pass (`IO`); output over `REPLY_LIMIT` bytes is `IO`, never cut. `machine` runs it there, over the held link. `sandbox` runs it inside `srt` with those rules, as `run`'s does (`docs/hosts/sandbox.md`).
+Run a program without a terminal in a process group of its own, `stdin` fed to it and `env` over the server's variables (kept in memory only), and answer with its exit code (128 + the signal when one ended it) and the exact bytes it wrote. The group is ended when the program returns or `timeout` seconds pass (`IO`); output over `REPLY_LIMIT` bytes is `IO`, never cut. `machine` runs it there, over the held link. `sandbox` runs it inside `srt` with those rules, as `run`'s does (`docs/hosts/sandbox.md`). `slot` runs it only once that slot is taken on the machine it runs on, held until it ends; not taken within its `wait_s` is `IO` and nothing ran.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"exec","params":{"cmd":["git","status","--short"],"cwd":"/home/user/project","env":{"GIT_PAGER":"cat"},"machine":"box","sandbox":{"hosts":["github.com"],"write":["/home/user/project"]},"timeout":30.0}}
@@ -587,6 +587,42 @@ The sessions shed ran and still keeps (see Session records), newest first, as `s
 ```json
 {"jsonrpc":"2.0","id":1,"method":"sessions.ls","params":{"agent":"claude-acp","labels":{"issue":"7"}}}
 {"jsonrpc":"2.0","id":1,"result":[{"agent":"claude-acp","cwd":"/work","id":"sess_1","labels":{"issue":"7"},"source":"shed-desktop","title":"Fix the failing test","transcript":"/run/shed/sessions/sess_1.jsonl","turns":3,"updated":1763337600}]}
+```
+
+### `slot.free`
+
+Ends this connection's slot early and admits the next in line; none held changes nothing.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"slot.free","params":{}}
+{"jsonrpc":"2.0","id":1,"result":{}}
+```
+
+### `slot.limits`
+
+Sets how many heavy commands run at once and per kind, kept in `slots.json` beside the state file; unset is 3 and no kind limit. A raised limit admits the waiting at once; a lowered one ends no running slot.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"slot.limits","params":{"kinds":{"build":1},"machine":"box","max":3}}
+{"jsonrpc":"2.0","id":1,"result":{}}
+```
+
+### `slot.ls`
+
+The limits and the line of heavy commands: the running tickets first, then the waiting ones in order.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"slot.ls","params":{"machine":"box"}}
+{"jsonrpc":"2.0","id":1,"result":{"kinds":{"build":1},"line":[{"cmd":"cargo test","holder":"lane-a","kind":"build","running":true,"since":1762416000},{"cmd":"cargo build","holder":"lane-b","kind":"build","running":false,"since":1762416030}],"max":3}}
+```
+
+### `slot.take`
+
+Joins this machine's line of heavy commands and answers once admitted: while fewer than `max` run, and fewer than its kind's limit run of its kind; a ticket held back by its kind does not hold back the ones behind it. Once `wait_s` seconds pass first it answers `admitted: false` and leaves the line. The slot is this connection's: it ends with `slot.free` or when the connection closes, however the holder ended. A second `slot.take` on the connection gives up its first slot.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"slot.take","params":{"cmd":"cargo test","holder":"shed-impl-785","kind":"build","wait_s":1800}}
+{"jsonrpc":"2.0","id":1,"result":{"admitted":true,"waited_s":42}}
 ```
 
 ### `state`

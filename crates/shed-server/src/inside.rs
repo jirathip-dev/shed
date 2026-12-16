@@ -4,11 +4,13 @@ use std::sync::Arc;
 use crate::proto::Method;
 use crate::{Shared, links};
 
-pub(crate) const METHODS: [Method; 4] = [
+pub(crate) const METHODS: [Method; 6] = [
     Method::Hello,
     Method::Heartbeat,
     Method::State,
     Method::Emit,
+    Method::SlotTake,
+    Method::SlotFree,
 ];
 
 pub(crate) fn socket(state: &Path) -> PathBuf {

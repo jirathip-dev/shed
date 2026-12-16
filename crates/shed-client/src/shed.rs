@@ -107,7 +107,10 @@ impl Shed {
         let own = |key: &str| params.get(key).and_then(Value::as_f64);
         let extra = match method {
             Method::Wait => own("timeout")?,
-            Method::Exec => own("timeout").unwrap_or(0.0),
+            Method::Exec => {
+                let slot = params.pointer("/slot/wait_s").and_then(Value::as_f64);
+                own("timeout").unwrap_or(0.0) + slot.unwrap_or(0.0)
+            }
             Method::Send => own("draft_wait").unwrap_or(60.0),
             Method::Handover => 10.0,
             _ => 0.0,

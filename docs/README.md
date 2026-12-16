@@ -87,6 +87,7 @@ Other hosts over SSH, installs, secrets and the sandbox.
 - [Installs (#345)](hosts/installs.md)
 - [The sandbox: `run`'s and `exec`'s `sandbox`](hosts/sandbox.md)
 - [Secrets: the shed-secrets crate and shed's own](hosts/secrets.md)
+- [Slots: a line of heavy commands on each machine](hosts/slots.md)
 <!-- /pages -->
 
 ## Protocol
@@ -128,6 +129,7 @@ One page per command; [All commands](commands.md) is the table built from these.
 - [`shed send <t> <text> [--no-paste] [--no-enter] [--draft-wait S]` / `shed keys <t> enter esc ctrl+c…`](commands/send.md)
 - [`shed serve`](commands/serve.md)
 - [`shed skill --to DIR` / `shed skill ls [--from DIR]` / `shed skill read NAME [--from DIR]` / `shed schema`](commands/skill.md)
+- [`shed slot run <kind> [--wait 30m] [--late run|fail] [--holder NAME] -- <cmd…>` / `shed slot ls [--on M]`](commands/slot.md)
 - [`shed state <t> working|blocked|done|error [--note TEXT]`](commands/state.md)
 - [`shed tools check --agent <ID> <FILE>`](commands/tools.md)
 - [`shed top [<t> [--full]]`](commands/top.md)

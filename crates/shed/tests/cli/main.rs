@@ -11,6 +11,7 @@ mod resources;
 mod serve;
 mod signals;
 mod skill;
+mod slot;
 mod state;
 #[path = "../common/steady.rs"]
 mod steady;

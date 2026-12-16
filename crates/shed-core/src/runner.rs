@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io;
 use std::os::fd::OwnedFd;
-use std::os::unix::process::CommandExt as _;
+use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
@@ -144,4 +144,12 @@ pub fn replace<A: AsRef<OsStr>>(program: &Path, args: &[A], stdin: OwnedFd) -> i
 #[must_use]
 pub fn pid() -> u32 {
     std::process::id()
+}
+
+/// Runs `cmd` as a child on this process's stdin, stdout and stderr; its exit code, or 128 + the signal that ended it.
+pub fn child(cmd: &[String]) -> io::Result<i32> {
+    let (program, args) = cmd.split_first().ok_or(io::ErrorKind::InvalidInput)?;
+    let status = Command::new(program).args(args).status()?;
+    let signal = status.signal().map(|s| s.saturating_add(128));
+    Ok(status.code().or(signal).unwrap_or(1))
 }

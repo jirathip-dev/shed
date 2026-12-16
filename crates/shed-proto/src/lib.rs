@@ -40,6 +40,8 @@ pub mod script;
 pub use script::*;
 pub mod secret;
 pub use secret::*;
+pub mod slot;
+pub use slot::*;
 pub mod terminal;
 pub use terminal::*;
 pub mod tools;

@@ -37,3 +37,18 @@ pub fn span(s: &str) -> Result<Span, String> {
         _ => Err(format!("{s:?} is not N or N-M, 1-based, N <= M")),
     }
 }
+
+pub fn secs(s: &str) -> Result<u64, String> {
+    let (n, unit) = s
+        .find(|c: char| !c.is_ascii_digit())
+        .map_or((s, ""), |i| s.split_at(i));
+    let scale = match unit {
+        "" | "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        _ => 0,
+    };
+    let n = n.parse::<u64>().ok().filter(|_| scale > 0);
+    n.and_then(|n| n.checked_mul(scale))
+        .ok_or_else(|| format!("{s:?} is not a wait, e.g. 90s, 30m or 2h"))
+}

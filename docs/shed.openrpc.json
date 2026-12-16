@@ -1605,7 +1605,7 @@
     },
     {
       "name": "exec",
-      "description": "Run a program without a terminal in a process group of its own, `stdin` fed to it and `env` over the server's variables (kept in memory only), and answer with its exit code (128 + the signal when one ended it) and the exact bytes it wrote. The group is ended when the program returns or `timeout` seconds pass (`IO`); output over `REPLY_LIMIT` bytes is `IO`, never cut. `machine` runs it there, over the held link. `sandbox` runs it inside `srt` with those rules, as `run`'s does (`docs/hosts/sandbox.md`).",
+      "description": "Run a program without a terminal in a process group of its own, `stdin` fed to it and `env` over the server's variables (kept in memory only), and answer with its exit code (128 + the signal when one ended it) and the exact bytes it wrote. The group is ended when the program returns or `timeout` seconds pass (`IO`); output over `REPLY_LIMIT` bytes is `IO`, never cut. `machine` runs it there, over the held link. `sandbox` runs it inside `srt` with those rules, as `run`'s does (`docs/hosts/sandbox.md`). `slot` runs it only once that slot is taken on the machine it runs on, held until it ends; not taken within its `wait_s` is `IO` and nothing ran.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -1691,6 +1691,21 @@
               }
             ],
             "description": "Run it inside `srt` with these rules; no `srt` there is `SANDBOX_MISSING`."
+          }
+        },
+        {
+          "name": "slot",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Slot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Run it only once this slot is taken, held until it ends; not taken within `wait_s` is `IO` and nothing ran."
           }
         }
       ],
@@ -3366,6 +3381,138 @@
           "items": {
             "$ref": "#/components/schemas/SessionRecord"
           }
+        }
+      }
+    },
+    {
+      "name": "slot.free",
+      "description": "Ends this connection's slot early and admits the next in line; none held changes nothing.",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "name": "slot.limits",
+      "description": "Sets how many heavy commands run at once and per kind, kept in `slots.json` beside the state file; unset is 3 and no kind limit. A raised limit admits the waiting at once; a lowered one ends no running slot.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set them on this machine, over its held link."
+          }
+        },
+        {
+          "name": "max",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "How many run at once."
+          }
+        },
+        {
+          "name": "kinds",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "description": "How many of a kind run at once."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "name": "slot.ls",
+      "description": "The limits and the line of heavy commands: the running tickets first, then the waiting ones in order.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "machine",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The line on this machine, over its held link."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Slots"
+        }
+      }
+    },
+    {
+      "name": "slot.take",
+      "description": "Joins this machine's line of heavy commands and answers once admitted: while fewer than `max` run, and fewer than its kind's limit run of its kind; a ticket held back by its kind does not hold back the ones behind it. Once `wait_s` seconds pass first it answers `admitted: false` and leaves the line. The slot is this connection's: it ends with `slot.free` or when the connection closes, however the holder ended. A second `slot.take` on the connection gives up its first slot.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "kind",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The command's kind (`build`, `test`), the caller's name for it."
+          }
+        },
+        {
+          "name": "holder",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Who waits or runs (a lane's key)."
+          }
+        },
+        {
+          "name": "cmd",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "description": "The command, shown in `slot.ls`.",
+            "default": ""
+          }
+        },
+        {
+          "name": "wait_s",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds to wait for a slot before answering `admitted: false`.",
+            "default": 0
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Taken"
         }
       }
     },
@@ -8472,6 +8619,37 @@
         },
         "description": "`run`'s and `exec`'s `sandbox`: the caller's folders and hosts; shed adds the system's, the agent's and its own denies."
       },
+      "Slot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "The command's kind (`build`, `test`), the caller's name for it."
+          },
+          "holder": {
+            "type": "string",
+            "description": "Who waits or runs (a lane's key)."
+          },
+          "cmd": {
+            "type": "string",
+            "description": "The command, shown in `slot.ls`.",
+            "default": ""
+          },
+          "wait_s": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds to wait for a slot before answering `admitted: false`.",
+            "default": 0
+          }
+        },
+        "required": [
+          "kind",
+          "holder"
+        ],
+        "description": "`slot.take` params and `exec`'s `slot`: a ticket for one heavy command."
+      },
       "ExecResult": {
         "type": "object",
         "properties": {
@@ -10846,6 +11024,94 @@
           "turns"
         ],
         "description": "A session shed ran, `sessions/<id>.json` beside the state file: `agents sessions` lists these, `run\n--resume <id>` continues one. Its transcript is `sessions/<id>.jsonl`; in a file name each byte of `id`\noutside `[A-Za-z0-9._-]` is `%XX`. Kept `keep_days` of `[sessions]` in the config file days (else\n`$SHED_SESSIONS_KEEP`, else 30) after its last turn; `rm` of its terminal deletes both at once."
+      },
+      "Slots": {
+        "type": "object",
+        "properties": {
+          "max": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "How many run at once."
+          },
+          "kinds": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "description": "How many of a kind run at once; a kind not named has only `max`."
+          },
+          "line": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Ticket"
+            },
+            "description": "The tickets."
+          }
+        },
+        "required": [
+          "max",
+          "kinds",
+          "line"
+        ],
+        "description": "`slot.ls` result: the limits and the line, running first, then waiting in order."
+      },
+      "Ticket": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "The command's kind."
+          },
+          "holder": {
+            "type": "string",
+            "description": "Who waits or runs."
+          },
+          "cmd": {
+            "type": "string",
+            "description": "The command."
+          },
+          "since": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it joined the line, or was admitted once running (unix seconds)."
+          },
+          "running": {
+            "type": "boolean",
+            "description": "Admitted: it holds a slot."
+          }
+        },
+        "required": [
+          "kind",
+          "holder",
+          "cmd",
+          "since",
+          "running"
+        ],
+        "description": "One ticket in the line."
+      },
+      "Taken": {
+        "type": "object",
+        "properties": {
+          "admitted": {
+            "type": "boolean",
+            "description": "The slot is held until the connection closes or `slot.free`; false: `wait_s` passed first."
+          },
+          "waited_s": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds spent in the line."
+          }
+        },
+        "required": [
+          "admitted",
+          "waited_s"
+        ],
+        "description": "`slot.take` result."
       },
       "CheckReply": {
         "type": "object",

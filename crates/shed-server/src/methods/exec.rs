@@ -1,5 +1,6 @@
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
@@ -28,6 +29,19 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     let timeout = timeout.map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
     let cwd = p.cwd.unwrap_or_else(|| PathBuf::from("."));
     let (mut cmd, mut env, name) = (p.cmd, p.env, format!("exec-{}", NEXT.fetch_add(1, Relaxed)));
+    let lease = match &p.slot {
+        Some(slot) => {
+            let held = Arc::clone(&lock(cx.registry).slots);
+            match held.take(slot).await {
+                (Some(lease), _) => Some(lease),
+                (None, waited) => {
+                    let late = format!("no {} slot within {waited} s; nothing ran", slot.kind);
+                    return Err(io_error(late));
+                }
+            }
+        }
+        None => None,
+    };
     let state = lock(cx.registry).path.clone();
     let mut guard = None;
     if let Some(sandbox) = &p.sandbox {
@@ -37,7 +51,7 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
         env.extend(wrap.env);
     }
     let ran = runner::exec(&cmd, &cwd, &env, p.stdin, timeout, proto::REPLY_LIMIT).await;
-    drop(guard);
+    drop((guard, lease));
     let (status, stdout, stderr) = ran.map_err(io_error)?;
     crate::files::within_limit(stdout.len() + stderr.len()).map_err(io_error)?;
     let signal = status.signal().map(|s| s.saturating_add(128));

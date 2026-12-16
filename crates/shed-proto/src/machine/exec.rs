@@ -34,6 +34,9 @@ pub struct ExecParams {
     /// Run it inside `srt` with these rules; no `srt` there is `SANDBOX_MISSING`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<crate::Sandbox>,
+    /// Run it only once this slot is taken, held until it ends; not taken within `wait_s` is `IO` and nothing ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<crate::Slot>,
 }
 
 /// `exec` result.

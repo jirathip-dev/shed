@@ -7,7 +7,9 @@ use std::time::Duration;
 use serde::Serialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::Value;
-use shed_proto::{ErrorCode, Hello, Method, Request, Response, RpcError, Target, Tool};
+use shed_proto::{
+    ErrorCode, Hello, Method, Request, Response, RpcError, Slot, Taken, Target, Tool,
+};
 
 use crate::stream::Stream;
 use crate::{Calls, MIN_PROTOCOL};
@@ -250,6 +252,16 @@ impl Conn {
     ) -> Result<R, Error> {
         let params = encode(params)?;
         decode(self.exchange(method, params)?)
+    }
+
+    /// Waits in the machine's line for `slot`; once admitted the slot is held until this connection closes or [`Conn::free_slot`].
+    pub fn take_slot(&mut self, slot: &Slot) -> Result<Taken, Error> {
+        self.call(Method::SlotTake, slot)
+    }
+
+    pub fn free_slot(&mut self) -> Result<(), Error> {
+        self.call::<_, IgnoredAny>(Method::SlotFree, &serde_json::json!({}))
+            .map(drop)
     }
 
     pub(crate) fn exchange(&self, method: Method, params: Value) -> Result<Value, Error> {

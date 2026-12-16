@@ -74,6 +74,7 @@ pub(crate) struct Registry {
     acts: Vec<(String, Option<i32>, Action)>,
     runs: u64,
     pub(crate) clients: BTreeMap<String, (u32, u64)>,
+    pub(crate) slots: Arc<crate::slots::Held>,
 }
 
 impl Registry {
@@ -93,6 +94,7 @@ impl Registry {
             acts: Vec::new(),
             runs: 0,
             clients: BTreeMap::new(),
+            slots: crate::slots::Held::load(&path.with_file_name("slots.json")),
         }
     }
 }

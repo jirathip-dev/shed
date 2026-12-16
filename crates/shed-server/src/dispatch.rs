@@ -52,13 +52,14 @@ pub(crate) async fn connection(
         }
         let (response, changed) = match parse_request(trimmed) {
             Ok(request) => {
-                let is_script = request.method == Method::Script.name();
+                let waits = [Method::Script, Method::SlotTake].map(Method::name);
+                let waits = waits.contains(&request.method.as_str());
                 let answering = Box::pin(registry::answering(respond(
                     &registry,
                     &mut session,
                     request,
                 )));
-                if is_script {
+                if waits {
                     tokio::select! {
                         answered = answering => answered,
                         () = gone(out.as_ref()) => return,
@@ -474,4 +475,6 @@ setup_files = ["settings.json"]
         }
         assert!(!beating.is_finished() && !quiet.is_finished());
     }
+
+    mod slots;
 }

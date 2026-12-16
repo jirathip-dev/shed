@@ -18,6 +18,7 @@ pub(crate) fn example() -> (Value, Value) {
                 hosts: vec!["github.com".into()],
                 ..Sandbox::default()
             }),
+            slot: None,
         })
         .unwrap(),
         to_value(ExecResult {

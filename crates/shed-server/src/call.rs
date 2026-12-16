@@ -43,6 +43,7 @@ pub(crate) struct Session {
     pub(crate) source: String,
     pub(crate) inside: bool,
     pub(crate) link: bool,
+    pub(crate) slot: Option<crate::slots::Lease>,
 }
 
 pub(crate) async fn blocking<T: Send + 'static>(
