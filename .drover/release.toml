@@ -1,0 +1,9 @@
+generate = "rm -f changelog.d/*.md && python3 -I scripts/changelog.py && SHED_BLESS=1 cargo nextest run -p shed-proto --features schema --locked --test protocol_doc"
+lockfile = "cargo"
+
+[[target]]
+kind = "cargo"
+path = "Cargo.toml"
+
+[changelog]
+path = "CHANGELOG.md"
