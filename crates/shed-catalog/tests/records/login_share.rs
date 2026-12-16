@@ -12,6 +12,7 @@ fn a_persona_s_config_folder_shares_only_the_sign_in() {
         link: paths.iter().map(|&p| p.to_owned()).collect(),
         copy: Vec::new(),
         keychain_token,
+        deny: Vec::new(),
     };
     let claude = share("claude");
     assert_eq!(claude.0.as_deref(), Some("CLAUDE_CONFIG_DIR"));
@@ -21,7 +22,14 @@ fn a_persona_s_config_folder_shares_only_the_sign_in() {
         (codex.0.as_deref(), codex.1.as_deref()),
         (Some("CODEX_HOME"), Some("~/.codex"))
     );
-    assert_eq!(codex.2, Some(link(&["auth.json"], false)));
+    let instructions = ["AGENTS.md", "AGENTS.override.md"]
+        .map(String::from)
+        .to_vec();
+    let codex_share = LoginShare {
+        deny: instructions,
+        ..link(&["auth.json"], false)
+    };
+    assert_eq!(codex.2, Some(codex_share));
     let agy = share("antigravity-acp");
     assert_eq!(
         (agy.0.as_deref(), agy.1.as_deref()),

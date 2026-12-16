@@ -28,7 +28,8 @@ impl Registry {
                 (name, true)
             }
         };
-        let injected = Injected::for_run(&store, provider, &name, &p.env)?;
+        let injected =
+            Injected::for_run(&store, provider, &name, &p.env, &crate::accounts::home())?;
         Ok((Some(injected), auto))
     }
 }

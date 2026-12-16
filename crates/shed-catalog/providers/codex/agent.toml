@@ -67,9 +67,11 @@ link = "https://auth.openai.com/codex/device"
 code = "Enter this one-time code"
 answer = "none"
 
-# The sign-in a persona's own CODEX_HOME shares from default_folder: codex rewrites auth.json in place.
+# The sign-in a persona's own CODEX_HOME shares from default_folder: codex rewrites auth.json in place. No run's
+# CODEX_HOME holds codex's instruction files, so default runs on a shed-owned CODEX_HOME.
 [login_share]
 link = ["auth.json"]
+deny = ["AGENTS.md", "AGENTS.override.md"]
 
 # The rawInput keys of its execute tool calls that carry the command and the folder.
 [execute]

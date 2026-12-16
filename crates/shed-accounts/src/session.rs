@@ -12,11 +12,9 @@ pub fn folder(store: &Store, provider: &Provider, name: &str, home: &Path) -> Op
     if name != DEFAULT {
         return store.folder(provider, name).ok().flatten();
     }
-    let dir = provider.default_folder.as_deref()?;
-    Some(
-        dir.strip_prefix("~/")
-            .map_or_else(|| dir.into(), |rest| home.join(rest)),
-    )
+    store
+        .default_home(provider)
+        .or_else(|| crate::store::owners(provider, home))
 }
 
 fn matches(dir: &Path, rel: &Path, parts: &[&str]) -> Vec<PathBuf> {

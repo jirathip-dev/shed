@@ -8,10 +8,28 @@ accounts/
   <provider>/<name>/         an account folder: the CLI's own config folder, made empty by shed (0700)
   <provider>/<name>          or a link to an adopted folder, which stays where it is
   <provider>/<name>.token    a setup token (0600); shed refuses to read one at any wider mode
+  <provider>/default/        the folder a run on default gets when the record's [login_share] has deny (codex)
 ```
 
 `<provider>` is a record's `agent` name and needs a `config_dir_var` or a `balance` probe; `<name>` is `[a-z0-9-]+`. The name
-`default` is reserved: it is the CLI's own default folder (no variable set) and has no folder here.
+`default` is reserved: it is the CLI's own default folder (no variable set) and has no account folder here. Its
+login and status checks run on the CLI's own folder.
+
+## What a run's home holds
+
+A record's `[login_share]` `deny` names the files no run's config folder holds: the agent's instruction files
+(codex: `AGENTS.md`, `AGENTS.override.md`). For such a record:
+
+- A run on `default` does not get the CLI's own folder, which may hold them. It gets the shed-owned
+  `<provider>/default/`, which holds only the `[login_share]` `link` paths, each a link to the same path in
+  `default_folder` (codex: `auth.json` to `~/.codex/auth.json`), so a token refresh reaches both. Nothing else carries
+  over from the owner's folder: no settings, memories, plugins or skills. Before each run shed removes any `deny`
+  name from it.
+- A named account's folder holding a `deny` name is a setup, like one of `setup_files`: shed refuses to add it or
+  run on it with `ACCOUNT_SETUP`.
+
+So no run on such a record starts with an instruction file in its home. See
+[Persona folders](../acp/persona-folders.md) for `[login_share]`.
 
 | method | what it does |
 |---|---|
@@ -23,7 +41,7 @@ accounts/
 
 An account is `ready` when its status command last said signed in, or when it has a token; else `signed-out`.
 
-A folder holding one of the record's `setup_files` is a setup, not a login: `account.add --folder` refuses it
+A folder holding one of the record's `setup_files` or `[login_share]` `deny` is a setup, not a login: `account.add --folder` refuses it
 with `ACCOUNT_SETUP`, and `account.ls` lists what a folder shed made has gained since. A `setup_files` folder that holds
 only the record's `setup_ignore` paths, what the agent writes there itself, is no setup.
 

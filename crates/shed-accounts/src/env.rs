@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use shed_proto::{ErrorCode, Provider, RpcError};
 
@@ -32,6 +33,7 @@ impl Injected {
         provider: &Provider,
         name: &str,
         env: &BTreeMap<String, String>,
+        home: &Path,
     ) -> Result<Self, RpcError> {
         if let Some(var) = owned(provider).find(|v| env.contains_key(*v)) {
             let why = format!("env sets {var}, which a run on an account gets from the account");
@@ -68,7 +70,7 @@ impl Injected {
             set: provider.env.clone(),
             unset: dropped(provider).cloned().collect(),
         };
-        match (&provider.config_dir_var, account.folder) {
+        match (&provider.config_dir_var, store.home(provider, name, home)?) {
             (Some(var), Some(folder)) => {
                 run.set.insert(var.clone(), folder.display().to_string());
             }
@@ -130,7 +132,8 @@ mod tests {
         };
         let folder = store.add(&provider, &add).expect("added").folder;
         let none = BTreeMap::new();
-        let run = Injected::for_run(&store, &provider, "work", &none).expect("injected");
+        let run =
+            Injected::for_run(&store, &provider, "work", &none, "/".as_ref()).expect("injected");
         let home = folder.map(|f| f.display().to_string());
         assert_eq!(run.set.get("FAKE_HOME"), home.as_ref());
         assert_eq!(
@@ -143,13 +146,15 @@ mod tests {
             ..Reading::default()
         };
         store.keep(&provider, "work", ready).expect("kept");
-        let run = Injected::for_run(&store, &provider, "work", &none).expect("injected");
+        let run =
+            Injected::for_run(&store, &provider, "work", &none, "/".as_ref()).expect("injected");
         assert_eq!(
             run.set.keys().collect::<Vec<_>>(),
             ["FAKE_HOME", "FAKE_STORE"]
         );
         assert_eq!(run.unset, ["FAKE_TOKEN", "FAKE_SCRUB", "FAKE_API_KEY"]);
-        let default = Injected::for_run(&store, &provider, "default", &none).expect("default");
+        let default =
+            Injected::for_run(&store, &provider, "default", &none, "/".as_ref()).expect("default");
         assert_eq!(default.set.keys().collect::<Vec<_>>(), ["FAKE_STORE"]);
         assert_eq!(default.unset.last().map(String::as_str), Some("FAKE_HOME"));
     }
@@ -180,7 +185,8 @@ mod tests {
         let dir = temp("env-keyed");
         let (store, provider) = keyed(dir.path());
         let none = BTreeMap::new();
-        let run = Injected::for_run(&store, &provider, "api", &none).expect("injected");
+        let run =
+            Injected::for_run(&store, &provider, "api", &none, "/".as_ref()).expect("injected");
         assert_eq!(
             run.set.get("KEYED_API_KEY").map(String::as_str),
             Some("sk-key-0123456789abcdef")
@@ -194,7 +200,7 @@ mod tests {
         let dir = temp("env-keyed-refused");
         let (store, provider) = keyed(dir.path());
         let env = BTreeMap::from([("KEYED_API_KEY".to_owned(), "mine".to_owned())]);
-        let refused = Injected::for_run(&store, &provider, "api", &env).map(|_| ());
+        let refused = Injected::for_run(&store, &provider, "api", &env, "/".as_ref()).map(|_| ());
         let refused = refused.expect_err("caller key");
         assert_eq!(refused.code, ErrorCode::InvalidParams.code());
         let none = BTreeMap::new();
@@ -203,7 +209,7 @@ mod tests {
             ..Reading::default()
         };
         store.keep(&provider, "api", limited).expect("kept");
-        let refused = Injected::for_run(&store, &provider, "api", &none).map(|_| ());
+        let refused = Injected::for_run(&store, &provider, "api", &none, "/".as_ref()).map(|_| ());
         assert_eq!(
             refused.expect_err("limited").code,
             ErrorCode::AccountLimited.code()
@@ -212,7 +218,7 @@ mod tests {
             .keep(&provider, "api", Reading::default())
             .expect("kept");
         assert!(store.reject(&provider, "api").expect("rejected"));
-        let refused = Injected::for_run(&store, &provider, "api", &none).map(|_| ());
+        let refused = Injected::for_run(&store, &provider, "api", &none, "/".as_ref()).map(|_| ());
         let refused = refused.expect_err("rejected");
         assert_eq!(refused.code, ErrorCode::AccountSignedOut.code());
         assert!(!refused.message.contains("sk-key"), "{}", refused.message);
@@ -231,7 +237,8 @@ mod tests {
         let folder = store.add(&provider, &add).expect("added").folder;
         for var in ["FAKE_HOME", "FAKE_TOKEN", "FAKE_SCRUB", "FAKE_API_KEY"] {
             let env = BTreeMap::from([(var.to_owned(), "mine".to_owned())]);
-            let refused = Injected::for_run(&store, &provider, "work", &env).map(|_| ());
+            let refused =
+                Injected::for_run(&store, &provider, "work", &env, "/".as_ref()).map(|_| ());
             let refused = refused.expect_err("refused");
             assert_eq!(refused.code, ErrorCode::InvalidParams.code(), "{var}");
             assert!(refused.message.contains(var), "{}", refused.message);
@@ -241,14 +248,16 @@ mod tests {
             ..Reading::default()
         };
         store.keep(&provider, "work", limited).expect("kept");
-        let refused = Injected::for_run(&store, &provider, "work", &BTreeMap::new()).map(|_| ());
+        let refused = Injected::for_run(&store, &provider, "work", &BTreeMap::new(), "/".as_ref())
+            .map(|_| ());
         let refused = refused.expect_err("limited");
         assert_eq!(refused.code, ErrorCode::AccountLimited.code());
         store
             .keep(&provider, "work", Reading::default())
             .expect("kept");
         fs::write(folder.expect("a folder").join("settings.json"), "{}").expect("write");
-        let refused = Injected::for_run(&store, &provider, "work", &BTreeMap::new()).map(|_| ());
+        let refused = Injected::for_run(&store, &provider, "work", &BTreeMap::new(), "/".as_ref())
+            .map(|_| ());
         assert_eq!(
             refused.expect_err("setup").code,
             ErrorCode::AccountSetup.code()

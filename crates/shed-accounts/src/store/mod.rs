@@ -2,6 +2,7 @@ mod account;
 mod auth;
 mod days;
 mod ends;
+mod home;
 mod reading;
 mod spend;
 
@@ -16,6 +17,7 @@ pub use account::setup;
 pub use auth::{Unanswered, Unauthed};
 pub use days::Used;
 pub use ends::Ends;
+pub use home::owners;
 pub use reading::Reading;
 
 use crate::token::Token;

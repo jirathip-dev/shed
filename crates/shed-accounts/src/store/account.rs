@@ -7,11 +7,18 @@ use shed_proto::{Account, Drift, Provider, RpcError, Spend, TokenInfo};
 use super::{DEFAULT, Store, valid};
 use crate::token;
 
-/// The record's `setup_files` that `folder` holds.
+/// The record's `setup_files` and `[login_share]` `deny` that `folder` holds.
 #[must_use]
 pub fn setup(provider: &Provider, folder: &Path) -> Vec<String> {
     let held = |f: &&String| holds(&provider.setup_ignore, folder, f);
-    provider.setup_files.iter().filter(held).cloned().collect()
+    let deny = provider.login_share.iter().flat_map(|s| &s.deny);
+    provider
+        .setup_files
+        .iter()
+        .chain(deny)
+        .filter(held)
+        .cloned()
+        .collect()
 }
 
 fn holds(ignore: &[String], folder: &Path, rel: &str) -> bool {

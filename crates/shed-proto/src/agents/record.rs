@@ -24,6 +24,8 @@ pub struct LoginShare {
     /// Whether, on a host where `credentials.folder_hash` names the keychain item by folder, the login
     /// reaches a persona only as the owner's setup token in `token_var`, no file carrying it.
     pub keychain_token: bool,
+    /// Names no run's config folder holds (the agent's instruction files): `default` runs on a shed-owned folder.
+    pub deny: Vec<String>,
 }
 
 /// The `rawInput` keys of an agent's `execute` tool call, each list in the order a client tries them.

@@ -10,12 +10,13 @@ the sign-in:
 |---|---|---|
 | `link` | paths | symlinks each to the owner's (the agent rewrites it in place, so a token refresh reaches both) |
 | `copy` | paths | copies each from the owner's (the agent replaces it whole, which would leave a link behind) |
+| `deny` | names | keeps each out of the persona's folder: the agent's instruction files; shed keeps them out of every account's run home too ([Accounts store](../accounts/store.md#what-a-runs-home-holds)) |
 | `keychain_token` | bool | on a host where `[credentials]` has `folder_hash` (macOS: the keychain item's name hashes the folder), no file carries the login: it runs the persona on the owner's setup token in `token_var` |
 
 | Record | `config_dir_var` | `default_folder` | `[login_share]` |
 |---|---|---|---|
 | `claude` | `CLAUDE_CONFIG_DIR` | `~/.claude` | `link = [".credentials.json"]`, `keychain_token = true` |
-| `codex` | `CODEX_HOME` | `~/.codex` | `link = ["auth.json"]` |
+| `codex` | `CODEX_HOME` | `~/.codex` | `link = ["auth.json"]`, `deny = ["AGENTS.md", "AGENTS.override.md"]` |
 | `antigravity-acp` | `GEMINI_HOME` | `~/.gemini` | `link = ["antigravity-acp/acp_token.json"]` |
 | `copilot-365` | none | none | none |
 

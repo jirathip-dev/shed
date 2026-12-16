@@ -70,11 +70,11 @@ impl Lane {
         (socket, state): (&Path, &Path),
     ) -> Result<Injected, String> {
         let (store, rules, to) = (Store::beside(state), &self.rules, sw.to.as_str());
-        let injected = Injected::for_run(&store, rules, to, &BTreeMap::new());
+        let home = PathBuf::from(crate::config::var("HOME").unwrap_or_default());
+        let injected = Injected::for_run(&store, rules, to, &BTreeMap::new(), &home);
         let injected = injected.map_err(|e| e.message)?;
         let was = (self.auto.as_ref()).map_or(shed_accounts::store::DEFAULT, |a| a.0.as_str());
         let was = was.to_owned();
-        let home = PathBuf::from(crate::config::var("HOME").unwrap_or_default());
         let from = session::folder(&store, rules, &was, &home);
         if let (Some(from), Ok(Some(into))) = (from, store.folder(rules, to)) {
             let copied = session::copy(rules, &self.shown.id, &from, &into);
