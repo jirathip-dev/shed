@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-16
+
+### Changes
+
+- lane: a turn-end copy of the agent's own program no longer keeps the terminal running (#781) (#782)
+
 ## [0.3.1] - 2026-12-16
 
 ### Fixed

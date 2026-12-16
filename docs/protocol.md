@@ -2,7 +2,7 @@
 
 <!-- Generated from crates/shed-proto by `SHED_BLESS=1 cargo test -p shed-proto --features schema`; do not edit. -->
 
-Version: `0.3.1`, protocol `12`, oldest served `1`.
+Version: `0.3.2`, protocol `12`, oldest served `1`.
 
 Newline-delimited [JSON-RPC 2.0](https://www.jsonrpc.org/specification) over a Unix socket, mode 0600:
 `$XDG_RUNTIME_DIR/shed.sock` (macOS: `~/Library/Caches/shed/shed.sock`). One request per line, one
@@ -324,8 +324,8 @@ Keep the connection alive. Once a connection sends one, the server closes it whe
 The handshake; must come first on every connection. Another product, or a protocol range that does not overlap the server's, is refused with `SHED_VERSION`. A client's `client` names it: the server stamps it as the `source` of each terminal the connection runs (else the `tool`'s name, else `unknown`).
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"build":"4254d78","oldest":11,"product":"shed","protocol":12,"version":"0.3.1"}}
-{"jsonrpc":"2.0","id":1,"result":{"build":"4254d78","oldest":11,"product":"shed","protocol":12,"version":"0.3.1"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"build":"4254d78","oldest":11,"product":"shed","protocol":12,"version":"0.3.2"}}
+{"jsonrpc":"2.0","id":1,"result":{"build":"4254d78","oldest":11,"product":"shed","protocol":12,"version":"0.3.2"}}
 ```
 
 ### `install.back`
@@ -424,7 +424,7 @@ Every machine in the list, and those removed in the last 24 h: its target, its p
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"machine.ls","params":{}}
-{"jsonrpc":"2.0","id":1,"result":[{"by":"drover","flow":{"row":"M4","since":1762416000,"state":"up"},"link":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":12,"version":"0.3.1"},"home":"/home/user","os":"linux","proxy":41234},"name":"box","target":"user@box.example"},{"by":"file","flow":{"row":"M9","since":1762416000,"state":"removed"},"name":"old","target":"user@old.example"}]}
+{"jsonrpc":"2.0","id":1,"result":[{"by":"drover","flow":{"row":"M4","since":1762416000,"state":"up"},"link":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":12,"version":"0.3.2"},"home":"/home/user","os":"linux","proxy":41234},"name":"box","target":"user@box.example"},{"by":"file","flow":{"row":"M9","since":1762416000,"state":"removed"},"name":"old","target":"user@old.example"}]}
 ```
 
 ### `machine.rm`
@@ -514,7 +514,7 @@ The whole API as one OpenRPC document, as `shed schema` prints it (`docs/shed.op
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"rpc.discover","params":{}}
-{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.3.1","x-oldest":1,"x-protocol":12},"openrpc":"1.3.2"}}
+{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.3.2","x-oldest":1,"x-protocol":12},"openrpc":"1.3.2"}}
 ```
 
 ### `run`
