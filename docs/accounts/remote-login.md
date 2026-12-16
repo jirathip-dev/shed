@@ -20,3 +20,11 @@ link = "https://example.com/device"
 code = "Enter this code"
 answer = "none"
 ```
+
+## Codex
+
+Both `shed account login codex default` and its `--remote` variant use a device code.
+Enable device code login in ChatGPT security settings if required, then open the displayed
+link and enter the code there. If your workspace disables device codes and your browser
+runs on the Shed host, set `login = "codex login"` in `<config>/providers/codex.toml`
+to use the local browser callback for ordinary login.
