@@ -3,7 +3,9 @@ use super::transcript::clean;
 use super::writer::Out;
 use super::{Ask, Driver, Heard, Lane, Policy, Tool};
 use serde_json::{Map, Value};
+use shed_core::proctree;
 use shed_proto::{EventKind, Phase, Tokens};
+use std::collections::BTreeSet;
 
 impl Lane {
     pub(super) async fn hear(
@@ -119,6 +121,30 @@ impl Lane {
             (self.ended, self.child) = (Some(stop), self.spawned());
             self.settle();
         }
+    }
+
+    pub(super) fn spawned(&mut self) -> Option<String> {
+        let (pid, tree) = self.tree()?;
+        let new: Vec<_> = (tree.iter())
+            .filter(|p| p.pid != pid && !self.own.contains(&p.pid))
+            .collect();
+        if new.is_empty() {
+            return None;
+        }
+        let program = |pid: i32| {
+            let (cmd, _) = proctree::command(pid)?;
+            cmd.split_whitespace().next().map(str::to_owned)
+        };
+        let agent: BTreeSet<String> = self.own.iter().filter_map(|&p| program(p)).collect();
+        let jobs: Vec<_> = (new.into_iter())
+            .filter(|p| program(p.pid).is_some_and(|c| !agent.contains(&c)))
+            .collect();
+        let top = jobs
+            .iter()
+            .find(|p| !jobs.iter().any(|q| q.pid == p.ppid))?;
+        let (cmd, age) = proctree::command(top.pid)?;
+        let cmd: String = cmd.chars().take(60).collect();
+        Some(format!("running: {cmd} ({}m)", age.as_secs() / 60))
     }
 
     pub(super) fn tool(&mut self, tool: Tool) {

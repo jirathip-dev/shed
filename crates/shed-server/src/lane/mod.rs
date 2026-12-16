@@ -221,17 +221,6 @@ impl Lane {
         Some((pid, tree))
     }
 
-    fn spawned(&mut self) -> Option<String> {
-        let (pid, tree) = self.tree()?;
-        let new: Vec<_> = (tree.iter())
-            .filter(|p| p.pid != pid && !self.own.contains(&p.pid))
-            .collect();
-        let top = new.iter().find(|p| !new.iter().any(|q| q.pid == p.ppid))?;
-        let (cmd, age) = proctree::command(top.pid)?;
-        let cmd: String = cmd.chars().take(60).collect();
-        Some(format!("running: {cmd} ({}m)", age.as_secs() / 60))
-    }
-
     async fn asleep(&mut self, inputs: &mut UnboundedReceiver<Input>) -> Option<Input> {
         if std::mem::take(&mut self.restart) {
             let after = self.sleep_after.unwrap_or(Duration::MAX);

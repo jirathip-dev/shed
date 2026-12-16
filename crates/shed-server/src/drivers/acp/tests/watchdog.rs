@@ -96,18 +96,28 @@ async fn a_tool_call_in_progress_runs_past_both_timeouts_then_the_lane_is_done_a
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_child_left_running_after_the_turn_keeps_the_lane_running_until_it_exits() {
-    let script = ["-c", "read _; sleep 900; :"];
+fn sh_agent(
+    script: &str,
+) -> (
+    tokio::process::Child,
+    Option<i32>,
+    tokio::process::ChildStdin,
+) {
     let mut agent = shed_core::runner::piped(
         "sh",
-        script,
+        ["-c", script],
         Path::new("/"),
         (&[], &std::collections::BTreeMap::new()),
     )
     .unwrap();
     let pid = agent.id().and_then(|p| i32::try_from(p).ok());
     let stdin = agent.stdin.take().unwrap();
+    (agent, pid, stdin)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_child_left_running_after_the_turn_keeps_the_lane_running_until_it_exits() {
+    let (mut agent, pid, stdin) = sh_agent("read _; sleep 900; :");
     let steps = vec![
         Step::Spawn(stdin),
         Step::EndTurn("started it"),
@@ -131,4 +141,54 @@ async fn a_child_left_running_after_the_turn_keeps_the_lane_running_until_it_exi
         slept >= Duration::from_secs(700 + 600),
         "slept at {slept:?}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copy_of_the_agent_left_after_the_turn_lets_the_lane_be_done_until_the_next_prompt() {
+    let (mut agent, pid, stdin) = sh_agent("read _; sh -c 'read _'; :");
+    let steps = vec![
+        Step::Spawn(stdin),
+        Step::EndTurn("started"),
+        Step::Next,
+        Step::Kill,
+        Step::EndTurn("again"),
+    ];
+    let (bridge, fake_link) = tokio::io::duplex(1 << 16);
+    let (_, err_ours) = tokio::io::duplex(1 << 16);
+    tokio::spawn(scripted(fake_link, steps, pid.unwrap_or(0)));
+    let (read, write) = tokio::io::split(bridge);
+    let (out, mut outs) = unbounded_channel();
+    let (typed, mut inputs) = unbounded_channel();
+    typed.send(Input::Prompt("go".to_owned())).unwrap();
+    let mut launch = Launch::default();
+    let session = talk(write, read, err_ours, pid, &mut launch, async |acp| {
+        let mut lane = Lane::new(out, Policy::Ask, fake("fake-acp"), Duration::from_secs(5));
+        lane.drive(acp, &mut inputs, Path::new("/"), Start::default())
+            .await
+    });
+    let mut states = Vec::new();
+    let watch = async {
+        while let Some(o) = outs.recv().await {
+            let Out::State(r) = o else { continue };
+            states.push((r.state, r.note));
+            let done = states.iter().filter(|s| s.0 == "done").count();
+            if done == 1 && states.last().is_some_and(|s| s.0 == "done") {
+                typed.send(Input::Prompt("again".to_owned())).unwrap();
+            }
+            if done == 2 {
+                return;
+            }
+        }
+    };
+    let run = async {
+        tokio::select! {
+            () = watch => {}
+            e = session => panic!("the session ended first: {:?}", e.err()),
+        }
+    };
+    let ended = tokio::time::timeout(Duration::from_mins(1), run).await;
+    agent.wait().await.unwrap();
+    let (working, done) = (st("working", None), st("done", Some("end_turn")));
+    assert_eq!(states, [working.clone(), done.clone(), working, done]);
+    assert!(ended.is_ok(), "the second turn never ended");
 }

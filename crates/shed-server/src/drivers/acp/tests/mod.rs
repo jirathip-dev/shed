@@ -28,6 +28,7 @@ enum Step {
     EndTurn(&'static str),
     Spawn(tokio::process::ChildStdin),
     Kill,
+    Next,
 }
 
 fn below(pid: i32) -> Vec<i32> {
@@ -49,6 +50,7 @@ fn handshake(msg: &Value) -> Option<Value> {
 async fn scripted(stdio: tokio::io::DuplexStream, mut steps: Vec<Step>, pid: i32) {
     let (read, mut write) = tokio::io::split(stdio);
     let mut lines = BufReader::new(read).lines();
+    let mut kept = Vec::new();
     let update = |u: Value| {
         json!({"method": "session/update",
             "params": {"sessionId": "s", "update": u}})
@@ -63,7 +65,8 @@ async fn scripted(stdio: tokio::io::DuplexStream, mut steps: Vec<Step>, pid: i32
         }
         let prompt = msg["method"] == "session/prompt";
         let script = if prompt {
-            std::mem::take(&mut steps)
+            let turn = steps.iter().position(|s| matches!(s, Step::Next));
+            steps.drain(..turn.map_or(steps.len(), |i| i + 1)).collect()
         } else {
             Vec::new()
         };
@@ -85,7 +88,9 @@ async fn scripted(stdio: tokio::io::DuplexStream, mut steps: Vec<Step>, pid: i32
                     while below(pid).is_empty() {
                         tokio::time::sleep(Duration::from_millis(10)).await;
                     }
+                    kept.push(input);
                 }
+                Step::Next => {}
                 Step::Kill => {
                     for p in below(pid)
                         .into_iter()
