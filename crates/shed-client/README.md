@@ -20,3 +20,12 @@ shed-client = "0.2"
   1.0, with a changelog line naming the protocols dropped.
 
 Licensed under MIT or Apache-2.0, at your option.
+
+## Finding a conversation
+
+Use `Calls::sessions_ls` with `SessionsLsParams` to filter saved sessions by source, agent and labels.
+These filters narrow results. The application still authorizes each transcript before passing it to
+`shed_client::transcript::search(&events, query, limit)`. Supply ordered events from one session,
+including whole turns. The result contains at most `limit` matching message sequence numbers, newest first;
+a blank query is rejected with `BlankQuery`.
+Search uses Unicode lowercase substring matching and skips tool events. It reads no files or sockets.

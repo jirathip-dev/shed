@@ -5,6 +5,7 @@ pub mod conn;
 pub mod fake;
 pub mod shed;
 pub mod stream;
+pub mod transcript;
 
 use serde::Serialize;
 use serde::de::{DeserializeOwned, IgnoredAny};

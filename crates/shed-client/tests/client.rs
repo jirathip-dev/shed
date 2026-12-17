@@ -426,3 +426,89 @@ fn check_protocol_takes_only_the_clients_range() {
         })
     );
 }
+
+mod transcript {
+    use serde_json::{Value, json};
+    use shed_client::proto::{EventKind, Logged, Method, SessionRecord, SessionsLsParams};
+    use shed_client::transcript::{BlankQuery, search};
+    use shed_client::{Calls, Error};
+
+    struct Filtered;
+
+    impl Calls for Filtered {
+        fn call_raw(&self, method: Method, params: Value) -> Result<Value, Error> {
+            assert_eq!(method, Method::SessionsLs);
+            assert_eq!(
+                params,
+                json!({"source":"app","agent":"helper","labels":{"room":"one"}})
+            );
+            Ok(json!([SessionRecord {
+                id: "saved".into(),
+                ..SessionRecord::default()
+            }]))
+        }
+    }
+
+    #[test]
+    fn lists_saved_sessions_with_all_filters() -> Result<(), Error> {
+        let sessions = Filtered.sessions_ls(&SessionsLsParams {
+            source: Some("app".into()),
+            agent: Some("helper".into()),
+            labels: [("room".into(), "one".into())].into(),
+        })?;
+        assert_eq!(sessions.first().map(|s| s.id.as_str()), Some("saved"));
+        Ok(())
+    }
+
+    fn prompt(seq: u64, text: &str) -> Logged {
+        Logged {
+            seq,
+            kind: EventKind::Turn {
+                prompt: text.into(),
+                agent: vec![],
+            },
+        }
+    }
+
+    fn chunk(seq: u64, text: &str) -> Logged {
+        Logged {
+            seq,
+            kind: EventKind::Text {
+                text: text.into(),
+                parent_call: None,
+            },
+        }
+    }
+
+    #[test]
+    fn finds_messages_once_in_reverse_order() {
+        let events = [
+            prompt(1, "CAFÉ"),
+            chunk(2, "café"),
+            Logged {
+                seq: 3,
+                kind: EventKind::Reply {
+                    text: "café".into(),
+                    stop_reason: "end_turn".into(),
+                },
+            },
+            prompt(4, "again"),
+            chunk(5, "ca"),
+            Logged {
+                seq: 6,
+                kind: EventKind::Text {
+                    text: "hidden".into(),
+                    parent_call: Some("child".into()),
+                },
+            },
+            chunk(7, "fé"),
+        ];
+        assert_eq!(search(&events, " Café ", 10), Ok(vec![5, 3, 1]));
+        assert_eq!(search(&events, "café", 2), Ok(vec![5, 3]));
+        assert_eq!(search(&events, "hidden", 10), Ok(vec![]));
+        assert_eq!(search(&events, "café", 0), Ok(vec![]));
+        assert_eq!(search(&events, "caféagain", 10), Ok(vec![]));
+        assert_eq!(search(&events, " \t", 10), Err(BlankQuery));
+        assert_eq!(search(&events, "", 10), Err(BlankQuery));
+    }
+}
