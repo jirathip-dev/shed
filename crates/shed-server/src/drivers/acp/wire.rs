@@ -7,7 +7,7 @@ use agent_client_protocol::v1::schema::{
     InitializeRequest, McpServer, McpServerHttp, McpServerSse, PromptResponse,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome, SessionConfigKind as Kind, SessionConfigOption,
-    SessionConfigOptionCategory as Category, SessionConfigSelectOption,
+    SessionConfigOptionCategory as Category, SessionConfigSelect, SessionConfigSelectOption,
     SessionConfigSelectOptions as Choices, SessionMode, SessionModeState, SessionNotification,
     SessionUpdate, ToolCallUpdate, Usage as PromptUsage,
 };
@@ -15,6 +15,24 @@ use agent_client_protocol::{Agent, JsonRpcMessage as _};
 use serde::Serialize;
 use serde_json::Value;
 use shed_proto::{ApprovalOption, Tokens};
+
+pub(super) fn select<'o>(
+    options: &'o [SessionConfigOption],
+    of: &Category,
+) -> Option<(&'o SessionConfigOption, &'o SessionConfigSelect)> {
+    options.iter().find_map(|o| match (&o.category, &o.kind) {
+        (Some(c), Kind::Select(s)) if c == of => Some((o, s)),
+        _ => None,
+    })
+}
+
+pub(super) fn choices(select: &SessionConfigSelect) -> Vec<&SessionConfigSelectOption> {
+    match &select.options {
+        Choices::Ungrouped(o) => o.iter().collect(),
+        Choices::Grouped(g) => g.iter().flat_map(|g| &g.options).collect(),
+        _ => Vec::new(),
+    }
+}
 
 pub fn mcp_servers(entries: &[Value]) -> Result<Vec<McpServer>, String> {
     let parse = |(i, e): (usize, &Value)| {
@@ -214,28 +232,17 @@ impl Acp {
     }
 
     pub(super) fn models(&mut self, options: &[SessionConfigOption]) -> Heard {
-        let select = |of: &Category| {
-            options.iter().find_map(|o| match (&o.category, &o.kind) {
-                (Some(c), Kind::Select(s)) if c == of => Some((o, s)),
-                _ => None,
-            })
-        };
-        if let Some((option, effort)) = select(&Category::ThoughtLevel) {
+        if let Some((option, effort)) = select(options, &Category::ThoughtLevel) {
             self.launch.effort = Some(option.id.to_string());
             let effort = Heard::Effort(effort.current_value.to_string());
             self.notes.push_back(effort);
         }
-        let model = select(&Category::Model);
+        let model = select(options, &Category::Model);
         let (model, models) = model
             .map(|(option, select)| {
-                let choices: Vec<_> = match &select.options {
-                    Choices::Ungrouped(o) => o.iter().collect(),
-                    Choices::Grouped(g) => g.iter().flat_map(|g| &g.options).collect(),
-                    _ => Vec::new(),
-                };
                 self.launch.model = Some(option.id.to_string());
-                let pair = |c: &&SessionConfigSelectOption| [c.value.to_string(), c.name.clone()];
-                let models = choices.iter().map(pair).collect();
+                let pair = |c: &SessionConfigSelectOption| [c.value.to_string(), c.name.clone()];
+                let models = choices(select).into_iter().map(pair).collect();
                 (select.current_value.to_string(), models)
             })
             .unzip();

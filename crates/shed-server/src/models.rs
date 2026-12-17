@@ -48,6 +48,26 @@ pub(crate) fn record(
     fs::rename(&tmp, &path)
 }
 
+pub(crate) fn listed(
+    state: &Path,
+    (agent, account): (&str, &str),
+    model: &str,
+) -> Result<(), String> {
+    let kept = load(state).into_iter();
+    let mut on = kept.filter(|k| (k.agent.as_str(), k.account.as_str()) == (agent, account));
+    let Some(seen) = on.next() else {
+        return Ok(());
+    };
+    let ids: Vec<String> = seen.models.into_iter().map(|[id, _]| id).collect();
+    if ids.iter().any(|id| id == model) {
+        return Ok(());
+    }
+    let ids = ids.join(", ");
+    Err(format!(
+        "{agent} lists no model {model} for account {account}; it lists {ids}"
+    ))
+}
+
 pub(crate) fn ls(state: &Path, p: &ModelsParams, now_ms: u64) -> Vec<SeenModels> {
     let shown = load(state).into_iter().map(|k| SeenModels {
         age_secs: now_ms.saturating_sub(k.seen) / 1000,

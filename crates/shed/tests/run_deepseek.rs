@@ -76,14 +76,13 @@ fn opencode_and_pi_run_on_a_deepseek_key_with_no_provider_file() {
     let config = "OPENCODE_CONFIG_CONTENT";
     assert_eq!(says(&dir, "opencode", config), has(config, CONFIG));
 
-    let refused = start(&dir, "pi-acp", &["--model", MODEL]);
-    let why = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        !refused.status.success() && why.contains("pi-acp takes no model"),
-        "{refused:?}"
-    );
-    let out = start(&dir, "pi-acp", &[]);
+    let out = start(&dir, "pi-acp", &["--model", "smart"]);
     assert!(out.status.success(), "{out:?}");
+    common::eventually("the session's model", || {
+        let info = ok(&dir, &["get", "pi-acp"]);
+        let info: serde_json::Value = serde_json::from_str(&info).expect("JSON");
+        info["session"]["model"] == "smart"
+    });
     assert_eq!(says(&dir, "pi-acp", key), has(key, KEY));
     assert_eq!(says(&dir, "pi-acp", model), format!("no {model}"));
 }

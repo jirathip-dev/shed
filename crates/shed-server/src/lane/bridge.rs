@@ -63,7 +63,7 @@ pub fn bridge(cmd: &[String], cwd: &Path) -> Result<i32, Error> {
         order::Driver::Stream => {
             Launch::Stream(Box::new(stream::Launch::new(cmd, rules.clone(), &order)?))
         }
-        order::Driver::Acp { .. } => Launch::Acp(Box::new(acp::Launch::new(&order)?)),
+        order::Driver::Acp { .. } => Launch::Acp(Box::new(acp::Launch::new(&order, &rules)?)),
     };
     let result = run(cmd, cwd, (pty, &order), (&name, launch, rules));
     if let (Err(e), Ok(mut server)) = (&result, Conn::connect(&order.socket)) {

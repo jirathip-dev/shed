@@ -32,6 +32,13 @@ pub(crate) fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<
         DriverKind::Acp
     };
     let picked = (record.pick(kind, p.model.as_deref(), p.effort.as_deref())).map_err(bad)?;
+    if let Some(model) = &picked.session_model {
+        let account = p
+            .account
+            .as_deref()
+            .unwrap_or(shed_accounts::store::DEFAULT);
+        crate::models::listed(state, (id, account), model).map_err(bad)?;
+    }
     let driver = match &chosen {
         Ok(_) => Driver::Stream,
         Err(why) if record.driver == DriverKind::Stream => Driver::Acp {

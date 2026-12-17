@@ -6,8 +6,9 @@ use std::sync::atomic::AtomicBool;
 use agent_client_protocol::Agent;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, LoadSessionRequest, McpServer, NewSessionRequest,
-    PromptCapabilities, PromptRequest, RequestPermissionResponse, SessionConfigOptionValue,
-    SessionId, SetSessionConfigOptionRequest, SetSessionModeRequest, TextContent,
+    PromptCapabilities, PromptRequest, RequestPermissionResponse, SessionConfigOption,
+    SessionConfigOptionCategory as Category, SessionConfigOptionValue, SessionId,
+    SetSessionConfigOptionRequest, SetSessionModeRequest, TextContent,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use shed_proto::Capabilities;
@@ -47,6 +48,47 @@ pub(crate) struct Acp {
 }
 
 impl Acp {
+    async fn picked(
+        &mut self,
+        mut options: Vec<SessionConfigOption>,
+    ) -> Result<Vec<SessionConfigOption>, String> {
+        let picks = [
+            ("model", Category::Model, self.launch.session_model.clone()),
+            (
+                "effort",
+                Category::ThoughtLevel,
+                self.launch.session_effort.clone(),
+            ),
+        ];
+        for (what, of, value) in picks {
+            let Some(value) = value else { continue };
+            let Some((option, select)) = wire::select(&options, &of) else {
+                return Err(format!(
+                    "the agent offers no {what} option to set {value} in"
+                ));
+            };
+            let listed: Vec<String> = (wire::choices(select).iter())
+                .map(|c| c.value.to_string())
+                .collect();
+            if !listed.contains(&value) {
+                let listed = listed.join(", ");
+                return Err(format!(
+                    "the agent lists no {what} {value}; it lists {listed}"
+                ));
+            }
+            if select.current_value.to_string() == value {
+                continue;
+            }
+            let value = SessionConfigOptionValue::value_id(value);
+            let set = SetSessionConfigOptionRequest::new(self.id.clone(), option.id.clone(), value);
+            let set = self.cx.send_request(set).block_task().await;
+            options = set
+                .map_err(|e| format!("agent refused {what}: {e}"))?
+                .config_options;
+        }
+        Ok(options)
+    }
+
     fn config(&mut self, option: String, value: &str) -> Result<(), String> {
         let value = SessionConfigOptionValue::value_id(value.to_owned());
         let set = SetSessionConfigOptionRequest::new(self.id.clone(), option, value);
@@ -121,7 +163,8 @@ impl Driver for Acp {
                 let new = NewSessionRequest::new(cwd).mcp_servers(mcp).meta(meta);
                 let new = cx.send_request(new).block_task().await.map_err(refused)?;
                 self.id = new.session_id;
-                (new.config_options, new.modes)
+                let options = self.picked(new.config_options.unwrap_or_default()).await?;
+                (Some(options), new.modes)
             }
         };
         let (options, modes) = options;

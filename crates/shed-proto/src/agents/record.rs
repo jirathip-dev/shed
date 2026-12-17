@@ -133,13 +133,17 @@ pub struct Picked {
     pub env: Vec<(String, String)>,
     /// The words.
     pub args: Vec<String>,
+    /// ACP: the model the session sets, for an agent with no words or variable for it.
+    pub session_model: Option<String>,
+    /// ACP: the effort the session sets, for an agent with no words for it.
+    pub session_effort: Option<String>,
 }
 
 impl Provider {
-    /// What one start on `driver` adds for a model and an effort; an effort it does not take is the error.
+    /// What one start on `driver` adds for a model and an effort, or leaves the ACP session to set; an effort it does not take is the error.
     ///
     /// # Errors
-    /// An effort outside `efforts`, or a model or effort the driver has no words or variable for.
+    /// An effort outside `efforts`, or a model or effort the stream driver has no words for.
     pub fn pick(
         &self,
         driver: DriverKind,
@@ -148,6 +152,7 @@ impl Provider {
     ) -> Result<Picked, String> {
         let stream =
             (driver == DriverKind::Stream).then(|| self.stream.clone().unwrap_or_default());
+        let acp = stream.is_none();
         let (model_args, effort_args) = match &stream {
             Some(s) => (&s.model, &s.effort),
             None => (&self.model_args, &self.effort_args),
@@ -157,22 +162,27 @@ impl Provider {
         };
         let mut picked = Picked::default();
         if let Some(model) = model {
-            match (&self.model_env, stream.is_none()) {
+            match (&self.model_env, acp) {
                 (Some(var), true) => picked.env.push((var.clone(), model.to_owned())),
-                _ if model_args.is_empty() => {
-                    return Err(format!("{} takes no model on this driver", self.id));
-                }
-                _ => picked.args = with(model_args, "{model}", model),
+                _ if !model_args.is_empty() => picked.args = with(model_args, "{model}", model),
+                (None, true) => picked.session_model = Some(model.to_owned()),
+                _ => return Err(format!("{} takes no model on this driver", self.id)),
             }
         }
         if let Some(effort) = effort {
-            if !self.efforts.iter().any(|e| e == effort) || effort_args.is_empty() {
-                return Err(format!(
-                    "{} takes no effort {effort} on this driver",
-                    self.id
-                ));
+            let listed = self.efforts.iter().any(|e| e == effort);
+            match (listed, effort_args.is_empty()) {
+                (true, false) => picked.args.extend(with(effort_args, "{effort}", effort)),
+                (_, true) if acp && (listed || self.efforts.is_empty()) => {
+                    picked.session_effort = Some(effort.to_owned());
+                }
+                _ => {
+                    return Err(format!(
+                        "{} takes no effort {effort} on this driver",
+                        self.id
+                    ));
+                }
             }
-            picked.args.extend(with(effort_args, "{effort}", effort));
         }
         Ok(picked)
     }

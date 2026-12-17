@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use shed_server::Paths;
 
 use crate::common::{self, Server, temp_dir};
-use crate::{first_turn, ok, shed, start_fake, start_with_history, until};
+use crate::{fake_agent, first_turn, ok, shed, start_fake, start_with_history, until};
 
 #[test]
 fn a_model_switch_is_reported_and_the_next_turn_uses_it() {
@@ -73,4 +73,57 @@ fn an_api_login_sleeps_once_its_cache_is_likely_cold_and_a_switch_after_a_turn_s
     until(&dir, "w", "hibernated");
     common::eventually("a cold cache", || session()["cache_likely"] == "cold");
     assert_eq!(likely(), (Some("CACHE-LIKELY".into()), Some("cold".into())));
+}
+
+#[test]
+fn a_model_and_an_effort_with_no_launch_words_are_set_in_the_session_when_the_agent_lists_them() {
+    let dir = temp_dir("acp-model-in-session");
+    let _server = Server::start(&dir);
+    let agent = fake_agent();
+    let run = |name: &str, picks: &[&str]| {
+        let head = ["run", "--name", name, "--acp", "fake"];
+        let fake = [
+            "--",
+            "python3",
+            agent.to_str().expect("utf-8"),
+            "--effort-option",
+        ];
+        shed(&dir, &[&head[..], picks, &fake].concat())
+    };
+    let session = |name: &str| {
+        let info: Value = serde_json::from_str(&ok(&dir, &["get", name])).expect("JSON");
+        info["session"].clone()
+    };
+    let started = run("s", &["--model", "smart", "--effort", "high"]);
+    assert!(started.status.success(), "{started:?}");
+    let ready = [
+        "wait",
+        "s",
+        "--output",
+        "ACP session ready",
+        "--timeout",
+        "10",
+    ];
+    ok(&dir, &ready);
+    common::eventually("the picked model and effort", || {
+        let s = session("s");
+        (&s["model"], &s["effort"]) == (&json!("smart"), &json!("high"))
+    });
+    common::eventually("the listed models", || {
+        ok(&dir, &["models", "ls", "--json"]).contains("smart")
+    });
+    let unlisted = run("u", &["--model", "huge"]);
+    let why = String::from_utf8_lossy(&unlisted.stderr);
+    assert!(
+        !unlisted.status.success()
+            && why.contains("INVALID_PARAMS")
+            && why.contains("lists no model huge"),
+        "{unlisted:?}"
+    );
+    let started = run("e", &["--effort", "max"]);
+    assert!(started.status.success(), "{started:?}");
+    until(&dir, "e", "error");
+    let info: Value = serde_json::from_str(&ok(&dir, &["get", "e"])).expect("JSON");
+    let note = info["reported"]["note"].as_str().unwrap_or_default();
+    assert!(note.contains("lists no effort max"), "{info}");
 }

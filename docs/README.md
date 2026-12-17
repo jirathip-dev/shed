@@ -36,6 +36,7 @@ Agents over the Agent Client Protocol: install, run, approve, hibernate, resume.
 - [Recorded turns: replay fixtures](acp/replay.md)
 - [Run one](acp/run.md)
 - [Session options](acp/session-options.md)
+- [Session picks](acp/session-picks.md)
 - [Session setup](acp/session-setup.md)
 - [The stream driver](acp/stream-driver.md)
 - [One tools list for every agent](acp/tools.md)

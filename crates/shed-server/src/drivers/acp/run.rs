@@ -9,7 +9,7 @@ use agent_client_protocol::v1::schema::{
 };
 use agent_client_protocol::{Agent, ErrorCode, JsonRpcMessage as _, Lines, UntypedMessage};
 use futures::{sink, stream};
-use shed_proto::TerminalInfo;
+use shed_proto::{DriverKind, Provider, TerminalInfo};
 use std::collections::{BTreeSet, VecDeque};
 use std::io;
 use std::path::Path;
@@ -30,14 +30,22 @@ pub(crate) struct Launch {
     pub(super) meta: Option<Meta>,
     pub(super) model: Option<String>,
     pub(super) effort: Option<String>,
+    pub(super) session_model: Option<String>,
+    pub(super) session_effort: Option<String>,
     pub(super) wrap: Vec<String>,
     pub(super) seen: Option<std::path::PathBuf>,
     pub(crate) account: shed_accounts::env::Injected,
 }
 
 impl Launch {
-    pub(crate) fn new(order: &Order) -> Result<Self, Error> {
+    pub(crate) fn new(order: &Order, rules: &Provider) -> Result<Self, Error> {
+        let (model, effort) = (order.run.model.as_deref(), order.run.effort.as_deref());
+        let picked = rules
+            .pick(DriverKind::Acp, model, effort)
+            .map_err(Error::Acp)?;
         Ok(Self {
+            session_model: picked.session_model,
+            session_effort: picked.session_effort,
             mcp: mcp_servers(&order.run.mcp_servers).map_err(Error::Acp)?,
             meta: order.run.meta.clone(),
             wrap: order.wrap.clone(),

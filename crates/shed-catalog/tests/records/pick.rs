@@ -11,12 +11,14 @@ fn pick_places_a_model_and_an_effort_for_the_driver_that_runs() {
     let want = Picked {
         env: owned(&[("ANTHROPIC_MODEL", "opus")]),
         args: words(&["--effort", "max"]),
+        ..Picked::default()
     };
     assert_eq!(acp, Ok(want));
     let stream = claude.pick(DriverKind::Stream, Some("opus"), Some("low"));
     let want = Picked {
         env: Vec::new(),
         args: words(&["--model", "opus", "--effort", "low"]),
+        ..Picked::default()
     };
     assert_eq!(stream, Ok(want));
     assert_eq!(
@@ -33,9 +35,18 @@ fn pick_places_a_model_and_an_effort_for_the_driver_that_runs() {
         .pick(DriverKind::Acp, Some("flash"), None)
         .map(|p| p.env);
     assert_eq!(model, Ok(owned(&[("GEMINI_MODEL", "flash")])));
-    assert!(gemini.pick(DriverKind::Acp, None, Some("low")).is_err());
+    let effort = gemini.pick(DriverKind::Acp, None, Some("low"));
+    assert_eq!(effort.map(|p| p.session_effort), Ok(Some("low".to_owned())));
+    assert!(gemini.pick(DriverKind::Stream, None, Some("low")).is_err());
     let codex = catalog.by_id("codex-acp").cloned().unwrap_or_default();
-    assert!(codex.pick(DriverKind::Acp, Some("any"), None).is_err());
+    let model = codex.pick(DriverKind::Acp, Some("any"), Some("high"));
+    let want = Picked {
+        args: words(&["-c", "model_reasoning_effort=high"]),
+        session_model: Some("any".to_owned()),
+        ..Picked::default()
+    };
+    assert_eq!(model, Ok(want));
+    assert!(codex.pick(DriverKind::Acp, None, Some("huge")).is_err());
 }
 
 #[test]

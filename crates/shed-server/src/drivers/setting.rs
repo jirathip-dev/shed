@@ -24,6 +24,12 @@ pub(crate) fn relaunch(
         };
         let old = record.pick(kind, None, was.effort.as_deref())?.args;
         let new = record.pick(kind, None, Some(effort))?.args;
+        if new.is_empty() {
+            return Err(format!(
+                "{} takes no effort {effort} at its start",
+                record.id
+            ));
+        }
         let at = (cmd.len().checked_sub(old.len()))
             .filter(|&at| cmd.get(at..) == Some(old.as_slice()))
             .ok_or("the agent's command does not end with its effort's arguments")?;
