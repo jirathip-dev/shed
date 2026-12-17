@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-17
+
+### Changes
+
+- accounts: codex runs on a shed-owned CODEX_HOME with the sign-in and no AGENTS.md (#787)
+- H3: heavy-command slots in shed (slot.take/free/ls/limits, shed slot run) (#788)
+- client: list saved sessions and search authorized transcript events (#791)
+- acp: set a listed model in session when the agent has no launch words for it (#793)
+
 ## [0.3.2] - 2026-12-16
 
 ### Changes
