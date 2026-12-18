@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::lane::order::Driver;
@@ -83,12 +82,9 @@ pub(crate) fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<
 }
 
 pub(crate) fn sent(p: &RunParams) -> RunParams {
-    let (cmd, env) = (Vec::new(), BTreeMap::new());
-    RunParams {
-        cmd,
-        env,
-        ..p.clone()
-    }
+    let mut sent = p.clone();
+    (sent.cmd, sent.env) = Default::default();
+    sent
 }
 
 pub(crate) fn agent<A: AsRef<std::ffi::OsStr>>(

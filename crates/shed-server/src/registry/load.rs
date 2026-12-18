@@ -316,6 +316,23 @@ mod tests {
     }
 
     #[test]
+    fn the_stats_pass_returns_the_error_when_ageing_usage_days_cannot_write() {
+        let root = dir("usage-age-fails");
+        let path = root.join("state.json");
+        let accounts = root.join("accounts");
+        fs::create_dir_all(accounts.join("accounts.new")).unwrap();
+        let old = r#"{"x/a":{"line":"","daily":{"2000-01-01":{}}}}"#;
+        fs::write(accounts.join("accounts.json"), old).unwrap();
+        let mut registry = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
+        let err = registry.record(Sample::default(), root.join("config.toml"))().unwrap_err();
+        assert!(err.message.contains("accounts.json"), "{err}");
+        assert_eq!(
+            fs::read_to_string(accounts.join("accounts.json")).unwrap(),
+            old
+        );
+    }
+
+    #[test]
     fn the_prune_pass_deletes_a_session_past_the_keep_time_and_leaves_a_younger_one() {
         let root = dir("sessions-prune");
         let path = root.join("state.json");
@@ -331,7 +348,7 @@ mod tests {
             sessions::write(&path, &record).unwrap();
             fs::write(sessions::transcript(&path, id), "{}\n").unwrap();
         }
-        registry.record(Sample::default(), root.join("config.toml"))();
+        registry.record(Sample::default(), root.join("config.toml"))().unwrap();
         let left: Vec<String> = sessions::list(&path)
             .unwrap()
             .into_iter()
