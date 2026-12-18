@@ -109,9 +109,13 @@ impl Store {
             row: String::new(),
             stuck: None,
         });
-        let status = match unauthed {
-            Some(u) => format!("auth required (session {}, at {})", u.session, u.at),
-            None => reading.line,
+        let status = match (unauthed, limited_until, reading.limit_note.as_deref()) {
+            (Some(u), ..) => format!("auth required (session {}, at {})", u.session, u.at),
+            (None, Some(_), Some(note)) if reading.line.is_empty() => format!("resets {note}"),
+            (None, Some(_), Some(note)) if !reading.line.contains(note) => {
+                format!("{} · resets {note}", reading.line)
+            }
+            _ => reading.line,
         };
         let line = line(provider, folder.as_deref(), reading.drift, status);
         Ok(Account {

@@ -190,7 +190,7 @@ async fn limited(registry: &Shared, terminal: &str, note: Option<&str>) {
     };
     let store = Store::beside(&state(registry));
     let resets = note.and_then(|n| crate::proto::when(n, shed_core::clock::unix_now()));
-    if let Ok(account) = check::limit(&store, &provider, &key.account, resets).await {
+    if let Ok(account) = check::limit(&store, &provider, &key.account, resets, note).await {
         accounts::flowed(&lock(registry), &provider, vec![account]);
     }
 }

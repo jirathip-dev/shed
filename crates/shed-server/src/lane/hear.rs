@@ -77,6 +77,9 @@ impl Lane {
                 meta,
             } => {
                 self.turns = self.turns.saturating_sub(1);
+                if self.turns == 0 {
+                    self.cancel_by = None;
+                }
                 self.awaits = self.awaits.filter(|p| *p == Phase::Ready);
                 match error {
                     Some(why) => return self.fail(why, driver),
@@ -255,7 +258,7 @@ impl Lane {
         typing: bool,
         resumed: bool,
     ) -> Option<tokio::time::Instant> {
-        let mut at: Option<tokio::time::Instant> = None;
+        let mut at = self.cancel_by;
         let mut soon = |t: tokio::time::Instant| at = Some(at.map_or(t, |cur| cur.min(t)));
         if self.ended.is_some() && self.pid.is_some() {
             soon(polled + std::time::Duration::from_secs(5));

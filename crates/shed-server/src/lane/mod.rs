@@ -80,6 +80,7 @@ pub(crate) struct Lane {
     ended: Option<String>,
     child: Option<String>,
     restart: bool,
+    cancel_by: Option<Instant>,
     relaunch: Option<Setting>,
     resumable: bool,
     sleep_after: Option<Duration>,
@@ -123,6 +124,7 @@ impl Lane {
             ended: None,
             child: None,
             restart: false,
+            cancel_by: None,
             relaunch: None,
             resumable: false,
             sleep_after: None,
@@ -179,10 +181,17 @@ impl Lane {
     }
 
     fn fail(&mut self, why: String, driver: &mut impl Driver) -> Result<(), String> {
+        self.cancel_by = None;
         self.turns = 0;
         let cancelled = self.input(Input::Cancel, driver);
         driver.forget();
         if let Some((_, resets)) = self.rules.limit_hit(&why) {
+            self.auth_checked = 0;
+            let text = std::mem::take(&mut self.reply);
+            self.emit(EventKind::Reply {
+                text,
+                stop_reason: "rate_limited".to_owned(),
+            });
             self.limited(resets);
             return cancelled;
         }
@@ -223,13 +232,16 @@ impl Lane {
 
     async fn asleep(&mut self, inputs: &mut UnboundedReceiver<Input>) -> Option<Input> {
         if std::mem::take(&mut self.restart) {
+            if !self.resumable && self.ended.as_deref() == Some("cancelled") {
+                return None;
+            }
             let after = self.sleep_after.unwrap_or(Duration::MAX);
-            if let Ok(input) = tokio::time::timeout(after, inputs.recv()).await {
+            if let Ok(input) = tokio::time::timeout(after, input::next_wake(inputs)).await {
                 return input;
             }
         }
         self.state("hibernated", None);
-        inputs.recv().await
+        input::next_wake(inputs).await
     }
 
     pub(crate) async fn drive<D: Driver>(
@@ -274,17 +286,7 @@ impl Lane {
         let mut armed: Option<Instant> = None;
         tokio::pin!(gone, timer);
         loop {
-            if self.switch.as_ref().is_some_and(|s| s.why == "owner")
-                && self.turns > 0
-                && self.open.is_empty()
-            {
-                (self.turns, self.auth_checked) = (0, 0);
-                let text = std::mem::take(&mut self.reply);
-                self.emit(EventKind::Reply {
-                    text,
-                    stop_reason: "cancelled".to_owned(),
-                });
-            }
+            self.check_cancel();
             if (self.restart || self.switch.is_some()) && self.turns == 0 {
                 return Ok(true);
             }
@@ -307,7 +309,7 @@ impl Lane {
                     }
                     None => return Ok(false),
                 },
-                input = inputs.recv(), if typing => match input {
+                input = inputs.recv(), if typing && self.cancel_by.is_none() => match input {
                     Some(input) => self.input(input, driver)?,
                     None => typing = false,
                 },

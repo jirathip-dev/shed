@@ -65,6 +65,9 @@ pub(crate) fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<
         }
     };
     p.env.extend(picked.env);
+    if !record.env.contains_key("PATH") {
+        crate::accounts::cli::discover(&record.agent, &mut p.env);
+    }
     if let (Some(var), true) = (&record.caller_var, record.caller) {
         let named = record.env.get(var).map_or("shed", String::as_str);
         p.env.entry(var.clone()).or_insert_with(|| named.to_owned());

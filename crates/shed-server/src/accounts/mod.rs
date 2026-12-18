@@ -1,4 +1,5 @@
 mod beat;
+pub(crate) mod cli;
 mod login;
 mod moves;
 mod usage;
@@ -49,7 +50,12 @@ pub(crate) fn records_in(dir: &Path) -> Vec<Provider> {
     let catalog = providers::Catalog::load(dir).0;
     let held = catalog.iter().map(|e| &e.provider);
     let held = held.filter(|p| p.config_dir_var.is_some() || p.balance.is_some());
-    held.cloned().collect()
+    held.cloned()
+        .map(|mut p| {
+            cli::discover(&p.agent, &mut p.env);
+            p
+        })
+        .collect()
 }
 
 pub(crate) fn flowed(reg: &Registry, provider: &Provider, accounts: Vec<Account>) -> Vec<Account> {

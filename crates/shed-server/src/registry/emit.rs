@@ -217,13 +217,13 @@ fn usage(entry: &mut Entry, u: &AcpUsage, replay: bool) -> Noted {
 
 fn quota(entry: &Entry, u: &Usage, replay: bool) -> Noted {
     let info = &entry.info;
-    let after = (info.acp.clone())
-        .zip(info.account.clone())
-        .filter(|_| !replay)
-        .map(|on| After::Quota {
-            on,
+    let after = (info.acp.clone()).filter(|_| !replay).map(|acp| {
+        let account = (info.account.clone()).unwrap_or_else(|| DEFAULT.to_owned());
+        After::Quota {
+            on: (acp, account),
             usage: u.clone(),
-        });
+        }
+    });
     Noted { save: false, after }
 }
 

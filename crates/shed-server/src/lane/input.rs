@@ -72,26 +72,10 @@ impl Lane {
                     self.restart = true;
                 }
                 if self.restart && self.turns > 0 {
-                    self.turns = 0;
-                    for id in std::mem::take(&mut self.open) {
-                        let (title, kind) = self.titles.get(&id).cloned().unwrap_or_default();
-                        let call = EventKind::ToolCall {
-                            id,
-                            title,
-                            status: "failed".to_owned(),
-                            kind,
-                            locations: Vec::new(),
-                            raw_input: None,
-                            parent_call: None,
-                            exit_code: None,
-                        };
-                        self.emit(call);
-                    }
-                    let text = std::mem::take(&mut self.reply);
-                    let stop_reason = "cancelled".to_owned();
-                    self.emit(EventKind::Reply { text, stop_reason });
-                    (self.ended, self.child) = (Some("cancelled".to_owned()), None);
-                    self.settle();
+                    self.finish_cancel();
+                } else if self.turns > 0 && self.cancel_by.is_none() {
+                    self.cancel_by =
+                        Some(shed_core::clock::tokio_now() + std::time::Duration::from_secs(5));
                 }
                 self.asks.clear();
             }
@@ -108,5 +92,63 @@ impl Lane {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn check_cancel(&mut self) {
+        if self
+            .cancel_by
+            .is_some_and(|at| at <= shed_core::clock::tokio_now())
+        {
+            self.finish_cancel();
+        } else if self.switch.as_ref().is_some_and(|s| s.why == "owner")
+            && self.turns > 0
+            && self.open.is_empty()
+        {
+            self.cancel_by = None;
+            (self.turns, self.auth_checked) = (0, 0);
+            let text = std::mem::take(&mut self.reply);
+            self.emit(EventKind::Reply {
+                text,
+                stop_reason: "cancelled".to_owned(),
+            });
+        }
+    }
+
+    fn finish_cancel(&mut self) {
+        self.cancel_by = None;
+        self.restart = true;
+        self.auth_checked = 0;
+        self.asks.clear();
+        self.turns = 0;
+        for id in std::mem::take(&mut self.open) {
+            let (title, kind) = self.titles.get(&id).cloned().unwrap_or_default();
+            let call = EventKind::ToolCall {
+                id,
+                title,
+                status: "failed".to_owned(),
+                kind,
+                locations: Vec::new(),
+                raw_input: None,
+                parent_call: None,
+                exit_code: None,
+            };
+            self.emit(call);
+        }
+        let text = std::mem::take(&mut self.reply);
+        let stop_reason = "cancelled".to_owned();
+        self.emit(EventKind::Reply { text, stop_reason });
+        (self.ended, self.child) = (Some("cancelled".to_owned()), None);
+        self.settle();
+    }
+}
+
+pub(super) async fn next_wake(
+    inputs: &mut tokio::sync::mpsc::UnboundedReceiver<Input>,
+) -> Option<Input> {
+    loop {
+        match inputs.recv().await {
+            Some(Input::Cancel) => {}
+            other => return other,
+        }
     }
 }

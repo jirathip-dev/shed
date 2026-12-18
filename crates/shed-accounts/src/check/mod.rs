@@ -19,6 +19,7 @@ pub use day::{month, today};
 pub use drift::drift;
 pub use limit::limit;
 pub use status::{stale, status};
+pub use usage::merge_usage;
 
 const TIMEOUT: Duration = Duration::from_mins(2);
 const LIMIT: u64 = 1 << 16;

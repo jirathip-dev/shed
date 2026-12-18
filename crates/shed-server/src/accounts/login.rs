@@ -38,7 +38,7 @@ pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcEr
     let prefix = token.map(|t| t.prefix.clone());
     let registry = lock(cx.registry).path.clone();
     let env = match remote {
-        Some(_) => no_browser(&registry).await?,
+        Some(_) => no_browser(&registry, provider.env.get("PATH").map(String::as_str)).await?,
         None => BTreeMap::new(),
     };
     let (terminal, term, fresh) = {
@@ -102,18 +102,19 @@ async fn linked(
     login
 }
 
-async fn no_browser(registry: &Path) -> Result<BTreeMap<String, String>, RpcError> {
+async fn no_browser(
+    registry: &Path,
+    base: Option<&str>,
+) -> Result<BTreeMap<String, String>, RpcError> {
     let dir = registry.with_file_name("browser");
-    let path = crate::config::var_os("PATH").unwrap_or_default();
+    let fallback = crate::config::var_os("PATH").unwrap_or_default();
+    let path = base.map_or_else(|| fallback.to_string_lossy().into_owned(), str::to_owned);
     let env = BTreeMap::from([
         (
             "BROWSER".to_owned(),
             dir.join("xdg-open").display().to_string(),
         ),
-        (
-            "PATH".to_owned(),
-            format!("{}:{}", dir.display(), path.to_string_lossy()),
-        ),
+        ("PATH".to_owned(), format!("{}:{path}", dir.display())),
     ]);
     blocking(move || {
         std::fs::create_dir_all(&dir)?;
