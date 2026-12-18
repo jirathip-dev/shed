@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 use shed_client::fake::Server;
 use shed_client::proto::flow::Life;
 use shed_client::proto::{
-    ErrorCode, Event, EventKind, EventsParams, ExecParams, ExecResult, FileParams, Hello, LsParams,
-    Method, Reported, RpcError, RunParams, ScreenUpdate, SendParams, TerminalInfo, WaitOutcome,
-    WaitParams, WaitResult,
+    CheckParams, CheckReply, ErrorCode, Event, EventKind, EventsParams, ExecParams, ExecResult,
+    FileParams, Hello, LsParams, Method, Reported, RpcError, RunParams, ScreenUpdate, SendParams,
+    TerminalInfo, WaitOutcome, WaitParams, WaitResult,
 };
 use shed_client::{Calls as _, Error, Shed, Streamed};
 
@@ -560,4 +560,153 @@ fn the_fake_cli_prints_the_answer_to_the_longest_given_start_of_its_args() {
         fake.cli_runs(),
         ["machine ls", "--on m machine stats --since 5", "agents"]
     );
+}
+
+fn sample_tool_plan() -> (CheckParams, CheckReply) {
+    let plan = serde_json::from_value(json!({
+        "agent": "sample",
+        "tools": {
+            "servers": [{
+                "name": "docs",
+                "type": "http",
+                "url": "https://example.invalid/mcp",
+                "tools": ["read"]
+            }]
+        }
+    }))
+    .unwrap();
+    let reply = serde_json::from_value(json!({
+        "servers": [{"name": "docs", "via": "proxy"}],
+        "missing": []
+    }))
+    .unwrap();
+    (plan, reply)
+}
+
+#[test]
+fn a_tool_plan_is_opt_in_accepts_matching_calls_and_leaves_ordinary_runs_usable() {
+    let fake = Server::start().unwrap();
+    let client = Shed::at(fake.socket());
+    let (plan, reply) = sample_tool_plan();
+    let before = client.tools_check(&plan).unwrap_err();
+    assert!(
+        matches!(&before, Error::Version { needs: Some(n), .. } if n == "tools.check"),
+        "{before:?}"
+    );
+    fake.tool_plan(plan.clone(), reply.clone());
+    assert_eq!(client.tools_check(&plan).unwrap(), reply);
+    let launched = client
+        .run(&RunParams {
+            name: Some("with-tools".into()),
+            acp: Some(plan.agent),
+            tools: Some(plan.tools),
+            ..RunParams::default()
+        })
+        .unwrap();
+    assert_eq!(
+        (launched.name.as_str(), launched.acp.as_deref()),
+        ("with-tools", Some("sample"))
+    );
+    let ordinary = client
+        .run(&RunParams {
+            name: Some("ordinary".into()),
+            ..RunParams::default()
+        })
+        .unwrap();
+    assert_eq!(
+        (ordinary.name.as_str(), ordinary.acp.as_deref()),
+        ("ordinary", None)
+    );
+    let acp = client
+        .run(&RunParams {
+            name: Some("ordinary-acp".into()),
+            acp: Some("other".into()),
+            ..RunParams::default()
+        })
+        .unwrap();
+    assert_eq!(
+        (acp.name.as_str(), acp.acp.as_deref()),
+        ("ordinary-acp", Some("other"))
+    );
+    assert_eq!(
+        fake.with(|world| world.terminals.keys().cloned().collect::<Vec<_>>()),
+        ["ordinary", "ordinary-acp", "with-tools"]
+    );
+}
+
+#[test]
+fn a_tool_plan_refuses_mismatches_invalid_combinations_and_missing_tools_before_creating_a_terminal()
+ {
+    let fake = Server::start().unwrap();
+    let client = Shed::at(fake.socket());
+    let (plan, reply) = sample_tool_plan();
+    fake.tool_plan(plan.clone(), reply);
+    let mut wrong_agent = plan.clone();
+    wrong_agent.agent = "other".into();
+    assert!(
+        client
+            .tools_check(&wrong_agent)
+            .unwrap_err()
+            .is(ErrorCode::InvalidParams)
+    );
+    let mut wrong_tools = plan.clone();
+    wrong_tools.tools.servers.clear();
+    assert!(
+        client
+            .tools_check(&wrong_tools)
+            .unwrap_err()
+            .is(ErrorCode::InvalidParams)
+    );
+    let base = RunParams {
+        name: Some("refused".into()),
+        acp: Some(plan.agent.clone()),
+        tools: Some(plan.tools.clone()),
+        ..RunParams::default()
+    };
+    let invalid = [
+        RunParams {
+            warm: true,
+            ..base.clone()
+        },
+        RunParams {
+            mcp_servers: vec![json!({"name": "raw"})],
+            ..base.clone()
+        },
+        RunParams {
+            acp: None,
+            ..base.clone()
+        },
+        RunParams {
+            acp: Some("other".into()),
+            ..base.clone()
+        },
+        RunParams {
+            tools: Some(wrong_tools.tools),
+            ..base.clone()
+        },
+    ];
+    for request in &invalid {
+        assert!(
+            client
+                .run(request)
+                .unwrap_err()
+                .is(ErrorCode::InvalidParams)
+        );
+    }
+    let missing: CheckReply = serde_json::from_value(json!({
+        "servers": [],
+        "missing": [{"kind": "server", "name": "docs", "why": {"code": "agent_takes_none"}}]
+    }))
+    .unwrap();
+    fake.tool_plan(plan.clone(), missing.clone());
+    assert_eq!(client.tools_check(&plan).unwrap(), missing);
+    let refused = client.run(&base).unwrap_err();
+    assert!(refused.is(ErrorCode::ToolsMissing));
+    assert!(
+        refused
+            .to_string()
+            .contains("server docs: the agent loads no MCP servers"),
+        "{refused}"
+    );
+    assert!(fake.with(|world| world.terminals.is_empty()));
 }

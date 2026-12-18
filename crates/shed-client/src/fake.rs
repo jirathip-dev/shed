@@ -14,10 +14,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use shed_proto::flow::{Flow, Life};
 use shed_proto::{
-    ErrorCode, Event, EventKind, EventsParams, ExecParams, ExecResult, FileParams, Hello, Input,
-    Line, LsParams, Method, ReadParams, ReadResult, Reported, Request, Response, RpcError, Run,
-    RunParams, ScreenUpdate, SendParams, StateParams, Target, TerminalInfo, WaitOutcome,
-    WaitParams, WaitResult, WatchParams,
+    CheckParams, CheckReply, ErrorCode, Event, EventKind, EventsParams, ExecParams, ExecResult,
+    FileParams, Hello, Input, Line, LsParams, Method, ReadParams, ReadResult, Reported, Request,
+    Response, RpcError, Run, RunParams, ScreenUpdate, SendParams, StateParams, Target,
+    TerminalInfo, WaitOutcome, WaitParams, WaitResult, WatchParams,
 };
 
 type Handler = Arc<dyn Fn(&mut World, Value) -> Result<Value, RpcError> + Send + Sync>;
@@ -135,6 +135,45 @@ impl Server {
         handler: impl Fn(&mut World, Value) -> Result<Value, RpcError> + Send + Sync + 'static,
     ) {
         self.set(method, Reply::Handled(Arc::new(handler)));
+    }
+
+    /// Answers `tools.check` and tool-enabled `run` against one synthetic plan, refusing mismatches, missing tools and invalid warm or raw MCP runs before creating a terminal.
+    pub fn tool_plan(&self, expected: CheckParams, reply: CheckReply) {
+        let check = expected.clone();
+        let refusal = (!reply.missing.is_empty()).then(|| {
+            let lines: Vec<String> = reply.missing.iter().map(ToString::to_string).collect();
+            lines.join("; ")
+        });
+        self.handle(Method::ToolsCheck, move |_, value| {
+            if params::<CheckParams>(value)? != check {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "unexpected tool plan",
+                ));
+            }
+            Ok(json!(reply))
+        });
+        self.handle(Method::Run, move |world, value| {
+            let run: RunParams = params(value)?;
+            if let Some(tools) = &run.tools {
+                if run.warm || !run.mcp_servers.is_empty() || run.acp.is_none() {
+                    return Err(RpcError::new(
+                        ErrorCode::InvalidParams,
+                        "tools need acp and take no warm or mcp_servers",
+                    ));
+                }
+                if run.acp.as_ref() != Some(&expected.agent) || tools != &expected.tools {
+                    return Err(RpcError::new(
+                        ErrorCode::InvalidParams,
+                        "unexpected tool launch",
+                    ));
+                }
+                if let Some(why) = &refusal {
+                    return Err(RpcError::new(ErrorCode::ToolsMissing, why));
+                }
+            }
+            world.run(run).map(|info| json!(info))
+        });
     }
 
     /// Records each `method` call, then closes its connection unanswered.

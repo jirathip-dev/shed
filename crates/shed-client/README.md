@@ -29,3 +29,13 @@ These filters narrow results. The application still authorizes each transcript b
 including whole turns. The result contains at most `limit` matching message sequence numbers, newest first;
 a blank query is rejected with `BlankQuery`.
 Search uses Unicode lowercase substring matching and skips tool events. It reads no files or sockets.
+
+## Tool fixtures
+
+With the `fake` feature, call `fake::Server::tool_plan(expected, reply)` with synthetic
+`CheckParams` and `CheckReply` to install matching `tools.check` and `run` handlers on the
+fake socket. Preflight and tool-enabled launches must match the planned agent and tools;
+mismatches, missing tools and invalid `warm` or raw `mcp_servers` combinations are refused
+before creating a terminal. Ordinary runs without `tools` keep using the default fake
+lifecycle. The fixture resolves no secrets, launches no programs and contacts no endpoints;
+use synthetic references because the fake records request parameters.
