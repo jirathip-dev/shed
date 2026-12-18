@@ -300,3 +300,76 @@ fn a_session_record_keeps_its_terminal_s_labels_and_source_and_sessions_ls_filte
         assert_eq!(found.as_array().map(Vec::len), Some(n), "{filter}");
     }
 }
+
+#[test]
+fn portable_history_crosses_agents_once_without_loading_native_state() {
+    let dir = temp_dir("acp-portable");
+    let _server = Server::start(&dir);
+    start_with_history(&dir, "src", &dir.join("portable-source.jsonl"), &[]);
+    let ready = |name| {
+        ok(
+            &dir,
+            &[
+                "wait",
+                name,
+                "--output",
+                "ACP session ready",
+                "--timeout",
+                "10",
+            ],
+        );
+    };
+    ready("src");
+    crate::first_turn(&dir, "src");
+    let script = dir.join("target.py");
+    let log = dir.join("received");
+    std::fs::write(&script,r#"import json,sys
+for line in sys.stdin:
+    msg=json.loads(line)
+    method=msg["method"]
+    if method=="initialize": result={"protocolVersion":1,"agentCapabilities":{"loadSession":True},"authMethods":[]}
+    elif method=="session/new": result={"sessionId":"fresh"}
+    elif method=="session/prompt":
+        with open(sys.argv[1],"a") as f: f.write(json.dumps(msg["params"]["prompt"][0]["text"])+"\n")
+        result={"stopReason":"end_turn"}
+    else: sys.exit(3)
+    print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":result}),flush=True)
+"#).expect("portable agent fixture");
+    ok(
+        &dir,
+        &[
+            "run",
+            "--name",
+            "dst",
+            "--acp",
+            "other",
+            "--portable-from",
+            "sess-1",
+            "--",
+            "python3",
+            script.to_str().expect("portable agent fixture"),
+            log.to_str().expect("portable agent fixture"),
+        ],
+    );
+    ready("dst");
+    for text in ["continue", "again"] {
+        ok(&dir, &["send", "dst", text]);
+        crate::until(&dir, "dst", "done");
+    }
+    let calls: Vec<String> = std::fs::read_to_string(log)
+        .expect("portable agent fixture")
+        .lines()
+        .map(|s| serde_json::from_str(s).expect("portable agent fixture"))
+        .collect();
+    assert!(calls[0].contains("you said: hi"));
+    assert!(calls[0].ends_with("continue"));
+    assert_eq!(calls[1], "again");
+    let info: Value =
+        serde_json::from_str(&ok(&dir, &["get", "dst"])).expect("portable agent fixture");
+    assert_eq!(info["labels"]["lineage.parent"], "sess-1");
+    let path =
+        shed_server::lane::sessions::transcript(&shed_server::Paths::in_dir(&dir).state, "fresh");
+    let stored = std::fs::read_to_string(path).expect("portable agent fixture");
+    assert!(stored.contains("continue"));
+    assert!(!stored.contains("you said: hi"));
+}

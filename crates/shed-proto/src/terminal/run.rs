@@ -82,6 +82,10 @@ pub struct RunParams {
     /// `session/fork` support and excludes `resume`, `replace`, `warm` and `machine`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork: Option<String>,
+    /// Start fresh with recent completed text turns from this local Shed session in the
+    /// same workspace. Sends that context to the selected agent on the first prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portable_from: Option<String>,
     /// ACP: MCP servers for the agent, in ACP's shapes: stdio `{name, command, args, env}`, or
     /// `{type: "http" | "sse", name, url, headers}`. Kept in memory only; send them again to resume.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

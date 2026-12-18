@@ -5,6 +5,7 @@ mod hear;
 mod input;
 mod judge;
 pub(crate) mod order;
+pub(crate) mod portable;
 pub mod sessions;
 mod setting;
 mod stats;
@@ -58,6 +59,7 @@ pub(crate) struct Lane {
     policy: Policy,
     pub(crate) judge: Judge,
     turns: usize,
+    portable: Option<(String, String)>,
     prompted: bool,
     awaits: Option<Phase>,
     asks: VecDeque<(String, Vec<ApprovalOption>)>,
@@ -102,6 +104,7 @@ impl Lane {
             policy,
             judge: Judge::default(),
             turns: 0,
+            portable: None,
             prompted: false,
             awaits: None,
             asks: VecDeque::new(),
@@ -256,6 +259,13 @@ impl Lane {
             self.phase(Phase::Spawned);
         }
         let opened = driver.open(cwd, &start).await?;
+        if self
+            .portable
+            .as_ref()
+            .is_some_and(|(parent, _)| parent == &opened.id)
+        {
+            return Err("fresh agent reused the source session ID".into());
+        }
         self.phase(if acp { Phase::Ready } else { Phase::Spawned });
         self.awaits = (!acp).then_some(Phase::Ready);
         (self.pid, self.stirred) = (opened.pid, opened.stirred);

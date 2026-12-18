@@ -53,11 +53,8 @@ pub(crate) fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<
         (Err(_), Some(adapter)) => adapter.to_vec(),
         (Err(_), None) => {
             let ids: Vec<_> = installed.iter().map(|a| a.id.as_str()).collect();
-            let ids = if ids.is_empty() {
-                "none".to_owned()
-            } else {
-                ids.join(", ")
-            };
+            let ids = Some(ids.join(", ")).filter(|s| !s.is_empty());
+            let ids = ids.unwrap_or_else(|| "none".to_owned());
             return Err(bad(format!(
                 "ACP agent {id} is not installed; installed: {ids}; `shed agents add {id}`"
             )));

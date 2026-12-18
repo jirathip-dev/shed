@@ -94,6 +94,7 @@ pub(crate) fn run_params() -> Value {
         judge_secs: None,
         resume: None,
         fork: None,
+        portable_from: None,
         mcp_servers: Vec::new(),
         tools: None,
         meta: None,

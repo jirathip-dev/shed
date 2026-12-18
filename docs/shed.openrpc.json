@@ -2934,6 +2934,17 @@
           }
         },
         {
+          "name": "portable_from",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Start fresh with recent completed text turns from this local Shed session in the\nsame workspace. Sends that context to the selected agent on the first prompt."
+          }
+        },
+        {
           "name": "mcp_servers",
           "required": false,
           "schema": {
