@@ -127,6 +127,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             .collect(),
         judge_secs: args.judge_secs,
         resume: args.resume,
+        fork: None,
         mcp_servers,
         tools,
         meta: args.meta,

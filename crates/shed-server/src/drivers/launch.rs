@@ -25,12 +25,14 @@ pub(crate) fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<
         .map(|a| a.cmd.as_slice());
     let catalog = crate::providers::Catalog::load(providers).0;
     let record = catalog.by_id(id).cloned().unwrap_or_default();
-    let chosen = crate::drivers::choose(&record, policy, &cmd, adapter, p.meta.as_ref());
-    let kind = if chosen.is_ok() {
-        DriverKind::Stream
+    let chosen = if p.fork.is_some() {
+        Err("native fork requires ACP".to_owned())
     } else {
-        DriverKind::Acp
+        crate::drivers::choose(&record, policy, &cmd, adapter, p.meta.as_ref())
     };
+    let kind = chosen
+        .as_ref()
+        .map_or(DriverKind::Acp, |_| DriverKind::Stream);
     let picked = (record.pick(kind, p.model.as_deref(), p.effort.as_deref())).map_err(bad)?;
     if let Some(model) = &picked.session_model {
         let account = p

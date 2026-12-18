@@ -4,6 +4,7 @@ mod attach;
 mod capabilities;
 #[path = "../common/mod.rs"]
 mod common;
+mod fork;
 mod golden;
 mod hibernate;
 mod install;

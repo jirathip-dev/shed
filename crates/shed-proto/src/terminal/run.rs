@@ -78,6 +78,10 @@ pub struct RunParams {
     /// the agent loads it (`session/load`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<String>,
+    /// Fork this ACP session at its current tip on a fresh local launch. Requires
+    /// `session/fork` support and excludes `resume`, `replace`, `warm` and `machine`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<String>,
     /// ACP: MCP servers for the agent, in ACP's shapes: stdio `{name, command, args, env}`, or
     /// `{type: "http" | "sse", name, url, headers}`. Kept in memory only; send them again to resume.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -64,6 +64,10 @@ impl Registry {
         let driver = p.acp.is_some().then(|| lane(&mut p)).transpose()?;
         check::checked(&p)?;
         p.labels.remove(SOURCE);
+        if let Some(parent) = &p.fork {
+            p.labels.insert("lineage.kind".into(), "fork".into());
+            p.labels.insert("lineage.parent".into(), parent.clone());
+        }
         self.parent(&mut p)?;
         let (name, flow) = self.new_name(p.name.take(), p.replace)?;
         let id = self.run_id(p.id.take());

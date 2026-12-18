@@ -3,6 +3,9 @@ use serde_json::Value;
 use crate::proto::{Method, Request, Route};
 
 pub(crate) fn remote(method: Method, request: &Request) -> Option<(String, Value)> {
+    if method == Method::Run && request.params.get("fork").is_some_and(|v| !v.is_null()) {
+        return None;
+    }
     let field = match method.route()? {
         Route::Machine => "machine",
         Route::Name => "name",

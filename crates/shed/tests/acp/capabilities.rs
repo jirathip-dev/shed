@@ -9,7 +9,7 @@ fn a_session_s_capabilities_are_its_handshake_s_over_its_record_s() {
     let dir = temp_dir("acp-capabilities");
     let providers = Paths::in_dir(&dir).providers();
     std::fs::create_dir_all(&providers).expect("providers dir");
-    let record = "id = \"fake\"\n[capabilities]\nimages = false\nresume = true\nsteer = false\n";
+    let record = "id = \"fake\"\n[capabilities]\nimages = false\nresume = true\nfork = true\nsteer = false\n";
     std::fs::write(providers.join("fake.toml"), record).expect("write the record");
     let _server = Server::start(&dir);
     let agent = fake_agent();
@@ -40,14 +40,14 @@ fn a_session_s_capabilities_are_its_handshake_s_over_its_record_s() {
     assert_eq!(
         capabilities("rich", &rich),
         json!({"images": true, "audio": true, "embedded_context": true, "resume": true,
-            "close": true, "steer": false, "mode": false, "effort": true, "model": true,
-            "mcp_http": false, "mcp_sse": false})
+            "fork": false, "close": true, "steer": false, "mode": false, "effort": true,
+            "model": true, "mcp_http": false, "mcp_sse": false})
     );
     assert_eq!(
         capabilities("bare", &[]),
         json!({"images": false, "audio": false, "embedded_context": false, "resume": false,
-            "close": false, "steer": false, "mode": false, "model": true,
+            "fork": false, "close": false, "steer": false, "mode": false, "model": true,
             "mcp_http": false, "mcp_sse": false}),
-        "the handshake's off wins over the record's on; effort, fork and compact are unknown"
+        "the handshake's off wins over the record's on; effort and compact are unknown"
     );
 }
