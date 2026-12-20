@@ -79,7 +79,7 @@ pub(crate) fn quota(
     let store = Store::beside(path);
     let old = store.reading(provider, name);
     let reading = Reading {
-        usage: Some(shed_accounts::check::merge_usage(old.usage, usage)),
+        usage: Some(shed_accounts::check::merge_quota(old.usage, usage)),
         ..old
     };
     store.keep(provider, name, reading)

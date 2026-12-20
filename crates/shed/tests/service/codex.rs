@@ -73,4 +73,14 @@ fn codex_reads_its_windows_from_the_app_server_in_the_account_s_folder() {
         ls.contains("codex/work  signed_in  -  5h 83%,7d 4%"),
         "{ls}"
     );
+
+    let reordered = r#"{"result":{"rateLimitsByLimitId":{"other":{"primary":{"usedPercent":99,"windowDurationMins":43200,"resetsAt":1799999999}}},"rateLimits":{"primary":{"usedPercent":12.6,"windowDurationMins":10080,"resetsAt":1798200000},"secondary":{"usedPercent":50,"windowDurationMins":300,"resetsAt":1798050000}}},"id":2}"#;
+    std::fs::write(&answer, format!("{reordered}\n")).expect("answer");
+    assert_eq!(
+        windows(&home),
+        json!([
+            {"id": "5h", "used_pct": 50, "resets_at": 1_798_050_000_u64},
+            {"id": "7d", "used_pct": 13, "resets_at": 1_798_200_000_u64}
+        ])
+    );
 }

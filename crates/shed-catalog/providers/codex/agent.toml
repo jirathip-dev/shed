@@ -22,21 +22,37 @@ codex app-server < "$d/in" > "$d/out" 2>/dev/null &
 exec 3> "$d/in"
 printf '%s\n' '{"id":1,"method":"initialize","params":{"clientInfo":{"name":"shed","version":"0"}}}' \
   '{"method":"initialized"}' '{"id":2,"method":"account/rateLimits/read"}' >&3
-while kill -0 $! 2>/dev/null && ! grep -q '^{"id":2,' "$d/out"; do sleep 1; done
+while kill -0 $! 2>/dev/null && ! grep -qE '"id" *: *2([,}]|$)' "$d/out"; do sleep 1; done
 kill $! 2>/dev/null
 awk '
-function num(s, k) {
-  if (!match(s, "\"" k "\":[0-9]+")) return ""
-  return substr(s, RSTART + length(k) + 3, RLENGTH - length(k) - 3)
+function raw(s, k,  v) {
+  if (!match(s, "\"" k "\" *: *[0-9]+(\\.[0-9]+)?")) return ""
+  v = substr(s, RSTART, RLENGTH)
+  sub(/.*: */, "", v)
+  return v
 }
-function win(s, k,  w, m) {
-  if (!match(s, "\"" k "\":[{][^}]*[}]")) return
+function win(s, k,  w, m, u, r, id) {
+  if (!match(s, "\"" k "\" *: *[{][^}]*[}]")) return
   w = substr(s, RSTART, RLENGTH)
-  m = num(w, "windowDurationMins")
+  m = raw(w, "windowDurationMins")
   if (m == "") return
-  printf "%s window: %s%% used, resets %s\n", m % 1440 ? m % 60 ? m "m" : m / 60 "h" : m / 1440 "d", num(w, "usedPercent"), num(w, "resetsAt")
+  m = int(m + 0.5)
+  u = raw(w, "usedPercent")
+  if (u == "") return
+  u = int(u + 0.5)
+  r = raw(w, "resetsAt")
+  sub(/\..*/, "", r)
+  id = m % 1440 ? m % 60 ? m "m" : m / 60 "h" : m / 1440 "d"
+  printf "%s window: %d%% used, resets %s\n", id, u, r
 }
-/^[{]"id":2,/ { sub(/"rateLimitsByLimitId".*/, ""); win($0, "primary"); win($0, "secondary") }
+/"id" *: *2([,}]|$)/ {
+  s = $0
+  if (match(s, /"rateLimits" *: *[{]/)) {
+    s = substr(s, RSTART)
+    sub(/"rateLimitsByLimitId" *:.*/, "", s)
+  }
+  win(s, "primary"); win(s, "secondary")
+}
 ' "$d/out"
 '''
 fresh = 300

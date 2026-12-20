@@ -34,6 +34,33 @@ async fn the_get_usage_probe_fills_the_usage_and_no_data_reads_as_none() {
         .replace(r#""is_enabled":false"#, r#""is_enabled":true"#);
     let both = vec![window("5h", 100, 1_796_101_200), window("7d", 41, 1_796_608_799)];
     assert_eq!(read(&full).await, Some((both, Some(true))));
+    let scoped = full.replace(
+        r#""seven_day_sonnet":null"#,
+        r#""seven_day_sonnet":{"utilization":12.6,"resets_at":"2026-12-07T01:59:59+00:00"}"#,
+    );
+    assert_eq!(
+        read(&scoped).await,
+        Some((
+            vec![
+                window("5h", 100, 1_796_101_200),
+                window("7d", 41, 1_796_608_799),
+                window("7d-sonnet", 13, 1_796_608_799),
+            ],
+            Some(true),
+        ))
+    );
+    let from_limits = r#"{"type":"control_response","response":{"subtype":"success","request_id":"usage",
+        "response":{"rate_limits_available":true,"rate_limits":{"five_hour":null,"seven_day":null,
+        "limits":[{"kind":"session","percent":18,"resets_at":"2026-12-01T05:00:00Z","scope":null},
+        {"kind":"weekly_all","percent":41,"resets_at":"2026-12-07T01:59:59+00:00","scope":null}],
+        "extra_usage":{"is_enabled":false}}}}}"#;
+    assert_eq!(
+        read(&from_limits.replace('\n', "")).await,
+        Some((
+            vec![window("5h", 18, 1_796_101_200), window("7d", 41, 1_796_608_799)],
+            Some(false),
+        ))
+    );
     let skipped = r#"{"type":"control_response","response":{"subtype":"success","request_id":"usage",
         "response":{"rate_limits_available":false,"rate_limits":null}}}"#;
     assert_eq!(read(&skipped.replace('\n', "")).await, None);

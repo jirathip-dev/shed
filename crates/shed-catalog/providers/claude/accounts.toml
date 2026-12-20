@@ -25,18 +25,34 @@ printf '%s\n' '{"type":"control_request","request_id":"usage","request":{"subtyp
     --input-format stream-json --output-format stream-json --verbose 2>/dev/null |
   awk '
 function win(s, k, id,  w, u, r) {
-  if (!match(s, "\"" k "\":[{][^}]*[}]")) return
+  if (!match(s, "\"" k "\" *: *[{][^}]*[}]")) return 0
   w = substr(s, RSTART, RLENGTH)
-  if (!match(w, /"utilization":[0-9.]+/)) return
-  u = substr(w, RSTART + 14, RLENGTH - 14) + 0
+  if (!match(w, /"utilization" *: *[0-9.]+/)) return 0
+  u = substr(w, RSTART, RLENGTH); sub(/.*: */, "", u); u = int(u + 0.5)
   if (u >= 100) full = 1
   r = ""
-  if (match(w, /"resets_at":"[^"]*"/)) r = substr(w, RSTART + 13, RLENGTH - 14)
+  if (match(w, /"resets_at" *: *"[^"]*"/)) { r = substr(w, RSTART, RLENGTH); sub(/^[^:]*: *"/, "", r); sub(/"$/, "", r) }
   printf "%s window: %d%% used, resets %s\n", id, u, r
+  return 1
 }
-/^[{]"type":"control_response"/ {
-  win($0, "five_hour", "5h"); win($0, "seven_day", "7d")
-  if (full && $0 ~ /"extra_usage":[{]"is_enabled":true/) print "extra usage: in use"
+function lim(s, kind, id,  w, u, r) {
+  if (!match(s, "[{][^{}]*\"kind\" *: *\"(" kind ")\"[^{}]*[}]")) return 0
+  w = substr(s, RSTART, RLENGTH)
+  if (!match(w, /"percent" *: *[0-9.]+/)) return 0
+  u = substr(w, RSTART, RLENGTH); sub(/.*: */, "", u); u = int(u + 0.5)
+  if (u >= 100) full = 1
+  r = ""
+  if (match(w, /"resets_at" *: *"[^"]*"/)) { r = substr(w, RSTART, RLENGTH); sub(/^[^:]*: *"/, "", r); sub(/"$/, "", r) }
+  printf "%s window: %d%% used, resets %s\n", id, u, r
+  return 1
+}
+/^[{]"type" *: *"control_response"/ {
+  full = 0
+  if (!win($0, "five_hour", "5h")) lim($0, "session|five_hour", "5h")
+  if (!win($0, "seven_day", "7d")) lim($0, "weekly_all", "7d")
+  win($0, "seven_day_sonnet", "7d-sonnet")
+  win($0, "seven_day_opus", "7d-opus")
+  if (full && $0 ~ /"extra_usage" *: *[{][^}]*"is_enabled" *: *true/) print "extra usage: in use"
 }'
 '''
 unset = ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]
@@ -53,6 +69,18 @@ resets = "resets "
 [[usage.windows]]
 id = "7d"
 line = "7d window:"
+used = "% used"
+resets = "resets "
+
+[[usage.windows]]
+id = "7d-sonnet"
+line = "7d-sonnet window:"
+used = "% used"
+resets = "resets "
+
+[[usage.windows]]
+id = "7d-opus"
+line = "7d-opus window:"
 used = "% used"
 resets = "resets "
 

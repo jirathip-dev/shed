@@ -35,6 +35,17 @@ pub(super) fn with_why(line: &str, why: Option<&str>) -> String {
     why.map_or_else(|| line.to_owned(), |w| format!("{line} · {w}"))
 }
 
+fn window_rank(id: &str) -> (u8, &str) {
+    let rank = match id {
+        "5h" => 0,
+        "7d" => 1,
+        _ if id.starts_with("7d-") => 2,
+        "30d" => 3,
+        _ => 4,
+    };
+    (rank, id)
+}
+
 /// Merge a fresh usage reading over a prior one, keeping unexpired reset times on matching windows.
 #[must_use]
 pub fn merge_usage(old: Option<Usage>, mut now: Usage) -> Usage {
@@ -57,11 +68,31 @@ pub fn merge_usage(old: Option<Usage>, mut now: Usage) -> Usage {
     now
 }
 
+/// Merge an incremental quota event over a prior usage reading, keeping unexpired companion windows.
+#[must_use]
+pub fn merge_quota(old: Option<Usage>, now: Usage) -> Usage {
+    let prev = old.clone();
+    let mut merged = merge_usage(old, now);
+    if let Some(prev) = prev {
+        for window in prev.windows {
+            let reported = merged.windows.iter().any(|w| w.id == window.id);
+            let active = window.resets_at.is_none_or(|t| t > merged.read_at);
+            if !reported && active {
+                merged.windows.push(window);
+            }
+        }
+    }
+    merged
+        .windows
+        .sort_by(|a, b| window_rank(&a.id).cmp(&window_rank(&b.id)));
+    merged
+}
+
 #[cfg(test)]
 mod tests {
     use shed_proto::{Usage, Window};
 
-    use super::merge_usage;
+    use super::{merge_quota, merge_usage};
 
     #[test]
     fn merge_usage_preserves_future_resets_and_drops_expired_or_removed_windows() {
@@ -111,5 +142,56 @@ mod tests {
         assert_eq!(merged.windows[1].used_pct, 15);
         assert_eq!(merged.windows[1].resets_at, None);
         assert_eq!(merged.extra, Some(true));
+    }
+
+    #[test]
+    fn merge_quota_keeps_unexpired_companion_windows_and_drops_expired_ones() {
+        let old = Usage {
+            windows: vec![
+                Window {
+                    id: "5h".into(),
+                    used_pct: 35,
+                    resets_at: Some(3000),
+                },
+                Window {
+                    id: "7d".into(),
+                    used_pct: 70,
+                    resets_at: Some(9000),
+                },
+                Window {
+                    id: "30d".into(),
+                    used_pct: 10,
+                    resets_at: Some(1500),
+                },
+            ],
+            read_at: 1000,
+            extra: Some(false),
+        };
+        let next = Usage {
+            windows: vec![Window {
+                id: "7d".into(),
+                used_pct: 75,
+                resets_at: Some(9000),
+            }],
+            read_at: 2000,
+            extra: None,
+        };
+        let merged = merge_quota(Some(old), next);
+        assert_eq!(
+            merged.windows,
+            vec![
+                Window {
+                    id: "5h".into(),
+                    used_pct: 35,
+                    resets_at: Some(3000),
+                },
+                Window {
+                    id: "7d".into(),
+                    used_pct: 75,
+                    resets_at: Some(9000),
+                },
+            ]
+        );
+        assert_eq!(merged.extra, Some(false));
     }
 }
