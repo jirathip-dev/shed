@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 use std::process::{ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -395,6 +396,121 @@ fn a_held_call_waits_for_its_release_while_other_calls_and_the_tests_emits_go_on
     assert!(!held.is_finished());
     fake.release(Method::Send, Some("t1"));
     held.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_run_handler_holds_wait_before_its_reply_leaves_until_release() {
+    let fake = Server::start().unwrap();
+    let shed = Shed::at(fake.socket());
+    let wait_calls = Arc::new(AtomicUsize::new(0));
+    fake.handle(Method::Run, |world, p| {
+        let params: RunParams =
+            serde_json::from_value(p).map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
+        let info = world.run(params)?;
+        world.hold(Method::Wait, Some(&info.name));
+        world.exit(&info.name, 0)?;
+        Ok(json!(info))
+    });
+    fake.handle(Method::Wait, {
+        let wait_calls = Arc::clone(&wait_calls);
+        move |world, p| {
+            wait_calls.fetch_add(1, Ordering::SeqCst);
+            let params: WaitParams = serde_json::from_value(p)
+                .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
+            let terminal = world.terminal(&params.name)?.clone();
+            Ok(json!(WaitResult {
+                outcome: WaitOutcome::Exited,
+                terminal,
+            }))
+        }
+    });
+    run(&shed, "t1", &[]);
+    let waiting = std::thread::spawn({
+        let shed = shed.clone();
+        move || wait_exit(&shed, "t1")
+    });
+    arrived(&fake, Method::Wait);
+    assert_eq!(shed.get("t1").unwrap().exit, Some(0));
+    assert_eq!(wait_calls.load(Ordering::SeqCst), 0);
+    assert!(!waiting.is_finished());
+    fake.release(Method::Wait, Some("t1"));
+    let done = waiting.join().unwrap();
+    assert_eq!(
+        (
+            done.outcome,
+            done.terminal.exit,
+            wait_calls.load(Ordering::SeqCst),
+        ),
+        (WaitOutcome::Exited, Some(0), 1)
+    );
+}
+
+#[test]
+fn a_handler_can_release_a_held_wait_while_another_terminal_goes_on() {
+    let fake = Server::start().unwrap();
+    let shed = Shed::at(fake.socket());
+    fake.handle(Method::Run, |world, p| {
+        let params: RunParams =
+            serde_json::from_value(p).map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
+        let info = world.run(params)?;
+        if info.name == "t1" {
+            world.hold(Method::Wait, Some(&info.name));
+        }
+        world.exit(&info.name, 0)?;
+        Ok(json!(info))
+    });
+    fake.handle(Method::Keys, |world, p| {
+        let name = p["name"].as_str().unwrap_or_default();
+        world.release(Method::Wait, Some(name));
+        Ok(json!({}))
+    });
+    run(&shed, "t1", &[]);
+    run(&shed, "t2", &[]);
+    let waiting = std::thread::spawn({
+        let shed = shed.clone();
+        move || wait_exit(&shed, "t1")
+    });
+    arrived(&fake, Method::Wait);
+    let other = wait_exit(&shed, "t2");
+    assert_eq!(
+        (other.outcome, other.terminal.exit),
+        (WaitOutcome::Exited, Some(0))
+    );
+    assert!(!waiting.is_finished());
+    shed.keys("t1", &["Enter"]).unwrap();
+    let done = waiting.join().unwrap();
+    assert_eq!(
+        (done.outcome, done.terminal.exit),
+        (WaitOutcome::Exited, Some(0))
+    );
+}
+
+#[test]
+fn shared_world_can_release_a_wait_held_by_a_run_handler() {
+    let fake = Server::start().unwrap();
+    let shed = Shed::at(fake.socket());
+    let shared = fake.shared();
+    fake.handle(Method::Run, |world, p| {
+        let params: RunParams =
+            serde_json::from_value(p).map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
+        let info = world.run(params)?;
+        world.hold(Method::Wait, Some(&info.name));
+        world.exit(&info.name, 7)?;
+        Ok(json!(info))
+    });
+    run(&shed, "t1", &[]);
+    let waiting = std::thread::spawn({
+        let shed = shed.clone();
+        move || wait_exit(&shed, "t1")
+    });
+    arrived(&fake, Method::Wait);
+    assert!(!waiting.is_finished());
+    shared.with(|world| world.release(Method::Wait, Some("t1")));
+    let done = waiting.join().unwrap();
+    assert_eq!(
+        (done.outcome, done.terminal.exit),
+        (WaitOutcome::Exited, Some(7))
+    );
 }
 
 #[test]

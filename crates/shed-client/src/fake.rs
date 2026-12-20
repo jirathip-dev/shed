@@ -36,7 +36,6 @@ struct Book {
     seen: Vec<(Method, Value)>,
     world: World,
     conns: Vec<UnixStream>,
-    held: Vec<(Method, Option<String>)>,
     open: usize,
     stopped: bool,
 }
@@ -66,6 +65,7 @@ pub struct World {
     churn: bool,
     screens: BTreeMap<String, String>,
     subs: Vec<(BTreeMap<String, String>, UnixStream)>,
+    held: Vec<(Method, Option<String>)>,
 }
 
 /// A fake server on a socket in a temp folder of its own; dropping it stops it and removes the folder.
@@ -181,16 +181,14 @@ impl Server {
         self.set(method, Reply::Hangup);
     }
 
-    /// Holds each `method` call (only terminal `name`'s, given one) unanswered until [`Server::release`]; other calls go on.
+    /// Holds each `method` call (only terminal `name`'s, given one) unanswered until [`Server::release`] or [`World::release`]; other calls go on.
     pub fn hold(&self, method: Method, name: Option<&str>) {
-        let held = (method, name.map(str::to_owned));
-        edit(&self.hub, |book| book.held.push(held));
+        self.with(|world| world.hold(method, name));
     }
 
-    /// Lets the calls [`Server::hold`] held for `method` and `name` go on.
+    /// Lets the calls [`Server::hold`] or [`World::hold`] held for `method` and `name` go on.
     pub fn release(&self, method: Method, name: Option<&str>) {
-        let held = (method, name.map(str::to_owned));
-        edit(&self.hub, |book| book.held.retain(|h| *h != held));
+        self.with(|world| world.release(method, name));
     }
 
     /// Runs `f` on the server's [`World`], as no call is answered; a held `wait` or live `screen.watch` sees what it changed.
@@ -427,6 +425,23 @@ impl World {
         for (_, stream) in self.subs.drain(..) {
             stream.shutdown(Shutdown::Both).ok();
         }
+    }
+
+    /// Holds each `method` call (only terminal `name`'s, given one) unanswered until [`World::release`] or [`Server::release`]; other calls go on.
+    pub fn hold(&mut self, method: Method, name: Option<&str>) {
+        self.held.push((method, name.map(str::to_owned)));
+    }
+
+    /// Lets the calls [`World::hold`] or [`Server::hold`] held for `method` and `name` go on.
+    pub fn release(&mut self, method: Method, name: Option<&str>) {
+        let held = (method, name.map(str::to_owned));
+        self.held.retain(|h| *h != held);
+    }
+
+    fn is_held(&self, method: Method, name: Option<&str>) -> bool {
+        self.held
+            .iter()
+            .any(|(m, n)| *m == method && n.as_deref().is_none_or(|n| Some(n) == name))
     }
 
     fn end(
@@ -680,11 +695,7 @@ fn arrive(hub: &Hub, method: Method, params: &Value) -> Option<Reply> {
     if method != Method::Hello {
         book.seen.push((method, params.clone()));
     }
-    let held = |book: &Book| {
-        let mut held = book.held.iter();
-        held.any(|(m, n)| *m == method && n.as_deref().is_none_or(|n| Some(n) == name))
-    };
-    while held(&book) {
+    while book.world.is_held(method, name) {
         if book.stopped {
             return Some(Reply::Hangup);
         }
