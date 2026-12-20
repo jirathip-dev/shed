@@ -37,13 +37,16 @@ struct Cli {
 }
 
 fn main() -> ExitCode {
-    shed_server::signals::record_panics();
+    shed_server::ops::record_panics();
     let cli = Cli::try_parse().unwrap_or_else(|e| {
         if e.kind() == clap::error::ErrorKind::DisplayVersion {
             out::banner();
         }
         e.exit()
     });
+    if let Some(dir) = &cli.dir {
+        shed_server::ops::set_crash_log(dir.join("crashes.jsonl"));
+    }
     match run(cli) {
         Ok(code) => code,
         Err(e) => {
