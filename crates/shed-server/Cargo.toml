@@ -23,7 +23,7 @@ shed-proto = { workspace = true, features = ["schema"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 sha2.workspace = true
-rustix = { workspace = true, features = ["event", "net", "stdio", "termios"] }
+rustix = { workspace = true, features = ["event", "fs", "net", "stdio", "termios"] }
 thiserror.workspace = true
 toml.workspace = true
 tokio = { workspace = true, features = [

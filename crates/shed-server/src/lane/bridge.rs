@@ -9,9 +9,11 @@ use shed_accounts::env::Injected;
 use shed_client::Conn;
 use shed_core::proctree;
 use shed_proto::{Input, Method, Provider, Reported, StateParams};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -121,6 +123,22 @@ impl Launch {
     }
 }
 
+fn open_tty() -> Option<File> {
+    let path = rustix::termios::ttyname(io::stdout(), Vec::new())
+        .or_else(|_| rustix::termios::ttyname(io::stdin(), Vec::new()))
+        .ok();
+    let tty = path
+        .and_then(|p| {
+            File::options()
+                .write(true)
+                .open(OsStr::from_bytes(p.as_bytes()))
+                .ok()
+        })
+        .or_else(|| File::options().write(true).open("/dev/tty").ok())?;
+    rustix::io::ioctl_fionbio(&tty, true).ok()?;
+    Some(tty)
+}
+
 pub(super) fn run(
     cmd: &[String],
     cwd: &Path,
@@ -131,8 +149,7 @@ pub(super) fn run(
     let reported = Arc::default();
     let lent = pty_socket(socket, name);
     writer::lend(master, &lent, Arc::clone(&reported))?;
-    let tty = File::options().write(true).open("/dev/tty").ok();
-    let tty = tty.filter(|t| rustix::io::ioctl_fionbio(t, true).is_ok());
+    let tty = open_tty();
     let (out, outs) = unbounded_channel();
     let writer = Writer {
         transcript: None,
