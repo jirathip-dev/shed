@@ -3,7 +3,7 @@
 `--tools <file>` (the `run` method's `tools`, not with `--mcp`) is the list of MCP servers and CLIs an agent
 needs, the shape of the repo tools ADR (drover#2852). shed gives each server to
 the agent in its own form, through its own proxy where needed, and refuses `TOOLS_MISSING` when one cannot
-load. The `shed-tools` crate parses a repo's `.agents/tools.toml` over its `.mcp.json` into this list.
+load. The `shed-tools` crate parses a repo's `<repo>/.agents/tools.toml` over its `.mcp.json` into this list.
 
 ```json
 {

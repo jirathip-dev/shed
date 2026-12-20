@@ -71,6 +71,18 @@ starts no agent and needs none installed; `--json` gives the records, each with 
 before labels and source were kept has neither. It no
 longer asks the agent (`session/list`): a session shed never ran is not listed.
 
+Use `shed run --name next --acp codex-acp --portable-from <id>` from the same workspace,
+then `shed send next "Continue the review"`, to start fresh without loading the source
+provider session. This shares recent visible text, which can contain private information,
+with the chosen agent and account. Only use this with a trusted target. The local
+`run.portable_from` option snapshots up to eight complete prompt/reply pairs from the
+last 512 KiB of the selected Shed transcript, within 16 KiB of JSON. The first prompt
+carries the snapshot. The stored turn and title contain the new request alone.
+Tools, attachments, provider reasoning records and earlier ancestors are not replayed.
+Missing history, an oversized latest pair or a different workspace fails the launch.
+The new session has handoff labels and follows ordinary wake behavior thereafter.
+Use portable continuation again to cross another account boundary.
+
 `--resume <id>` (the `run` method's `resume`) needs an agent that advertises `loadSession`, else the terminal
 ends as `error`. shed replays its own transcript of the session first: those events carry `"replay": true`,
 so `read` shows the whole conversation, and then the agent loads the session (`session/load`); whatever the

@@ -13,6 +13,7 @@ use crate::Error;
 #[serde(default)]
 pub(crate) struct Order {
     pub(crate) run: RunParams,
+    pub(crate) history: Option<String>,
     pub(crate) socket: PathBuf,
     pub(crate) state: PathBuf,
     pub(crate) providers: PathBuf,

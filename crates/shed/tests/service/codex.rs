@@ -26,16 +26,15 @@ fn windows(home: &Path) -> Value {
 #[test]
 fn codex_reads_its_windows_from_the_app_server_in_the_account_s_folder() {
     let home = temp_dir("codex-usage");
-    let bin = home.join("codex-bin");
+    let bin = home.join(".config/nvm/versions/node/v22.23.2/bin");
     std::fs::create_dir_all(&bin).expect("bin");
     let codex = bin.join("codex");
     std::fs::write(&codex, FAKE).expect("fake codex");
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    let path = format!(
-        "{}:{}",
-        bin.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    let stale = home.join(".local/bin");
+    std::fs::create_dir_all(&stale).expect("stale");
+    std::os::unix::fs::symlink(home.join("gone"), stale.join("codex")).expect("link");
+    let path = format!("{}:/usr/bin:/bin", stale.display());
     let h = home.to_str().expect("utf-8");
     let _server = Server::with_env(&home, "3600", &[("HOME", h), ("PATH", &path)]);
     run(&home, &["account", "add", "codex", "work"]);

@@ -1,4 +1,4 @@
-# ADR: skills are a leaf crate in shed; a repo's skills are `.agents/skills/` at its root (#671)
+# ADR: skills are a leaf crate in shed; a repo's skills are `<repo>/.agents/skills/` at its root (#671)
 
 ## Summary
 

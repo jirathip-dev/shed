@@ -5,8 +5,8 @@ use std::panic::{self, PanicHookInfo};
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::net::TcpListener;
 
 use crate::clock::unix_now;
 use crate::proto::VERSION;
@@ -113,10 +113,29 @@ async fn bind(port: u16) -> TcpListener {
     }
 }
 
-async fn answer(mut stream: TcpStream, started_at: String) {
+async fn read_request_line<R: AsyncRead + Unpin>(stream: &mut R, buf: &mut [u8]) -> Option<usize> {
+    let mut len = 0;
+    while len < buf.len() {
+        let n = stream.read(buf.get_mut(len..)?).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        len += n;
+        if buf.get(..len).is_some_and(|head| head.contains(&b'\n')) {
+            break;
+        }
+    }
+    (len > 0).then_some(len)
+}
+
+async fn answer<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, started_at: String) {
     let mut head = [0u8; 1024];
-    let read = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut head)).await;
-    let Ok(Ok(n)) = read else { return };
+    let read = tokio::time::timeout(
+        Duration::from_secs(2),
+        read_request_line(&mut stream, &mut head),
+    )
+    .await;
+    let Ok(Some(n)) = read else { return };
     let request = head.get(..n).unwrap_or_default();
     let status = request.starts_with(b"GET /status ") || request.starts_with(b"GET /status?");
     let (code, body) = if status {
@@ -142,12 +161,31 @@ async fn answer(mut stream: TcpStream, started_at: String) {
 
 #[cfg(test)]
 mod tests {
-    use super::rfc3339;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    use super::{answer, rfc3339};
 
     #[test]
     fn rfc3339_is_utc_calendar_time() {
         assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
         assert_eq!(rfc3339(951_782_400), "2000-02-29T00:00:00Z");
         assert_eq!(rfc3339(1_797_239_523), "2026-12-14T09:12:03Z");
+    }
+
+    #[tokio::test]
+    async fn answer_reads_a_split_status_request_line() {
+        let (mut client, server) = tokio::io::duplex(64);
+        let handle = tokio::spawn(answer(server, "2026-12-14T09:12:03Z".into()));
+        client.write_all(b"GET ").await.unwrap();
+        tokio::task::yield_now().await;
+        client
+            .write_all(b"/status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .await
+            .unwrap();
+        let mut reply = String::new();
+        client.read_to_string(&mut reply).await.unwrap();
+        handle.await.unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"), "{reply}");
+        assert!(reply.contains("\"status\":\"ok\""), "{reply}");
     }
 }

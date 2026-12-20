@@ -26,6 +26,7 @@ pub(super) fn acp_error(why: impl Into<String>) -> agent_client_protocol::Error 
 
 #[derive(Default)]
 pub(crate) struct Launch {
+    pub(super) fork: Option<String>,
     pub(super) mcp: Vec<McpServer>,
     pub(super) meta: Option<Meta>,
     pub(super) model: Option<String>,
@@ -44,6 +45,7 @@ impl Launch {
             .pick(DriverKind::Acp, model, effort)
             .map_err(Error::Acp)?;
         Ok(Self {
+            fork: order.run.fork.clone(),
             session_model: picked.session_model,
             session_effort: picked.session_effort,
             mcp: mcp_servers(&order.run.mcp_servers).map_err(Error::Acp)?,

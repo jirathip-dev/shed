@@ -92,6 +92,7 @@ impl Registry {
     ) -> Order {
         Order {
             run: launch::sent(p),
+            history: None,
             socket: self.socket.clone(),
             state: self.path.clone(),
             providers: self.providers.clone(),

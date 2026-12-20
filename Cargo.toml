@@ -22,7 +22,7 @@ shed-secrets = { path = "crates/shed-secrets", version = "0.3.3" }
 shed-tools = { path = "crates/shed-tools", version = "0.3.3" }
 shed-server = { path = "crates/shed-server", version = "0.3.3" }
 shed-skills = { path = "crates/shed-skills", version = "0.3.3" }
-agent-client-protocol = { version = "5.0.0", features = ["unstable_end_turn_token_usage"] }
+agent-client-protocol = { version = "5.0.0", features = ["unstable_end_turn_token_usage", "unstable_session_fork"] }
 farrier-service = "0.1"
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }

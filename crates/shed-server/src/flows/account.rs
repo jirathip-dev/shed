@@ -135,7 +135,9 @@ mod tests {
 
     async fn limit(registry: &Shared, p: &Provider, until: u64) -> Account {
         let store = Store::beside(&lock(registry).path);
-        let a = check::limit(&store, p, "a", Some(until)).await.unwrap();
+        let a = check::limit(&store, p, "a", Some(until), None)
+            .await
+            .unwrap();
         let mut one = [a];
         read(&lock(registry), &mut one, 0);
         let [a] = one;

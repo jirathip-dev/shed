@@ -44,6 +44,8 @@ pub struct Args {
     judge_secs: Option<u64>,
     #[arg(long, value_name = "ID", requires = "acp")]
     resume: Option<String>,
+    #[arg(long, value_name = "ID", requires = "acp", conflicts_with_all = ["resume", "warm", "replace"])]
+    portable_from: Option<String>,
     #[arg(long, value_name = "FILE", requires = "acp")]
     mcp: Option<PathBuf>,
     #[arg(long, value_name = "FILE", requires = "acp", conflicts_with_all = ["mcp", "warm"])]
@@ -127,6 +129,8 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             .collect(),
         judge_secs: args.judge_secs,
         resume: args.resume,
+        fork: None,
+        portable_from: args.portable_from,
         mcp_servers,
         tools,
         meta: args.meta,

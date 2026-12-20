@@ -16,6 +16,7 @@ struct Scripted {
     steps: VecDeque<Step>,
     at: Option<Instant>,
     approved: bool,
+    resumable: bool,
 }
 
 impl Driver for Scripted {
@@ -24,7 +25,7 @@ impl Driver for Scripted {
     async fn open(&mut self, _: &Path, _: &Start) -> Result<Opened, String> {
         Ok(Opened {
             id: "s".into(),
-            resumable: false,
+            resumable: self.resumable,
             mcp: Vec::new(),
             session: Heard::Prompted,
             capabilities: Capabilities::default(),
@@ -113,14 +114,41 @@ fn tool(status: &str) -> Step {
     }))
 }
 
+fn text(text: &str) -> Step {
+    Step::Hear(Heard::Text {
+        text: text.into(),
+        parent: None,
+    })
+}
+
+fn harness(
+    prompt: &str,
+    turns: Vec<Vec<Step>>,
+    rules: Provider,
+    resumable: bool,
+) -> (
+    Lane,
+    Scripted,
+    UnboundedReceiver<Input>,
+    UnboundedReceiver<Out>,
+) {
+    let (typed, inputs) = unbounded_channel();
+    typed.send(Input::Prompt(prompt.into())).expect("open");
+    let driver = Scripted {
+        typed,
+        turns: turns.into(),
+        steps: VecDeque::new(),
+        at: None,
+        approved: false,
+        resumable,
+    };
+    let (out, outs) = unbounded_channel();
+    let lane = Lane::new(out, Policy::Ask, rules, Duration::from_hours(1));
+    (lane, driver, inputs, outs)
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_scripted_session_counts_its_turns_and_splits_and_rates_their_time() {
-    let text = |t: &str| {
-        Step::Hear(Heard::Text {
-            text: t.into(),
-            parent: None,
-        })
-    };
     let ask = Step::Hear(Heard::Ask(Ask {
         id: "a".into(),
         title: None,
@@ -159,15 +187,6 @@ async fn a_scripted_session_counts_its_turns_and_splits_and_rates_their_time() {
         end(40),
         Step::Type(Input::Prompt("two".into())),
     ];
-    let (typed, mut inputs) = unbounded_channel();
-    typed.send(Input::Prompt("one".into())).expect("open");
-    let mut driver = Scripted {
-        typed,
-        turns: VecDeque::from([one, two]),
-        steps: VecDeque::new(),
-        at: None,
-        approved: false,
-    };
     let quota = Quota {
         path: vec!["t".into()],
         input: "i".into(),
@@ -179,11 +198,9 @@ async fn a_scripted_session_counts_its_turns_and_splits_and_rates_their_time() {
         quota: Some(quota),
         ..Provider::default()
     };
-    let (out, mut outs) = unbounded_channel();
-    let mut lane = Lane::new(out, Policy::Ask, rules, Duration::from_hours(1));
-    let start = Start::default();
+    let (mut lane, mut driver, mut inputs, mut outs) = harness("one", vec![one, two], rules, false);
     let ended = lane
-        .drive(&mut driver, &mut inputs, Path::new("/"), start)
+        .drive(&mut driver, &mut inputs, Path::new("/"), Start::default())
         .await;
     assert_eq!(ended, Ok(false));
     let mut stats = Vec::new();
@@ -245,22 +262,8 @@ async fn a_command_carries_its_exit_code_on_its_final_update_and_other_tools_car
         call("find", "search", "failed", Some(1)),
         end(10),
     ];
-    let (typed, mut inputs) = unbounded_channel();
-    typed.send(Input::Prompt("go".into())).expect("open");
-    let mut driver = Scripted {
-        typed,
-        turns: VecDeque::from([turn]),
-        steps: VecDeque::new(),
-        at: None,
-        approved: false,
-    };
-    let (out, mut outs) = unbounded_channel();
-    let mut lane = Lane::new(
-        out,
-        Policy::Ask,
-        Provider::default(),
-        Duration::from_hours(1),
-    );
+    let (mut lane, mut driver, mut inputs, mut outs) =
+        harness("go", vec![turn], Provider::default(), false);
     let ended = lane
         .drive(&mut driver, &mut inputs, Path::new("/"), Start::default())
         .await;
@@ -287,4 +290,126 @@ async fn a_command_carries_its_exit_code_on_its_final_update_and_other_tools_car
             call("find", "failed", None),
         ]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_timeout_bounds_a_stalled_tool_and_retains_partial_text() {
+    let steps = vec![
+        text("partial"),
+        tool("pending"),
+        Step::Type(Input::Cancel),
+        Step::Wait(2),
+        Step::Type(Input::Prompt("next".into())),
+        Step::Wait(60),
+    ];
+    let (mut lane, mut driver, mut inputs, mut outs) =
+        harness("go", vec![steps], Provider::default(), false);
+    let before = shed_core::clock::tokio_now();
+    assert_eq!(
+        lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default())
+            .await,
+        Ok(true)
+    );
+    assert_eq!(before.elapsed(), Duration::from_secs(5));
+    assert!(lane.asleep(&mut inputs).await.is_none());
+    assert!(matches!(inputs.try_recv(), Ok(Input::Prompt(next)) if next == "next"));
+    assert_eq!(lane.turns, 0);
+    assert!(lane.open.is_empty());
+    assert_eq!(lane.last.0, "done");
+    let emitted: Vec<_> = std::iter::from_fn(|| outs.try_recv().ok()).collect();
+    assert!(emitted.iter().any(|out| matches!(
+        out,
+        Out::Emit(EventKind::ToolCall { id, status, .. }) if id == "call-1" && status == "failed"
+    )));
+    assert!(emitted.iter().any(|out| matches!(
+        out,
+        Out::Emit(EventKind::Reply { text, stop_reason })
+            if text == "partial" && stop_reason == "cancelled"
+    )));
+}
+
+#[tokio::test(start_paused = true)]
+async fn resumable_cancel_timeout_recovers_on_the_next_prompt_and_ignores_extra_cancel() {
+    let stalled = vec![
+        text("before"),
+        tool("pending"),
+        Step::Type(Input::Cancel),
+        Step::Wait(1),
+        Step::Type(Input::Cancel),
+        Step::Type(Input::Prompt("second".into())),
+        Step::Wait(60),
+    ];
+    let recovered = vec![text("after"), end(5)];
+    let (mut lane, mut driver, mut inputs, mut outs) =
+        harness("first", vec![stalled, recovered], Provider::default(), true);
+    let before = shed_core::clock::tokio_now();
+    assert_eq!(
+        lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default())
+            .await,
+        Ok(true)
+    );
+    assert_eq!(before.elapsed(), Duration::from_secs(5));
+    let deliver = lane.asleep(&mut inputs).await;
+    assert!(matches!(&deliver, Some(Input::Prompt(text)) if text == "second"));
+    driver.steps.clear();
+    driver.at = None;
+    let resume = Start {
+        session: lane.shown.id.clone(),
+        resumed: true,
+        deliver,
+    };
+    assert_eq!(
+        lane.drive(&mut driver, &mut inputs, Path::new("/"), resume)
+            .await,
+        Ok(false)
+    );
+    let replies: Vec<_> = std::iter::from_fn(|| outs.try_recv().ok())
+        .filter_map(|out| match out {
+            Out::Emit(EventKind::Reply { text, stop_reason }) => Some((text, stop_reason)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        replies,
+        [
+            ("before".to_owned(), "cancelled".to_owned()),
+            ("after".to_owned(), "end_turn".to_owned()),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn limit_hit_error_emits_rate_limited_reply_and_state() {
+    let turn = vec![
+        text("half"),
+        Step::Hear(Heard::TurnEnd {
+            stop: "error".into(),
+            error: Some("usage limit reached, try again at Dec 23 at 8am (UTC+7)".into()),
+            tokens: None,
+            meta: None,
+        }),
+    ];
+    let rules = Provider {
+        limit: vec!["usage limit".into()],
+        resets: vec!["try again at ".into()],
+        ..Provider::default()
+    };
+    let (mut lane, mut driver, mut inputs, mut outs) = harness("go", vec![turn], rules, false);
+    assert_eq!(
+        lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default())
+            .await,
+        Ok(false)
+    );
+    let emitted: Vec<_> = std::iter::from_fn(|| outs.try_recv().ok()).collect();
+    assert!(emitted.iter().any(|out| matches!(
+        out,
+        Out::Emit(EventKind::Reply { text, stop_reason })
+            if text == "half" && stop_reason == "rate_limited"
+    )));
+    assert!(emitted.iter().any(|out| matches!(
+        out,
+        Out::State(report)
+            if report.state == "rate-limited"
+                && report.note.as_deref() == Some("Dec 23 at 8am (UTC+7)")
+    )));
 }

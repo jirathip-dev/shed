@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::lane::order::Driver;
@@ -25,12 +24,14 @@ pub(crate) fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<
         .map(|a| a.cmd.as_slice());
     let catalog = crate::providers::Catalog::load(providers).0;
     let record = catalog.by_id(id).cloned().unwrap_or_default();
-    let chosen = crate::drivers::choose(&record, policy, &cmd, adapter, p.meta.as_ref());
-    let kind = if chosen.is_ok() {
-        DriverKind::Stream
+    let chosen = if p.fork.is_some() {
+        Err("native fork requires ACP".to_owned())
     } else {
-        DriverKind::Acp
+        crate::drivers::choose(&record, policy, &cmd, adapter, p.meta.as_ref())
     };
+    let kind = chosen
+        .as_ref()
+        .map_or(DriverKind::Acp, |_| DriverKind::Stream);
     let picked = (record.pick(kind, p.model.as_deref(), p.effort.as_deref())).map_err(bad)?;
     if let Some(model) = &picked.session_model {
         let account = p
@@ -52,17 +53,17 @@ pub(crate) fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<
         (Err(_), Some(adapter)) => adapter.to_vec(),
         (Err(_), None) => {
             let ids: Vec<_> = installed.iter().map(|a| a.id.as_str()).collect();
-            let ids = if ids.is_empty() {
-                "none".to_owned()
-            } else {
-                ids.join(", ")
-            };
+            let ids = Some(ids.join(", ")).filter(|s| !s.is_empty());
+            let ids = ids.unwrap_or_else(|| "none".to_owned());
             return Err(bad(format!(
                 "ACP agent {id} is not installed; installed: {ids}; `shed agents add {id}`"
             )));
         }
     };
     p.env.extend(picked.env);
+    if !record.env.contains_key("PATH") {
+        crate::accounts::cli::discover(&record.agent, &mut p.env);
+    }
     if let (Some(var), true) = (&record.caller_var, record.caller) {
         let named = record.env.get(var).map_or("shed", String::as_str);
         p.env.entry(var.clone()).or_insert_with(|| named.to_owned());
@@ -78,12 +79,9 @@ pub(crate) fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<
 }
 
 pub(crate) fn sent(p: &RunParams) -> RunParams {
-    let (cmd, env) = (Vec::new(), BTreeMap::new());
-    RunParams {
-        cmd,
-        env,
-        ..p.clone()
-    }
+    let mut sent = p.clone();
+    (sent.cmd, sent.env) = Default::default();
+    sent
 }
 
 pub(crate) fn agent<A: AsRef<std::ffi::OsStr>>(

@@ -97,32 +97,121 @@ fn warn_ending(store: &Store, all: &[(Vec<Account>, Provider)], now: u64) {
 }
 
 pub(crate) fn reported(reg: &Registry, info: &TerminalInfo, was: Option<&str>) {
+    drop(record_reported(reg, info, was));
+}
+
+fn record_reported(
+    reg: &Registry,
+    info: &TerminalInfo,
+    was: Option<&str>,
+) -> Option<tokio::task::JoinHandle<()>> {
     let report = info.reported.as_ref();
-    let Some(report) = report.filter(|r| was != Some(r.state.as_str())) else {
-        return;
-    };
+    let report = report.filter(|r| was != Some(r.state.as_str()))?;
     let unauthed = report.state == "error"
         && (report.note.as_deref()).is_some_and(|n| n.starts_with(crate::lane::AUTH));
     if report.state != "rate-limited" && !unauthed {
-        return;
+        return None;
     }
-    let (Some(name), Some(id)) = (info.account.clone(), info.acp.as_deref()) else {
-        return;
-    };
+    let id = info.acp.as_deref()?;
     let catalog = providers::Catalog::load(&reg.providers).0;
-    let Some(provider) = catalog
+    let mut provider = catalog
         .by_id(id)
         .filter(|p| p.config_dir_var.is_some())
-        .cloned()
-    else {
-        return;
-    };
+        .cloned()?;
+    let name = info
+        .account
+        .clone()
+        .unwrap_or_else(|| shed_accounts::store::DEFAULT.to_owned());
     let now = clock::unix_now();
     let store = Store::beside(&reg.path);
     if unauthed {
         store.unauthed(&provider, &name, &info.name, now).ok();
-        return;
+        return None;
     }
-    let resets = (report.note.as_deref()).and_then(|n| crate::proto::when(n, now));
-    tokio::spawn(async move { check::limit(&store, &provider, &name, resets).await.ok() });
+    let note = report.note.clone();
+    let resets = note.as_deref().and_then(|n| crate::proto::when(n, now));
+    Some(tokio::spawn(async move {
+        let Ok(provider) = blocking(move || {
+            super::cli::discover(&provider.agent, &mut provider.env);
+            provider
+        })
+        .await
+        else {
+            return;
+        };
+        check::limit(&store, &provider, &name, resets, note.as_deref())
+            .await
+            .ok();
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use shed_accounts::Store;
+    use shed_proto::flow::account::State;
+    use shed_proto::{Reported, TerminalInfo};
+
+    use super::{record_reported, reported};
+    use crate::registry::Registry;
+
+    #[tokio::test]
+    async fn reported_auth_and_limit_update_default_account_fields() {
+        let dir = crate::temp_dir("beat-reported");
+        let providers = dir.join("providers");
+        std::fs::create_dir_all(&providers).expect("mkdir");
+        let record = "id = \"capped\"\nagent = \"capped\"\nconfig_dir_var = \"CAPPED_HOME\"\n";
+        std::fs::write(providers.join("capped.toml"), record).expect("write");
+        let state = dir.join("state.json");
+        let reg = Registry::load(&state, Path::new("shed.sock"), Vec::new()).expect("load");
+        let provider = crate::accounts::records_in(&reg.providers)
+            .into_iter()
+            .find(|r| r.agent == "capped")
+            .expect("provider");
+        let store = Store::beside(&state);
+
+        let mut info: TerminalInfo = serde_json::from_value(serde_json::json!({
+            "name": "s1",
+            "labels": {},
+            "cwd": "/",
+            "cmd": [],
+            "keep": false,
+            "flow": {"state": "running", "since": 0, "row": "T4"},
+            "exit": null,
+            "pid": null,
+            "acp": "capped",
+        }))
+        .expect("terminal");
+        info.reported = Some(Reported {
+            state: "rate-limited".into(),
+            note: Some("Dec 23 at 8am (UTC+7)".into()),
+            ..Reported::default()
+        });
+        record_reported(&reg, &info, None)
+            .expect("spawned")
+            .await
+            .expect("join");
+        let account = store.account(&provider, "default").expect("account");
+        assert_eq!(account.flow.as_ref().map(|f| f.state), Some(State::AtLimit));
+        assert!(account.limited_until.is_some());
+        assert_eq!(account.line, "resets Dec 23 at 8am (UTC+7)");
+
+        info.reported = Some(Reported {
+            state: "error".into(),
+            note: Some(format!("{}Please sign in again", crate::lane::AUTH)),
+            ..Reported::default()
+        });
+        reported(&reg, &info, Some("rate-limited"));
+        let account = store.account(&provider, "default").expect("account");
+        assert_eq!(
+            account.flow.as_ref().map(|f| f.state),
+            Some(State::SignedOut)
+        );
+        assert!(
+            account.line.contains("auth required (session s1"),
+            "{}",
+            account.line
+        );
+    }
 }

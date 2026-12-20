@@ -1,17 +1,32 @@
-use shed_core::clock;
+use shed_core::{clock, redact};
 use shed_proto::{Account, Provider, RpcError};
 
-use super::usage::usage;
+use super::usage::{merge_usage, usage};
 use crate::choice::fullest;
 use crate::store::{Reading, Store};
 
 const HOLD: u64 = 3600;
+const NOTE: usize = 80;
+
+fn note_text(note: Option<&str>) -> Option<String> {
+    let text = note?.trim();
+    let text = text
+        .strip_prefix("resets ")
+        .or_else(|| text.strip_prefix("Resets "))
+        .unwrap_or(text)
+        .trim();
+    if text.is_empty() || text.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(redact(text, None).chars().take(NOTE).collect())
+}
 
 pub async fn limit(
     store: &Store,
     provider: &Provider,
     name: &str,
     resets: Option<u64>,
+    note: Option<&str>,
 ) -> Result<Account, RpcError> {
     let (folder, now) = (store.folder(provider, name)?, clock::unix_now());
     let read = match resets {
@@ -25,8 +40,12 @@ pub async fn limit(
     let until = resets.or(reset.filter(|t| *t > now)).unwrap_or(now + hold);
     let old = store.reading(provider, name);
     let reading = Reading {
+        signed_in: true,
         limited_until: Some(until),
-        usage: read.or(old.usage),
+        limit_note: note_text(note),
+        usage: read
+            .map(|u| merge_usage(old.usage.clone(), u))
+            .or(old.usage),
         ..old
     };
     store.keep(provider, name, reading)?;
@@ -75,13 +94,15 @@ mod tests {
         let usage = folder.join("usage");
         fs::write(&usage, "Session: 100% used, resets in 2h").expect("write");
         let now = shed_core::clock::unix_now();
-        let read = limit(&store, &p, "work", None).await.expect("limit");
+        let read = limit(&store, &p, "work", None, None).await.expect("limit");
         let until = read.limited_until.expect("until");
         assert!((now + 7200..now + 7210).contains(&until), "{until}");
-        let read = limit(&store, &p, "work", Some(now + 60))
+        assert_eq!(read.flow.as_ref().map(|f| f.state), Some(State::AtLimit));
+        let read = limit(&store, &p, "work", Some(now + 60), Some("1798015615"))
             .await
             .expect("limit");
         assert_eq!(read.limited_until, Some(now + 60));
+        assert!(read.line.is_empty(), "{}", read.line);
         fs::write(&usage, "Session: 40% used, resets in 2h").expect("write");
         let read = status(&store, &p, "work", "/".as_ref())
             .await
@@ -93,8 +114,33 @@ mod tests {
         let at = read.checked_at.expect("checked");
         assert!(!stale(&p, &read, at) && stale(&p, &read, at + 300));
         fs::remove_file(&usage).expect("rm");
-        let read = limit(&store, &p, "work", None).await.expect("limit");
+        let failed = status(&store, &p, "work", "/".as_ref())
+            .await
+            .expect("status");
+        assert_eq!(failed.usage, None);
+        let read = limit(&store, &p, "work", None, Some("Dec 23 at 8am (UTC+7)"))
+            .await
+            .expect("limit");
         let until = read.limited_until.expect("held");
         assert!((now + 3600..now + 3610).contains(&until), "{until}");
+        assert_eq!(read.flow.as_ref().map(|f| f.state), Some(State::AtLimit));
+        assert!(
+            read.line.contains("resets Dec 23 at 8am (UTC+7)"),
+            "{}",
+            read.line
+        );
+        assert_eq!(read.usage, None);
+        fs::write(&usage, "Session: 20% used, resets in 2h").expect("write");
+        let cleared = status(&store, &p, "work", "/".as_ref())
+            .await
+            .expect("status");
+        assert_eq!(
+            (
+                cleared.flow.as_ref().map(|f| f.state),
+                cleared.limited_until
+            ),
+            (Some(State::SignedIn), None)
+        );
+        assert!(!cleared.line.contains("resets Dec 23"), "{}", cleared.line);
     }
 }

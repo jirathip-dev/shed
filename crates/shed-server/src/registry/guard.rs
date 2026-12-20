@@ -140,7 +140,7 @@ impl Registry {
         &mut self,
         mut sample: Sample,
         config: PathBuf,
-    ) -> impl FnOnce() + Send + use<> {
+    ) -> impl FnOnce() -> Result<(), shed_proto::RpcError> + Send + use<> {
         self.refresh().ok();
         let now = shed_core::clock::unix_now();
         sample.terminals = self.by_state();
@@ -154,7 +154,7 @@ impl Registry {
             sessions::prune(&state, now, crate::config::sessions_keep(&config), &live);
             let keep = crate::config::usage_keep_days(&config);
             let today = shed_accounts::check::today();
-            shed_accounts::Store::beside(&state).age(&today, keep).ok();
+            shed_accounts::Store::beside(&state).age(&today, keep)
         }
     }
 

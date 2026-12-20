@@ -29,6 +29,7 @@ impl Lane {
     ) -> Self {
         let policy = order.run.policy.unwrap_or_default();
         let mut lane = Self::new(out, policy, rules, turn_idle_timeout());
+        lane.portable = order.run.portable_from.clone().zip(order.history.clone());
         lane.hibernate_set = if order.run.no_hibernate {
             Some("0".to_owned())
         } else {

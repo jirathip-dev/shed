@@ -6,7 +6,7 @@ enum Kind {
     /// `initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come
     /// from the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block
     /// (`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the
-    /// session (`loadSession`); `fork`: the session can be forked (the record); `close`: `rm` closes the session
+    /// session (`loadSession`); `fork`: the session can be forked (`sessionCapabilities.fork`); `close`: `rm` closes the session
     /// at the agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the
     /// record); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:
     /// `acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:

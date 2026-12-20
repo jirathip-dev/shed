@@ -98,8 +98,11 @@ answers `hello` as shed does; `run`, `get`, `ls`, `kill`, `rm`, `send`, `state`,
 `file.write`, `read`, `terminal.input`, `wait`, `screen.watch` and `events` from its `World` (its terminals, files, cued replies and event log); any other
 method `MethodNotFound` (so the client reports `Version`, naming the method). Over the built-in answers,
 `answer(method, json)` sets a result, `fail(method, RpcError)` an error and `handle(method, |world, params| …)`
-a handler with the `World`; for `screen.watch`, `attach` and an answered `events` a JSON array is the
-stream's items, one line each, after which the stream ends. `seen()` is every call but `hello`, in order.
+a handler with the `World`; `tool_plan(expected, reply)` installs matching `tools.check` and tool-enabled
+`run` handlers for one synthetic plan (refusing mismatches, missing tools and invalid `warm` or raw
+`mcp_servers` combinations before creating a terminal while leaving ordinary runs usable); for `screen.watch`,
+`attach` and an answered `events` a JSON array is the stream's items, one line each, after which the stream
+ends. `seen()` is every call but `hello`, in order.
 
 `events` is live: it replays the kept events after `since` (`reset` first when `since` is under a forgotten
 floor) and stays open for every event emitted after, until the test closes it. `with(|world| …)` drives the

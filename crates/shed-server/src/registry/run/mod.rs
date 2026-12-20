@@ -55,6 +55,7 @@ impl Registry {
         redacted: bool,
     ) -> Result<TerminalInfo, RpcError> {
         check::options(&p)?;
+        let context = crate::lane::portable::prepare(&self.path, &mut p, redacted)?;
         if let Some(info) = self.same_run(&p) {
             return Ok(info);
         }
@@ -64,6 +65,10 @@ impl Registry {
         let driver = p.acp.is_some().then(|| lane(&mut p)).transpose()?;
         check::checked(&p)?;
         p.labels.remove(SOURCE);
+        if let Some(parent) = &p.fork {
+            p.labels.insert("lineage.kind".into(), "fork".into());
+            p.labels.insert("lineage.parent".into(), parent.clone());
+        }
         self.parent(&mut p)?;
         let (name, flow) = self.new_name(p.name.take(), p.replace)?;
         let id = self.run_id(p.id.take());
@@ -76,7 +81,11 @@ impl Registry {
         let history = spawn::history(&self.path, &name, redacted);
         let mut env = self.env(&p, &name, account);
         let (sandboxed, wrap) = self.wrapped(&name, &mut p, &mut env.vars)?;
-        let order = driver.map(|driver| self.order(&p, driver, (auto, wrap), source));
+        let order = driver.map(|driver| {
+            let mut order = self.order(&p, driver, (auto, wrap), source);
+            order.history = context;
+            order
+        });
         let mem_max_mb = p.mem_max_mb.or_else(crate::config::mem_max);
         let term = spawn::start(&p, &name, &history, &env, order.as_ref(), mem_max_mb)?;
         let flags = (redacted, auto, sandboxed);

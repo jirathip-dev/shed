@@ -34,3 +34,82 @@ pub(super) fn with_why(line: &str, why: Option<&str>) -> String {
     let line = line.split(" · usage:").next().unwrap_or(line);
     why.map_or_else(|| line.to_owned(), |w| format!("{line} · {w}"))
 }
+
+/// Merge a fresh usage reading over a prior one, keeping unexpired reset times on matching windows.
+#[must_use]
+pub fn merge_usage(old: Option<Usage>, mut now: Usage) -> Usage {
+    let Some(prev) = old else {
+        return now;
+    };
+    for window in &mut now.windows {
+        if window.resets_at.is_none() {
+            window.resets_at = prev
+                .windows
+                .iter()
+                .find(|w| w.id == window.id)
+                .and_then(|w| w.resets_at)
+                .filter(|&t| t > now.read_at);
+        }
+    }
+    if now.extra.is_none() {
+        now.extra = prev.extra;
+    }
+    now
+}
+
+#[cfg(test)]
+mod tests {
+    use shed_proto::{Usage, Window};
+
+    use super::merge_usage;
+
+    #[test]
+    fn merge_usage_preserves_future_resets_and_drops_expired_or_removed_windows() {
+        let old = Usage {
+            windows: vec![
+                Window {
+                    id: "5h".into(),
+                    used_pct: 40,
+                    resets_at: Some(2000),
+                },
+                Window {
+                    id: "7d".into(),
+                    used_pct: 80,
+                    resets_at: Some(1200),
+                },
+                Window {
+                    id: "30d".into(),
+                    used_pct: 10,
+                    resets_at: Some(9000),
+                },
+            ],
+            read_at: 1000,
+            extra: Some(true),
+        };
+        let next = Usage {
+            windows: vec![
+                Window {
+                    id: "5h".into(),
+                    used_pct: 55,
+                    resets_at: None,
+                },
+                Window {
+                    id: "7d".into(),
+                    used_pct: 15,
+                    resets_at: None,
+                },
+            ],
+            read_at: 1500,
+            extra: None,
+        };
+        let merged = merge_usage(Some(old), next);
+        assert_eq!(merged.windows.len(), 2);
+        assert_eq!(merged.windows[0].id, "5h");
+        assert_eq!(merged.windows[0].used_pct, 55);
+        assert_eq!(merged.windows[0].resets_at, Some(2000));
+        assert_eq!(merged.windows[1].id, "7d");
+        assert_eq!(merged.windows[1].used_pct, 15);
+        assert_eq!(merged.windows[1].resets_at, None);
+        assert_eq!(merged.extra, Some(true));
+    }
+}

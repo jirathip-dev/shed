@@ -5,10 +5,10 @@ use std::sync::atomic::AtomicBool;
 
 use agent_client_protocol::Agent;
 use agent_client_protocol::v1::schema::{
-    CancelNotification, ContentBlock, LoadSessionRequest, McpServer, NewSessionRequest,
-    PromptCapabilities, PromptRequest, RequestPermissionResponse, SessionConfigOption,
-    SessionConfigOptionCategory as Category, SessionConfigOptionValue, SessionId,
-    SetSessionConfigOptionRequest, SetSessionModeRequest, TextContent,
+    CancelNotification, ContentBlock, ForkSessionRequest, LoadSessionRequest, McpServer,
+    NewSessionRequest, PromptCapabilities, PromptRequest, RequestPermissionResponse,
+    SessionConfigOption, SessionConfigOptionCategory as Category, SessionConfigOptionValue,
+    SessionId, SetSessionConfigOptionRequest, SetSessionModeRequest, TextContent,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use shed_proto::Capabilities;
@@ -48,6 +48,29 @@ pub(crate) struct Acp {
 }
 
 impl Acp {
+    fn check_servers(&self, http: bool, sse: bool) -> Result<(), String> {
+        for server in &self.launch.mcp {
+            let (kind, name) = match server {
+                McpServer::Http(h) if !http => ("http", &h.name),
+                McpServer::Sse(h) if !sse => ("sse", &h.name),
+                _ => continue,
+            };
+            return Err(format!(
+                "MCP server {name}: the agent takes no {kind} servers (mcpCapabilities)"
+            ));
+        }
+        Ok(())
+    }
+
+    fn discard_history(&mut self) {
+        while let Ok(m) = self.from.try_recv() {
+            let held = self.hear(m);
+            let history =
+                |h: &Heard| matches!(h, Heard::Text { .. } | Heard::Tool(_) | Heard::Plan { .. });
+            self.notes.extend(held.filter(|h| !history(h)));
+        }
+    }
+
     async fn picked(
         &mut self,
         mut options: Vec<SessionConfigOption>,
@@ -122,44 +145,56 @@ impl Driver for Acp {
         if let Some(file) = &self.launch.seen {
             crate::tools::seen(file, can.http, can.sse);
         }
-        for server in &self.launch.mcp {
-            let (kind, name) = match server {
-                McpServer::Http(h) if !can.http => ("http", &h.name),
-                McpServer::Sse(h) if !can.sse => ("sse", &h.name),
-                _ => continue,
-            };
-            return Err(format!(
-                "MCP server {name}: the agent takes no {kind} servers (mcpCapabilities)"
-            ));
-        }
+        self.check_servers(can.http, can.sse)?;
         let (mcp, meta) = (self.launch.mcp.clone(), self.launch.meta.clone());
-        let options = match start {
-            Start { resumed: true, .. } if !agent.load_session => {
+        let fork = agent.session_capabilities.fork.is_some();
+        let options = match (start, self.launch.fork.take()) {
+            (Start { resumed: true, .. }, _) if !agent.load_session => {
                 return Err(
                     "the agent cannot resume a session (capability resume: no loadSession)"
                         .to_owned(),
                 );
             }
-            Start {
-                resumed: true,
-                session,
-                ..
-            } => {
+            (
+                Start {
+                    resumed: true,
+                    session,
+                    ..
+                },
+                _,
+            ) => {
                 self.id = SessionId::new(session.clone());
                 let load = LoadSessionRequest::new(self.id.clone(), cwd)
                     .mcp_servers(mcp)
                     .meta(meta);
                 let loaded = cx.send_request(load).block_task().await.map_err(refused)?;
-                while let Ok(m) = self.from.try_recv() {
-                    let held = self.hear(m);
-                    let history = |h: &Heard| {
-                        matches!(h, Heard::Text { .. } | Heard::Tool(_) | Heard::Plan { .. })
-                    };
-                    self.notes.extend(held.filter(|h| !history(h)));
-                }
+                self.discard_history();
                 (loaded.config_options, loaded.modes)
             }
-            Start { .. } => {
+            (_, Some(source)) => {
+                if !fork {
+                    return Err("the agent does not advertise session/fork".to_owned());
+                }
+                let parent = SessionId::new(source);
+                let request = ForkSessionRequest::new(parent.clone(), cwd)
+                    .mcp_servers(mcp)
+                    .meta(meta);
+                let child = cx
+                    .send_request(request)
+                    .block_task()
+                    .await
+                    .map_err(refused)?;
+                if child.session_id == parent || child.session_id.to_string().trim().is_empty() {
+                    return Err("session/fork did not return a distinct child".to_owned());
+                }
+                self.id = child.session_id;
+                self.discard_history();
+                let options = self
+                    .picked(child.config_options.unwrap_or_default())
+                    .await?;
+                (Some(options), child.modes)
+            }
+            (_, None) => {
                 let new = NewSessionRequest::new(cwd).mcp_servers(mcp).meta(meta);
                 let new = cx.send_request(new).block_task().await.map_err(refused)?;
                 self.id = new.session_id;
@@ -176,6 +211,7 @@ impl Driver for Acp {
             audio: Some(prompts.audio),
             embedded_context: Some(prompts.embedded_context),
             resume: Some(agent.load_session),
+            fork: Some(fork),
             close: Some(agent.session_capabilities.close.is_some()),
             mode: Some(modes.is_some()),
             model: Some(self.launch.model.is_some()),

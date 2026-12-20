@@ -44,6 +44,9 @@ pub struct Reading {
     /// When its last limit ends.
     #[serde(default)]
     pub limited_until: Option<u64>,
+    /// The provider's reset text while a limit is held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_note: Option<String>,
     /// The `saved_at` of the token the proxy's upstream refused.
     #[serde(default)]
     pub rejected: Option<u64>,

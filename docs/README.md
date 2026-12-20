@@ -223,7 +223,7 @@ The design behind each larger change: an overview, its ADR and its shapes.
 - [ADR: scripts in a JavaScript subset, on shed's own machine, behind a guard (#192)](architecture/script/adr.md)
 - [ADR: self-update from main's releases, and a serve handover that keeps the terminals (#161)](architecture/self-update-handover/adr.md)
 - [ADR: one shed client and one provider catalog, both shed's (#191)](architecture/shed-client/adr.md)
-- [ADR: skills are a leaf crate in shed; a repo's skills are `.agents/skills/` at its root (#671)](architecture/skills/adr.md)
+- [ADR: skills are a leaf crate in shed; a repo's skills are `<repo>/.agents/skills/` at its root (#671)](architecture/skills/adr.md)
 - [ADR: one transition table drives every shed flow (#309)](architecture/state-table/adr.md)
 - [Shapes (#309)](architecture/state-table/shapes.md)
 - [The facts and every flow's table (#309)](architecture/state-table/tables.md)

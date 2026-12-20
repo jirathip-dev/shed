@@ -37,10 +37,10 @@ watch = ["crates/shed/src/cmd/**", "crates/shed-server/src/config/**", "crates/s
 graphs = ["cargo"]
 ignore = ["docs/**", "**/*.md"]
 
-[pin]
-version = "1.12.0"
-aarch64-apple-darwin = "2cc3ca108bf69892dbb4417e5574b353c1a69d26fb998183dfb0e1d9029711d9"
-x86_64-unknown-linux-gnu = "f34ec2a02ce7a9541914b611b88f5ce108983aa44bf92a0c10ae14c81dc07722"
-
 [core.pr_speed]
 allow = [{ gate = "generated", rule = "docs-paths", why = "the gate checks the generated docs (protocol, openrpc, flows, commands, README index) match what scripts/generate.sh writes, so a hand-edit under docs/ must rerun it" }]
+
+[pin]
+version = "1.15.0"
+aarch64-apple-darwin = "206186c44e8645f6d61eb081f19c65ea4027fd099aed282ac05e5b2075ce2c44"
+x86_64-unknown-linux-gnu = "0c3e4b319c380b1040a3919752c93dbe2826221c82b6d22701998e7f7fe89fc4"

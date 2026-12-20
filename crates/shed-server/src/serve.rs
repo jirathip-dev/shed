@@ -84,7 +84,9 @@ async fn record_stats(registry: &Mutex<Registry>, config: &Path) -> Duration {
         return Duration::from_secs(1);
     };
     let save = lock(registry).record(sample, config.to_owned());
-    blocking(save).await.ok();
+    if let Ok(Err(e)) = blocking(save).await {
+        writeln!(io::stderr(), "shed serve: usage days not aged: {e}").ok();
+    }
     let wait = lock(registry).stats.until_due(shed_core::clock::unix_now());
     Duration::from_secs(wait.max(1))
 }

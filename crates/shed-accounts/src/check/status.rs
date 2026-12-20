@@ -7,7 +7,7 @@ use shed_proto::{Account, Provider, RpcError};
 
 use super::balance::{balance, fell};
 use super::drift::compare;
-use super::usage::{usage, with_why};
+use super::usage::{merge_usage, usage, with_why};
 use super::{command, month, run};
 use crate::choice::fullest;
 use crate::store::{Reading, Store, Unanswered};
@@ -64,7 +64,9 @@ pub async fn status(
             .is_some_and(|w| w.0 < 100)
         {
             reading.limited_until = None;
+            reading.limit_note = None;
         }
+        let read = read.map(|u| merge_usage(reading.usage.clone(), u));
         (reading.usage, reading.checked_at) = (read, Some(now));
     }
     store.keep(provider, name, reading)?;
