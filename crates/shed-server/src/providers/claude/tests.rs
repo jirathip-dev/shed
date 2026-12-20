@@ -106,6 +106,31 @@ fn a_rejected_limit_an_error_and_a_plan_are_heard() {
     assert_eq!(hear(failed).first().map(String::as_str), Some("tool t2 None None Some(\"failed\") [] false Some(2)"));
     let heard = hear(plan);
     assert_eq!(heard.get(1).map(String::as_str), Some("plan [Object {\"content\": String(\"a\"), \"status\": String(\"pending\")}]"));
+    let dual = json!({"type": "rate_limit_event", "rate_limit_info": {
+        "status": "allowed",
+        "isUsingOverage": false,
+        "unifiedWindows": {
+            "five_hour": {"utilization": 0.22, "resetsAt": 1_795_100_000, "status": "allowed"},
+            "seven_day": {"utilization": 0.41, "resetsAt": 1_795_500_000, "status": "allowed"}
+        }
+    }});
+    assert_eq!(
+        hear(dual),
+        [
+            "quota [Window { id: \"5h\", used_pct: 22, resets_at: Some(1795100000) }, Window { id: \"7d\", used_pct: 41, resets_at: Some(1795500000) }] Some(false)"
+        ]
+    );
+    let flat = json!({"type": "rate_limit_event", "rate_limit_info": {
+        "status": "allowed",
+        "rateLimitType": "five_hour",
+        "utilization": 0.35,
+        "resetsAt": 1_795_100_000,
+        "isUsingOverage": false
+    }});
+    assert_eq!(
+        hear(flat),
+        ["quota [Window { id: \"5h\", used_pct: 35, resets_at: Some(1795100000) }] Some(false)"]
+    );
 }
 
 #[test]

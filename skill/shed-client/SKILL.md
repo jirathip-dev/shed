@@ -114,8 +114,9 @@ handle on the same `World` for a thread of the test's own, e.g. one reading a re
 started. `restart()` closes every connection as a shed restart does; the terminals and the event log live on.
 
 A call never stalls another: `wait` (no `output` or `until` match yet) is answered once the terminal exits,
-`screen.watch` streams the screen live until it does, and `hold(method, name)` keeps that method's calls
-(only terminal `name`'s, given one) unanswered until `release(method, name)`. `hang_up(method)` records
+`screen.watch` streams the screen live until it does, and `hold(method, name)` (on `Server` or `World`, so a
+handler can hold a call before its reply leaves) keeps that method's calls (only terminal `name`'s, given one)
+unanswered until `release(method, name)`. `hang_up(method)` records
 each call, then closes its connection unanswered. `stop()` removes the socket and closes every connection;
 `connections()` counts the open ones. `cli()` is a fake `shed` CLI script: `on_cli(&["machine", "ls"], out,
 code)` answers a run with those words first, `cli_runs()` lists each run's arguments.

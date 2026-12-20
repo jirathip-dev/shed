@@ -115,9 +115,9 @@ echo \"$*\" >> \"$GEMINI_HOME/curl-args\"\n\
 cat >> \"$GEMINI_HOME/curl-stdin\"\n\
 case \"$*\" in\n\
   *oauth2.example*) echo '{\"access_token\": \"ya29.fake\", \"expires_in\": 3599}' ;;\n\
-  *v1internal:fetchAvailableModels*)\n\
+  *v1internal:retrieveUserQuotaSummary*)\n\
     case \"$*\" in\n\
-      *'User-Agent: antigravity/acp/'*) cat \"$GEMINI_HOME/models.json\" ;;\n\
+      *'User-Agent: antigravity/acp/'*) cat \"$GEMINI_HOME/quota-summary.json\" ;;\n\
       *) echo '{\"error\": {\"code\": 403, \"message\": \"The caller does not have permission\", \"status\": \"PERMISSION_DENIED\"}}' ;;\n\
     esac ;;\n\
 esac\n";
@@ -126,13 +126,13 @@ const TOKEN: &str = r#"{"client_id": "cid.apps.googleusercontent.com", "client_s
 "refresh_token": "1//0gFAKErefresh", "token_uri": "https://oauth2.example/token",
 "scopes": ["https://www.googleapis.com/auth/cloud-platform"], "project_id": "fake-project-1"}"#;
 
-fn signed_in(home: &Path, name: &str, token: &str, models: Option<&str>) -> std::path::PathBuf {
+fn signed_in(home: &Path, name: &str, token: &str, summary: Option<&str>) -> std::path::PathBuf {
     run(home, &["account", "add", P, name]);
     let folder = home.join(format!("accounts/antigravity-acp/{name}"));
     std::fs::create_dir_all(folder.join(P)).expect("token folder");
     std::fs::write(folder.join(P).join("acp_token.json"), token).expect("token");
-    if let Some(models) = models {
-        std::fs::write(folder.join("models.json"), models).expect("answer");
+    if let Some(summary) = summary {
+        std::fs::write(folder.join("quota-summary.json"), summary).expect("answer");
     }
     folder
 }
@@ -162,18 +162,23 @@ fn read(home: &Path, name: &str) -> Value {
 }
 
 #[test]
-fn antigravity_reads_its_fullest_model_quota_from_cloud_code_and_auto_ranks_by_it() {
+fn antigravity_reads_both_5h_and_7d_quota_windows_from_cloud_code_and_auto_ranks_by_tightest() {
     let (home, _server) = with_fake_curl("antigravity-usage");
     let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/antigravity-models.json");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/antigravity-quota-summary.json");
     let recorded = std::fs::read_to_string(fixture).expect("fixture");
 
     let work = signed_in(&home, "work", TOKEN, Some(&recorded));
     let line = "signed in with Google";
-    let window = |used: u32, at: u64| json!([{"id": "quota", "used_pct": used, "resets_at": at}]);
+    let windows = |u5: u32, r5: u64, u7: u32, r7: u64| {
+        json!([
+            {"id": "5h", "used_pct": u5, "resets_at": r5},
+            {"id": "7d", "used_pct": u7, "resets_at": r7}
+        ])
+    };
     assert_eq!(
         read(&home, "work"),
-        json!([window(75, 4_100_605_200), line])
+        json!([windows(75, 4_100_605_200, 40, 4_101_116_400), line])
     );
     let args = std::fs::read_to_string(work.join("curl-args")).expect("curl ran");
     let stdin = std::fs::read_to_string(work.join("curl-stdin")).expect("curl read");
@@ -187,6 +192,7 @@ fn antigravity_reads_its_fullest_model_quota_from_cloud_code_and_auto_ranks_by_i
         stdin.contains("refresh_token=1//0gFAKErefresh")
             && stdin.contains("Authorization: Bearer ya29.fake")
             && args.contains("User-Agent: antigravity/acp/")
+            && args.contains("v1internal:retrieveUserQuotaSummary")
             && args.contains(r#"{"project":"fake-project-1"}"#),
         "{stdin}{args}"
     );
@@ -195,13 +201,13 @@ fn antigravity_reads_its_fullest_model_quota_from_cloud_code_and_auto_ranks_by_i
     signed_in(&home, "spare", TOKEN, Some(&roomy));
     assert_eq!(
         read(&home, "spare"),
-        json!([window(40, 4_100_598_000), line])
+        json!([windows(10, 4_100_605_200, 40, 4_101_116_400), line])
     );
     let full = recorded.replace("\"remainingFraction\": 0.25,", "");
     signed_in(&home, "full", TOKEN, Some(&full));
     assert_eq!(
         read(&home, "full"),
-        json!([window(100, 4_100_605_200), line])
+        json!([windows(100, 4_100_605_200, 40, 4_101_116_400), line])
     );
     let ls = run(&home, &["account", "ls", P]);
     let rows: Vec<_> = ls.lines().skip(1).collect();
@@ -209,9 +215,9 @@ fn antigravity_reads_its_fullest_model_quota_from_cloud_code_and_auto_ranks_by_i
         rows,
         [
             format!("{P}/default  signed_out  -    -  "),
-            format!("{P}/spare  signed_in  -  quota 40%  -  {line}"),
-            format!("{P}/work  signed_in  -  quota 75%  -  {line}"),
-            format!("{P}/full  signed_in  -  quota 100%  -  {line}"),
+            format!("{P}/spare  signed_in  -  5h 10%,7d 40%  -  {line}"),
+            format!("{P}/work  signed_in  -  5h 75%,7d 40%  -  {line}"),
+            format!("{P}/full  signed_in  -  5h 100%,7d 40%  -  {line}"),
         ],
         "{ls}"
     );

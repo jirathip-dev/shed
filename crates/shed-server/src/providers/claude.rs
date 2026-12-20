@@ -207,19 +207,37 @@ fn started(event: &Value, record: &Stream) -> Vec<Heard> {
     }
 }
 
-const WINDOWS: [(&str, &str); 2] = [("five_hour", "5h"), ("seven_day", "7d")];
+const WINDOWS: [(&str, &str); 4] = [
+    ("five_hour", "5h"),
+    ("seven_day", "7d"),
+    ("seven_day_sonnet", "7d-sonnet"),
+    ("seven_day_opus", "7d-opus"),
+];
+
+fn window_pct(utilization: &Value) -> Option<u32> {
+    let used = (utilization.as_f64()? * 100.0).round().max(0.0);
+    format!("{used}").parse().ok()
+}
 
 fn limit(info: &Value) -> Vec<Heard> {
     let rejected = info["status"] == "rejected";
     let resets = info["resetsAt"].as_u64().map(|at| at.to_string());
+    let top_kind = info["rateLimitType"].as_str();
     let window = |(key, id): &(&str, &str)| {
-        let window = info["unifiedWindows"].get(key)?;
-        let used = (window["utilization"].as_f64()? * 100.0).round();
-        Some(Window {
-            id: (*id).to_owned(),
-            used_pct: format!("{used}").parse().ok()?,
-            resets_at: window["resetsAt"].as_u64(),
-        })
+        if let Some(window) = info["unifiedWindows"].get(key) {
+            return Some(Window {
+                id: (*id).to_owned(),
+                used_pct: window_pct(&window["utilization"])?,
+                resets_at: window["resetsAt"].as_u64(),
+            });
+        }
+        (top_kind == Some(*key)).then(|| {
+            Some(Window {
+                id: (*id).to_owned(),
+                used_pct: window_pct(&info["utilization"])?,
+                resets_at: info["resetsAt"].as_u64(),
+            })
+        })?
     };
     let windows: Vec<_> = WINDOWS.iter().filter_map(window).collect();
     let quota = (!windows.is_empty()).then(|| {

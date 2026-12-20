@@ -5,14 +5,18 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use shed_proto::{EventKind, Method, Reported, SessionRecord, StateParams};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::unix::pipe;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::transcript::{Preview, stdout_style};
 use super::{Input, sessions};
 use shed_client::Conn;
+
+const DRAIN_TIMEOUT: Duration = Duration::from_millis(200);
 
 pub(crate) enum Out {
     Emit(EventKind),
@@ -37,6 +41,94 @@ pub(super) fn lend(
         }
     });
     Ok(())
+}
+
+struct Tty {
+    tx: pipe::Sender,
+    pending: Vec<u8>,
+    written: usize,
+    dirty: bool,
+}
+
+impl Tty {
+    fn new(file: File) -> Option<Self> {
+        let tx = pipe::Sender::from_owned_fd_unchecked(file.into()).ok()?;
+        Some(Self {
+            tx,
+            pending: Vec::new(),
+            written: 0,
+            dirty: false,
+        })
+    }
+
+    fn pending(&self) -> bool {
+        self.written < self.pending.len() || self.dirty
+    }
+
+    fn paint(&mut self, preview: &Preview) {
+        let (cols, rows, color) = stdout_style();
+        let lines = preview.draw(cols, color, rows - 1).join("\r\n");
+        self.pending.clear();
+        write!(&mut self.pending, "\x1b[H\x1b[2J{lines}\r\n").ok();
+        self.written = 0;
+        self.dirty = false;
+    }
+
+    fn queue(&mut self, preview: &Preview) -> bool {
+        if self.written == 0 {
+            self.paint(preview);
+        } else {
+            self.dirty = true;
+        }
+        self.flush(preview)
+    }
+
+    fn flush(&mut self, preview: &Preview) -> bool {
+        loop {
+            if self.written >= self.pending.len() {
+                self.pending.clear();
+                self.written = 0;
+                if self.dirty {
+                    self.paint(preview);
+                } else {
+                    return true;
+                }
+            }
+            let rest = self.pending.get(self.written..).unwrap_or_default();
+            match self.tx.try_write(rest) {
+                Ok(0) => return false,
+                Ok(n) => self.written += n,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return true,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return false,
+            }
+        }
+    }
+
+    async fn write_ready(&mut self, preview: &Preview) -> bool {
+        if self.tx.writable().await.is_err() {
+            return false;
+        }
+        self.flush(preview)
+    }
+
+    async fn drain(&mut self, preview: &Preview) {
+        let flush = async {
+            while self.pending() {
+                if !self.write_ready(preview).await {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(DRAIN_TIMEOUT, flush).await.ok();
+    }
+}
+
+async fn flush_tty(tty: &mut Option<Tty>, preview: &Preview) -> bool {
+    match tty.as_mut() {
+        Some(tty) => tty.write_ready(preview).await,
+        None => std::future::pending().await,
+    }
 }
 
 pub(super) struct Writer {
@@ -72,6 +164,7 @@ fn push_emit(out: &mut Vec<u8>, name: &str, kind_json: &[u8], replay: bool) {
 
 impl Writer {
     pub(super) async fn run(mut self, mut outs: UnboundedReceiver<Out>) {
+        let mut tty = self.tty.take().and_then(Tty::new);
         let mut batch = Vec::new();
         let mut calls = Vec::new();
         let mut scratch = Vec::new();
@@ -79,9 +172,20 @@ impl Writer {
         let heartbeat = shed_client::notification(Method::Heartbeat, &serde_json::json!({}));
         loop {
             tokio::select! {
-                n = outs.recv_many(&mut batch, 4096) => if n == 0 { return },
+                n = outs.recv_many(&mut batch, 4096) => if n == 0 {
+                    if let Some(tty) = tty.as_mut() {
+                        tty.drain(&self.preview).await;
+                    }
+                    return;
+                },
                 _ = beat.tick() => {
                     self.send(heartbeat.as_deref().unwrap_or_default()).await;
+                    continue;
+                }
+                ok = flush_tty(&mut tty, &self.preview), if tty.as_ref().is_some_and(Tty::pending) => {
+                    if !ok {
+                        tty = None;
+                    }
                     continue;
                 }
             }
@@ -125,10 +229,8 @@ impl Writer {
             if !calls.is_empty() {
                 self.send(&calls).await;
             }
-            if let Some(tty) = self.tty.as_mut().filter(|_| redraw) {
-                let (cols, rows, color) = stdout_style();
-                let lines = self.preview.draw(cols, color, rows - 1).join("\r\n");
-                write!(tty, "\x1b[H\x1b[2J{lines}\r\n").ok();
+            if redraw && !tty.as_mut().is_none_or(|t| t.queue(&self.preview)) {
+                tty = None;
             }
         }
     }
@@ -248,5 +350,155 @@ pub(super) async fn read_input(inputs: UnboundedSender<Input>) {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read as _;
+    use std::os::unix::net::UnixStream;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    fn nonblocking_pair() -> (UnixStream, File) {
+        let (reader, writer) = UnixStream::pair().unwrap();
+        let file = File::from(OwnedFd::from(writer));
+        rustix::io::ioctl_fionbio(&file, true).unwrap();
+        (reader, file)
+    }
+
+    fn spawn_writer(
+        tty_file: File,
+    ) -> (
+        UnboundedSender<Out>,
+        Arc<Mutex<Option<Reported>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let reported = Arc::new(Mutex::new(None));
+        let (tx, rx) = unbounded_channel();
+        let writer = Writer {
+            transcript: None,
+            state: PathBuf::new(),
+            record: SessionRecord::default(),
+            tty: Some(tty_file),
+            reported: Arc::clone(&reported),
+            server: None,
+            socket: PathBuf::from("/nonexistent/shed-test.sock"),
+            name: "t".to_owned(),
+            preview: Preview::default(),
+        };
+        let task = tokio::spawn(writer.run(rx));
+        (tx, reported, task)
+    }
+
+    async fn wait_state(reported: &Arc<Mutex<Option<Reported>>>, want: &str, msg: &str) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while crate::lock(reported)
+                .as_ref()
+                .is_none_or(|r| r.state != want)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect(msg);
+    }
+
+    #[tokio::test]
+    async fn tty_redraw_retries_after_would_block_without_stalling_writer() {
+        let (mut reader, mut tty_file) = nonblocking_pair();
+        let mut fill = 0usize;
+        let junk = [b'x'; 4096];
+        loop {
+            match tty_file.write(&junk) {
+                Ok(0) => break,
+                Ok(n) => fill += n,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => panic!("fill failed: {e}"),
+            }
+        }
+        assert!(fill > 0);
+        let (tx, reported, task) = spawn_writer(tty_file);
+        tx.send(Out::Say("first line".to_owned())).unwrap();
+        tx.send(Out::Say("final execute line".to_owned())).unwrap();
+        tx.send(Out::State(Reported {
+            state: "done".to_owned(),
+            ..Reported::default()
+        }))
+        .unwrap();
+        wait_state(&reported, "done", "writer stalled while tty was full").await;
+        drop(tx);
+        let read_task = tokio::task::spawn_blocking(move || {
+            let mut drained = Vec::new();
+            reader.read_to_end(&mut drained).unwrap();
+            drained
+        });
+        task.await.unwrap();
+        let drained = read_task.await.unwrap();
+        let after = String::from_utf8_lossy(drained.get(fill..).unwrap_or_default());
+        assert!(
+            after.contains("final execute line"),
+            "missing final frame after drain: {after:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tty_flushes_dirty_redraw_after_partial_frame_completes() {
+        let (mut reader, tty_file) = nonblocking_pair();
+        let mut tty = Tty::new(tty_file).unwrap();
+        let mut preview = Preview::default();
+        let chunk = b"partial-frame-";
+        tty.pending = chunk.repeat(65_536);
+        assert!(tty.write_ready(&preview).await);
+        assert!(tty.written > 0 && tty.written < tty.pending.len());
+        let first_len = tty.pending.len();
+        preview.blocks.push(Err("after partial".to_owned()));
+        assert!(tty.queue(&preview));
+        assert!(tty.dirty);
+        let read_task = tokio::task::spawn_blocking(move || {
+            let mut out = Vec::new();
+            reader.read_to_end(&mut out).unwrap();
+            out
+        });
+        tty.drain(&preview).await;
+        drop(tty);
+        let out = read_task.await.unwrap();
+        assert_eq!(out.get(..chunk.len()), Some(chunk.as_slice()));
+        let tail = String::from_utf8_lossy(out.get(first_len..).unwrap_or_default());
+        assert!(
+            tail.contains("after partial\r\n"),
+            "missing dirty redraw after partial frame: {tail:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tty_drop_on_closed_reader_does_not_stall_writer() {
+        let (reader, tty_file) = nonblocking_pair();
+        drop(reader);
+        let (tx, reported, task) = spawn_writer(tty_file);
+        tx.send(Out::Say("while closed".to_owned())).unwrap();
+        tx.send(Out::State(Reported {
+            state: "step1".to_owned(),
+            ..Reported::default()
+        }))
+        .unwrap();
+        wait_state(&reported, "step1", "writer stalled after tty write error").await;
+        tx.send(Out::Say("after tty closed".to_owned())).unwrap();
+        tx.send(Out::State(Reported {
+            state: "done".to_owned(),
+            ..Reported::default()
+        }))
+        .unwrap();
+        wait_state(
+            &reported,
+            "done",
+            "writer stalled after dropping broken tty",
+        )
+        .await;
+        drop(tx);
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("writer did not exit after channel close")
+            .unwrap();
     }
 }

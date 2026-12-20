@@ -72,12 +72,14 @@ The file is written compactly at most every 500 ms, so a killed server loses at 
 it is written at once on a normal stop, and before `run`, `kill` and `rm` answer. A terminal that is `gone`
 (nothing of it runs) is dropped from the list with its log `$SHED_PRUNE_AFTER` seconds (default a day) after it went.
 
-## Signals for beacon
+## Crash log and `/status` heartbeat
 
-shed follows version 1 of beacon's local-service contract (the signals-hub ADR in the beacon repo).
-A panic in any `shed` command appends one `{"beacon":1,"kind":"panic",…}` line to stderr, which is the
-service log above (`~/Library/Logs/dev.shed.serve.log` on macOS). The user's own `shed serve` answers
-`GET http://127.0.0.1:7870/status` with the heartbeat: `beacon`, `service`, `version`, `started_at`,
-`status` (`ok`) and `message`. `SHED_STATUS_PORT` sets another port, and `0` turns the heartbeat off. A
-`--dir` server has no heartbeat unless that variable names a port. While the port is taken, for example
-during a handover, serve tries again every second.
+Panics in any `shed` command and unrecoverable `shed serve` errors append one JSON line to
+`~/.local/state/shed/crashes.jsonl` (`$XDG_STATE_HOME/shed/crashes.jsonl` when set, or
+`<dir>/crashes.jsonl` with `--dir`) with `kind` (`panic` or `fatal`), `at` (RFC 3339 UTC), `version`,
+`fingerprint`, `title` and `detail`.
+
+The user's own `shed serve` answers `GET http://127.0.0.1:7870/status` with a JSON heartbeat: `service`
+(`shed`), `version`, `started_at` (RFC 3339 UTC) and `crashed`. `SHED_STATUS_PORT` sets another port,
+and `0` turns the heartbeat off. A `--dir` server has no heartbeat unless that variable names a port.
+While the port is taken, for example during a handover, serve tries again every second.

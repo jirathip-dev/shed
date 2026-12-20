@@ -102,39 +102,42 @@ pub fn serve(
     doctor: Doctor,
     status: Option<u16>,
 ) -> Result<(), Error> {
-    let inherited = inherit.then(|| handover::take(io::stdin())).flatten();
-    if inherited.is_none() && UnixStream::connect(&paths.socket).is_ok() {
-        return Err(Error::AlreadyRunning(paths.socket.clone()));
-    }
-    if let Some(dir) = paths.state.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
-    }
-    let held = fs::File::create(paths.state.with_extension("lock"))?;
-    match held.try_lock() {
-        Err(fs::TryLockError::WouldBlock) => {
+    let served = (|| {
+        let inherited = inherit.then(|| handover::take(io::stdin())).flatten();
+        if inherited.is_none() && UnixStream::connect(&paths.socket).is_ok() {
             return Err(Error::AlreadyRunning(paths.socket.clone()));
         }
-        locked => locked.map_err(io::Error::from)?,
-    }
-    raise_open_files();
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(workers)
-        .enable_all()
-        .build()?;
-    let served = runtime.block_on(listen(
-        paths,
-        sample_every,
-        inherited,
-        again,
-        doctor,
-        status,
-    ));
-    runtime.shutdown_background();
-    served
+        if let Some(dir) = paths.state.parent() {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)?;
+        }
+        let held = fs::File::create(paths.state.with_extension("lock"))?;
+        match held.try_lock() {
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(Error::AlreadyRunning(paths.socket.clone()));
+            }
+            locked => locked.map_err(io::Error::from)?,
+        }
+        raise_open_files();
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers)
+            .enable_all()
+            .build()?;
+        let served = runtime.block_on(listen(
+            paths,
+            sample_every,
+            inherited,
+            again,
+            doctor,
+            status,
+        ));
+        runtime.shutdown_background();
+        served
+    })();
+    served.inspect_err(crate::ops::record_fatal)
 }
 
 fn stop_signals() -> io::Result<impl Future<Output = ()>> {
@@ -173,7 +176,7 @@ async fn listen(
 ) -> Result<(), Error> {
     let stop = stop_signals()?;
     if let Some(port) = status {
-        crate::signals::heartbeat(port);
+        crate::ops::heartbeat(port);
     }
     let (listener, masters, early) = match inherited {
         Some(i) => (Some(i.listener), i.masters, i.early),

@@ -92,6 +92,7 @@ impl Host {
         shed.env("HOME", &self.dir)
             .env("XDG_RUNTIME_DIR", &self.dir)
             .env("PATH", path)
+            .env_remove("SHED")
             .env_remove("XDG_CONFIG_HOME");
         shed.env("SHED_UPDATE_SIGNERS", self.dir.join("allowed_signers"))
             .env("SHED_UPDATE_RELEASES", releases)
@@ -160,33 +161,10 @@ impl Host {
 
     fn stamped_as(&self, version: &str, build: &str) -> PathBuf {
         let mut bytes = std::fs::read(SHED).expect("the binary");
-        let free = |b: Option<&u8>| b.is_none_or(|b| *b != b'.' && !b.is_ascii_digit());
-        for (from, to, whole) in [(VERSION, version, true), (BUILD, build, false)] {
-            let (from, to) = (from.as_bytes(), to.as_bytes());
-            assert_eq!(from.len(), to.len());
-            let mut at = 0;
-            while let Some(i) = bytes
-                .get(at..)
-                .and_then(|b| b.windows(from.len()).position(|w| w == from))
-            {
-                let (start, end) = (at + i, at + i + from.len());
-                let alone =
-                    free(start.checked_sub(1).and_then(|s| bytes.get(s))) && free(bytes.get(end));
-                if !whole || alone {
-                    bytes.splice(start..end, to.iter().copied());
-                }
-                at = end;
-            }
-        }
+        stamp(&mut bytes, (VERSION, version), (BUILD, build));
         let file = self.dir.join(format!("stamped-{version}"));
         std::fs::write(&file, bytes).expect("stamped copy");
-        if cfg!(target_os = "macos") {
-            let signed = run(
-                "codesign",
-                &["-f", "-s", "-", file.to_str().expect("utf-8")],
-            );
-            assert!(signed.status.success(), "{signed:?}");
-        }
+        codesign(&file);
         file
     }
 
@@ -207,6 +185,39 @@ impl Host {
     fn terminals(&self) -> Vec<TerminalInfo> {
         let mut client = Conn::connect(&self.socket()).expect("serve");
         client.call(Method::Ls, &LsParams::default()).expect("ls")
+    }
+}
+
+fn stamp(bytes: &mut [u8], version: (&str, &str), build: (&str, &str)) {
+    for (from, to) in [version, build] {
+        let (from, to) = (from.as_bytes(), to.as_bytes());
+        assert!(!from.is_empty());
+        assert_eq!(from.len(), to.len());
+        if from == to {
+            continue;
+        }
+        let mut at = 0;
+        while let Some(i) = bytes
+            .get(at..)
+            .and_then(|b| b.windows(from.len()).position(|w| w == from))
+        {
+            let start = at + i;
+            let end = start + from.len();
+            if let Some(slot) = bytes.get_mut(start..end) {
+                slot.copy_from_slice(to);
+            }
+            at = end;
+        }
+    }
+}
+
+fn codesign(file: &Path) {
+    if cfg!(target_os = "macos") {
+        let signed = run(
+            "codesign",
+            &["-f", "-s", "-", file.to_str().expect("utf-8")],
+        );
+        assert!(signed.status.success(), "{signed:?}");
     }
 }
 
@@ -989,4 +1000,47 @@ fn a_release_above_a_recent_clients_protocol_is_deferred_naming_it_until_forced(
         "{forced:?}"
     );
     assert_eq!(host.version(), format!("shed {to} ({})", host.main));
+}
+
+#[test]
+fn stamping_updates_version_when_build_starts_and_ends_with_digits() {
+    let pin = newer(1);
+    let mut rodata =
+        format!("tag_name5f43bb6{VERSION}build{VERSION}5f43bb6.{VERSION}.unknown").into_bytes();
+    stamp(&mut rodata, (VERSION, &pin), ("5f43bb6", "1a2b3c4"));
+    assert_eq!(
+        String::from_utf8(rodata).expect("utf-8"),
+        format!("tag_name1a2b3c4{pin}build{pin}1a2b3c4.{pin}.unknown")
+    );
+
+    let mut host = Host::new("update-digit-build");
+    let mut bytes = std::fs::read(SHED).expect("the binary");
+    let digit_build = if BUILD == "5f43bb6" {
+        "6b34f57"
+    } else {
+        "5f43bb6"
+    };
+    stamp(&mut bytes, (VERSION, VERSION), (BUILD, digit_build));
+    stamp(&mut bytes, (VERSION, &pin), (digit_build, &host.main));
+    let stamped = host.dir.join(format!("stamped-{pin}"));
+    std::fs::write(&stamped, bytes).expect("stamped copy");
+    codesign(&stamped);
+    host.release(&format!("v{pin}"), &stamped, None);
+    let config = format!("[update]\npin = \"{pin}\"\n");
+    std::fs::write(host.dir.join("config.toml"), config).expect("config");
+
+    let out = host.shed(&["self-update"]);
+    assert!(out.status.success(), "{out:?}");
+    host.serve();
+    assert_eq!(
+        Conn::connect(&host.socket())
+            .expect("serve")
+            .server()
+            .version,
+        pin
+    );
+    let again = host.shed(&["self-update"]);
+    assert!(again.status.success(), "{again:?}");
+    let held = format!("up to date on {pin} ({}), pinned to {pin}", host.main);
+    assert!(says(&again).contains(&held), "{again:?}");
 }

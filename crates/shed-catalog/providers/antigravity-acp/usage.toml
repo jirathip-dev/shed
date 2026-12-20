@@ -1,7 +1,7 @@
-# The usage: Cloud Code's `fetchAvailableModels` (no model call), the call agy itself makes for its quota,
-# with the account's own sign-in (acp_token.json's refresh token and project). Each model has a quota with
-# the fraction left and its reset; the fullest model is the account's one window. curl reads the token and
-# the secrets from its stdin, never its arguments. No readable usage prints `usage: <why>` for the LINE.
+# The usage: Cloud Code's `retrieveUserQuotaSummary` (no model call), with the account's own sign-in
+# (acp_token.json's refresh token and project). Across model groups, each canonical window (`5h`, `7d`,
+# `30d`) reports its fullest bucket's used percentage and reset time. curl reads the token and secrets from
+# its stdin, never its arguments. No readable usage prints `usage: <why>` for the LINE.
 [usage]
 command = '''
 t="${GEMINI_HOME:-$HOME/.gemini}/antigravity-acp/acp_token.json"
@@ -21,33 +21,60 @@ case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
 ua="antigravity/acp/1.5.2 (aidev_client; os_type=$os; arch=$arch; host_path=shed/0; proxy_client=antigravity/sdk)"
 printf 'header = "Authorization: Bearer %s"\n' "$a" |
   curl -sS --max-time 30 --config - -H 'Content-Type: application/json' -H "User-Agent: $ua" -d "{\"project\":\"$p\"}" \
-    https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels 2>/dev/null |
+    https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary 2>/dev/null |
   awk '
 { s = s $0 }
 END {
-  best = -1
-  if (match(s, /"status" *: *"[A-Z_]+"/)) { e = substr(s, RSTART, RLENGTH); sub(/.*: *"/, "", e); sub(/"$/, "", e) }
-  while (match(s, /[{][^{}]*"resetTime"[^{}]*[}]/)) {
+  if (match(s, /"status" *: *"[A-Z_]+"/)) { e = substr(s, RSTART, RLENGTH); sub(/^[^:]*: *"/, "", e); sub(/"$/, "", e) }
+  while (match(s, /[{][^{}]*[}]/)) {
     o = substr(s, RSTART, RLENGTH)
     s = substr(s, RSTART + RLENGTH)
+    if (o ~ /"disabled" *: *true/) continue
+    w = ""; b = ""; d = ""
+    if (match(o, /"window" *: *"[^"]*"/)) { w = substr(o, RSTART, RLENGTH); sub(/^[^:]*: *"/, "", w); sub(/"$/, "", w) }
+    if (match(o, /"bucketId" *: *"[^"]*"/)) { b = substr(o, RSTART, RLENGTH); sub(/^[^:]*: *"/, "", b); sub(/"$/, "", b) }
+    if (match(o, /"displayName" *: *"[^"]*"/)) { d = substr(o, RSTART, RLENGTH); sub(/^[^:]*: *"/, "", d); sub(/"$/, "", d) }
+    id = ""
+    if (w == "5h" || w == "five_hour" || b ~ /-5h$/ || d ~ /Five Hour/) id = "5h"
+    else if (w == "weekly" || w == "7d" || w == "seven_day" || b ~ /-(weekly|7d)$/ || d ~ /Weekly/) id = "7d"
+    else if (w == "monthly" || w == "30d" || b ~ /-(monthly|30d)$/ || d ~ /Monthly/) id = "30d"
+    if (id == "") continue
     f = 0
     if (match(o, /"remainingFraction" *: *[0-9.eE+-]+/)) { f = substr(o, RSTART, RLENGTH); sub(/.*: */, "", f); f += 0 }
     u = int(100 - f * 100 + 0.000001)
     if (u < 0) u = 0
+    if (u > 100) u = 100
     r = ""
     if (match(o, /"resetTime" *: *"[^"]*"/)) { r = substr(o, RSTART, RLENGTH); sub(/^[^:]*: *"/, "", r); sub(/"$/, "", r) }
-    if (u > best) { best = u; at = r }
+    if (!(id in best) || u > best[id] || (u == best[id] && at[id] == "" && r != "")) { best[id] = u; at[id] = r }
   }
-  if (best >= 0) printf "quota window: %d%% used, resets %s\n", best, at
-  else if (e != "") print "usage: not read (" e ")"
-  else print "usage: not exposed (no quota in the answer)"
+  n = 0
+  if ("5h" in best) { printf "5h window: %d%% used, resets %s\n", best["5h"], at["5h"]; n++ }
+  if ("7d" in best) { printf "7d window: %d%% used, resets %s\n", best["7d"], at["7d"]; n++ }
+  if ("30d" in best) { printf "30d window: %d%% used, resets %s\n", best["30d"], at["30d"]; n++ }
+  if (n == 0) {
+    if (e != "") print "usage: not read (" e ")"
+    else print "usage: not exposed (no quota in the answer)"
+  }
 }'
 '''
 fresh = 300
 hold = 3600
 
 [[usage.windows]]
-id = "quota"
-line = "quota window:"
+id = "5h"
+line = "5h window:"
+used = "% used"
+resets = "resets "
+
+[[usage.windows]]
+id = "7d"
+line = "7d window:"
+used = "% used"
+resets = "resets "
+
+[[usage.windows]]
+id = "30d"
+line = "30d window:"
 used = "% used"
 resets = "resets "
