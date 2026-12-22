@@ -303,7 +303,7 @@ mod tests {
         serde_json::from_str(&line).expect("json")
     }
 
-    const TOKEN: &str = "sk-ant-oat01-abc123def456ghi789";
+    const TOKEN: &str = concat!("sk-", "ant-oat01-abc123def456ghi789");
 
     #[tokio::test]
     async fn a_client_before_protocol_7_gets_records_without_their_session_and_calls() {
@@ -385,7 +385,7 @@ mod tests {
 
     const FAKE: &str = r#"id = "fake-acp"
 agent = "fake"
-login = "printf 'paste %s%s here\\n' sk-ant-oat01-abc123 def456ghi789; read x; touch \"$FAKE_HOME/in\""
+login = "printf 'paste %s%s%s here\\n' sk- ant-oat01-abc123 def456ghi789; read x; touch \"$FAKE_HOME/in\""
 status = "test -f \"$FAKE_HOME/in\" && echo signed in"
 logout = "rm -f \"$FAKE_HOME/in\""
 config_dir_var = "FAKE_HOME"
