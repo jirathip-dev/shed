@@ -77,15 +77,26 @@ impl Cost {
     }
 
     /// `self` and `cost` added: `"unknown"` once either is unknown or the currencies differ.
+    ///
+    /// A sum of finite amounts that overflows saturates at `f64::MAX` (or `f64::MIN`).
     #[must_use]
     pub fn plus(self, cost: Option<Money>) -> Self {
         match (self, cost) {
             (Self::Known(a), Some(b)) if a.currency == b.currency => Self::Known(Money {
-                amount: a.amount + b.amount,
+                amount: saturating_add(a.amount, b.amount),
                 currency: a.currency,
             }),
             _ => Self::of(None),
         }
+    }
+}
+
+fn saturating_add(a: f64, b: f64) -> f64 {
+    let sum = a + b;
+    if sum.is_infinite() && a.is_finite() && b.is_finite() {
+        f64::MAX.copysign(sum)
+    } else {
+        sum
     }
 }
 
@@ -149,5 +160,48 @@ impl Spend {
             (Some(s), Some(f)) if s.month == f.month && s.tokens != Tokens::default() => Some(s),
             (s, f) => f.or(s),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cost, Money};
+
+    fn usd(amount: f64) -> Money {
+        Money {
+            amount,
+            currency: "USD".to_owned(),
+        }
+    }
+
+    #[test]
+    fn cost_plus_saturates_finite_overflow() {
+        assert_eq!(
+            Cost::of(Some(usd(f64::MAX))).plus(Some(usd(f64::MAX))),
+            Cost::of(Some(usd(f64::MAX)))
+        );
+        assert_eq!(
+            Cost::of(Some(usd(f64::MIN))).plus(Some(usd(f64::MIN))),
+            Cost::of(Some(usd(f64::MIN)))
+        );
+        assert_eq!(
+            Cost::of(Some(usd(1.5))).plus(Some(usd(2.0))),
+            Cost::of(Some(usd(3.5)))
+        );
+    }
+
+    #[test]
+    fn cost_plus_keeps_infinite_inputs_and_rejects_mixed_currencies() {
+        assert_eq!(
+            Cost::of(Some(usd(f64::INFINITY))).plus(Some(usd(1.0))),
+            Cost::of(Some(usd(f64::INFINITY)))
+        );
+        assert_eq!(
+            Cost::of(Some(usd(1.0))).plus(Some(Money {
+                amount: 1.0,
+                currency: "EUR".to_owned(),
+            })),
+            Cost::of(None)
+        );
     }
 }

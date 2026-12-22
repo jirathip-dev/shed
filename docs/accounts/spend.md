@@ -16,6 +16,8 @@ output = 1.10
 ```
 
 With neither, the tokens still count and the month's `cost` is `"unknown"` (also when two currencies meet).
+Two costs add only when their `currency` matches; a sum of finite `amount`s too large for a number stops at the
+largest finite one (or the most negative) instead of becoming infinite.
 
 Many agents report no tokens (no `[quota]`, and ACP's `usage_update` carries none). For a month whose lanes
 reported none, the cost is the balance's drops instead: each balance reading lower than the one before (same
