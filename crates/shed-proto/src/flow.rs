@@ -351,3 +351,342 @@ fn step<T: Table>(row: &'static Row<T>, from: T::State, to: T::State) -> Step<T>
         unexpected: act == Do::Never,
     }
 }
+
+#[cfg(kani)]
+mod laws {
+    use super::*;
+
+    fn next_of<T: Table>(state: T::State, fact: T::Fact) -> (T::State, &'static Row<T>) {
+        let row = T::row(state, fact);
+        (row.next.unwrap_or(state), row)
+    }
+
+    #[kani::proof]
+    fn terminal_flow_safety_and_authority() {
+        use terminal::{Action, Fact, State, Terminal as T};
+        let states = [
+            State::Free,
+            State::Starting,
+            State::Running,
+            State::Asleep,
+            State::Done,
+            State::Exited,
+            State::Gone,
+        ];
+        let s = states[kani::any_where(|i: &usize| *i < states.len())];
+        let f = T::FACTS[kani::any_where(|i: &usize| *i < T::FACTS.len())];
+        let (to, row) = next_of::<T>(s, f);
+        let live = matches!(
+            s,
+            State::Starting | State::Running | State::Asleep | State::Done
+        );
+        let gone = matches!(s, State::Exited | State::Gone);
+        if let Do::Act(a) = row.act {
+            let allowed = match a {
+                Action::Start => s == State::Free && matches!(f, Fact::Run | Fact::Replace),
+                Action::Restart => gone && f == Fact::Replace,
+                Action::EndTree => live && matches!(f, Fact::Exit | Fact::Lost | Fact::Kill),
+                Action::Wake => s == State::Asleep && f == Fact::Input,
+                Action::Pass => live && s != State::Asleep && f == Fact::Input,
+                Action::Clear => {
+                    (gone && f == Fact::Rm) || (s == State::Gone && f == Fact::Expired)
+                }
+            };
+            assert!(allowed);
+        }
+        match s {
+            State::Free => match f {
+                Fact::Run | Fact::Replace => {
+                    assert!(to == State::Starting && row.act == Do::Act(Action::Start));
+                    assert!(matches!(row.clock.map(|c| c.within), Some(Within::Secs(_))));
+                }
+                Fact::Input | Fact::Kill | Fact::Rm => {
+                    assert!(to == s && row.act == Do::Refuse(ErrorCode::NoSuchTerminal));
+                }
+                _ => assert!(to == s && row.act == Do::Never),
+            },
+            _ if live => {
+                assert!(to != State::Free && to != State::Gone);
+                match f {
+                    Fact::Run | Fact::Replace => {
+                        assert!(to == s && row.act == Do::Refuse(ErrorCode::NameTaken));
+                    }
+                    Fact::Rm => {
+                        assert!(to == s && row.act == Do::Refuse(ErrorCode::StillRunning));
+                    }
+                    Fact::Exit | Fact::Lost => {
+                        assert!(to == State::Exited && row.act == Do::Act(Action::EndTree));
+                        assert!(matches!(row.clock.map(|c| c.within), Some(Within::Secs(_))));
+                    }
+                    Fact::Kill => {
+                        assert!(to == s && row.act == Do::Act(Action::EndTree));
+                    }
+                    Fact::Empty | Fact::Expired => assert!(to == s && row.act == Do::Never),
+                    Fact::Input => match s {
+                        State::Asleep => {
+                            assert!(to == State::Starting && row.act == Do::Act(Action::Wake));
+                        }
+                        State::Done => {
+                            assert!(to == State::Running && row.act == Do::Act(Action::Pass));
+                        }
+                        _ => assert!(to == s && row.act == Do::Act(Action::Pass)),
+                    },
+                    Fact::Ready | Fact::Working | Fact::Done | Fact::Slept | Fact::GaveUp => {
+                        assert!(matches!(row.act, Do::Nothing | Do::Never));
+                    }
+                }
+            }
+            State::Exited | State::Gone => match f {
+                Fact::Input => {
+                    assert!(to == s && row.act == Do::Refuse(ErrorCode::NoSuchTerminal));
+                }
+                Fact::Run => assert!(to == s && row.act == Do::Refuse(ErrorCode::NameTaken)),
+                Fact::Replace => {
+                    assert!(to == State::Starting && row.act == Do::Act(Action::Restart));
+                }
+                Fact::Rm => assert!(to == State::Free && row.act == Do::Act(Action::Clear)),
+                Fact::Exit | Fact::Lost => assert!(to == s && row.act == Do::Never),
+                Fact::Empty if s == State::Exited => {
+                    assert!(to == State::Gone && row.act == Do::Nothing);
+                }
+                Fact::Expired if s == State::Gone => {
+                    assert!(to == State::Free && row.act == Do::Act(Action::Clear));
+                }
+                _ => assert!(to == s && matches!(row.act, Do::Nothing | Do::Never)),
+            },
+            _ => unreachable!(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn key_flow_non_resurrection_and_unknown_safety() {
+        use key::{Action, Fact, Key as T, State};
+        let states = [State::Issued, State::InUse, State::Ended];
+        let s = states[kani::any_where(|i: &usize| *i < states.len())];
+        let f = T::FACTS[kani::any_where(|i: &usize| *i < T::FACTS.len())];
+        let (to, row) = next_of::<T>(s, f);
+        match s {
+            State::Issued => match f {
+                Fact::Started | Fact::Alive => assert!(to == State::InUse),
+                Fact::Refused | Fact::Gone | Fact::Revoke => assert!(to == State::Ended),
+                Fact::Unknown => {
+                    assert!(to == State::Issued && row.act == Do::Act(Action::Find));
+                }
+                Fact::GaveUp => assert!(to == State::Issued),
+            },
+            State::InUse => match f {
+                Fact::Gone | Fact::Revoke => assert!(to == State::Ended),
+                Fact::Started | Fact::Alive | Fact::Unknown => {
+                    assert!(to == State::InUse && row.act == Do::Nothing);
+                }
+                Fact::Refused | Fact::GaveUp => {
+                    assert!(to == State::InUse && row.act == Do::Never);
+                }
+            },
+            State::Ended => {
+                assert!(to == State::Ended && matches!(row.act, Do::Nothing | Do::Never));
+            }
+        }
+        let mut cur = State::Ended;
+        for _ in 0..4 {
+            let step_fact = T::FACTS[kani::any_where(|i: &usize| *i < T::FACTS.len())];
+            let (next, r) = next_of::<T>(cur, step_fact);
+            assert!(next == State::Ended && matches!(r.act, Do::Nothing | Do::Never));
+            cur = next;
+        }
+    }
+
+    #[kani::proof]
+    fn link_flow_recovery_and_dialing() {
+        use link::{Action, Fact, Link as T, State};
+        let states = [
+            State::Down,
+            State::Reconnecting,
+            State::Up,
+            State::Slow,
+            State::Hung,
+        ];
+        let s = states[kani::any_where(|i: &usize| *i < states.len())];
+        let f = T::FACTS[kani::any_where(|i: &usize| *i < T::FACTS.len())];
+        let (to, row) = next_of::<T>(s, f);
+        match s {
+            State::Down => match f {
+                Fact::Dialed => assert!(to == State::Up && row.act == Do::Act(Action::Learn)),
+                Fact::DialFailed | Fact::Refused => {
+                    assert!(to == State::Down && row.act == Do::Act(Action::Dial));
+                    assert!(matches!(
+                        row.clock.map(|c| c.within),
+                        Some(Within::Every(60))
+                    ));
+                }
+                _ => assert!(to == State::Down && row.act == Do::Never),
+            },
+            State::Reconnecting => match f {
+                Fact::Dialed => assert!(to == State::Up && row.act == Do::Act(Action::Learn)),
+                Fact::Refused | Fact::GaveUp => {
+                    assert!(to == State::Down && row.act == Do::Act(Action::Dial));
+                    assert!(matches!(
+                        row.clock.map(|c| c.within),
+                        Some(Within::Every(60))
+                    ));
+                }
+                _ => assert!(to == State::Reconnecting && row.act == Do::Nothing),
+            },
+            State::Up | State::Slow => match f {
+                Fact::Silent => {
+                    assert!(to == State::Hung && row.act == Do::Act(Action::Cut));
+                    assert!(matches!(row.clock.map(|c| c.within), Some(Within::Secs(_))));
+                }
+                Fact::Closed => {
+                    assert!(to == State::Reconnecting && row.act == Do::Act(Action::Dial));
+                    assert!(matches!(row.clock.map(|c| c.within), Some(Within::Secs(_))));
+                }
+                Fact::CallLate => assert!(to == State::Slow && row.act == Do::Act(Action::Fresh)),
+                Fact::Late if s == State::Up => assert!(to == State::Slow),
+                Fact::Steady if s == State::Slow => assert!(to == State::Up),
+                Fact::Dialed | Fact::DialFailed | Fact::Refused | Fact::GaveUp => {
+                    assert!(to == s && row.act == Do::Never);
+                }
+                _ => assert!(to == s && row.act == Do::Nothing),
+            },
+            State::Hung => match f {
+                Fact::Closed | Fact::GaveUp => {
+                    assert!(to == State::Reconnecting && row.act == Do::Act(Action::Dial));
+                    assert!(matches!(row.clock.map(|c| c.within), Some(Within::Secs(_))));
+                }
+                Fact::Dialed | Fact::DialFailed | Fact::Refused => {
+                    assert!(to == State::Hung && row.act == Do::Never);
+                }
+                _ => assert!(to == State::Hung && row.act == Do::Nothing),
+            },
+        }
+    }
+
+    #[kani::proof]
+    fn machine_flow_key_hold_and_removal() {
+        use machine::{Action, Fact, Machine as T, State};
+        let states = [
+            State::Removed,
+            State::Added,
+            State::Up,
+            State::Offline,
+            State::Draining,
+            State::KeyChanged,
+        ];
+        let s = states[kani::any_where(|i: &usize| *i < states.len())];
+        let f = T::FACTS[kani::any_where(|i: &usize| *i < T::FACTS.len())];
+        let (to, row) = next_of::<T>(s, f);
+        match s {
+            State::Removed => match f {
+                Fact::Add | Fact::Change | Fact::Listed => {
+                    assert!(to == State::Added && row.act == Do::Act(Action::Link));
+                }
+                Fact::Rm | Fact::Unlisted => {
+                    assert!(to == State::Removed && row.act == Do::Nothing)
+                }
+                _ => assert!(to == State::Removed && row.act == Do::Never),
+            },
+            State::KeyChanged => match f {
+                Fact::Change => assert!(to == State::Added && row.act == Do::Act(Action::Relink)),
+                Fact::Rm | Fact::Unlisted => {
+                    assert!(to == State::Removed && row.act == Do::Act(Action::Unlink));
+                }
+                Fact::GaveUp => assert!(to == State::KeyChanged && row.act == Do::Never),
+                _ => assert!(to == State::KeyChanged && row.act == Do::Nothing),
+            },
+            _ => match f {
+                Fact::Rm | Fact::Unlisted => {
+                    assert!(to == State::Removed && row.act == Do::Act(Action::Unlink));
+                }
+                Fact::Change => assert!(to == State::Added && row.act == Do::Act(Action::Relink)),
+                Fact::KeyMismatch => {
+                    assert!(to == State::KeyChanged && row.act == Do::Act(Action::Hold));
+                }
+                Fact::Add | Fact::Listed => assert!(to == s && row.act == Do::Nothing),
+                Fact::LinkDown if matches!(s, State::Added | State::Up | State::Draining) => {
+                    assert!(to == State::Offline);
+                }
+                Fact::LinkUp if matches!(s, State::Added | State::Offline) => {
+                    assert!(to == State::Up);
+                }
+                Fact::Draining if s == State::Up => assert!(to == State::Draining),
+                Fact::Serving if s == State::Draining => assert!(to == State::Up),
+                _ => {}
+            },
+        }
+    }
+
+    #[kani::proof]
+    fn account_flow_limit_and_signout() {
+        use account::{Account as T, Action, Fact, State};
+        let states = [
+            State::SignedOut,
+            State::SignedIn,
+            State::AtLimit,
+            State::Switched,
+        ];
+        let s = states[kani::any_where(|i: &usize| *i < states.len())];
+        let f = T::FACTS[kani::any_where(|i: &usize| *i < T::FACTS.len())];
+        let (to, row) = next_of::<T>(s, f);
+        let switch = s == State::SignedIn && f == Fact::Limited;
+        assert_eq!(row.act == Do::Act(Action::Switch), switch);
+        assert!(switch || matches!(row.act, Do::Nothing | Do::Never));
+        match s {
+            State::SignedOut => match f {
+                Fact::In => assert!(to == State::SignedIn && row.act == Do::Nothing),
+                Fact::GaveUp => assert!(to == State::SignedOut && row.act == Do::Never),
+                _ => assert!(to == State::SignedOut && row.act == Do::Nothing),
+            },
+            _ if f == Fact::Out => {
+                assert!(to == State::SignedOut && row.act == Do::Nothing);
+                assert!(matches!(row.clock.map(|c| c.within), Some(Within::Rest)));
+            }
+            State::SignedIn => match f {
+                Fact::Limited => {
+                    assert!(to == State::AtLimit && row.act == Do::Act(Action::Switch));
+                    assert!(matches!(row.clock.map(|c| c.within), Some(Within::Secs(_))));
+                }
+                Fact::GaveUp => assert!(to == State::SignedIn && row.act == Do::Never),
+                _ => assert!(to == State::SignedIn && row.act == Do::Nothing),
+            },
+            State::AtLimit => match f {
+                Fact::Moved => assert!(to == State::Switched && row.act == Do::Nothing),
+                Fact::Reset => assert!(to == State::SignedIn && row.act == Do::Nothing),
+                Fact::GaveUp => {
+                    assert!(to == State::AtLimit && row.act == Do::Nothing);
+                    assert!(matches!(row.clock.map(|c| c.within), Some(Within::Rest)));
+                }
+                _ => assert!(to == State::AtLimit && row.act == Do::Nothing),
+            },
+            State::Switched => match f {
+                Fact::Reset => assert!(to == State::SignedIn && row.act == Do::Nothing),
+                Fact::GaveUp => assert!(to == State::Switched && row.act == Do::Never),
+                _ => assert!(to == State::Switched && row.act == Do::Nothing),
+            },
+        }
+    }
+
+    #[kani::proof]
+    fn drain_flow_idempotency_and_rest() {
+        use drain::{Action, Drain as T, Fact, State};
+        let states = [State::Serving, State::Draining];
+        let s = states[kani::any_where(|i: &usize| *i < states.len())];
+        let f = T::FACTS[kani::any_where(|i: &usize| *i < T::FACTS.len())];
+        let (to, row) = next_of::<T>(s, f);
+        match (s, f) {
+            (State::Serving, Fact::Drain) => {
+                assert!(to == State::Draining && row.act == Do::Act(Action::EndSpares));
+                assert!(matches!(row.clock.map(|c| c.within), Some(Within::Rest)));
+            }
+            (State::Draining, Fact::Lift) => {
+                assert!(to == State::Serving && row.act == Do::Nothing);
+                assert!(matches!(row.clock.map(|c| c.within), Some(Within::Rest)));
+            }
+            (State::Serving, Fact::Lift) | (State::Draining, Fact::Drain) => {
+                assert!(to == s && row.act == Do::Nothing);
+            }
+            (_, Fact::GaveUp) => assert!(to == s && row.act == Do::Never),
+        }
+    }
+}

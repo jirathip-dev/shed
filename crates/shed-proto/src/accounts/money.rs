@@ -163,6 +163,109 @@ impl Spend {
     }
 }
 
+#[cfg(kani)]
+mod laws {
+    use super::*;
+
+    fn currency(usd: bool) -> String {
+        if usd { "USD" } else { "EUR" }.to_owned()
+    }
+
+    fn month(idx: u8) -> String {
+        match idx % 4 {
+            0 => "2026-10",
+            1 => "2026-11",
+            2 => "2026-12",
+            _ => "2027-01",
+        }
+        .to_owned()
+    }
+
+    fn any_money() -> Money {
+        Money {
+            amount: kani::any_where(|x: &f64| x.is_finite()),
+            currency: currency(kani::any()),
+        }
+    }
+
+    fn any_tokens() -> Tokens {
+        Tokens {
+            input: kani::any(),
+            cache_read: kani::any(),
+            cache_write: kani::any(),
+            output: kani::any(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn cost_and_spend_preserve_currency_and_month_order() {
+        let a: Option<Money> = kani::any::<bool>().then(any_money);
+        let b: Option<Money> = kani::any::<bool>().then(any_money);
+        let sum = Cost::of(a.clone()).plus(b.clone());
+        match (&a, &b) {
+            (Some(ma), Some(mb)) if ma.currency == mb.currency => match &sum {
+                Cost::Known(m) => {
+                    let (x, y, z) = (ma.amount, mb.amount, m.amount);
+                    assert_eq!(m.currency, ma.currency);
+                    let raw = x + y;
+                    let capped = if raw.is_finite() {
+                        raw
+                    } else {
+                        f64::MAX.copysign(raw)
+                    };
+                    assert!(z.is_finite());
+                    assert_eq!(z.to_bits(), capped.to_bits());
+                    if x >= 0.0 && y >= 0.0 {
+                        assert!(z >= x && z >= y);
+                    }
+                }
+                Cost::Unknown(_) => panic!("matching currencies stay known"),
+            },
+            _ => assert!(matches!(sum, Cost::Unknown(_))),
+        }
+        let m1 = month(kani::any());
+        let m2 = month(kani::any());
+        let (t1, t2) = (any_tokens(), any_tokens());
+        let src = if kani::any() {
+            SpendSource::Usage
+        } else {
+            SpendSource::Balance
+        };
+        let s1 = Spend::new(&m1, t1, a.clone(), src);
+        let s2 = s1.clone().plus(&m2, t2, b.clone());
+        assert_eq!(s2.month, m2);
+        assert_eq!(s2.source, src);
+        if m1 == m2 {
+            assert_eq!(s2.tokens, t1.plus(t2));
+            assert_eq!(s2.cost, sum);
+        } else {
+            assert_eq!(s2.tokens, t2);
+            assert_eq!(s2.cost, Cost::of(b.clone()));
+        }
+        let fell = Spend::new(&m2, Tokens::default(), b, SpendSource::Balance);
+        let chosen = Spend::of_month(Some(s1.clone()), Some(fell.clone()));
+        if m1 > m2 || (m1 == m2 && t1 != Tokens::default()) {
+            assert_eq!(chosen, Some(s1));
+        } else {
+            assert_eq!(chosen, Some(fell));
+        }
+        assert_eq!(Spend::of_month(None, None), None);
+        let usd = |amount| {
+            Some(Money {
+                amount,
+                currency: currency(true),
+            })
+        };
+        let near = Cost::of(usd(1.0)).plus(usd(f64::MAX));
+        assert_eq!(near, Cost::of(usd(f64::MAX)));
+        let over = Cost::of(usd(f64::MAX)).plus(usd(f64::MAX));
+        assert_eq!(over, Cost::of(usd(f64::MAX)));
+        let under = Cost::of(usd(f64::MIN)).plus(usd(f64::MIN));
+        assert_eq!(under, Cost::of(usd(f64::MIN)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Cost, Money};

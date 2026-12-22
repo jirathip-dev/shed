@@ -188,3 +188,34 @@ pub struct TokenInfo {
     #[serde(default)]
     pub rejected: bool,
 }
+
+#[cfg(kani)]
+mod laws {
+    use super::{DAY, EndPhase};
+
+    fn rank(p: EndPhase) -> u8 {
+        match p {
+            EndPhase::Ends => 0,
+            EndPhase::Ending => 1,
+            EndPhase::Ended => 2,
+        }
+    }
+
+    #[kani::proof]
+    fn end_phase_partitions_and_is_monotonic() {
+        let (day, now, t2, d2): (u64, u64, u64, u64) =
+            (kani::any(), kani::any(), kani::any(), kani::any());
+        let p = EndPhase::of(day, now);
+        match p {
+            EndPhase::Ended => assert!(now >= day),
+            EndPhase::Ending => assert!(now < day && day - now <= DAY),
+            EndPhase::Ends => assert!(now < day && day - now > DAY),
+        }
+        if now <= t2 {
+            assert!(rank(p) <= rank(EndPhase::of(day, t2)));
+        }
+        if day <= d2 {
+            assert!(rank(EndPhase::of(d2, now)) <= rank(p));
+        }
+    }
+}

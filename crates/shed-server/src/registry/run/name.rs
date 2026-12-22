@@ -70,3 +70,35 @@ impl Registry {
         Some(entry.view())
     }
 }
+
+#[cfg(kani)]
+mod laws {
+    use super::valid_name;
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn valid_terminal_name_is_non_empty_and_ascii_safe() {
+        assert!(!valid_name(""));
+        let raw: [u8; 3] = kani::any();
+        let len: usize = kani::any_where(|n| *n <= 3);
+        let Ok(name) = std::str::from_utf8(&raw[..len]) else {
+            return;
+        };
+        let expected = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        assert_eq!(valid_name(name), expected);
+        if valid_name(name) {
+            assert!(!name.is_empty());
+            assert!(name.bytes().all(|b| {
+                b.is_ascii()
+                    && b != b'/'
+                    && b != b'\\'
+                    && b != 0
+                    && !b.is_ascii_whitespace()
+                    && !b.is_ascii_control()
+            }));
+        }
+    }
+}

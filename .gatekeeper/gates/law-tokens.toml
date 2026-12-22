@@ -1,0 +1,9 @@
+about = "Kani proof: Tokens::plus forms a commutative, associative, monotonic monoid with Tokens::default() as identity and total_input saturates monotonically"
+fix = "fix Tokens::plus or Tokens::total_input in crates/shed-proto/src/acp/usage.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-proto --lib --exact --harness acp::usage::laws::tokens_plus_is_commutative_associative_and_monotonic"
+setup = ["rust"]
+paths = ["crates/shed-proto/src/acp/usage.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-proto/src/acp/usage.rs"]

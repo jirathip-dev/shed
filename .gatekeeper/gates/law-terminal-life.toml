@@ -1,0 +1,9 @@
+about = "Kani proof: registry::life::live partitions Life into live vs Free/Exited/Gone states and report_fact emits Done, Slept, or Working only when reported state changes"
+fix = "fix live or report_fact in crates/shed-server/src/registry/life.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-server --lib --exact --harness registry::life::laws::live_partitions_life_and_report_fact_tracks_state_changes"
+setup = ["rust"]
+paths = ["crates/shed-server/src/registry/life.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-server/src/registry/life.rs"]

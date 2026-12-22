@@ -1,0 +1,9 @@
+about = "Kani proof: cost_plus saturates same-currency sums and rejects mixed currencies, and Spend::merge preserves currency separation and descending month order"
+fix = "fix cost_plus or Spend::merge in crates/shed-proto/src/accounts/money.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-proto --lib --exact --harness accounts::money::laws::cost_and_spend_preserve_currency_and_month_order"
+setup = ["rust"]
+paths = ["crates/shed-proto/src/accounts/money.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-proto/src/accounts/money.rs"]

@@ -1,0 +1,9 @@
+about = "Kani proof: Version defines a strict total order that agrees with equality and ignores trailing zero components"
+fix = "fix Version comparison in crates/shed-tools/src/version.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-tools --lib --exact --harness version::laws::version_is_a_strict_total_order_ignoring_trailing_zeros"
+setup = ["rust"]
+paths = ["crates/shed-tools/src/version.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-tools/src/version.rs"]

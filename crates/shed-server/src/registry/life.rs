@@ -443,3 +443,50 @@ mod tests {
         assert_eq!(reg.get("left").unwrap().flow.state, Life::Gone);
     }
 }
+
+#[cfg(kani)]
+mod laws {
+    use super::{live, report_fact};
+    use shed_proto::flow::Life;
+    use shed_proto::flow::terminal::Fact;
+
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn live_partitions_life_and_report_fact_tracks_state_changes() {
+        let all = [
+            Life::Free,
+            Life::Starting,
+            Life::Running,
+            Life::Asleep,
+            Life::Done,
+            Life::Exited,
+            Life::Gone,
+        ];
+        let state = all[kani::any_where(|i: &usize| *i < 7)];
+        let is_live = live(state);
+        assert_eq!(
+            is_live,
+            !matches!(state, Life::Free | Life::Exited | Life::Gone)
+        );
+        let choices: [Option<&str>; 5] = [
+            None,
+            Some("done"),
+            Some("hibernated"),
+            Some("working"),
+            Some("clear"),
+        ];
+        let was = choices[kani::any_where(|i: &usize| *i < 5)];
+        let now = choices[kani::any_where(|i: &usize| *i < 5)];
+        let fact = report_fact(was, now);
+        if was == now {
+            assert_eq!(fact, None);
+        } else {
+            let expected = match now {
+                Some("done") => Fact::Done,
+                Some("hibernated") => Fact::Slept,
+                _ => Fact::Working,
+            };
+            assert_eq!(fact, Some(expected));
+        }
+    }
+}

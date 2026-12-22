@@ -1,0 +1,15 @@
+about = "Kani proof: the account statechart returns to SignedOut at rest on Out, switches only from SignedIn on Limited, resets AtLimit and Switched to SignedIn, and closes every cell"
+fix = "fix crates/shed-proto/flows/account.md or crates/shed-proto/src/flow.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-proto --lib --exact --harness flow::laws::account_flow_limit_and_signout"
+setup = ["rust"]
+paths = [
+    "crates/shed-proto/flows/account.md",
+    "crates/shed-proto/build/flows.rs",
+    "crates/shed-proto/src/flow.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-proto/flows/account.md", "crates/shed-proto/src/flow.rs"]

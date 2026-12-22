@@ -112,4 +112,44 @@ mod laws {
             }
         }
     }
+
+    fn any_tokens() -> Tokens {
+        Tokens {
+            input: kani::any(),
+            cache_read: kani::any(),
+            cache_write: kani::any(),
+            output: kani::any(),
+        }
+    }
+
+    fn total_input(t: Tokens) -> u64 {
+        t.input
+            .saturating_add(t.cache_read)
+            .saturating_add(t.cache_write)
+    }
+
+    #[kani::proof]
+    fn tokens_plus_is_commutative_associative_and_monotonic() {
+        let (a, b, c) = (any_tokens(), any_tokens(), any_tokens());
+        let zero = Tokens::default();
+        assert_eq!(a.plus(zero), a);
+        assert_eq!(zero.plus(a), a);
+        assert_eq!(a.plus(b), b.plus(a));
+        assert_eq!(a.plus(b).plus(c), a.plus(b.plus(c)));
+        let ab = a.plus(b);
+        assert!(ab.input >= a.input && ab.input >= b.input);
+        assert!(ab.cache_read >= a.cache_read && ab.cache_read >= b.cache_read);
+        assert!(ab.cache_write >= a.cache_write && ab.cache_write >= b.cache_write);
+        assert!(ab.output >= a.output && ab.output >= b.output);
+        let share = a.cache_share();
+        let any_in = a.input > 0 || a.cache_read > 0 || a.cache_write > 0;
+        assert_eq!(share.is_some(), any_in);
+        if let Some(pct) = share {
+            assert!(pct <= 100);
+        }
+        let (ta, tb, tab) = (total_input(a), total_input(b), total_input(ab));
+        assert!(tab >= ta && tab >= tb);
+        assert_eq!(tab == 0, ta == 0 && tb == 0);
+        assert_eq!(ab.cache_share().is_some(), tab > 0);
+    }
 }

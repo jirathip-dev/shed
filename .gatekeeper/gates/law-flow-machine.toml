@@ -1,0 +1,15 @@
+about = "Kani proof: the machine statechart holds KeyChanged until Change or removal, unlinks on Rm or Unlisted from every active state, and closes every cell"
+fix = "fix crates/shed-proto/flows/machine.md or crates/shed-proto/src/flow.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-proto --lib --exact --harness flow::laws::machine_flow_key_hold_and_removal"
+setup = ["rust"]
+paths = [
+    "crates/shed-proto/flows/machine.md",
+    "crates/shed-proto/build/flows.rs",
+    "crates/shed-proto/src/flow.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-proto/flows/machine.md", "crates/shed-proto/src/flow.rs"]

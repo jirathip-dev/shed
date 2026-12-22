@@ -1,0 +1,15 @@
+about = "Kani proof: the drain statechart ends spares only on Serving to Draining, rests on both transitions, is idempotent on repeated Drain or Lift, and closes every cell"
+fix = "fix crates/shed-proto/flows/drain.md or crates/shed-proto/src/flow.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-proto --lib --exact --harness flow::laws::drain_flow_idempotency_and_rest"
+setup = ["rust"]
+paths = [
+    "crates/shed-proto/flows/drain.md",
+    "crates/shed-proto/build/flows.rs",
+    "crates/shed-proto/src/flow.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-proto/flows/drain.md", "crates/shed-proto/src/flow.rs"]

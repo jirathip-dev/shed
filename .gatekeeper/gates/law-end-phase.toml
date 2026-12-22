@@ -1,0 +1,9 @@
+about = "Kani proof: EndPhase::at partitions time into Ends, Ending, and Ended around the end day and is monotonic in current time and antitone in end day"
+fix = "fix EndPhase::at in crates/shed-proto/src/accounts/account.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-proto --lib --exact --harness accounts::account::laws::end_phase_partitions_and_is_monotonic"
+setup = ["rust"]
+paths = ["crates/shed-proto/src/accounts/account.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-proto/src/accounts/account.rs"]
