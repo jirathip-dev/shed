@@ -32,7 +32,12 @@ pub(in crate::registry) fn spawn(
     let (ours, theirs) = pair.transpose()?.unzip();
     let term = Terminal::spawn_with(cmd, cwd, env, size, history, theirs.map(Into::into))?;
     if let (Some(ours), Some(order)) = (ours, order) {
-        order.hand(&ours, term.master()?.as_fd())?;
+        let master = term.master()?;
+        let mut mode = rustix::termios::tcgetattr(&master).map_err(std::io::Error::from)?;
+        mode.make_raw();
+        rustix::termios::tcsetattr(&master, rustix::termios::OptionalActions::Now, &mode)
+            .map_err(std::io::Error::from)?;
+        order.hand(&ours, master.as_fd())?;
     }
     term.set_idle_after(idle_after.map(Duration::from_secs));
     Ok(term)
@@ -101,5 +106,60 @@ impl Registry {
             wrap,
             source: Some(source.to_owned()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn first_prompt_arrives_before_bridge_setup() -> Result<(), Box<dyn std::error::Error>> {
+        let cmd = [
+            "sh",
+            "-c",
+            r#"IFS= read -r frame && printf 'received %s' "${#frame}""#,
+        ]
+        .map(String::from);
+        let term = spawn(
+            size(None, None),
+            &cmd,
+            Path::new("/"),
+            None,
+            &History::default(),
+            &[],
+            Some(&Order::default()),
+        )?;
+        let frame = shed_proto::frame(&shed_proto::Input::Prompt("x".repeat(16_384)));
+        let expected = format!("received {}", frame.len() - 1);
+        term.write(frame.as_bytes())?;
+        let deadline = shed_core::clock::now() + Duration::from_secs(5);
+        let wake = term
+            .wait_until(|t| t.screen().contains(&expected), Some(deadline))
+            .await;
+        assert!(
+            matches!(wake, Ok(shed_core::Wake::Matched)),
+            "expected {expected}, got {wake:?}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ordinary_terminals_keep_line_editing() -> Result<(), Box<dyn std::error::Error>> {
+        let term = spawn(
+            size(None, None),
+            &["cat".into()],
+            Path::new("/"),
+            None,
+            &History::default(),
+            &[],
+            None,
+        )?;
+        let mode = rustix::termios::tcgetattr(term.master()?)?;
+        assert!(
+            mode.local_modes
+                .contains(rustix::termios::LocalModes::ICANON)
+        );
+        Ok(())
     }
 }
