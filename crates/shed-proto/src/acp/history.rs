@@ -33,6 +33,12 @@ pub struct SessionRecord {
     /// The transcript's path; filled in by `agents sessions`, not stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<PathBuf>,
+    /// The resolved layered MCP servers and CLIs of this session (refs only, never secret values), reused on `--resume`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<crate::Tools>,
+    /// Whether this session opted out of default MCP servers (`--no-default-mcp`), preserved on `--resume`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_default_mcp: bool,
 }
 
 /// `sessions.ls` params: every filter given must match.

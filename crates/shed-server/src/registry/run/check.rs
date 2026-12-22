@@ -31,6 +31,9 @@ pub(super) fn options(p: &RunParams) -> Result<(), RpcError> {
     if p.tools.is_some() && (p.acp.is_none() || p.warm || !p.mcp_servers.is_empty()) {
         return Err(bad("tools need acp and take no warm or mcp_servers"));
     }
+    if p.no_default_mcp && p.acp.is_none() {
+        return Err(bad("no_default_mcp needs acp"));
+    }
     Ok(())
 }
 

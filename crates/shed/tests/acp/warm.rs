@@ -129,3 +129,49 @@ fn a_warm_spare_is_taken_renamed_and_replaced_within_its_limits_and_hibernates_a
         );
     }
 }
+
+#[test]
+fn a_warm_spare_resolved_with_other_mcp_servers_is_not_taken() {
+    let dir = temp_dir("acp-warm-mcp");
+    let history = dir.join("history.jsonl");
+    let env = [("SHED_WARM_MAX", "1"), ("SHED_WARM_IDLE", "30")];
+    let _server = Server::with_env(&dir, "0.3", &env);
+    ok(&dir, &["mcp", "add", "host-srv", "--", "sh"]);
+    let agent = fake_agent();
+    let start = |name: &str| {
+        let (cwd, label) = (dir.to_str().expect("utf-8"), format!("run={name}"));
+        let run = ["run", "--name", name, "--label", &label, "--cwd", cwd];
+        let cmd = ["--acp", "fake", "--warm", "--", "python3"];
+        let history = history.to_str().expect("utf-8");
+        let fake = [agent.to_str().expect("utf-8"), "--history", history];
+        ok(
+            &dir,
+            &[&run[..], &cmd, &fake, &["--unique", "--mcp-any"]].concat(),
+        );
+    };
+    start("a");
+    let first = spares(&dir);
+    assert_eq!(first.len(), 1, "{first:?}");
+    let (spare, pid) = first[0].clone();
+    let ready = [
+        "wait",
+        &spare,
+        "--output",
+        "ACP session ready",
+        "--timeout",
+        "10",
+    ];
+    ok(&dir, &ready);
+    ok(&dir, &["mcp", "disable", "host-srv"]);
+    start("b");
+    let b: Value = serde_json::from_str(&ok(&dir, &["get", "b"])).expect("JSON");
+    assert_ne!(
+        b["pid"], pid,
+        "b must not take a spare holding host-srv: {b}"
+    );
+    assert_eq!(b["session"].get("mcp_servers"), None, "{b}");
+    assert!(
+        spares(&dir).iter().any(|(n, _)| *n == spare),
+        "the stale spare stays a spare"
+    );
+}

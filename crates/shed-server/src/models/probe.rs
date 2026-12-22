@@ -77,6 +77,7 @@ async fn probe(registry: &Shared, agent: &str, account: &str) -> Result<(), Stri
         acp: Some(agent.to_owned()),
         account: Some(account.to_owned()),
         cwd,
+        no_default_mcp: true,
         ..RunParams::default()
     };
     let started = lock(registry).run(p, SOURCE);

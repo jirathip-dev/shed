@@ -123,6 +123,18 @@ impl Launch {
     }
 }
 
+fn session_record(order: &Order, cwd: &Path) -> shed_proto::SessionRecord {
+    shed_proto::SessionRecord {
+        agent: order.run.acp.clone().unwrap_or_default(),
+        cwd: cwd.to_owned(),
+        labels: order.run.labels.clone(),
+        source: order.source.clone(),
+        tools: order.run.tools.clone(),
+        no_default_mcp: order.run.no_default_mcp,
+        ..shed_proto::SessionRecord::default()
+    }
+}
+
 fn open_tty() -> Option<File> {
     let path = rustix::termios::ttyname(io::stdout(), Vec::new())
         .or_else(|_| rustix::termios::ttyname(io::stdin(), Vec::new()))
@@ -154,13 +166,7 @@ pub(super) fn run(
     let writer = Writer {
         transcript: None,
         state: state.to_owned(),
-        record: shed_proto::SessionRecord {
-            agent: order.run.acp.clone().unwrap_or_default(),
-            cwd: cwd.to_owned(),
-            labels: order.run.labels.clone(),
-            source: order.source.clone(),
-            ..shed_proto::SessionRecord::default()
-        },
+        record: session_record(order, cwd),
         tty,
         reported,
         server: None,

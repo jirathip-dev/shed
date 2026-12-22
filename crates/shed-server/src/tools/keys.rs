@@ -11,7 +11,8 @@ pub(crate) fn resolved(tools: &Tools, name: &str, state: &Path) -> Result<Server
     let mut server = listed
         .cloned()
         .ok_or_else(|| refused(format!("server {name} is not in the terminal's tools")))?;
-    let store = crate::secrets::scoped(state, tools.keys.as_deref())?;
+    let scope = server.keys.as_deref().or(tools.keys.as_deref());
+    let store = crate::secrets::scoped(state, scope)?;
     for (key, value) in server.source.refs_mut() {
         let read = match value {
             Ref::Plain(_) => continue,

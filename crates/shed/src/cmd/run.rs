@@ -50,6 +50,10 @@ pub struct Args {
     mcp: Option<PathBuf>,
     #[arg(long, value_name = "FILE", requires = "acp", conflicts_with_all = ["mcp", "warm"])]
     tools: Option<PathBuf>,
+    #[arg(long, requires = "acp")]
+    no_default_mcp: bool,
+    #[arg(long, requires = "acp", conflicts_with = "no_default_mcp")]
+    trust_project: bool,
     #[arg(long, value_name = "JSON", requires = "acp", value_parser = |s: &str| serde_json::from_str::<Map<String, Value>>(s))]
     meta: Option<Map<String, Value>>,
     #[arg(long, requires = "acp")]
@@ -133,6 +137,8 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         portable_from: args.portable_from,
         mcp_servers,
         tools,
+        no_default_mcp: args.no_default_mcp,
+        trust_project: args.trust_project,
         meta: args.meta,
         no_hibernate: args.no_hibernate,
         warm: args.warm,

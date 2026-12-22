@@ -1,6 +1,8 @@
 mod host;
 mod keys;
 pub mod proxy;
+pub(crate) mod registry;
+pub(crate) mod resolve;
 #[cfg(test)]
 pub(crate) mod tests;
 mod upstream;
@@ -40,7 +42,7 @@ pub(crate) fn plan(tools: &Tools, can: Capabilities, look: &impl Look) -> Planne
         missing: Vec::new(),
     };
     for server in &tools.servers {
-        match via(server, can, look) {
+        match via(server, tools.keys.as_deref(), can, look) {
             Ok(via) => planned.servers.push((server.clone(), via)),
             Err(why) => planned.missing.push(Missing {
                 kind: Kind::Server,
@@ -60,13 +62,19 @@ pub(crate) fn plan(tools: &Tools, can: Capabilities, look: &impl Look) -> Planne
     planned
 }
 
-fn via(server: &Server, can: Capabilities, look: &impl Look) -> Result<Via, Why> {
+fn via(
+    server: &Server,
+    fallback_scope: Option<&str>,
+    can: Capabilities,
+    look: &impl Look,
+) -> Result<Via, Why> {
     if can.mcp == Some(false) {
         return Err(Why::AgentTakesNone);
     }
+    let scope = server.keys.as_deref().or(fallback_scope);
     for key in server.source.refs().values() {
         let (found, key) = match key {
-            Ref::Secret(name) => (look.secret(name), format!("secret:{name}")),
+            Ref::Secret(name) => (look.secret(scope, name), format!("secret:{name}")),
             Ref::Env(name) => (look.env(name), format!("env:{name}")),
             Ref::Plain(_) => continue,
         };

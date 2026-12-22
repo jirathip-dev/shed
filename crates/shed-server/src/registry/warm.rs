@@ -18,8 +18,10 @@ pub(super) fn recipe(p: &RunParams) -> String {
 }
 
 impl Entry {
-    pub(super) fn ready(&self, recipe: &str) -> bool {
-        self.recipe.as_deref() == Some(recipe) && self.info.session.is_some()
+    pub(super) fn ready(&self, recipe: &str, tools: Option<&shed_proto::Tools>) -> bool {
+        self.recipe.as_deref() == Some(recipe)
+            && self.tools.as_ref() == tools
+            && self.info.session.is_some()
     }
 }
 

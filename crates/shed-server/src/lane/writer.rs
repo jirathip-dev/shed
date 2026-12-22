@@ -272,15 +272,29 @@ impl Writer {
         let path = sessions::transcript(&self.state, id);
         let had = (fs::read_to_string(&path).ok()).filter(|_| resumed);
         let known = sessions::read(&self.state, id).filter(|_| resumed);
-        self.record = known.unwrap_or_else(|| SessionRecord {
-            id: id.to_owned(),
-            agent: std::mem::take(&mut self.record.agent),
-            cwd: std::mem::take(&mut self.record.cwd),
-            labels: std::mem::take(&mut self.record.labels),
-            source: self.record.source.take(),
-            updated: shed_core::clock::unix_now(),
-            ..SessionRecord::default()
-        });
+        let (tools, no_default_mcp) = (self.record.tools.take(), self.record.no_default_mcp);
+        self.record = match known {
+            Some(mut record) => {
+                if let Some(tools) = tools {
+                    record.tools = Some(tools);
+                }
+                if no_default_mcp {
+                    record.no_default_mcp = true;
+                }
+                record
+            }
+            None => SessionRecord {
+                id: id.to_owned(),
+                agent: std::mem::take(&mut self.record.agent),
+                cwd: std::mem::take(&mut self.record.cwd),
+                labels: std::mem::take(&mut self.record.labels),
+                source: self.record.source.take(),
+                tools,
+                no_default_mcp,
+                updated: shed_core::clock::unix_now(),
+                ..SessionRecord::default()
+            },
+        };
         self.transcript = (sessions::create(&path, resumed).ok()).map(BufWriter::new);
         sessions::write(&self.state, &self.record).ok();
         let had = had.unwrap_or_default();

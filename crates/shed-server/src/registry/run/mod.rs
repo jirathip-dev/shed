@@ -70,11 +70,14 @@ impl Registry {
             p.labels.insert("lineage.parent".into(), parent.clone());
         }
         self.parent(&mut p)?;
+        let planned = self.tools(&mut p)?;
         let (name, flow) = self.new_name(p.name.take(), p.replace)?;
         let id = self.run_id(p.id.take());
-        self.tools(&mut p, &name)?;
+        self.wire(&mut p, planned, &name)?;
         let tools = p.tools.clone();
-        if let Some(spare) = recipe.and_then(|r| self.spares().find(|e| e.ready(&r))) {
+        if let Some(spare) =
+            recipe.and_then(|r| self.spares().find(|e| e.ready(&r, tools.as_ref())))
+        {
             let spare = spare.info.name.clone();
             return self.take(&spare, (name, id), p.labels, p.parent, source);
         }

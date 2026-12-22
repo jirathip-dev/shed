@@ -2,13 +2,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use shed_proto::{AgentConfig, CheckParams, CheckReply, Cli, Missing, Version, Why};
+use shed_proto::{AgentConfig, CheckParams, CheckReply, Cli, Missing, RpcError, Version, Why};
 use shed_proto::tools::Kind;
 
 use crate::call::{Call, Reply, blocking, json};
 use crate::lock;
 use crate::registry::run::tools::{record, secrets};
-use crate::tools::{Host, Proxied, acp, can, config, plan};
+use crate::tools::{Host, Proxied, acp, can, config, plan, resolve};
 
 const PROBE: Duration = Duration::from_secs(5);
 
@@ -36,13 +36,35 @@ async fn probe(cli: &Cli, min: &Version) -> Option<Why> {
 }
 
 pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
-    let CheckParams { agent, tools } = cx.params()?;
+    let CheckParams {
+        agent,
+        tools,
+        cwd,
+        no_default_mcp,
+        trust_project,
+    } = cx.params()?;
     let (state, providers, socket) = {
         let reg = lock(cx.registry);
         (reg.path.clone(), reg.providers.clone(), reg.socket().to_owned())
     };
-    let (looked, listed) = (state.clone(), tools.clone());
-    let names = blocking(move || secrets(&looked, &listed)).await??;
+    let explicit = (!tools.servers.is_empty()
+        || !tools.clis.is_empty()
+        || !tools.overrides.is_empty()
+        || tools.keys.is_some())
+    .then_some(tools);
+    let looked = state.clone();
+    let (tools, names) = blocking(move || -> Result<_, RpcError> {
+        let resolved = resolve::resolve(
+            &looked,
+            cwd.as_deref(),
+            None,
+            explicit,
+            (no_default_mcp, trust_project),
+        )?;
+        let names = secrets(&looked, &resolved)?;
+        Ok((resolved, names))
+    })
+    .await??;
     let record = record(&providers, &agent);
     let mut planned = plan(&tools, can(&record, &state), &Host::new(names));
     let gone: Vec<&str> = planned.missing.iter().map(|m| m.name.as_str()).collect();

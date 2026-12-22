@@ -90,11 +90,16 @@ pub struct RunParams {
     /// `{type: "http" | "sse", name, url, headers}`. Kept in memory only; send them again to resume.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_servers: Vec<Value>,
-    /// ACP: the MCP servers and CLIs the agent needs (`tools.check`'s list): shed gives each server in the agent's
-    /// own form, through `shed mcp proxy` where needed, and refuses `TOOLS_MISSING` when one cannot load; not with
-    /// `mcp_servers`. Kept in memory and the state file, never a key's value.
+    /// ACP: the MCP servers and CLIs the agent needs (`tools.check`'s list), layered over host and project defaults
+    /// unless `no_default_mcp` is set; refuses `TOOLS_MISSING` when one cannot load; not with `mcp_servers`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<crate::Tools>,
+    /// ACP: skip host-level default MCP servers and project-layer `.agents/tools.toml` / `.mcp.json`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_default_mcp: bool,
+    /// ACP: trust the project layer in `cwd`, letting its servers read shed's secrets or environment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trust_project: bool,
     /// ACP: the session's options, sent unchanged as `_meta` on `session/new` and `session/load`;
     /// which keys exist is the agent's business. Callers set it per run.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -16,4 +16,6 @@ stdio servers always go through; `http` and `sse` ones only when the agent's `in
 (`mcpCapabilities`), else the terminal ends as `error` naming the server. An unknown or malformed entry is
 refused by `run` with its index and name. Env and header values reach the bridge in its environment only
 (never the agent's): shed never writes or logs them, and the `session` (event and `shed get`) shows the
-servers with each value as `***`. A resume needs `--mcp` again.
+servers with each value as `***`. Raw `--mcp` entries override same-named host/project servers for that run
+(pass `--no-default-mcp` to skip host and project servers completely); a resume keeps resolved host/project/tools
+servers automatically, while raw `--mcp` values need `--mcp` again.

@@ -43,7 +43,8 @@ fn plain(refs: &shed_proto::Refs) -> Vec<(String, String)> {
     refs.iter().filter_map(one).collect()
 }
 
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 

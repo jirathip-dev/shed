@@ -14,6 +14,7 @@ use agent_client_protocol::v1::schema::{
 use agent_client_protocol::{Agent, JsonRpcMessage as _};
 use serde::Serialize;
 use serde_json::Value;
+use shed_proto::tools::{masked_arg, masked_url};
 use shed_proto::{ApprovalOption, Tokens};
 
 pub(super) fn select<'o>(
@@ -49,9 +50,15 @@ pub(crate) fn redacted(servers: &[McpServer]) -> Vec<Value> {
     let mut shown = servers.to_vec();
     for server in &mut shown {
         let values: Vec<&mut String> = match server {
-            McpServer::Stdio(s) => s.env.iter_mut().map(|e| &mut e.value).collect(),
-            McpServer::Http(McpServerHttp { headers, .. })
-            | McpServer::Sse(McpServerSse { headers, .. }) => {
+            McpServer::Stdio(s) => {
+                for arg in &mut s.args {
+                    *arg = masked_arg(arg);
+                }
+                s.env.iter_mut().map(|e| &mut e.value).collect()
+            }
+            McpServer::Http(McpServerHttp { url, headers, .. })
+            | McpServer::Sse(McpServerSse { url, headers, .. }) => {
+                *url = masked_url(url);
                 headers.iter_mut().map(|h| &mut h.value).collect()
             }
             _ => Vec::new(),

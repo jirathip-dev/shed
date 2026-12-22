@@ -89,10 +89,13 @@ pub fn list(state: &Path) -> io::Result<Vec<SessionRecord>> {
     Ok(all)
 }
 
-/// The sessions `list` gives that pass every filter of `p`.
+/// The sessions `list` gives that pass every filter of `p`, their saved tools' plain values hidden.
 pub fn find(state: &Path, p: &SessionsLsParams) -> io::Result<Vec<SessionRecord>> {
     let mut all = list(state)?;
     all.retain(|r| p.keeps(r));
+    for tools in all.iter_mut().filter_map(|r| r.tools.as_mut()) {
+        crate::tools::registry::redact_tools(tools);
+    }
     Ok(all)
 }
 

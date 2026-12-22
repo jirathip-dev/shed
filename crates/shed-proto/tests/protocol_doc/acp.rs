@@ -76,6 +76,8 @@ pub(crate) fn session_record() -> SessionRecord {
         labels: [("issue".into(), "7".into())].into(),
         source: Some("shed-desktop".into()),
         transcript: Some("/run/shed/sessions/sess_1.jsonl".into()),
+        tools: None,
+        no_default_mcp: false,
     }
 }
 

@@ -2489,6 +2489,245 @@
       }
     },
     {
+      "name": "mcp.enable",
+      "description": "Enable or disable a host-level MCP server by name. Disabled servers stay saved in `mcp-servers.json` but are not injected into ACP runs by default.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The server's name."
+          }
+        },
+        {
+          "name": "enabled",
+          "required": true,
+          "schema": {
+            "type": "boolean",
+            "description": "Whether it is injected into ACP runs by default."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/McpServerInfo"
+        }
+      }
+    },
+    {
+      "name": "mcp.list",
+      "description": "Host-level MCP servers saved on this host, sorted by name. Secret and environment references stay by name, plain values are redacted to `***`, and `secrets` reports whether each referenced `secret:NAME` exists in shed's secret store (never values).",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/McpServerInfo"
+          }
+        }
+      }
+    },
+    {
+      "name": "mcp.remove",
+      "description": "Remove a host-level MCP server definition by name (idempotent). Stored secrets under `shed/mcp` or another scope are not removed.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The server's name."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "name": "mcp.set",
+      "description": "Add or replace a host-level MCP server definition (`stdio`, `http`, or `sse`), persisted in `mcp-servers.json`. `secret:NAME` refs default to the `shed/mcp` secret scope unless `keys` is set. Plain values that look like raw credentials are refused so secrets never land in config; returns the saved server with plain values redacted.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The server's name, as the agent sees it."
+          }
+        },
+        {
+          "name": "tools",
+          "required": false,
+          "schema": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools the agent may see and call; absent: all."
+          }
+        },
+        {
+          "name": "keys",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret store scope for `secret:` refs; absent: `\"shed/mcp\"`."
+          }
+        },
+        {
+          "name": "enabled",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Whether this server is injected into ACP runs by default (`true` when absent).",
+            "default": true
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/McpServerInfo"
+        }
+      },
+      "x-params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The server's name, as the agent sees it."
+          },
+          "tools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools the agent may see and call; absent: all."
+          },
+          "keys": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret store scope for `secret:` refs; absent: `\"shed/mcp\"`."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether this server is injected into ACP runs by default (`true` when absent).",
+            "default": true
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "stdio"
+              },
+              "command": {
+                "type": "string",
+                "description": "The program."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Its arguments."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "Its variables."
+              }
+            },
+            "required": [
+              "type",
+              "command"
+            ],
+            "description": "A program speaking MCP on its stdin and stdout."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "http"
+              },
+              "url": {
+                "type": "string",
+                "description": "Its URL."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "The headers of each request."
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "description": "A streamable HTTP endpoint."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "sse"
+              },
+              "url": {
+                "type": "string",
+                "description": "Its URL."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "The headers of each request."
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "description": "A server-sent events endpoint."
+          }
+        ],
+        "description": "One host-level MCP server definition (`mcp.set`, persisted in `mcp-servers.json`)."
+      }
+    },
+    {
       "name": "models.ls",
       "description": "The models each ACP agent last reported on each account, kept in the state folder with no session running: per agent and account, in that order, the `[id, name]` pairs in the agent's order as `session.models` gave them, when (`seen`, unix ms) and `age_secs`; `agent` and `account` filter them. Each `session` event of an ACP lane that carries models replaces its agent and account's row (a lane on no account counts as `default`); a stream lane's models are its record's and are not kept. Once a day `shed serve` starts each installed ACP agent on each ready account whose row is missing or 24 h old or more in a scratch folder, keeps the models it reports, and closes it without a prompt; a failed start keeps the old row and is tried on the next day's pass. `probe = false` under `[models]` in the config file turns it off.",
       "paramStructure": "by-name",
@@ -2742,7 +2981,7 @@
     },
     {
       "name": "run",
-      "description": "Start a terminal. For a fresh local ACP launch, `fork` names an existing provider session to branch at its current tip. Check the source session's `capabilities.fork` first. The new bridge checks the handshake and requests `session/fork` once. Unsupported, refused and same-ID forks fail without starting a blank conversation or loading the parent. The child carries `lineage.kind=fork` and `lineage.parent` labels. Wait for its session event before sending a prompt. Do not combine with `resume`, `replace`, `warm` or `machine`. The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped. `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200. ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown. `meta` (an object) goes unchanged as the session's `_meta`. `no_hibernate` keeps the agent running when idle. `mem_max_mb` (default the server's `$SHED_MEM_MAX`, e.g. `4G`) limits the process tree's memory, and a `mem-limit` event (with `notify`, a `[shed] <name> mem-limit …` line to the parent) says what was ended: on Linux with a user systemd that has the memory controller the program runs in its own scope with `MemoryMax` and the kernel ends a process (the agent's children are ranked first); elsewhere, once the tree is over for two samples in a row, the sampler ends the largest process the agent started (SIGTERM, SIGKILL 2 s later), and an agent over it by itself is only reported. The sampler is a guard against sustained use, not a hard limit: a fast allocation can pass it between samples. `warm` takes the ready spare session of the same recipe (agent, command, cwd, policy, MCP servers, meta, size), renamed to `name` with these labels, and starts the next spare; spares are listed as `.warm-N`, at most `$SHED_WARM_MAX` (default 2) of them, each killed after `$SHED_WARM_IDLE` seconds (default 600) unused. `parent` links it to the terminal that started it: when the parent's program ends the child is killed too, unless `outlive`; with `notify` a `[shed] <name> blocked|error|exited …` line is typed into the parent (a prompt for an ACP parent) when the child blocks, errors or ends, once per piece of news, held while the parent reports `working`. `account` (ACP, on the main host) runs the agent on that account of its provider (`account.ls`): its folder variable set, its token too while its own login is signed out, none of the record's `scrub` and `cache.api_vars` inherited, and a caller `env` setting any of them refused; `meta` and the command are unchanged, and the token is kept in memory only. `policy` `judge` (ACP) runs `judge` (argv) in the terminal's cwd for each permission request, with one JSON object on its stdin: `name`, `labels`, `cwd`, `tool_call` (the agent's ACP `toolCall`: `kind`, `title`, `rawInput`, `locations`, …; `null` when it sent none) and `options` (each `id`, `name`, `kind`); it answers on stdout with `{\"decision\": \"allow\" | \"deny\", \"reason\": \"…\"}`. `allow` picks the first `allow_once` option, else `allow_always`, so a later call still reaches the judge; `deny` picks the first `reject_once`, else `reject_always`; with no such option the request is cancelled. It fails closed: a judge that does not start, exits non-zero, takes over `judge_secs` (default 30) or prints no verdict is a `deny` with that reason. The `approved` event records `by: judge`, the `decision` and the `reason`. `sandbox` runs the program (ACP: the agent, each time the bridge starts it) inside `srt` with rules shed writes on that machine: the caller's `read`, `write`, `deny`, `hosts`, `sockets` and `mach`, the agent record's `[sandbox]`, and shed's own denies; a `write` that holds shed's state, its config or the folder `srt` or shed is in is `INVALID_PARAMS`, `keep` or `warm` with it is `INVALID_PARAMS`, and no `srt` there is `SANDBOX_MISSING` (`docs/hosts/sandbox.md`).",
+      "description": "Start a terminal. For a fresh local ACP launch, `fork` names an existing provider session to branch at its current tip. Check the source session's `capabilities.fork` first. The new bridge checks the handshake and requests `session/fork` once. Unsupported, refused and same-ID forks fail without starting a blank conversation or loading the parent. The child carries `lineage.kind=fork` and `lineage.parent` labels. Wait for its session event before sending a prompt. Do not combine with `resume`, `replace`, `warm` or `machine`. The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped. `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200. ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown. Unless `no_default_mcp` is set, enabled host-level MCP servers (`mcp.list`) and project `<repo>/.agents/tools.toml` / `.mcp.json` in `cwd` are merged under `tools` (resumed sessions keep their saved resolved servers); without `trust_project` a project server that runs a command (stdio) or reads a secret or env key refuses the run. `meta` (an object) goes unchanged as the session's `_meta`. `no_hibernate` keeps the agent running when idle. `mem_max_mb` (default the server's `$SHED_MEM_MAX`, e.g. `4G`) limits the process tree's memory, and a `mem-limit` event (with `notify`, a `[shed] <name> mem-limit …` line to the parent) says what was ended: on Linux with a user systemd that has the memory controller the program runs in its own scope with `MemoryMax` and the kernel ends a process (the agent's children are ranked first); elsewhere, once the tree is over for two samples in a row, the sampler ends the largest process the agent started (SIGTERM, SIGKILL 2 s later), and an agent over it by itself is only reported. The sampler is a guard against sustained use, not a hard limit: a fast allocation can pass it between samples. `warm` takes the ready spare session of the same recipe (agent, command, cwd, policy, MCP servers, meta, size), renamed to `name` with these labels, and starts the next spare; spares are listed as `.warm-N`, at most `$SHED_WARM_MAX` (default 2) of them, each killed after `$SHED_WARM_IDLE` seconds (default 600) unused. `parent` links it to the terminal that started it: when the parent's program ends the child is killed too, unless `outlive`; with `notify` a `[shed] <name> blocked|error|exited …` line is typed into the parent (a prompt for an ACP parent) when the child blocks, errors or ends, once per piece of news, held while the parent reports `working`. `account` (ACP, on the main host) runs the agent on that account of its provider (`account.ls`): its folder variable set, its token too while its own login is signed out, none of the record's `scrub` and `cache.api_vars` inherited, and a caller `env` setting any of them refused; `meta` and the command are unchanged, and the token is kept in memory only. `policy` `judge` (ACP) runs `judge` (argv) in the terminal's cwd for each permission request, with one JSON object on its stdin: `name`, `labels`, `cwd`, `tool_call` (the agent's ACP `toolCall`: `kind`, `title`, `rawInput`, `locations`, …; `null` when it sent none) and `options` (each `id`, `name`, `kind`); it answers on stdout with `{\"decision\": \"allow\" | \"deny\", \"reason\": \"…\"}`. `allow` picks the first `allow_once` option, else `allow_always`, so a later call still reaches the judge; `deny` picks the first `reject_once`, else `reject_always`; with no such option the request is cancelled. It fails closed: a judge that does not start, exits non-zero, takes over `judge_secs` (default 30) or prints no verdict is a `deny` with that reason. The `approved` event records `by: judge`, the `decision` and the `reason`. `sandbox` runs the program (ACP: the agent, each time the bridge starts it) inside `srt` with rules shed writes on that machine: the caller's `read`, `write`, `deny`, `hosts`, `sockets` and `mach`, the agent record's `[sandbox]`, and shed's own denies; a `write` that holds shed's state, its config or the folder `srt` or shed is in is `INVALID_PARAMS`, `keep` or `warm` with it is `INVALID_PARAMS`, and no `srt` there is `SANDBOX_MISSING` (`docs/hosts/sandbox.md`).",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2965,7 +3204,23 @@
                 "type": "null"
               }
             ],
-            "description": "ACP: the MCP servers and CLIs the agent needs (`tools.check`'s list): shed gives each server in the agent's\nown form, through `shed mcp proxy` where needed, and refuses `TOOLS_MISSING` when one cannot load; not with\n`mcp_servers`. Kept in memory and the state file, never a key's value."
+            "description": "ACP: the MCP servers and CLIs the agent needs (`tools.check`'s list), layered over host and project defaults\nunless `no_default_mcp` is set; refuses `TOOLS_MISSING` when one cannot load; not with `mcp_servers`."
+          }
+        },
+        {
+          "name": "no_default_mcp",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "ACP: skip host-level default MCP servers and project-layer `.agents/tools.toml` / `.mcp.json`."
+          }
+        },
+        {
+          "name": "trust_project",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "ACP: trust the project layer in `cwd`, letting its servers read shed's secrets or environment."
           }
         },
         {
@@ -3863,7 +4118,7 @@
     },
     {
       "name": "tools.check",
-      "description": "Whether `agent` could start with `tools` on this host, starting nothing: each server it would get, directly or through `shed mcp proxy`, and each server or CLI it would lack. A server is proxied when the agent does not take its transport (the record's `[capabilities]` `mcp_http` and `mcp_sse`, over which the agent's last ACP handshake wins; unknown is stdio only), when it lists `tools` or when it names a key. A key is looked up by name only, never read: `secret:NAME` in shed's store under the list's `keys` scope, `env:NAME` in the server's environment. Each CLI's probe runs (5 s).",
+      "description": "Whether `agent` could start with the resolved `tools` on this host, starting nothing: each server it would get, directly or through `shed mcp proxy`, and each server or CLI it would lack. Unless `no_default_mcp` is true, enabled host-level MCP servers (`mcp.list`) are merged with any project `<repo>/.agents/tools.toml` / `.mcp.json` found in `cwd`, then with `tools`. Unless `trust_project` is true, a project server that runs a command (stdio) or reads a secret or env key is refused and project CLIs are not probed. A server is proxied when the agent does not take its transport (the record's `[capabilities]` `mcp_http` and `mcp_sse`, over which the agent's last ACP handshake wins; unknown is stdio only), when it lists `tools` or when it names a key. A key is looked up by name only, never read: `secret:NAME` in shed's store under the server's `keys` scope (defaulting to the list's `keys` scope, or `shed/mcp` for host servers), `env:NAME` in the server's environment. Each host, `tools` or trusted project CLI's probe runs (5 s).",
       "paramStructure": "by-name",
       "params": [
         {
@@ -3876,10 +4131,38 @@
         },
         {
           "name": "tools",
-          "required": true,
+          "required": false,
           "schema": {
             "$ref": "#/components/schemas/Tools",
-            "description": "The servers and CLIs."
+            "description": "The per-run servers, CLIs and overrides; empty checks host and project layers alone.",
+            "default": {}
+          }
+        },
+        {
+          "name": "cwd",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Working directory for resolving project-layer `.agents/tools.toml` and `.mcp.json`; absent skips the project layer."
+          }
+        },
+        {
+          "name": "no_default_mcp",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Skip host-level default MCP servers and project-layer files, checking only `tools`."
+          }
+        },
+        {
+          "name": "trust_project",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Trust the project layer in `cwd`: its servers may read shed's secrets or environment and its CLI floors are probed."
           }
         }
       ],
@@ -9560,6 +9843,176 @@
         ],
         "description": "One process, as `terminal.procs` and `machine.stats`'s `top` report it."
       },
+      "McpServerInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The server's name, as the agent sees it."
+          },
+          "tools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools the agent may see and call; absent: all."
+          },
+          "keys": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret store scope for `secret:` refs; absent: `\"shed/mcp\"`."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether this server is injected into ACP runs by default."
+          },
+          "secrets": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "For each `secret:NAME` referenced by this server, whether a value is saved in shed's secret store."
+          }
+        },
+        "required": [
+          "name",
+          "enabled"
+        ],
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "stdio"
+              },
+              "command": {
+                "type": "string",
+                "description": "The program."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Its arguments."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "Its variables."
+              }
+            },
+            "required": [
+              "type",
+              "command"
+            ],
+            "description": "A program speaking MCP on its stdin and stdout."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "http"
+              },
+              "url": {
+                "type": "string",
+                "description": "Its URL."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "The headers of each request."
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "description": "A streamable HTTP endpoint."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "sse"
+              },
+              "url": {
+                "type": "string",
+                "description": "Its URL."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "The headers of each request."
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "description": "A server-sent events endpoint."
+          }
+        ],
+        "description": "A host-level MCP server as returned by `mcp.list`, `mcp.set` and `mcp.enable`; never exposes secret values."
+      },
+      "Ref": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "secret": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "secret"
+            ],
+            "additionalProperties": false,
+            "description": "A secret of the `keys` scope in shed's store, by name."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "env": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "env"
+            ],
+            "additionalProperties": false,
+            "description": "A variable of shed's own environment, by name."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "plain": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "plain"
+            ],
+            "additionalProperties": false,
+            "description": "The value itself; never a key."
+          }
+        ],
+        "description": "A value: a key named in shed's store or the server's environment, or plain text."
+      },
       "SeenModels": {
         "type": "object",
         "properties": {
@@ -10432,6 +10885,13 @@
               "null"
             ],
             "description": "The scope of shed's secret store that `secret:` names are read from (`drover/app`, `cooee`)."
+          },
+          "overrides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServerOverride"
+            },
+            "description": "Per-server overrides applied to inherited servers (disable a server or narrow its `tools` allowlist)."
           }
         },
         "description": "The MCP servers and CLIs one agent start needs, and whose keys `secret:` names."
@@ -10452,6 +10912,13 @@
               "type": "string"
             },
             "description": "The tools the agent may see and call; absent: all."
+          },
+          "keys": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret store scope for this server's `secret:` refs; absent: the tools list's `keys`."
           }
         },
         "required": [
@@ -10543,50 +11010,6 @@
         ],
         "description": "One MCP server: its name, where it runs and which of its tools the agent may see and call."
       },
-      "Ref": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "secret": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "secret"
-            ],
-            "additionalProperties": false,
-            "description": "A secret of the `keys` scope in shed's store, by name."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "env": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "env"
-            ],
-            "additionalProperties": false,
-            "description": "A variable of shed's own environment, by name."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "plain": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "plain"
-            ],
-            "additionalProperties": false,
-            "description": "The value itself; never a key."
-          }
-        ],
-        "description": "A value: a key named in shed's store or the server's environment, or plain text."
-      },
       "Cli": {
         "type": "object",
         "additionalProperties": false,
@@ -10621,6 +11044,37 @@
       },
       "Version": {
         "type": "string"
+      },
+      "ServerOverride": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The inherited server's name."
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Set to `false` to disable this server for this project or run."
+          },
+          "tools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Narrow the server's allowed tools; intersects with any parent allowlist."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "description": "An override applied to an inherited MCP server (disable it or narrow its allowed tools)."
       },
       "ScreenUpdate": {
         "type": "object",
@@ -11035,6 +11489,21 @@
               "null"
             ],
             "description": "The transcript's path; filled in by `agents sessions`, not stored."
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Tools"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The resolved layered MCP servers and CLIs of this session (refs only, never secret values), reused on `--resume`."
+          },
+          "no_default_mcp": {
+            "type": "boolean",
+            "description": "Whether this session opted out of default MCP servers (`--no-default-mcp`), preserved on `--resume`."
           }
         },
         "required": [

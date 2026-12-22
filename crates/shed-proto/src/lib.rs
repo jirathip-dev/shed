@@ -46,8 +46,9 @@ pub mod terminal;
 pub use terminal::*;
 pub mod tools;
 pub use tools::{
-    AgentConfig, CheckParams, CheckReply, Cli, Loaded, Missing, ProxyParams, Ref, Refs, Server,
-    Tools, Version, Via, Why,
+    AgentConfig, CheckParams, CheckReply, Cli, Loaded, MCP_SECRET_SCOPE, McpEnableParams,
+    McpRemoveParams, McpServerEntry, McpServerInfo, Missing, ProxyParams, Ref, Refs, Server,
+    ServerOverride, Tools, Version, Via, Why, looks_like_a_key, merge, parse, parse_mcp_json,
 };
 
 /// The shed version: the workspace's in shed's own build, this crate's in a packaged one.
