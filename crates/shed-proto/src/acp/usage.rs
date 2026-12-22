@@ -51,7 +51,65 @@ impl Tokens {
     /// Cache reads as a percentage of all input tokens, or `None` with no input.
     #[must_use]
     pub fn cache_share(&self) -> Option<u64> {
-        let all = (self.input.saturating_add(self.cache_read)).saturating_add(self.cache_write);
-        self.cache_read.saturating_mul(100).checked_div(all)
+        let read = u128::from(self.cache_read);
+        let all = u128::from(self.input) + read + u128::from(self.cache_write);
+        u64::try_from((read * 100).checked_div(all)?).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Tokens;
+
+    fn tokens(input: u64, cache_read: u64, cache_write: u64) -> Tokens {
+        Tokens {
+            input,
+            cache_read,
+            cache_write,
+            output: 0,
+        }
+    }
+
+    #[test]
+    fn cache_share_is_exact_past_u64_max_over_100() {
+        assert_eq!(
+            tokens(0, 184_467_440_737_095_517, 0).cache_share(),
+            Some(100)
+        );
+        assert_eq!(tokens(0, u64::MAX, 0).cache_share(), Some(100));
+        assert_eq!(tokens(u64::MAX, u64::MAX, 0).cache_share(), Some(50));
+        assert_eq!(tokens(u64::MAX, u64::MAX, u64::MAX).cache_share(), Some(33));
+        assert_eq!(tokens(10, 90, 0).cache_share(), Some(90));
+        assert_eq!(tokens(0, 0, 0).cache_share(), None);
+        assert_eq!(tokens(0, 0, 5).cache_share(), Some(0));
+    }
+}
+
+#[cfg(kani)]
+mod laws {
+    use super::Tokens;
+
+    #[kani::proof]
+    fn cache_share_is_the_exact_floor_percentage() {
+        let t = Tokens {
+            input: kani::any(),
+            cache_read: kani::any(),
+            cache_write: kani::any(),
+            output: kani::any(),
+        };
+        let read = u128::from(t.cache_read);
+        let all = u128::from(t.input) + read + u128::from(t.cache_write);
+        match t.cache_share() {
+            None => assert_eq!(all, 0),
+            Some(share) => {
+                let share = u128::from(share);
+                assert!(share <= 100);
+                assert!(share * all <= read * 100);
+                assert!(read * 100 < (share + 1) * all);
+                if t.input == 0 && t.cache_write == 0 && t.cache_read > 0 {
+                    assert_eq!(share, 100);
+                }
+            }
+        }
     }
 }
