@@ -46,9 +46,21 @@ pub enum Input {
 }
 
 /// The bytes that deliver `input` to a bridge through its terminal: `RS`, the JSON, a newline.
+///
+/// `DEL` is written as `\u007f`: the bridge's line reader takes a raw one as a backspace.
 #[must_use]
 pub fn frame(input: &Input) -> String {
-    format!("\x1e{}\n", serde_json::to_string(input).unwrap_or_default())
+    let json = serde_json::to_string(input).unwrap_or_default();
+    format!("\x1e{}\n", json.replace('\x7f', "\\u007f"))
+}
+
+/// The inputs in `text` when it is only whole frames (each `RS`, one JSON input, a newline), else `None`.
+#[must_use]
+pub fn unframe(text: &str) -> Option<Vec<Input>> {
+    let lines = text.strip_suffix('\n')?;
+    (lines.split('\n'))
+        .map(|line| serde_json::from_str(line.strip_prefix('\x1e')?).ok())
+        .collect()
 }
 
 #[cfg(test)]
@@ -69,5 +81,37 @@ mod tests {
         let read = |l: &str| serde_json::from_str::<Input>(l).unwrap();
         assert_eq!(read(line), approve(Some("7")));
         assert_eq!(read("{\"approve\":\"allow\"}"), approve(None));
+    }
+
+    #[test]
+    fn a_frame_escapes_del_and_reads_back() {
+        let prompt = Input::Prompt("a\x7fb\nc".to_owned());
+        let framed = frame(&prompt);
+        assert_eq!(framed, "\x1e{\"prompt\":\"a\\u007fb\\nc\"}\n");
+        assert!(!framed.contains('\x7f'));
+        assert_eq!(unframe(&framed), Some(vec![prompt]));
+    }
+
+    #[test]
+    fn unframe_takes_only_whole_frames() {
+        let two = format!(
+            "{}{}",
+            frame(&Input::Cancel),
+            frame(&Input::Mode("m".to_owned()))
+        );
+        assert_eq!(
+            unframe(&two),
+            Some(vec![Input::Cancel, Input::Mode("m".to_owned())])
+        );
+        for bad in [
+            "\x1epartial",
+            "\x1epartial\n",
+            "\x1e\"cancel\"",
+            "\x1e\"cancel\"\nnext\n",
+            "plain\n",
+            "",
+        ] {
+            assert_eq!(unframe(bad), None, "{bad:?}");
+        }
     }
 }

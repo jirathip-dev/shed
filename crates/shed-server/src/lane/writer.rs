@@ -353,6 +353,10 @@ pub(super) async fn read_input(inputs: UnboundedSender<Input>) {
                     line.pop();
                     None
                 }
+                0x15 => {
+                    line.clear();
+                    None
+                }
                 b => {
                     line.push(b);
                     None

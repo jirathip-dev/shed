@@ -1,4 +1,9 @@
+use std::path::Path;
+
 use serde_json::{Value, json};
+use shed_client::{Calls as _, Conn};
+use shed_server::Paths;
+use shed_server::proto::{Input, Method, SendParams, Upload, UploadParams, frame};
 
 use crate::common::{Server, temp_dir};
 use crate::{events_until, fake_agent, is_state, ok, reported, shed, start_fake};
@@ -315,4 +320,240 @@ fn a_session_sends_its_start_phases_in_order_and_each_turn_its_own() {
     let at: Vec<u64> = phases.iter().filter_map(|e| e["at_ms"].as_u64()).collect();
     assert_eq!(at.len(), phases.len());
     assert!(at.is_sorted(), "{at:?}");
+}
+
+fn try_send(dir: &Path, name: &str, text: String, attachments: Vec<String>) -> Option<String> {
+    let params = SendParams {
+        name: name.to_owned(),
+        text,
+        attachments,
+        ..SendParams::default()
+    };
+    let mut client = Conn::connect(&Paths::in_dir(dir).socket).expect("connect");
+    let sent: Result<Value, _> = client.call(Method::Send, &params);
+    sent.err().map(|e| e.to_string())
+}
+
+fn raw_send(dir: &Path, name: &str, text: String, attachments: Vec<String>) {
+    assert_eq!(try_send(dir, name, text, attachments), None);
+}
+
+fn wait_replies(dir: &Path, run: &str, want: usize) -> Vec<Value> {
+    let seen = std::cell::Cell::new(0);
+    events_until(dir, run, |e| {
+        seen.set(seen.get() + usize::from(e["event"] == "reply"));
+        seen.get() == want
+    })
+    .iter()
+    .map(|l| serde_json::from_str(l).expect("JSON"))
+    .collect()
+}
+
+fn upload_file(dir: &Path, name: &str, file: &str, data: &[u8]) -> String {
+    let up: Upload = Conn::connect(&Paths::in_dir(dir).socket)
+        .expect("connect")
+        .call(
+            Method::Upload,
+            &UploadParams {
+                name: name.to_owned(),
+                file: Some(file.to_owned()),
+                handle: None,
+                offset: 0,
+                data: data.to_vec(),
+            },
+        )
+        .expect("upload");
+    up.handle
+}
+
+fn of_kind<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    events.iter().filter(|e| e["event"] == kind).collect()
+}
+
+#[test]
+fn raw_send_frames_unframed_multiline_prompts_and_passes_control_frames() {
+    let dir = temp_dir("acp-send-frame");
+    let _server = Server::start(&dir);
+    let agent = fake_agent();
+    let run = [
+        "run",
+        "--name",
+        "s",
+        "--label",
+        "run=s",
+        "--acp",
+        "fake",
+        "--",
+        "python3",
+        agent.to_str().expect("utf-8"),
+        "--prompt-caps",
+        "embeddedContext",
+    ];
+    ok(&dir, &run);
+    ok(
+        &dir,
+        &[
+            "wait",
+            "s",
+            "--output",
+            "ACP session ready",
+            "--timeout",
+            "10",
+        ],
+    );
+    raw_send(&dir, "s", "line 1\nline 2".to_owned(), Vec::new());
+    let events = wait_replies(&dir, "s", 1);
+    let (turns, replies) = (of_kind(&events, "turn"), of_kind(&events, "reply"));
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert_eq!(turns[0]["prompt"], "line 1\nline 2");
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert_eq!(replies[0]["text"], "you said: line 1\nline 2");
+    let handle = upload_file(&dir, "s", "note.txt", b"attached body");
+    raw_send(&dir, "s", "blocks first\nsecond".to_owned(), vec![handle]);
+    let events = wait_replies(&dir, "s", 2);
+    assert_eq!(
+        of_kind(&events, "turn")[1]["prompt"],
+        "blocks first\nsecond"
+    );
+    let reply = of_kind(&events, "reply")[1]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        reply.starts_with("resource text/plain ") && reply.contains("'attached body'"),
+        "{reply}"
+    );
+    raw_send(
+        &dir,
+        "s",
+        frame(&Input::Model("smart".to_owned())),
+        Vec::new(),
+    );
+    events_until(&dir, "s", |e| {
+        e["event"] == "session" && e["model"] == "smart"
+    });
+    raw_send(
+        &dir,
+        "s",
+        frame(&Input::Prompt("after model\nline 2".to_owned())),
+        Vec::new(),
+    );
+    let events = wait_replies(&dir, "s", 3);
+    assert_eq!(of_kind(&events, "turn")[2]["prompt"], "after model\nline 2");
+    assert_eq!(
+        of_kind(&events, "reply")[2]["text"],
+        "[smart] you said: after model\nline 2"
+    );
+    raw_send(&dir, "s", "tool".to_owned(), Vec::new());
+    events_until(&dir, "s", |e| e["event"] == "approval_request");
+    let approve = Input::Approve {
+        option: "allow-once".to_owned(),
+        request: None,
+    };
+    raw_send(&dir, "s", frame(&approve), Vec::new());
+    let events = wait_replies(&dir, "s", 4);
+    assert_eq!(of_kind(&events, "reply")[3]["text"], "wrote notes.txt");
+    raw_send(&dir, "s", "slow".to_owned(), Vec::new());
+    events_until(&dir, "s", |e| {
+        e["event"] == "text" && e["text"] == "thinking"
+    });
+    raw_send(&dir, "s", frame(&Input::Cancel), Vec::new());
+    let events = wait_replies(&dir, "s", 5);
+    assert_eq!(of_kind(&events, "turn").len(), 5);
+    assert_eq!(of_kind(&events, "reply")[4]["stop_reason"], "cancelled");
+}
+
+#[test]
+fn raw_send_rejects_a_broken_frame_and_keeps_del_in_a_prompt() {
+    let dir = temp_dir("acp-send-broken");
+    let _server = Server::start(&dir);
+    start_ready(&dir);
+    let broken = try_send(&dir, "s", "\x1epartial".to_owned(), Vec::new());
+    assert!(broken.is_some_and(|e| e.contains("not whole frames")));
+    raw_send(&dir, "s", "next".to_owned(), Vec::new());
+    let events = wait_replies(&dir, "s", 1);
+    assert_eq!(of_kind(&events, "turn")[0]["prompt"], "next");
+    assert_eq!(of_kind(&events, "reply")[0]["text"], "you said: next");
+    raw_send(&dir, "s", "a\x7fb\nc".to_owned(), Vec::new());
+    let events = wait_replies(&dir, "s", 2);
+    assert_eq!(of_kind(&events, "turn")[1]["prompt"], "a\x7fb\nc");
+    let framed = frame(&Input::Prompt("d\x7fe".to_owned()));
+    raw_send(&dir, "s", framed.replace("\\u007f", "\x7f"), Vec::new());
+    let events = wait_replies(&dir, "s", 3);
+    assert_eq!(of_kind(&events, "turn")[2]["prompt"], "d\x7fe");
+    assert_eq!(of_kind(&events, "turn").len(), 3);
+}
+
+fn type_in(dir: &Path, name: &str, text: &str) {
+    let client = Conn::connect(&Paths::in_dir(dir).socket).expect("connect");
+    let typed = client.call_raw(Method::Input, json!({"terminal": name, "text": text}));
+    assert_eq!(typed.expect("terminal.input"), json!({}));
+}
+
+fn start_ready(dir: &Path) {
+    let agent = fake_agent();
+    let agent = agent.to_str().expect("utf-8");
+    ok(
+        dir,
+        &[
+            "run", "--name", "s", "--label", "run=s", "--acp", "fake", "--", "python3", agent,
+        ],
+    );
+    let ready = [
+        "wait",
+        "s",
+        "--output",
+        "ACP session ready",
+        "--timeout",
+        "10",
+    ];
+    ok(dir, &ready);
+}
+
+#[test]
+fn raw_send_waits_for_a_persons_unsent_line_on_an_acp_lane() {
+    let dir = temp_dir("acp-send-draft");
+    let _server = Server::start(&dir);
+    start_ready(&dir);
+    type_in(&dir, "s", "unsent draft");
+    let held = SendParams {
+        name: "s".to_owned(),
+        text: "one\ntwo".to_owned(),
+        draft_wait: Some(1),
+        ..SendParams::default()
+    };
+    let mut client = Conn::connect(&Paths::in_dir(&dir).socket).expect("connect");
+    for when in ["before the draft expires", "after it has expired"] {
+        let held: Result<Value, _> = client.call(Method::Send, &held);
+        let held = held
+            .expect_err("a person's draft holds the send")
+            .to_string();
+        assert!(
+            held.contains("unsent line held this send"),
+            "{when}: {held}"
+        );
+    }
+    type_in(&dir, "s", " line\r");
+    raw_send(&dir, "s", "next\nline".to_owned(), Vec::new());
+    let events = wait_replies(&dir, "s", 2);
+    let turns: Vec<&Value> = of_kind(&events, "turn")
+        .into_iter()
+        .map(|t| &t["prompt"])
+        .collect();
+    assert_eq!(turns, [&json!("unsent draft line"), &json!("next\nline")]);
+}
+
+#[test]
+fn ctrl_u_drops_a_persons_unsent_line_before_a_send() {
+    let dir = temp_dir("acp-send-ctrl-u");
+    let _server = Server::start(&dir);
+    start_ready(&dir);
+    type_in(&dir, "s", "discard me");
+    type_in(&dir, "s", "\x15");
+    raw_send(&dir, "s", "line one\nline two".to_owned(), Vec::new());
+    let events = wait_replies(&dir, "s", 1);
+    let turns: Vec<&Value> = of_kind(&events, "turn")
+        .into_iter()
+        .map(|t| &t["prompt"])
+        .collect();
+    assert_eq!(turns, [&json!("line one\nline two")]);
 }

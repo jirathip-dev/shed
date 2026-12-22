@@ -48,6 +48,15 @@ fn read_screen(s: &Screen, p: &ReadParams, redacted: bool) -> ReadResult {
     read
 }
 
+fn acp_frames(text: String) -> Result<String, RpcError> {
+    if !text.starts_with('\x1e') {
+        return Ok(shed_proto::frame(&shed_proto::Input::Prompt(text)));
+    }
+    let inputs = shed_proto::unframe(&text)
+        .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, "text is not whole frames"))?;
+    Ok(inputs.iter().map(shed_proto::frame).collect())
+}
+
 fn last_lines(text: &str, n: usize) -> String {
     let skip = text.lines().count().saturating_sub(n);
     text.lines().skip(skip).collect::<Vec<_>>().join("\n")
@@ -131,16 +140,17 @@ impl Registry {
 
     pub(crate) fn send(&mut self, mut p: SendParams) -> Result<Input, RpcError> {
         let term = self.input(&p.name)?;
+        let acp = self.entry(&p.name)?.info.acp.is_some();
+        if acp {
+            p.text = acp_frames(std::mem::take(&mut p.text))?;
+        }
         self.with_attachments(&mut p)?;
         let entry = self.entry(&p.name)?;
-        if entry.info.acp.is_some() {
-            return Ok(Input::Now(term, p.text.into_bytes()));
-        }
         let mut bytes = p.text.into_bytes();
-        if !p.no_paste && term.bracketed_paste() {
+        if !acp && !p.no_paste && term.bracketed_paste() {
             bytes = [b"\x1b[200~".as_slice(), &bytes, b"\x1b[201~"].concat();
         }
-        if !p.no_enter {
+        if !acp && !p.no_enter {
             bytes.push(b'\r');
         }
         Ok(Input::Sent {
