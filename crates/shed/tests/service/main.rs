@@ -5,6 +5,8 @@ mod autostart;
 mod codex;
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/detached.rs"]
+mod detached;
 mod doctor;
 mod drift;
 mod install;
@@ -39,6 +41,9 @@ fn shed_with(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         .env("SHED_BIN", SHED)
         .env("SHELL", "/bin/sh")
         .env("PATH", format!("{}:{path}", bin.display()))
+        .env_remove("SHED")
+        .env_remove("SHED_SOCKET")
+        .env_remove("XDG_STATE_HOME")
         .env_remove("XDG_CONFIG_HOME")
         .envs(env.iter().copied())
         .args(args)

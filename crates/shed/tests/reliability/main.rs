@@ -2,6 +2,8 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/detached.rs"]
+mod detached;
 mod files;
 mod kill;
 mod lock;
@@ -20,6 +22,7 @@ const SHED: &str = env!("CARGO_BIN_EXE_shed");
 
 fn shed_in(dir: &Path, args: &[&str]) -> Output {
     Command::new(SHED)
+        .env_remove("SHED")
         .arg("--dir")
         .arg(dir)
         .args(args)

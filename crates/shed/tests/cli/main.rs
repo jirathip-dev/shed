@@ -4,6 +4,8 @@ mod attach;
 mod banner;
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/detached.rs"]
+mod detached;
 mod family;
 mod golden;
 mod hello;
@@ -32,6 +34,7 @@ fn shed(args: &[&str]) -> String {
 
 fn shed_in(dir: &Path, args: &[&str]) -> Output {
     Command::new(SHED)
+        .env_remove("SHED")
         .arg("--dir")
         .arg(dir)
         .args(args)

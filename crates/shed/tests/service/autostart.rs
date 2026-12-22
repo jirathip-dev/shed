@@ -2,9 +2,10 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use crate::common::{self, temp_dir};
-use crate::{ctl_log, shed, text, uid};
+use crate::{ctl_log, shed, shed_with, text, uid};
 
 fn autostart(home: &Path) -> Output {
+    let guard = crate::detached::Detached::guard(home);
     let out = shed(
         home,
         &[
@@ -23,13 +24,7 @@ fn autostart(home: &Path) -> Output {
             .to_owned();
         !server.is_empty()
     });
-    assert!(
-        Command::new("kill")
-            .arg(&server)
-            .status()
-            .expect("kill")
-            .success()
-    );
+    drop(guard);
     common::eventually("the server to exit", || {
         !Command::new("kill")
             .args(["-0", &server])
@@ -64,4 +59,30 @@ fn autostart_without_a_job_starts_a_detached_server() {
     assert!(out.status.success(), "{out:?}");
     assert!(text(&out).contains("started"), "{out:?}");
     assert_eq!(ctl_log(&home), "", "no job to start");
+}
+
+fn a_failed_run_s_server_is_stopped_by_its_guard(home: &Path) {
+    let guard = crate::detached::Detached::guard(home);
+    let out = shed_with(
+        home,
+        &["run", "--autostart", "--", "sleep", "100"],
+        &[("SHED", "no-such-parent")],
+    );
+    assert!(!out.status.success(), "{out:?}");
+    assert!(text(&out).contains("started"), "{out:?}");
+    let servers = guard.pids();
+    assert_eq!(servers.len(), 1, "{servers:?}");
+    drop(guard);
+    let after = crate::detached::Detached::guard(home);
+    common::eventually("the server to exit", || after.pids().is_empty());
+}
+
+#[test]
+fn a_detached_server_is_stopped_when_the_run_that_started_it_fails() {
+    a_failed_run_s_server_is_stopped_by_its_guard(&temp_dir("af"));
+}
+
+#[test]
+fn a_detached_server_in_a_home_with_spaces_is_stopped_by_its_guard() {
+    a_failed_run_s_server_is_stopped_by_its_guard(&temp_dir("a b"));
 }

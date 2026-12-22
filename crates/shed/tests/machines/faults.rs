@@ -117,6 +117,7 @@ fn a_late_call_fails_alone_at_its_deadline_the_link_is_slow_and_the_next_call_ne
     until("box hung, then cut", SILENT, || !up(&root, "box"));
     assert_eq!(flow(&root, "b2"), "up");
     fault(&root, "");
+    until("box back up", REDIAL, || up(&root, "box"));
 }
 
 #[test]
