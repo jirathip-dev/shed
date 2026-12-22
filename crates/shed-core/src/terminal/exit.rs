@@ -63,9 +63,9 @@ pub(super) fn runtime() -> Result<Handle, Error> {
     runtime.ok_or_else(|| Error::Io(std::io::Error::other("no runtime")))
 }
 
-pub(super) fn is_child(pid: i32) -> bool {
+pub(super) fn is_child(pid: Pid) -> bool {
     let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-    Pid::from_raw(pid).is_some_and(|pid| waitid(WaitId::Pid(pid), options).is_ok())
+    waitid(WaitId::Pid(pid), options).is_ok()
 }
 
 fn wait_pid(pid: Pid, options: WaitOptions) -> std::io::Result<Option<ExitStatus>> {

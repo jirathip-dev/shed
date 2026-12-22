@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Shed ignores invalid and reserved process IDs during terminal cleanup so a bad ID cannot stop unrelated sessions or services.
+
 ## [0.3.3] - 2026-12-17
 
 ### Changes

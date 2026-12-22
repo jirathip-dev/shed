@@ -22,6 +22,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::Error;
 use crate::history::{History, Log};
+use crate::proctree::terminal_pid;
 use crate::runner::ExitStatus;
 use crate::screen::{Screen, Size, Snapshot};
 use exit::{is_child, reap, runtime};
@@ -54,6 +55,10 @@ type Input = (Vec<u8>, SyncSender<std::io::Result<()>>);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn checked_pid(raw: i32) -> Result<Pid, Error> {
+    terminal_pid(raw).ok_or_else(|| Error::Io(std::io::ErrorKind::InvalidInput.into()))
 }
 
 impl Terminal {
@@ -92,7 +97,13 @@ impl Terminal {
         let child = crate::runner::pty(program, args, cwd, env, pts, stderr)?;
         let pid = i32::try_from(child.id())
             .map_err(|_| Error::Io(std::io::Error::other("pid out of range")))?;
-        Self::start(OwnedFd::from(pty).into(), pid, true, screen, log)
+        Self::start(
+            OwnedFd::from(pty).into(),
+            checked_pid(pid)?,
+            true,
+            screen,
+            log,
+        )
     }
 
     pub fn adopt(
@@ -101,6 +112,7 @@ impl Terminal {
         history: &History,
         repaint: Option<&str>,
     ) -> Result<Self, Error> {
+        let child_pid = checked_pid(pid)?;
         let ws = tcgetwinsize(&master).map_err(std::io::Error::from)?;
         let size = Size {
             rows: ws.ws_row,
@@ -110,13 +122,13 @@ impl Terminal {
         screen.take_replies();
         screen.take_reports();
         let log = Log::open(history)?;
-        let child = repaint.is_some() && is_child(pid);
-        Self::start(master.into(), pid, child, screen, log)
+        let child = repaint.is_some() && is_child(child_pid);
+        Self::start(master.into(), child_pid, child, screen, log)
     }
 
     fn start(
         master: File,
-        pid: i32,
+        child_pid: Pid,
         child: bool,
         screen: Screen,
         log: Option<Log>,
@@ -177,8 +189,7 @@ impl Terminal {
                 s.end(true);
             });
         });
-        let pids = Pid::from_raw(pid).filter(|_| child);
-        let reaping = pids.map(|pid| runtime.spawn(reap(pid, Arc::clone(&watch))));
+        let reaping = child.then(|| runtime.spawn(reap(child_pid, Arc::clone(&watch))));
         runtime.spawn(write_loop(Weak::clone(&pty), inputs, Arc::clone(&watch)));
         Ok(Self {
             pty,
@@ -186,7 +197,7 @@ impl Terminal {
             screen,
             outputs,
             watch,
-            pid,
+            pid: child_pid.as_raw_nonzero().get(),
             released: AtomicBool::new(false),
             stop,
             reader: Mutex::new(Some(reader)),
@@ -266,7 +277,7 @@ impl Drop for Terminal {
     fn drop(&mut self) {
         if !self.released.load(Ordering::Relaxed)
             && matches!(self.try_wait(), Ok(None))
-            && let Some(group) = Pid::from_raw(self.pid)
+            && let Some(group) = terminal_pid(self.pid)
         {
             kill_process_group(group, Signal::KILL).ok();
         }

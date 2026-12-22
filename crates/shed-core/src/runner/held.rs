@@ -43,6 +43,6 @@ pub fn held(
         .spawn()?;
     let group = child
         .id()
-        .and_then(|id| Pid::from_raw(i32::try_from(id).ok()?));
+        .and_then(|id| crate::proctree::terminal_pid(i32::try_from(id).ok()?));
     Ok(Held { child, group })
 }

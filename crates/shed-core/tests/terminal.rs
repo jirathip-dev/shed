@@ -118,9 +118,11 @@ impl proctree::ProcessTable for OutOfFiles {
 
 #[test]
 fn kill_ends_the_group_when_the_process_table_cannot_be_read() {
-    let t = sh("echo ready; sleep 100", SIZE);
-    eventually("ready", || t.screen() == "ready");
-    proctree::kill_tree(&OutOfFiles, t.pid(), Duration::from_millis(300), || {});
+    let t = sh("echo $$; sleep 100", SIZE);
+    let pid = t.pid();
+    assert!(pid > 1);
+    eventually("spawned shell identity", || t.screen() == pid.to_string());
+    proctree::kill_tree(&OutOfFiles, pid, Duration::from_millis(300), || {});
     eventually("the program exited", || {
         t.try_wait().expect("try_wait").is_some()
     });

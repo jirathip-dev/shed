@@ -235,11 +235,14 @@ pub struct Usage {
 
 #[must_use]
 pub fn tree(procs: &[ProcessInfo], root: i32, known: &BTreeSet<i32>) -> Vec<ProcessInfo> {
+    if terminal_pid(root).is_none() {
+        return Vec::new();
+    }
     let mut children: HashMap<i32, Vec<usize>> = HashMap::new();
     let mut pids: BTreeSet<i32> = BTreeSet::new();
     let mut queue: VecDeque<i32> = VecDeque::new();
     for (idx, p) in procs.iter().enumerate() {
-        if p.zombie {
+        if p.zombie || terminal_pid(p.pid).is_none() {
             continue;
         }
         children.entry(p.ppid).or_default().push(idx);
@@ -275,37 +278,88 @@ pub fn usage(procs: &[ProcessInfo]) -> Usage {
     }
 }
 
-fn signal_tree(root: i32, pids: &BTreeSet<i32>, sig: Signal) {
-    for sig in [sig, Signal::CONT] {
-        if let Some(group) = Pid::from_raw(root) {
-            kill_process_group(group, sig).ok();
-        }
-        for pid in pids.iter().filter_map(|&p| Pid::from_raw(p)) {
-            kill_process(pid, sig).ok();
-        }
+pub(crate) fn terminal_pid(raw: i32) -> Option<Pid> {
+    match raw {
+        2.. => Pid::from_raw(raw),
+        _ => None,
     }
 }
 
-fn live(table: &impl ProcessTable, root: i32, known: &BTreeSet<i32>) -> BTreeSet<i32> {
-    match table.list() {
-        Ok(procs) => tree(&procs, root, known).iter().map(|p| p.pid).collect(),
-        Err(_) => Pid::from_raw(root)
-            .filter(|&group| test_kill_process_group(group).is_ok())
-            .map(|_| root)
-            .into_iter()
-            .collect(),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Group(Pid),
+    Process(Pid),
+}
+
+trait Signals {
+    fn alive(&self, target: Target) -> bool;
+    fn send(&self, target: Target, signal: Signal);
+}
+
+struct SystemSignals;
+
+impl Signals for SystemSignals {
+    fn alive(&self, target: Target) -> bool {
+        match target {
+            Target::Group(pid) => test_kill_process_group(pid).is_ok(),
+            Target::Process(pid) => test_kill_process(pid).is_ok(),
+        }
+    }
+
+    fn send(&self, target: Target, signal: Signal) {
+        match target {
+            Target::Group(pid) => kill_process_group(pid, signal),
+            Target::Process(pid) => kill_process(pid, signal),
+        }
+        .ok();
     }
 }
 
-fn any_still_alive(pids: &BTreeSet<i32>) -> bool {
+fn members(pids: &BTreeSet<i32>) -> impl Iterator<Item = Target> {
     pids.iter()
-        .filter_map(|&p| Pid::from_raw(p))
-        .any(|p| test_kill_process(p).is_ok())
+        .filter_map(|&raw| terminal_pid(raw).map(Target::Process))
 }
 
-pub fn kill_tree(table: &impl ProcessTable, root: i32, grace: Duration, mut reap: impl FnMut()) {
-    let mut known = live(table, root, &BTreeSet::new());
-    signal_tree(root, &known, Signal::TERM);
+fn signal_tree(signals: &impl Signals, root: Pid, pids: &BTreeSet<i32>, sig: Signal) {
+    for sig in [sig, Signal::CONT] {
+        signals.send(Target::Group(root), sig);
+        for target in members(pids) {
+            signals.send(target, sig);
+        }
+    }
+}
+
+fn live(
+    table: &impl ProcessTable,
+    root: Pid,
+    known: &BTreeSet<i32>,
+    signals: &impl Signals,
+) -> BTreeSet<i32> {
+    let raw = root.as_raw_nonzero().get();
+    match table.list() {
+        Ok(procs) => tree(&procs, raw, known).iter().map(|p| p.pid).collect(),
+        Err(_) if signals.alive(Target::Group(root)) => BTreeSet::from([raw]),
+        Err(_) => BTreeSet::new(),
+    }
+}
+
+/// Stop a terminal tree. Reserved and invalid process identities are ignored.
+pub fn kill_tree(table: &impl ProcessTable, root: i32, grace: Duration, reap: impl FnMut()) {
+    terminate(table, root, grace, reap, &SystemSignals);
+}
+
+fn terminate(
+    table: &impl ProcessTable,
+    root: i32,
+    grace: Duration,
+    mut reap: impl FnMut(),
+    signals: &impl Signals,
+) {
+    let Some(root) = terminal_pid(root) else {
+        return;
+    };
+    let mut known = live(table, root, &BTreeSet::new(), signals);
+    signal_tree(signals, root, &known, Signal::TERM);
     let started = crate::clock::now();
     let mut last_scan = started;
     let mut next = [Signal::HUP, Signal::KILL].into_iter();
@@ -314,12 +368,12 @@ pub fn kill_tree(table: &impl ProcessTable, root: i32, grace: Duration, mut reap
         reap();
         let now = crate::clock::now();
         let need_scan = known.is_empty()
-            || !any_still_alive(&known)
+            || !members(&known).any(|p| signals.alive(p))
             || now >= deadline
             || now.saturating_duration_since(last_scan) >= Duration::from_millis(100);
         if need_scan {
             last_scan = now;
-            let current = live(table, root, &known);
+            let current = live(table, root, &known, signals);
             if current.is_empty() {
                 return;
             }
@@ -327,7 +381,7 @@ pub fn kill_tree(table: &impl ProcessTable, root: i32, grace: Duration, mut reap
         }
         if now >= deadline {
             let Some(sig) = next.next() else { return };
-            signal_tree(root, &known, sig);
+            signal_tree(signals, root, &known, sig);
             deadline = started + grace + Duration::from_secs(u64::from(sig == Signal::KILL));
         }
         crate::clock::sleep(Duration::from_millis(20));
@@ -348,6 +402,104 @@ mod tests {
             elapsed: Duration::from_secs(1),
             zombie: false,
         }
+    }
+
+    #[derive(Default)]
+    struct Recorder {
+        scans: std::cell::Cell<usize>,
+        probes: std::cell::RefCell<Vec<Target>>,
+        sent: std::cell::RefCell<Vec<(Target, Signal)>>,
+    }
+
+    impl ProcessTable for Recorder {
+        fn list(&self) -> io::Result<Vec<ProcessInfo>> {
+            self.scans.set(self.scans.get() + 1);
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+    }
+
+    impl Signals for Recorder {
+        fn alive(&self, target: Target) -> bool {
+            self.probes.borrow_mut().push(target);
+            self.probes.borrow().len() == 1
+        }
+
+        fn send(&self, target: Target, signal: Signal) {
+            self.sent.borrow_mut().push((target, signal));
+        }
+    }
+
+    #[test]
+    fn terminal_cleanup_invalid_roots_never_select_a_tree() {
+        let known = BTreeSet::from([25]);
+        for root in [i32::MIN, -42, -1, 0, 1] {
+            let table = [p(root, 0, root), p(24, root, root), p(25, 2, 25)];
+            assert!(tree(&table, root, &known).is_empty());
+        }
+    }
+
+    #[test]
+    fn terminal_cleanup_rejects_invalid_roots_before_any_process_operation() {
+        for root in [i32::MIN, -42, -1, 0, 1] {
+            let fake = Recorder::default();
+            let mut reaps = 0;
+            terminate(&fake, root, Duration::ZERO, || reaps += 1, &fake);
+            assert_eq!((fake.scans.get(), reaps), (0, 0));
+            assert!(fake.probes.borrow().is_empty());
+            assert!(fake.sent.borrow().is_empty());
+        }
+        assert!(terminal_pid(2).is_some());
+    }
+
+    #[test]
+    fn terminal_cleanup_skips_malformed_members_and_their_descendants() -> Result<(), &'static str>
+    {
+        let known = BTreeSet::from([i32::MIN, -5, -1, 0, 1, 21]);
+        let mut table = vec![p(20, 1, 20), p(21, 20, 21), p(22, 1, 22)];
+        table.extend(
+            known
+                .iter()
+                .filter(|&&pid| pid <= 1)
+                .map(|&pid| p(pid, 20, 20)),
+        );
+        assert_eq!(tree(&table, 20, &known), [p(20, 1, 20), p(21, 20, 21)]);
+        let fake = Recorder::default();
+        let group = terminal_pid(20).ok_or("valid PID rejected")?;
+        let child = terminal_pid(21).ok_or("valid PID rejected")?;
+        signal_tree(&fake, group, &known, Signal::TERM);
+        assert_eq!(
+            *fake.sent.borrow(),
+            [
+                (Target::Group(group), Signal::TERM),
+                (Target::Process(child), Signal::TERM),
+                (Target::Group(group), Signal::CONT),
+                (Target::Process(child), Signal::CONT),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn terminal_cleanup_keeps_the_valid_group_fallback_when_the_table_fails()
+    -> Result<(), &'static str> {
+        let fake = Recorder::default();
+        terminate(&fake, 31, Duration::ZERO, || {}, &fake);
+        let pid = terminal_pid(31).ok_or("valid PID rejected")?;
+        assert_eq!(fake.scans.get(), 2);
+        assert_eq!(
+            *fake.probes.borrow(),
+            [Target::Group(pid), Target::Process(pid), Target::Group(pid)]
+        );
+        assert_eq!(
+            *fake.sent.borrow(),
+            [
+                (Target::Group(pid), Signal::TERM),
+                (Target::Process(pid), Signal::TERM),
+                (Target::Group(pid), Signal::CONT),
+                (Target::Process(pid), Signal::CONT),
+            ]
+        );
+        Ok(())
     }
 
     #[test]
