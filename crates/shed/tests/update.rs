@@ -1002,6 +1002,30 @@ fn a_release_above_a_recent_clients_protocol_is_deferred_naming_it_until_forced(
     assert_eq!(host.version(), format!("shed {to} ({})", host.main));
 }
 
+#[derive(serde::Deserialize)]
+struct Seed822 {
+    from_version: String,
+    to_version: String,
+    from_build: String,
+    to_build: String,
+    neighbor_bytes: Vec<String>,
+}
+
+#[test]
+fn stamping_replaces_version_and_build_whatever_bytes_border_them() {
+    let s: Seed822 =
+        toml::from_str(include_str!("../../shed-server/tests/seeds/bug-822.toml")).expect("seed");
+    for left in &s.neighbor_bytes {
+        for right in &s.neighbor_bytes {
+            let mut blob = format!("{left}{}{}{right}", s.from_version, s.from_build).into_bytes();
+            let version = (s.from_version.as_str(), s.to_version.as_str());
+            stamp(&mut blob, version, (&s.from_build, &s.to_build));
+            let want = format!("{left}{}{}{right}", s.to_version, s.to_build);
+            assert_eq!(blob, want.into_bytes(), "left={left:?} right={right:?}");
+        }
+    }
+}
+
 #[test]
 fn stamping_updates_version_when_build_starts_and_ends_with_digits() {
     let pin = newer(1);

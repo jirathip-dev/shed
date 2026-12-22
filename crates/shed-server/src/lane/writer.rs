@@ -519,4 +519,54 @@ mod tests {
             .expect("writer did not exit after channel close")
             .unwrap();
     }
+
+    #[tokio::test]
+    async fn bug_811_tty_redraw_delivers_latest_frame_across_repeated_would_block() {
+        let (mut reader, mut tty_file) = nonblocking_pair();
+        let mut fill = 0usize;
+        for size in [4096, 1] {
+            let junk = vec![b'z'; size];
+            loop {
+                match tty_file.write(&junk) {
+                    Ok(0) => break,
+                    Ok(n) => fill += n,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) => panic!("fill failed: {e}"),
+                }
+            }
+        }
+        assert!(fill > 0);
+        let mut still_full = tty_file.try_clone().unwrap();
+        let (tx, reported, task) = spawn_writer(tty_file);
+        let frames = (0..8).map(|i| format!("frame-{i}"));
+        for (i, line) in frames.chain(["bug-811-final-frame".to_owned()]).enumerate() {
+            let state = format!("redrawn-{i}");
+            tx.send(Out::Say(line)).unwrap();
+            tx.send(Out::State(Reported {
+                state: state.clone(),
+                ..Reported::default()
+            }))
+            .unwrap();
+            wait_state(&reported, &state, "writer stalled on repeated backpressure").await;
+            let kind = still_full.write(b"z").map_err(|e| e.kind());
+            assert_eq!(
+                kind,
+                Err(io::ErrorKind::WouldBlock),
+                "not full at redraw {i}"
+            );
+        }
+        drop((tx, still_full));
+        let read_task = tokio::task::spawn_blocking(move || {
+            let mut out = Vec::new();
+            reader.read_to_end(&mut out).unwrap();
+            out
+        });
+        task.await.unwrap();
+        let out = read_task.await.unwrap();
+        let tail = String::from_utf8_lossy(out.get(fill..).unwrap_or_default());
+        assert!(
+            tail.contains("bug-811-final-frame"),
+            "missing latest frame after repeated WouldBlock: {tail:?}"
+        );
+    }
 }

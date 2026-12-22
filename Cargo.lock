@@ -1133,6 +1133,7 @@ dependencies = [
  "shed-core",
  "shed-server",
  "shed-skills",
+ "toml",
 ]
 
 [[package]]

@@ -126,4 +126,61 @@ mod tests {
         );
         assert_eq!(pick(), "a");
     }
+
+    #[test]
+    fn bug_763_unanswered_retry_at_doubles_and_caps_at_half_hour() {
+        let base = 1_700_000_000_u64;
+        let expected = [
+            (0, 60),
+            (1, 60),
+            (2, 120),
+            (3, 240),
+            (4, 480),
+            (5, 960),
+            (6, 1800),
+            (7, 1800),
+            (u32::MAX, 1800),
+        ];
+        for (tries, wait) in expected {
+            let u = super::Unanswered { at: base, tries };
+            assert_eq!(u.retry_at(), base + wait, "tries={tries}");
+        }
+        let sat = super::Unanswered {
+            at: u64::MAX - 10,
+            tries: 1,
+        };
+        assert_eq!(sat.retry_at(), u64::MAX);
+    }
+
+    #[test]
+    fn bug_763_unauthed_cleared_requires_strictly_later_timestamp() {
+        let mark = super::Unauthed {
+            session: "s".into(),
+            at: 200,
+        };
+        let at_same = Reading {
+            signed_in: true,
+            checked_at: Some(200),
+            ..Reading::default()
+        };
+        let at_after = Reading {
+            signed_in: true,
+            checked_at: Some(201),
+            ..Reading::default()
+        };
+        let tok_same = shed_proto::TokenInfo {
+            saved_at: 200,
+            expires_at: None,
+            rejected: false,
+        };
+        let tok_after = shed_proto::TokenInfo {
+            saved_at: 201,
+            expires_at: None,
+            rejected: false,
+        };
+        assert!(!mark.cleared(&at_same, None));
+        assert!(mark.cleared(&at_after, None));
+        assert!(!mark.cleared(&Reading::default(), Some(&tok_same)));
+        assert!(mark.cleared(&Reading::default(), Some(&tok_after)));
+    }
 }

@@ -315,21 +315,42 @@ mod tests {
         assert_eq!(exists(), [false; 4]);
     }
 
+    #[derive(serde::Deserialize)]
+    struct Seed806 {
+        keep_days: u64,
+        old_day: String,
+        kept_day: String,
+        bogus_day: String,
+    }
+
     #[test]
-    fn the_stats_pass_returns_the_error_when_ageing_usage_days_cannot_write() {
+    fn the_stats_pass_ages_usage_days_and_returns_the_error_when_it_cannot_write() {
+        let seed: Seed806 = toml::from_str(include_str!("../../tests/seeds/bug-806.toml")).unwrap();
         let root = dir("usage-age-fails");
-        let path = root.join("state.json");
-        let accounts = root.join("accounts");
-        fs::create_dir_all(accounts.join("accounts.new")).unwrap();
-        let old = r#"{"x/a":{"line":"","daily":{"2000-01-01":{}}}}"#;
-        fs::write(accounts.join("accounts.json"), old).unwrap();
+        let (path, config) = (root.join("state.json"), root.join("config.toml"));
+        let json = root.join("accounts/accounts.json");
+        fs::create_dir_all(root.join("accounts")).unwrap();
+        let usage = format!("[usage]\nkeep_days = {}\n", seed.keep_days);
+        fs::write(&config, usage).unwrap();
+        let file = |days: &[&String]| {
+            let day = |d: &&String| ((*d).clone(), serde_json::json!({}));
+            let daily: serde_json::Map<_, _> = days.iter().map(day).collect();
+            serde_json::json!({"x/a": {"line": "", "daily": daily}}).to_string()
+        };
+        let days = [&seed.old_day, &seed.kept_day, &seed.bogus_day];
+        fs::write(&json, file(&days)).unwrap();
         let mut registry = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
-        let err = registry.record(Sample::default(), root.join("config.toml"))().unwrap_err();
+        registry.record(Sample::default(), config.clone())().unwrap();
+        let aged: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&json).unwrap()).unwrap();
+        let left: Vec<&String> = aged["x/a"]["daily"].as_object().unwrap().keys().collect();
+        assert_eq!(left, [&seed.kept_day]);
+        let old = file(&[&seed.old_day]);
+        fs::write(&json, &old).unwrap();
+        fs::create_dir_all(root.join("accounts/accounts.new")).unwrap();
+        let err = registry.record(Sample::default(), config)().unwrap_err();
         assert!(err.message.contains("accounts.json"), "{err}");
-        assert_eq!(
-            fs::read_to_string(accounts.join("accounts.json")).unwrap(),
-            old
-        );
+        assert_eq!(fs::read_to_string(&json).unwrap(), old);
     }
 
     #[test]

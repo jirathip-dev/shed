@@ -143,4 +143,74 @@ mod tests {
         let states: Vec<_> = listed.iter().map(|t| (t.name.as_str(), &t.state)).collect();
         assert_eq!(states, [("old", &State025::Running)]);
     }
+
+    #[test]
+    fn bug_767_fill_maps_every_legacy_method_and_flow_state_before_protocol_12() {
+        let terminal_methods = [
+            Method::AgentsInstall,
+            Method::Attach,
+            Method::Get,
+            Method::Kill,
+            Method::LabelSet,
+            Method::Ls,
+            Method::Rm,
+            Method::Run,
+            Method::State,
+        ];
+        let terminal_flows = [
+            ("starting", "running"),
+            ("running", "running"),
+            ("asleep", "running"),
+            ("done", "running"),
+            ("exited", "exited"),
+            ("gone", "exited"),
+            ("", "exited"),
+        ];
+        for method in terminal_methods {
+            for (flow, want) in terminal_flows {
+                for protocol in [None, Some(1), Some(11)] {
+                    let mut one = json!({"flow": {"state": flow}});
+                    fill(method, protocol, &mut one);
+                    assert_eq!(one["state"], want, "{method:?} {protocol:?} {flow}");
+                }
+                for protocol in [Some(12), Some(13)] {
+                    let orig = json!({"flow": {"state": flow}});
+                    let mut val = orig.clone();
+                    fill(method, protocol, &mut val);
+                    assert_eq!(val, orig, "{method:?} {protocol:?} {flow}");
+                }
+            }
+        }
+        let account_methods = [
+            Method::AccountAdd,
+            Method::AccountLs,
+            Method::AccountSet,
+            Method::AccountStatus,
+        ];
+        let account_flows = [
+            ("signed_in", "ready"),
+            ("at_limit", "limited"),
+            ("switched", "limited"),
+            ("signed_out", "signed-out"),
+            ("", "signed-out"),
+        ];
+        for method in account_methods {
+            for (flow, want) in account_flows {
+                let mut val = json!([{"flow": {"state": flow}}]);
+                fill(method, Some(11), &mut val);
+                assert_eq!(val[0]["state"], want, "{method:?} {flow}");
+            }
+        }
+        for (flow, want) in [("issued", "live"), ("in_use", "live"), ("ended", "ended")] {
+            let mut val = json!([{"flow": {"state": flow}}]);
+            fill(Method::ProxyKeys, Some(11), &mut val);
+            assert_eq!(val[0]["state"], want, "proxy key {flow}");
+        }
+        let mut preset = json!({"flow": {"state": "gone"}, "state": "custom"});
+        fill(Method::Get, Some(11), &mut preset);
+        assert_eq!(preset["state"], "custom");
+        let mut unrelated = json!({"flow": {"state": "running"}});
+        fill(Method::Hello, Some(11), &mut unrelated);
+        assert!(unrelated.get("state").is_none());
+    }
 }

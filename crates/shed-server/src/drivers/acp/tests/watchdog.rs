@@ -96,6 +96,17 @@ async fn a_tool_call_in_progress_runs_past_both_timeouts_then_the_lane_is_done_a
     );
 }
 
+#[derive(serde::Deserialize)]
+struct Seed781 {
+    helper: String,
+    job: String,
+    job_note: String,
+}
+
+fn seed_781() -> Seed781 {
+    toml::from_str(include_str!("../../../../tests/seeds/bug-781.toml")).unwrap()
+}
+
 fn sh_agent(
     script: &str,
 ) -> (
@@ -117,7 +128,8 @@ fn sh_agent(
 
 #[tokio::test(start_paused = true)]
 async fn a_child_left_running_after_the_turn_keeps_the_lane_running_until_it_exits() {
-    let (mut agent, pid, stdin) = sh_agent("read _; sleep 900; :");
+    let seed = seed_781();
+    let (mut agent, pid, stdin) = sh_agent(&seed.job);
     let steps = vec![
         Step::Spawn(stdin),
         Step::EndTurn("started it"),
@@ -135,7 +147,7 @@ async fn a_child_left_running_after_the_turn_keeps_the_lane_running_until_it_exi
     );
     assert_eq!(running.0, "running");
     let note = running.1.as_deref().unwrap_or("");
-    assert!(note.starts_with("running: sleep 900 ("), "note {note:?}");
+    assert!(note.starts_with(&seed.job_note), "note {note:?}");
     let slept = slept.expect("it hibernates once the child is gone");
     assert!(
         slept >= Duration::from_secs(700 + 600),
@@ -145,7 +157,7 @@ async fn a_child_left_running_after_the_turn_keeps_the_lane_running_until_it_exi
 
 #[tokio::test(start_paused = true)]
 async fn a_copy_of_the_agent_left_after_the_turn_lets_the_lane_be_done_until_the_next_prompt() {
-    let (mut agent, pid, stdin) = sh_agent("read _; sh -c 'read _'; :");
+    let (mut agent, pid, stdin) = sh_agent(&seed_781().helper);
     let steps = vec![
         Step::Spawn(stdin),
         Step::EndTurn("started"),
