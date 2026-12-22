@@ -270,7 +270,7 @@ impl<T: Table> Tracker<T> {
         self.flow.clone()
     }
 
-    /// When `tick` next has something to say.
+    /// When `tick` next has something to say. A deadline past `u64::MAX` saturates there, so an `every` row armed that late runs on each `tick` at `u64::MAX`.
     #[must_use]
     pub fn due(&self) -> Option<u64> {
         self.armed.as_ref().map(|a| a.due)
@@ -299,10 +299,10 @@ impl<T: Table> Tracker<T> {
         let (row, state) = (armed.row, self.flow.state);
         let retry = armed.clock.owner == Owner::Shed && matches!(row.act, Do::Act(_));
         match armed.clock.within {
-            Within::Every(secs) => armed.due = now + secs,
+            Within::Every(secs) => armed.due = now.saturating_add(secs),
             Within::Secs(secs) if retry && armed.tries < 2 => {
                 armed.tries += 1;
-                armed.due = now + secs;
+                armed.due = now.saturating_add(secs);
             }
             _ => {
                 let why = armed.clock.or;
@@ -327,7 +327,7 @@ impl<T: Table> Tracker<T> {
             Within::Secs(secs) | Within::Every(secs) => Some(Armed {
                 row,
                 clock,
-                due: now + secs,
+                due: now.saturating_add(secs),
                 tries: 0,
             }),
             Within::Rest => None,

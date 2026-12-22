@@ -70,7 +70,7 @@ impl<T: Table> Tracker<T> {
     pub fn kept(&self) -> Flow<T::State>;                // what a record saves and the wire shows
     pub fn on(&mut self, fact: T::Fact, now: u64) -> Step<T>;
     pub fn tick(&mut self, now: u64) -> Option<Step<T>>; // a clock ran out: a retry, or `stuck` and the `gave_up` row
-    pub fn due(&self) -> Option<u64>;                    // when `tick` next has something to say
+    pub fn due(&self) -> Option<u64>;                    // when `tick` next has something to say; saturates at u64::MAX
 }
 
 pub struct Step<T: Table> {

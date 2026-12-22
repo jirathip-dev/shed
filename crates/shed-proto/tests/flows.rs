@@ -173,3 +173,23 @@ fn a_resumed_subject_keeps_its_state_and_its_clock() {
         "key_changed"
     );
 }
+
+#[test]
+fn a_clock_armed_near_the_end_of_time_saturates_instead_of_overflowing() {
+    let mut t = Tracker::<Terminal>::new(u64::MAX);
+    assert_eq!(t.on(Fact::Run, u64::MAX - 127).row.id, "T1");
+    assert_eq!(t.due(), Some(u64::MAX));
+    assert!(t.tick(u64::MAX - 1).is_none());
+    assert_eq!(t.tick(u64::MAX).unwrap().stuck, Some("start-slow"));
+    let resumed = Tracker::<Terminal>::resume(&Flow {
+        state: Life::Starting,
+        since: u64::MAX,
+        row: "T1".into(),
+        stuck: None,
+    });
+    assert_eq!(resumed.due(), Some(u64::MAX));
+    let mut link = Tracker::<LinkTable>::new(0);
+    link.on(LinkFact::DialFailed, u64::MAX - 1);
+    assert_eq!(link.tick(u64::MAX).unwrap().run, Some(LinkAction::Dial));
+    assert_eq!(link.due(), Some(u64::MAX));
+}
