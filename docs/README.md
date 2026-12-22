@@ -199,6 +199,7 @@ The design behind each larger change: an overview, its ADR and its shapes.
 - [Shapes: accounts, tokens, keys, the record's new tables, the changed API types](architecture/accounts/shapes.md)
 - [ADR: shed owns sessions, history and resume; agents plug in as drivers (#172)](architecture/agent-drivers/adr.md)
 - [ADR: shed's own code search, in two leaf crates (#193)](architecture/code-search/adr.md)
+- [Spike: shed-pattern on the regex crate (#857)](architecture/code-search/bench/regex-spike.md)
 - [Code search bench results](architecture/code-search/bench/results.md)
 - [ADR: per-harness know-how is data in the agent record, read by two functions (#676)](architecture/harness-know-how/adr.md)
 - [ADR: hosts, VMs, installs, secrets and process limits are shed's; the policy stays in the orchestrator and cooee (#259)](architecture/hosts/adr.md)
