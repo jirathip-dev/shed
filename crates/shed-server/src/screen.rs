@@ -50,13 +50,12 @@ fn diff(last: Option<&Snapshot>, now: &Snapshot, seq: u64) -> Option<ScreenUpdat
     })
 }
 
-fn redacted(mut snap: Snapshot) -> Snapshot {
+fn redacted(mut snap: Snapshot, shown: &str) -> Snapshot {
     let texts: Vec<String> = (snap.rows.iter())
         .map(|row| row.iter().map(|r| r.text.as_str()).collect())
         .collect();
-    let shown = shed_core::redact(&texts.join("\n"), Some(snap.size.cols));
     for ((row, text), shown) in snap.rows.iter_mut().zip(&texts).zip(shown.split('\n')) {
-        if shown != text {
+        if shown != text.trim_end() {
             *row = vec![shed_core::Run {
                 text: shown.to_owned(),
                 pen: shed_core::Pen::default(),
@@ -73,8 +72,10 @@ pub(crate) async fn watch(
     out: &mut OwnedWriteHalf,
 ) {
     let snapshot = || {
-        let (seq, snap) = term.snapshot();
-        (seq, if redact { redacted(snap) } else { snap })
+        if !redact {
+            return term.snapshot();
+        }
+        term.with_screen(|s| (term.changes(), redacted(s.snapshot(), &s.redacted_text())))
     };
     let (mut seq, mut now) = snapshot();
     let mut last = (since == Some(seq)).then(|| now.clone());
@@ -97,5 +98,25 @@ pub(crate) async fn watch(
         );
         last = Some(now);
         (seq, now) = snapshot();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redacted;
+    use shed_core::{Screen, Size};
+
+    #[test]
+    fn bug_838_a_watched_screen_hides_a_secret_tail_wrapped_from_scrollback() {
+        let mut s = Screen::new(Size { rows: 2, cols: 20 }, 100);
+        s.feed(b"https://x/?token=abcdefghijk&x=1\r\n\x1b[1mok   \x1b[m");
+        let snap = redacted(s.snapshot(), &s.redacted_text());
+        let rows: Vec<String> = snap
+            .rows
+            .iter()
+            .map(|r| r.iter().map(|r| r.text.as_str()).collect())
+            .collect();
+        assert_eq!(rows, ["&x=1", "ok   "]);
+        assert!(snap.rows[1][0].pen.bold);
     }
 }

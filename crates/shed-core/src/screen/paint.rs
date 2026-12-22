@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 
 use super::grid::{Cell, Cells, chars, glyph, space};
 use super::{Color, Pen, Run};
+use crate::redact::Wrap;
 
 pub(super) fn write_sgr(out: &mut String, pen: &Pen) {
     out.push_str("\x1b[0");
@@ -29,6 +30,21 @@ pub(super) fn write_sgr(out: &mut String, pen: &Pen) {
         }
     }
     out.push('m');
+}
+
+pub(super) const WRAPS: &str = "\x1b]shed-wraps;";
+
+pub(super) fn write_wraps(out: &mut String, lists: [&[Wrap]; 3]) {
+    out.push_str(WRAPS);
+    for wraps in lists {
+        out.extend(wraps.iter().map(|wrap| match wrap {
+            Wrap::Hard => '0',
+            Wrap::Loose => '1',
+            Wrap::Soft => '2',
+        }));
+        out.push(';');
+    }
+    out.push('\x07');
 }
 
 pub(super) fn paint(out: &mut String, cells: &Cells) {

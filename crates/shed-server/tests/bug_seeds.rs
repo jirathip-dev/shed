@@ -39,6 +39,7 @@ struct SeedFile {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum SeedCase {
     RedactWrap(RedactWrapSeed),
+    RedactWrapSecret(RedactWrapSecretSeed),
     UsageProbe(UsageProbeSeed),
     AccountBackoff(AccountBackoffSeed),
     ProtocolWindow(ProtocolWindowSeed),
@@ -54,6 +55,14 @@ struct RedactWrapSeed {
     wide_prefix: String,
     wide_char: String,
     token: String,
+}
+
+#[derive(Deserialize)]
+struct RedactWrapSecretSeed {
+    prefix: String,
+    keys: Vec<String>,
+    secret: String,
+    suffix: String,
 }
 
 #[derive(Deserialize)]
@@ -131,6 +140,29 @@ fn run_redact_wrap(s: &RedactWrapSeed) {
     let wide_screen = format!("{}\n{}{}", s.wide_prefix, s.wide_char, s.token);
     let width = u16::try_from(s.wide_prefix.len() + 1).expect("width fits u16");
     assert_eq!(redact(&wide_screen, Some(width)), wide_screen);
+}
+
+fn run_redact_wrap_secret(s: &RedactWrapSecretSeed) {
+    for key in &s.keys {
+        let url = format!("{}{key}={}{}", s.prefix, s.secret, s.suffix);
+        let whole = redact(&url, None);
+        assert_eq!(whole, format!("{}{key}=[redacted]{}", s.prefix, s.suffix));
+        for cols in "https://".len()..=url.len() {
+            let screen = url
+                .as_bytes()
+                .chunks(cols)
+                .map(|c| std::str::from_utf8(c).expect("ascii seed"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let shown = redact(&screen, Some(u16::try_from(cols).expect("cols fits u16")));
+            assert_eq!(shown.replace('\n', ""), whole, "{key} cols={cols}");
+            assert_eq!(
+                shown.lines().count(),
+                screen.lines().count(),
+                "{key} cols={cols}"
+            );
+        }
+    }
 }
 
 fn run_usage_probe(s: &UsageProbeSeed) {
@@ -328,6 +360,7 @@ fn execute_seed(path: &Path) -> u64 {
     );
     match &seed.case {
         SeedCase::RedactWrap(s) => run_redact_wrap(s),
+        SeedCase::RedactWrapSecret(s) => run_redact_wrap_secret(s),
         SeedCase::UsageProbe(s) => run_usage_probe(s),
         SeedCase::AccountBackoff(s) => run_account_backoff(s),
         SeedCase::ProtocolWindow(s) => run_protocol_window(s),
@@ -349,5 +382,5 @@ fn deterministic_bug_seed_corpus_runs_every_seed() {
     paths.sort();
     assert!(!paths.is_empty(), "seed corpus must not be empty");
     let bugs: Vec<u64> = paths.iter().map(|p| execute_seed(p)).collect();
-    assert_eq!(bugs, [403, 740, 763, 767, 781, 806, 811, 817, 822]);
+    assert_eq!(bugs, [403, 740, 763, 767, 781, 806, 811, 817, 822, 838]);
 }

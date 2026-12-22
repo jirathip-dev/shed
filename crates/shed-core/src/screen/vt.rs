@@ -78,23 +78,32 @@ fn param(params: &Params, i: usize, default: u16) -> usize {
     usize::from(if v == 0 { default } else { v })
 }
 
+pub(crate) fn cells(c: char) -> usize {
+    if c.is_ascii() && !c.is_ascii_control() {
+        1
+    } else {
+        c.width().unwrap_or(1)
+    }
+}
+
 impl Perform for Grid {
     fn print(&mut self, c: char) {
-        let width = if c.is_ascii() && !c.is_ascii_control() {
-            1
-        } else {
-            c.width().unwrap_or(1)
-        };
+        let width = cells(c);
         if width == 0 {
             return self.combine(c);
         }
+        let mut joined = false;
         if self.wrap_next || (width > 1 && self.col > 0 && self.col + width > self.cols) {
+            joined = self.row == self.bottom || self.row + 1 < self.rows;
+            if joined {
+                self.soft_wrap();
+            }
             self.col = 0;
             self.linefeed();
             self.wrap_next = false;
         }
         let span = width.min(self.cols - self.col);
-        self.put(c, span);
+        self.put(c, span, joined);
         if self.col + span == self.cols {
             self.col = self.cols - 1;
             self.wrap_next = true;

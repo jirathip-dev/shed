@@ -1,10 +1,11 @@
+use super::read::{last_lines, read_screen};
 use super::{Registry, internal, load::history, run::size};
 use crate::input::{DRAFT_WAIT, Input};
 use crate::lane::sessions;
-use shed_core::{Report, STATES, Screen, Size};
+use shed_core::{Report, STATES, Size};
 use shed_proto::{
-    Cursor, ErrorCode, KeysParams, Logged, ReadParams, ReadResult, Reported, ResizeParams,
-    RpcError, SendParams, StateParams, TerminalInfo,
+    ErrorCode, KeysParams, Logged, ReadParams, ReadResult, Reported, ResizeParams, RpcError,
+    SendParams, StateParams, TerminalInfo,
 };
 use std::fs;
 use std::sync::Arc;
@@ -24,30 +25,6 @@ pub(super) fn to_reported(r: Report) -> Reported {
     }
 }
 
-fn read_screen(s: &Screen, p: &ReadParams, redacted: bool) -> ReadResult {
-    let (visible, n, seq) = (s.text(), p.lines.unwrap_or(usize::MAX), s.scrolled());
-    let screen = (visible.bytes()).fold(0x811c_9dc5, |h, b| {
-        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
-    });
-    let mut read = ReadResult::default();
-    read.cursor = Cursor { seq, screen };
-    read.text = match p.since {
-        Some(since) => {
-            let (mut lines, lost) = s.scrolled_since(since.seq);
-            read.changed = since.screen != screen;
-            lines.extend(read.changed.then_some(visible));
-            read.lost = (lost > 0).then_some(lost);
-            lines.join("\n")
-        }
-        None if p.history => s.history(n),
-        None => last_lines(&visible, n),
-    };
-    if redacted {
-        read.text = shed_core::redact(&read.text, Some(s.size().cols));
-    }
-    read
-}
-
 fn acp_frames(text: String) -> Result<String, RpcError> {
     if !text.starts_with('\x1e') {
         return Ok(shed_proto::frame(&shed_proto::Input::Prompt(text)));
@@ -55,11 +32,6 @@ fn acp_frames(text: String) -> Result<String, RpcError> {
     let inputs = shed_proto::unframe(&text)
         .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, "text is not whole frames"))?;
     Ok(inputs.iter().map(shed_proto::frame).collect())
-}
-
-fn last_lines(text: &str, n: usize) -> String {
-    let skip = text.lines().count().saturating_sub(n);
-    text.lines().skip(skip).collect::<Vec<_>>().join("\n")
 }
 
 impl Registry {

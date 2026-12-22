@@ -61,3 +61,18 @@ fn a_terminal_starts_from_its_log() {
     assert_eq!(t.with_screen(|s| s.history(usize::MAX)), "before\n\nafter");
     std::fs::remove_dir_all(dir).expect("clean");
 }
+
+#[test]
+fn bug_838_an_adopted_terminal_keeps_the_wraps_a_redacted_read_needs() {
+    let size = Size { rows: 4, cols: 20 };
+    let script = "printf 'https://x/?token=abcdefghijk&x=1'; read x";
+    let dir = std::path::Path::new("/");
+    let t = Terminal::spawn(&["sh", "-c", script], dir, [("A", "b")], size).expect("spawn");
+    let shown = clock::poll(clock::PATIENCE, || t.screen().ends_with("&x=1"));
+    assert!(shown, "{}", t.screen());
+    let left = t.detach().expect("detach");
+    let (history, repaint) = (History::default(), Some(left.repaint.as_str()));
+    let t = Terminal::adopt(left.master, t.pid(), &history, repaint).expect("adopt");
+    let shown = t.with_screen(Screen::redacted_text);
+    assert_eq!(shown, "https://x/?token=[redacted]\n&x=1");
+}

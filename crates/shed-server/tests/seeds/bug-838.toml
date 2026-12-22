@@ -1,0 +1,6 @@
+bug = 838
+kind = "redact_wrap_secret"
+prefix = "https://example.test/cb?x=1&"
+keys = ["access_token", "client_secret", "password", "api_key"]
+secret = "sk_live_0123456789abcdef9876543210"
+suffix = "&state=ok"

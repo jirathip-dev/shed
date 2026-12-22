@@ -4,14 +4,20 @@ pub mod report;
 mod vt;
 
 pub use report::{Report, STATES};
+pub(crate) use vt::cells;
 
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use vte::Parser;
 
+use crate::redact::{Wrap, redact_rows};
 use grid::{Grid, TAIL, chars, space};
-use paint::{join, paint, runs, trim_blank_tail, write_sgr};
+use paint::{WRAPS, join, line_text, paint, runs, write_sgr, write_wraps};
+
+fn count(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
 
 /// A terminal size in character cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +103,12 @@ impl Screen {
         self.parser.advance(&mut self.grid, bytes);
     }
 
+    pub(crate) fn rejoin(&mut self, repaint: &str) {
+        if let Some((_, marks)) = repaint.rsplit_once(WRAPS) {
+            self.grid.rejoin(marks);
+        }
+    }
+
     pub fn relay(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.relay_cow(bytes).into_owned()
     }
@@ -144,28 +156,86 @@ impl Screen {
     /// The last `n` lines of scrollback followed by the visible screen, as plain text.
     #[must_use]
     pub fn history(&self, n: usize) -> String {
-        if n == 0 {
+        let (from, to) = self.history_span(n);
+        self.rows(from, to).join("\n")
+    }
+
+    /// The rows `history(n)` reads, numbered so the visible screen's first row is `scrolled()`.
+    #[must_use]
+    pub fn history_span(&self, n: usize) -> (u64, u64) {
+        let (g, first) = (&self.grid, self.first_kept());
+        let end = match g.cells.iter().rposition(|r| !line_text(r).is_empty()) {
+            Some(last) => g.scrolled.saturating_add(count(last + 1)),
+            None => first.saturating_add(
+                g.lens
+                    .iter()
+                    .rposition(|&l| l > 0)
+                    .map_or(0, |i| count(i + 1)),
+            ),
+        };
+        (end.saturating_sub(count(n)).max(first), end)
+    }
+
+    /// Rows `from..to`, numbered as in `history_span`, redacted with the kept rows that soft-wrap into the first.
+    #[must_use]
+    pub fn redacted(&self, from: u64, to: u64) -> String {
+        let (g, first) = (&self.grid, self.first_kept());
+        let wraps = |at: u64| {
+            let wrap = match at.checked_sub(g.scrolled) {
+                Some(row) => usize::try_from(row).ok().and_then(|r| g.wraps.get(r)),
+                None if g.primary.is_some() && at.saturating_add(1) == g.scrolled => None,
+                None => usize::try_from(at.saturating_sub(first))
+                    .ok()
+                    .and_then(|i| g.soft.get(i)),
+            };
+            wrap.copied().unwrap_or_default()
+        };
+        let from = from.max(first);
+        if from >= to {
             return String::new();
         }
-        let mut vis = self.grid.visible();
-        trim_blank_tail(&mut vis);
-        if vis.is_empty() {
-            let end = self
-                .grid
-                .lens
-                .iter()
-                .rposition(|&l| l > 0)
-                .map_or(0, |i| i + 1);
-            return self
-                .grid
-                .scrollback_range(end.saturating_sub(n), end)
-                .join("\n");
+        let mut start = from;
+        while start > first && wraps(start - 1) != Wrap::Hard {
+            start -= 1;
         }
-        let need_scroll = n.saturating_sub(vis.len());
-        let mut lines = self.grid.scrollback_tail(need_scroll);
-        let skip_vis = vis.len().saturating_sub(n);
-        lines.extend(vis.into_iter().skip(skip_vis));
+        let text = self.rows(start, to).join("\n");
+        let at = |i: usize| start.saturating_add(count(i));
+        let skip = usize::try_from(from - start).unwrap_or(usize::MAX);
+        let shown = redact_rows(&text, skip, |i, _, _| wraps(at(i)));
+        let lines: Vec<&str> = shown.split('\n').skip(skip).collect();
         lines.join("\n")
+    }
+
+    /// `text()` redacted with the kept rows that soft-wrap into its first row.
+    #[must_use]
+    pub fn redacted_text(&self) -> String {
+        let (from, to) = self.text_span();
+        self.redacted(from, to)
+    }
+
+    /// The rows `text()` reads, numbered as in `history_span`.
+    #[must_use]
+    pub fn text_span(&self) -> (u64, u64) {
+        let g = &self.grid;
+        let rows = g.cells.iter().rposition(|r| !line_text(r).is_empty());
+        let to = g.scrolled.saturating_add(rows.map_or(0, |r| count(r + 1)));
+        (g.scrolled, to)
+    }
+
+    fn first_kept(&self) -> u64 {
+        self.grid
+            .scrolled
+            .saturating_sub(count(self.grid.lens.len()))
+    }
+
+    fn rows(&self, from: u64, to: u64) -> Vec<String> {
+        let (g, first) = (&self.grid, self.first_kept());
+        let kept = |at: u64| usize::try_from(at.saturating_sub(first)).unwrap_or(usize::MAX);
+        let shown = |at: u64| usize::try_from(at.saturating_sub(g.scrolled)).unwrap_or(usize::MAX);
+        let mut rows = g.scrollback_range(kept(from), kept(to.min(g.scrolled)));
+        let visible = g.cells.iter().take(shown(to)).skip(shown(from));
+        rows.extend(visible.map(|r| line_text(r)));
+        rows
     }
 
     /// How many lines have scrolled off the top so far, kept or not.
@@ -247,6 +317,8 @@ impl Screen {
         } else {
             "\x1b[?2004l"
         });
+        let above: Vec<Wrap> = g.soft.back().copied().into_iter().collect();
+        write_wraps(&mut out, [&above, &g.wraps, &g.primary_wraps]);
         out
     }
 }
@@ -261,13 +333,19 @@ mod tests {
         s
     }
 
+    fn repainted(onto: &mut Screen, from: &Screen) {
+        let repaint = from.repaint();
+        onto.feed(repaint.as_bytes());
+        onto.rejoin(&repaint);
+    }
+
     #[test]
     fn a_repaint_fed_to_a_blank_screen_gives_the_same_screen() {
         let mut s = screen(4, 6, 10, "\x1b[1;31mred\x1b[0m 世e\u{301}\r\n");
         s.feed("\x1b[48;2;1;2;3mbg\x1b[0m\x1b[2;4H\x1b7\x1b[?2004h\x1b[?1049h".as_bytes());
         s.feed("alt\x1b[38;5;200;4m\x1b[2;3r\x1b[4;1Habcdef".as_bytes());
         let mut t = screen(4, 6, 10, "");
-        t.feed(s.repaint().as_bytes());
+        repainted(&mut t, &s);
         assert_eq!((t.snapshot(), t.repaint()), (s.snapshot(), s.repaint()));
         for more in ["x\x1b8y", "\x1b[?1049l", "z\r\n\r\n\r\n"] {
             s.feed(more.as_bytes());
@@ -526,6 +604,300 @@ mod tests {
         s.feed(b"\x1b[2;12Hq\x1b[1;1H\x1b[K");
         assert_eq!(s.text(), "\n     yz    q");
         assert_eq!(s.history(5), "ab     x\n\n     yz    q");
+    }
+
+    #[test]
+    fn bug_838_a_tail_of_a_wrapped_link_is_redacted_with_the_rows_above_it() {
+        let mut s = screen(5, 20, 100, "https://x/?token=abcdefghijk&x=1");
+        let tail = |s: &Screen, n: usize| {
+            let (from, to) = s.history_span(n);
+            s.redacted(from, to)
+        };
+        assert_eq!(s.history(1), "defghijk&x=1");
+        assert_eq!(tail(&s, 1), "&x=1");
+        assert_eq!(tail(&s, 2), "https://x/?token=[redacted]\n&x=1");
+        assert_eq!(tail(&s, 0), "");
+        s.resize(Size { rows: 1, cols: 40 });
+        assert_eq!(
+            (s.text(), s.redacted_text()),
+            ("defghijk&x=1".into(), "&x=1".into())
+        );
+        assert_eq!(tail(&s, 1), "&x=1");
+        let mut long = screen(
+            5,
+            20,
+            1000,
+            &format!("https://x/?token={}&x=1", "a1".repeat(3000)),
+        );
+        for n in [1, 2, 300] {
+            let shown = tail(&long, n);
+            assert_eq!(shown.split('\n').count(), n, "{n}");
+            assert!(
+                !shown.contains("a1") && !shown.contains("1&"),
+                "{n}: {shown}"
+            );
+        }
+        long.feed(b"\x1b[?1049h");
+        assert_eq!(long.redacted_text(), "");
+    }
+
+    #[test]
+    fn bug_838_a_repaint_keeps_the_soft_wraps_a_redacted_read_needs() {
+        for input in [
+            "https://example.com?token=abc&state=ok",
+            "\x1b[?1049hhttps://x/?token=abcdefghijk0123456789xy",
+            "https://x/?token=abc&x=\x1b[?1049h\x1b[?1049l",
+            "https://x/?token=abc&x=1234567世ok",
+        ] {
+            let s = screen(4, 20, 100, input);
+            let mut t = screen(4, 20, 100, "");
+            repainted(&mut t, &s);
+            assert_eq!(t.snapshot(), s.snapshot(), "{input:?}");
+            assert_eq!(t.redacted_text(), s.redacted_text(), "{input:?}");
+            assert!(!t.redacted_text().contains("abc"), "{input:?}");
+        }
+        let mut s = screen(4, 20, 100, "https://x/?token=abcdefghijk&x=1");
+        let wide = Size { rows: 4, cols: 40 };
+        s.resize(wide);
+        let mut t = Screen::new(wide, 100);
+        repainted(&mut t, &s);
+        assert_eq!(t.snapshot(), s.snapshot());
+        assert_eq!(t.redacted_text(), "https://x/?token=[redacted]\n&x=1");
+        assert_eq!(t.repaint(), s.repaint());
+        let s = screen(4, 20, 100, "https://x/?token=abc\r\ndefghijklmnopqrstuvw");
+        let mut t = screen(4, 20, 100, "");
+        repainted(&mut t, &s);
+        assert_eq!(
+            t.redacted_text(),
+            "https://x/?token=[redacted]\ndefghijklmnopqrstuvw"
+        );
+    }
+
+    const LINK: &str = "https://x.co/auth?client_id=abc&scope=a%20b&state=";
+    const TOKEN: &str = "sk-ant-oat01-a1b2c3d4e5f6g7h8i9j0k1l2m3n4";
+
+    fn straddling(up: usize) -> Screen {
+        let link = format!("{LINK}{}", "xyz%20".repeat(60));
+        let feed = format!("{}{link}{}", "\r\n".repeat(20), "\r\n".repeat(up));
+        screen(24, 80, 1000, &feed)
+    }
+
+    #[test]
+    fn bug_838_a_token_printed_over_a_link_that_left_the_screen_stays_redacted() {
+        for change in [
+            "\x1b[H\x1b[2J",
+            "\x1b[H\x1b[J",
+            "\x1b[H\x1b[K",
+            "\x1b[H\x1b[2J\x1b[3J",
+            "\x1b[H\x1b[2K",
+            "\x1b[H\x1b[80X",
+            "\x1b[H\x1b[80P",
+            "\x1b[H\x1b[M\x1b[K",
+            "\x1b[H\x1b[L",
+            "\x1b[H\x1bM",
+            "\x1b[H\x1b[T",
+            "\x1b[H",
+            "\x1b[1;4H",
+        ] {
+            for up in 0..24 {
+                let mut s = straddling(up);
+                s.feed(format!("{change}{TOKEN}").as_bytes());
+                assert!(s.text().contains(TOKEN), "{change:?} {up}");
+                let shown = s.redacted_text();
+                assert!(!shown.contains(TOKEN), "{change:?} {up}: {shown}");
+                assert!(shown.contains("[redacted]"), "{change:?} {up}: {shown}");
+                let (from, to) = s.history_span(usize::MAX);
+                let all = s.redacted(from, to);
+                let placed = change == "\x1b[1;4H";
+                assert!(placed || !all.contains(TOKEN), "{change:?} {up}: {all}");
+            }
+        }
+    }
+
+    #[test]
+    fn bug_838_a_row_redrawn_over_a_wrapped_one_does_not_run_on() {
+        let pad = format!("{:30}", "https://x/?s=1");
+        for (wrapped, redraw) in [
+            ("a".repeat(35), format!("\x1b[H{pad}\r\n{TOKEN}")),
+            (
+                format!("{:15}{pad}ab", ""),
+                format!("\x1b[H\x1b[15P\r\n{TOKEN}"),
+            ),
+            (format!("{}{TOKEN}", "a".repeat(30)), format!("\x1b[H{pad}")),
+            (
+                format!("{}{TOKEN}", "a".repeat(30)),
+                "\x1b[Hhttps://x/?s=1\x1b[K".into(),
+            ),
+            (
+                format!("{}{TOKEN}", "a".repeat(30)),
+                "\x1b[Hhttps://x/?s=1 \x1b[20@".into(),
+            ),
+            (
+                format!("https://x/?s=1{}{TOKEN}", "a".repeat(46)),
+                "\x1b[2;1H\x1b[M".into(),
+            ),
+        ] {
+            let s = screen(6, 30, 100, &format!("{wrapped}{redraw}"));
+            let shown = s.redacted_text();
+            assert!(s.text().contains(&TOKEN[..30]), "{redraw:?}: {}", s.text());
+            assert!(!shown.contains(&TOKEN[..20]), "{redraw:?}: {shown}");
+        }
+    }
+
+    #[test]
+    fn bug_838_a_link_tail_left_on_screen_stays_hidden_through_other_changes_and_a_restore() {
+        let link = "https://x/?token=abcdefghijk&x=1";
+        for change in [
+            "",
+            "\x1b[3;1H\x1b[J",
+            "\x1b[1;13H\x1b[K",
+            "\x1b[1;15Hok",
+            "\x1b[2;1Hstatus\x1b[2;1H\x1b[2K",
+            "\x1b[?1049h\x1b[H\x1b[2Jalt\x1b[?1049l",
+            "\x1b[2;4r\x1b[2;1H\x1b[M\x1b[r",
+        ] {
+            let mut s = screen(4, 20, 100, &format!("{link}\r\n\n\n"));
+            assert_eq!(s.text(), "defghijk&x=1");
+            s.feed(change.as_bytes());
+            let mut t = screen(4, 20, 100, &format!("{link}\r\n\n\n"));
+            repainted(&mut t, &s);
+            assert!(s.text().starts_with("defghijk"), "{change:?}");
+            for (name, s) in [("live", &s), ("restored", &t)] {
+                assert!(s.redacted_text().starts_with("&x=1"), "{name} {change:?}");
+            }
+            assert_eq!(t.repaint(), s.repaint(), "{change:?}");
+        }
+        for change in [
+            "\x1b[1;20HX",
+            "\x1b[1;19H\x1b[P",
+            "\x1b[1;18H\x1b[K",
+            "\x1b[2;1HX",
+        ] {
+            let s = screen(4, 20, 100, &format!("{link}{change}"));
+            assert!(!s.redacted_text().contains("efgh"), "{change:?}");
+        }
+        let mut s = screen(4, 20, 100, link);
+        s.feed(format!("\x1b[H{}", &link[..20]).as_bytes());
+        assert_eq!(s.redacted_text(), "https://x/?token=[redacted]\n&x=1");
+    }
+
+    #[test]
+    fn bug_838_a_link_cut_off_above_does_not_excuse_a_token_in_its_tail() {
+        let s = screen(4, 30, 100, &format!("https://x/?state={TOKEN}&x=1"));
+        assert_eq!(s.redacted_text(), s.text());
+        assert_eq!(s.redacted(1, 2), "[redacted]&x");
+    }
+
+    #[test]
+    fn bug_838_a_token_left_beside_a_link_stays_redacted_once_the_screen_widens() {
+        let mut s = screen(
+            4,
+            24,
+            100,
+            &format!("\x1b[2;1H{TOKEN}\x1b[Hhttps://x/?s=ab%2ab%2ab%2"),
+        );
+        s.resize(Size { rows: 4, cols: 40 });
+        assert_eq!(
+            s.redacted_text(),
+            "https://x/?s=ab%2ab%2ab%\n[redacted]\n6g7h8i9j0k1l2m3n4"
+        );
+    }
+
+    #[test]
+    fn bug_838_no_mix_of_redraws_shows_a_token_that_redacting_the_text_alone_hides() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut pick = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % n).unwrap()
+        };
+        let edits = [
+            "\r\n",
+            "\r\n\n",
+            "\x1b[H",
+            "\x1b[2;5H",
+            "\x1b[J",
+            "\x1b[1J",
+            "\x1b[2J",
+            "\x1b[3J",
+            "\x1b[K",
+            "\x1b[1K",
+            "\x1b[15P",
+            "\x1b[9@",
+            "\x1b[7X",
+            "\x1b[L",
+            "\x1b[M",
+            "\x1b[S",
+            "\x1b[T",
+            "\x1bM",
+            "\x1b[?1049h",
+            "\x1b[?1049l",
+            "\x1b[2;3r",
+            "\x1b[r",
+            "世世世",
+        ];
+        let widths = [20, 24, 30, 40];
+        for _ in 0..500 {
+            let mut size = Size {
+                rows: 3,
+                cols: widths[pick(4)],
+            };
+            let (mut s, mut log) = (Screen::new(size, 3), String::new());
+            for _ in 0..8 {
+                let feed = match pick(8) {
+                    0 | 1 => format!("https://x/?s={}", "ab%2".repeat(pick(20))),
+                    2 => format!("\r{TOKEN}"),
+                    3 => format!("\r\n{TOKEN}"),
+                    4 => format!("{:1$}", "https://x/?s=1", usize::from(size.cols)),
+                    _ => edits[pick(23)].to_owned(),
+                };
+                s.feed(feed.as_bytes());
+                if pick(9) == 0 {
+                    size.cols = widths[pick(4)];
+                    s.resize(size);
+                }
+                write!(log, "{feed:?} {} ", size.cols).unwrap();
+                let (from, to) = s.history_span(10);
+                for (shown, plain) in [
+                    (s.redacted_text(), s.text()),
+                    (s.redacted(from, to), s.history(10)),
+                ] {
+                    let base = crate::redact(&plain, Some(size.cols));
+                    let leaks = |at: usize| {
+                        let part = &TOKEN[at..at + 20];
+                        shown.contains(part) && !base.contains(part)
+                    };
+                    assert!(
+                        !(0..=TOKEN.len() - 20).any(leaks),
+                        "{log}\n{shown}\n--\n{base}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bug_838_a_program_cannot_mark_its_own_rows_as_wrapped() {
+        let row = format!("{:20}", "https://x/?s=1");
+        let input = format!("{row}\r\nabcdef0123456789abcd");
+        for mark in ["\x1b]shed-wraps;2;2222;\x07", "\x1b[H\x1b]7501;wrap\x07"] {
+            let mut s = screen(4, 20, 100, &format!("{input}{mark}"));
+            assert_eq!(s.redacted_text(), "https://x/?s=1\n[redacted]", "{mark:?}");
+            assert_eq!(
+                (s.take_reports(), s.text()),
+                (vec![], input.replace("      \r", ""))
+            );
+        }
+    }
+
+    #[test]
+    fn bug_838_a_hard_line_break_ends_a_link_however_full_its_row() {
+        let s = screen(3, 20, 100, "https://x/?state=abc\r\nabcdef0123456789abcd");
+        assert_eq!(s.redacted(1, 2), "[redacted]");
+        assert_eq!(s.redacted_text(), "https://x/?state=abc\n[redacted]");
+        let s = screen(3, 20, 100, "https://x/?state=ab abcdef0123456789abcd");
+        assert_eq!(s.redacted(1, 2), "[redacted]");
     }
 
     #[test]

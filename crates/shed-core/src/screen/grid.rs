@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 
 use super::paint::{line_text, write_line};
 use super::{Pen, Report, Size};
+use crate::redact::Wrap;
 
 pub(super) fn chars(glyph: &Glyph) -> impl Iterator<Item = char> + '_ {
     glyph.iter().copied().filter(|&c| c != '\0')
@@ -18,6 +19,16 @@ pub(super) fn space() -> Cell {
 }
 pub(super) type Cells = Vec<Vec<Cell>>;
 
+fn loose(wrap: &mut Wrap) {
+    if *wrap == Wrap::Soft {
+        *wrap = Wrap::Loose;
+    }
+}
+
+fn harden(wrap: &mut Wrap) {
+    *wrap = Wrap::Hard;
+}
+
 fn reach(line: &mut Vec<Cell>, len: usize) {
     if line.len() < len {
         line.resize(len, space());
@@ -28,6 +39,7 @@ pub(super) struct Grid {
     pub(super) rows: usize,
     pub(super) cols: usize,
     pub(super) cells: Cells,
+    pub(super) wraps: Vec<Wrap>,
     pub(super) row: usize,
     pub(super) col: usize,
     pub(super) wrap_next: bool,
@@ -36,10 +48,12 @@ pub(super) struct Grid {
     pub(super) saved: (usize, usize),
     pub(super) history: VecDeque<u8>,
     pub(super) lens: VecDeque<usize>,
+    pub(super) soft: VecDeque<Wrap>,
     pub(super) scrolled: u64,
     pub(super) line: String,
     pub(super) limit: (usize, usize),
     pub(super) primary: Option<(Cells, (usize, usize))>,
+    pub(super) primary_wraps: Vec<Wrap>,
     pub(super) replies: Vec<u8>,
     pub(super) answered: bool,
     pub(super) reports: Vec<Report>,
@@ -54,6 +68,7 @@ impl Grid {
             rows,
             cols,
             cells: vec![Vec::new(); rows],
+            wraps: vec![Wrap::Hard; rows],
             row: 0,
             col: 0,
             wrap_next: false,
@@ -62,10 +77,12 @@ impl Grid {
             saved: (0, 0),
             history: VecDeque::new(),
             lens: VecDeque::new(),
+            soft: VecDeque::new(),
             scrolled: 0,
             line: String::new(),
             limit,
             primary: None,
+            primary_wraps: Vec::new(),
             replies: Vec::new(),
             answered: false,
             reports: Vec::new(),
@@ -128,6 +145,50 @@ impl Grid {
         Vec::with_capacity(self.cols)
     }
 
+    fn part(&mut self, row: usize) {
+        let above = match row.checked_sub(1) {
+            Some(above) => self.wraps.get_mut(above),
+            None if self.primary.is_none() => self.soft.back_mut(),
+            None => None,
+        };
+        above.into_iter().for_each(harden);
+    }
+
+    fn loosen(&mut self, row: usize) {
+        self.wraps.iter_mut().skip(row).take(1).for_each(loose);
+    }
+
+    fn overwrite(&mut self, row: usize) {
+        match row.checked_sub(1) {
+            Some(above) => self.loosen(above),
+            None => self.part(row),
+        }
+    }
+
+    fn reaches(&self, row: usize, from: usize, to: usize) -> (bool, bool) {
+        let line = self.cells.get(row).map_or(&[][..], Vec::as_slice);
+        let tail = |at: usize| usize::from(line.get(at).is_some_and(|c| c.0 == TAIL));
+        (from <= tail(from), to + tail(to) >= line.len())
+    }
+
+    pub(super) fn rejoin(&mut self, marks: &str) {
+        let mut lists = marks.split(';').map(|list| {
+            list.bytes().map(|mark| match mark {
+                b'1' => Wrap::Loose,
+                b'2' => Wrap::Soft,
+                _ => Wrap::Hard,
+            })
+        });
+        let mut set = |wraps: &mut dyn Iterator<Item = &mut Wrap>| {
+            for (wrap, mark) in wraps.zip(lists.next().into_iter().flatten()) {
+                *wrap = mark;
+            }
+        };
+        set(&mut self.soft.back_mut().into_iter());
+        set(&mut self.wraps.iter_mut());
+        set(&mut self.primary_wraps.iter_mut());
+    }
+
     fn push_history(&mut self, row: usize) {
         let (lines, bytes) = self.limit;
         if self.primary.is_some() || lines == 0 {
@@ -140,16 +201,20 @@ impl Grid {
         let len = self.line.len();
         self.scrolled = self.scrolled.saturating_add(1);
         if len > bytes {
+            self.soft.back_mut().into_iter().for_each(harden);
             return;
         }
         while self.lens.len() >= lines || self.history.len() + len > bytes {
             let Some(old) = self.lens.pop_front() else {
                 break;
             };
+            self.soft.pop_front();
             self.history.drain(..old);
         }
         self.history.extend(self.line.as_bytes());
         self.lens.push_back(len);
+        self.soft
+            .push_back(self.wraps.get(row).copied().unwrap_or_default());
     }
 
     pub(super) fn scroll_up(&mut self, n: usize) {
@@ -161,10 +226,16 @@ impl Grid {
             for row in 0..steps {
                 self.push_history(row);
             }
+        } else {
+            self.part(self.top);
         }
         if let Some(rows) = self.cells.get_mut(self.top..=self.bottom) {
             rows.rotate_left(steps);
             rows.iter_mut().rev().take(steps).for_each(Vec::clear);
+        }
+        if let Some(wraps) = self.wraps.get_mut(self.top..=self.bottom) {
+            wraps.rotate_left(steps);
+            wraps.iter_mut().rev().take(steps).for_each(harden);
         }
     }
 
@@ -177,6 +248,16 @@ impl Grid {
             rows.rotate_right(steps);
             rows.iter_mut().take(steps).for_each(Vec::clear);
         }
+        if let Some(wraps) = self.wraps.get_mut(self.top..=self.bottom) {
+            wraps.rotate_right(steps);
+            wraps.iter_mut().take(steps).for_each(harden);
+        }
+        self.part(self.top);
+        self.wraps
+            .iter_mut()
+            .skip(self.bottom)
+            .take(1)
+            .for_each(harden);
     }
 
     pub(super) fn linefeed(&mut self) {
@@ -202,6 +283,16 @@ impl Grid {
     }
 
     pub(super) fn erase(&mut self, row: usize, from: usize, to: usize) {
+        if self.cells.get(row).is_none_or(|line| from >= line.len()) {
+            return;
+        }
+        let (first, last) = self.reaches(row, from, to);
+        if first {
+            self.part(row);
+        }
+        if last {
+            self.loosen(row);
+        }
         let Some(line) = self.cells.get_mut(row) else {
             return;
         };
@@ -234,6 +325,7 @@ impl Grid {
                 if mode == 3 {
                     self.history.clear();
                     self.lens.clear();
+                    self.soft.clear();
                 }
             }
             _ => {}
@@ -257,10 +349,32 @@ impl Grid {
                 rows.iter_mut().rev().take(steps).for_each(Vec::clear);
             }
         }
+        if let Some(wraps) = self.wraps.get_mut(self.row..=self.bottom) {
+            if insert {
+                wraps.rotate_right(steps);
+                wraps.iter_mut().take(steps).for_each(harden);
+            } else {
+                wraps.rotate_left(steps);
+                wraps.iter_mut().rev().take(steps).for_each(harden);
+            }
+        }
+        self.part(self.row);
+        self.wraps
+            .iter_mut()
+            .skip(self.bottom)
+            .take(1)
+            .for_each(harden);
     }
 
     pub(super) fn chars_at_cursor(&mut self, n: usize, insert: bool) {
-        let (col, cols) = (self.col, self.cols);
+        let (row, col, cols) = (self.row, self.col, self.cols);
+        if self.cells.get(row).is_none_or(|line| col >= line.len()) {
+            return;
+        }
+        if self.reaches(row, col, cols).0 {
+            self.overwrite(row);
+        }
+        self.loosen(row);
         let Some(line) = self.cells.get_mut(self.row) else {
             return;
         };
@@ -283,8 +397,10 @@ impl Grid {
             let blank = vec![self.blank(); self.rows];
             let cells = std::mem::replace(&mut self.cells, blank);
             self.primary = Some((cells, (self.row, self.col)));
+            self.primary_wraps = std::mem::replace(&mut self.wraps, vec![Wrap::Hard; self.rows]);
         } else if !on && let Some((cells, (row, col))) = self.primary.take() {
             self.cells = cells;
+            self.wraps = std::mem::take(&mut self.primary_wraps);
             self.goto(row, col);
         }
     }
@@ -297,22 +413,31 @@ impl Grid {
             }
         };
         fit(&mut self.cells);
+        if cols > self.cols {
+            self.soft.iter_mut().for_each(loose);
+            self.wraps.iter_mut().for_each(loose);
+            self.primary_wraps.iter_mut().for_each(loose);
+        }
         self.cols = cols;
         while self.cells.len() > rows
             && self.cells.len() - 1 > self.row
             && self.cells.last().is_some_and(|l| line_text(l).is_empty())
         {
             self.cells.pop();
+            self.wraps.pop();
         }
         while self.cells.len() > rows {
             self.push_history(0);
             self.cells.remove(0);
+            self.wraps.remove(0);
             self.row = self.row.saturating_sub(1);
         }
         self.cells.resize(rows, Vec::new());
+        self.wraps.resize(rows, Wrap::Hard);
         if let Some((cells, _)) = &mut self.primary {
             fit(cells);
             cells.resize(rows, Vec::new());
+            self.primary_wraps.resize(rows, Wrap::Hard);
         }
         self.rows = rows;
         self.top = 0;
@@ -325,8 +450,39 @@ impl Grid {
         self.answered = true;
     }
 
-    pub(super) fn put(&mut self, c: char, span: usize) {
+    pub(super) fn soft_wrap(&mut self) {
+        let edge = if self.wrap_next {
+            self.col
+        } else {
+            self.col.saturating_sub(1)
+        };
+        let line = self.cells.get(self.row);
+        let filled = line
+            .and_then(|l| l.get(edge))
+            .is_some_and(|c| c.0 != glyph(' '));
+        if let Some(wrap) = self.wraps.get_mut(self.row) {
+            *wrap = if filled { Wrap::Soft } else { Wrap::Hard };
+        }
+    }
+
+    fn printed_over(&mut self, (c, span): (char, usize), joined: bool) {
+        let (row, col) = (self.row, self.col);
+        let old = self.cells.get(row).and_then(|line| line.get(col));
+        let same = old.is_some_and(|old| old.0 == glyph(c));
+        let (first, last) = self.reaches(row, col, col + span);
+        if first && !joined {
+            self.overwrite(row);
+        }
+        if last && !same {
+            self.loosen(row);
+        }
+    }
+
+    pub(super) fn put(&mut self, c: char, span: usize, joined: bool) {
         let (col, pen) = (self.col, self.pen);
+        if col <= 1 || self.wraps.get(self.row) != Some(&Wrap::Hard) {
+            self.printed_over((c, span), joined);
+        }
         let Some(line) = self.cells.get_mut(self.row) else {
             return;
         };

@@ -119,6 +119,7 @@ impl Terminal {
             cols: ws.ws_col,
         };
         let mut screen = history.restore(size, repaint)?;
+        screen.rejoin(repaint.unwrap_or_default());
         screen.take_replies();
         screen.take_reports();
         let log = Log::open(history)?;
