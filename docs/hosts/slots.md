@@ -31,7 +31,9 @@ up the first. A waiting caller whose connection closes leaves the line.
 | `slot.limits` | `SlotLimits` → `{}` | kept in `slots.json` beside the state file; unset is 3 slots and no kind limit |
 
 `exec`'s `slot` takes a slot on the machine the command runs on and holds it until the command ends; not admitted
-within its `wait_s` is `IO` and nothing ran. The inside socket serves `slot.take` and `slot.free`, so a sandboxed
+within its `wait_s` is `IO` and nothing ran. An `exec` whose connection closes while it waits leaves the line and
+never runs; once admitted it runs to its end. One sent to another `machine` waits on the held link's connection, so
+it leaves that line only at its `wait_s`. The inside socket serves `slot.take` and `slot.free`, so a sandboxed
 command can wait in the line. The line itself is in memory: a restarted server starts with an empty one and the
 limits from `slots.json`.
 

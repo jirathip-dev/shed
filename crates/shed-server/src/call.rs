@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, MutexGuard};
 
 use serde::Serialize;
@@ -44,6 +45,7 @@ pub(crate) struct Session {
     pub(crate) inside: bool,
     pub(crate) link: bool,
     pub(crate) slot: Option<crate::slots::Lease>,
+    pub(crate) in_line: Arc<AtomicBool>,
 }
 
 pub(crate) async fn blocking<T: Send + 'static>(
