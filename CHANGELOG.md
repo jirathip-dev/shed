@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-23
+
+### Added
+
+- acp: fork a provider session into a distinct child on launch (#800)
+- sessions: continue from bounded visible history on a fresh provider (#804)
+- accounts: `usage.windows` carries both the 5-hour and 7-day quota windows for antigravity-acp, claude and codex (#817)
+- ops: a crash log in JSONL and a heartbeat on `/status` (#815)
+
+### Fixed
+
+- acp: a long first prompt sent right after launch is no longer cut off at 1,024 bytes (#844)
+- lane: a terminal redraw that would block is retried (#811)
+- providers: local CLI paths are discovered, limits are kept and cancellation is bounded (#802)
+- registry: usage history that could not be trimmed now shows up in the service log (#809)
+
 ## [0.3.3] - 2026-12-17
 
 ### Changes
