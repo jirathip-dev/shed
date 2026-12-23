@@ -68,7 +68,11 @@ fn collect(bytes: &[u8], clipped: bool) -> Option<String> {
         .skip(usize::from(clipped))
         .filter(|l| !l.is_empty())
     {
-        match serde_json::from_slice::<EventKind>(line).ok()? {
+        let Ok(kind) = serde_json::from_slice::<EventKind>(line) else {
+            prompt = None;
+            continue;
+        };
+        match kind {
             EventKind::Turn { prompt: text, .. } => prompt = Some(text),
             EventKind::Reply { text, stop_reason } => {
                 if let Some(user) = prompt.take()
@@ -123,6 +127,35 @@ mod tests {
         );
         assert!(collect(lines.replace("a9", &"ก".repeat(BUDGET)).as_bytes(), false).is_none());
         assert!(collect(b"bad record", false).is_none());
+    }
+
+    #[test]
+    fn a_corrupt_record_drops_only_its_own_pair() {
+        let ask = |n| format!(r#"{{"event":"turn","prompt":"u{n}"}}"#);
+        let reply = |n| format!(r#"{{"event":"reply","text":"a{n}","stop_reason":"end_turn"}}"#);
+        let pairs = |bytes: &[u8]| {
+            let history = collect(bytes, false).expect("portable fixture");
+            let turns: Vec<std::collections::BTreeMap<String, String>> =
+                serde_json::from_str(&history).expect("portable fixture");
+            let texts = turns
+                .iter()
+                .map(|t| format!("{}-{}", t["user"], t["assistant"]));
+            texts.collect::<Vec<_>>()
+        };
+
+        let torn = r#"{"event":"rep"#.to_owned();
+        let lost_reply = [ask(1), reply(1), ask(2), torn.clone(), ask(3), reply(3)];
+        assert_eq!(pairs(lost_reply.join("\n").as_bytes()), ["u1-a1", "u3-a3"]);
+        let lost_turn = [ask(1), reply(1), torn.clone(), reply(2), ask(3), reply(3)];
+        assert_eq!(pairs(lost_turn.join("\n").as_bytes()), ["u1-a1", "u3-a3"]);
+        let merged = format!("{torn}{}", ask(2));
+        let mismatched = [ask(1), merged, reply(2), ask(3), reply(3)];
+        assert_eq!(pairs(mismatched.join("\n").as_bytes()), ["u3-a3"]);
+
+        let mut invalid = [ask(1), reply(1)].join("\n").into_bytes();
+        invalid.extend_from_slice(b"\n\xff\xfe\n");
+        invalid.extend_from_slice([ask(3), reply(3)].join("\n").as_bytes());
+        assert_eq!(pairs(&invalid), ["u1-a1", "u3-a3"]);
     }
 
     #[test]

@@ -79,6 +79,7 @@ with the chosen agent and account. Only use this with a trusted target. The loca
 last 512 KiB of the selected Shed transcript, within 16 KiB of JSON. The first prompt
 carries the snapshot. The stored turn and title contain the new request alone.
 Tools, attachments, provider reasoning records and earlier ancestors are not replayed.
+An unreadable transcript record is skipped, along with any pair it breaks.
 Missing history, an oversized latest pair or a different workspace fails the launch.
 The new session has handoff labels and follows ordinary wake behavior thereafter.
 Use portable continuation again to cross another account boundary.
