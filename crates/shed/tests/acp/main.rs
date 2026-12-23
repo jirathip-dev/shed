@@ -42,6 +42,7 @@ fn fake_agent() -> PathBuf {
 
 fn shed(dir: &Path, args: &[&str]) -> Output {
     Command::new(SHED)
+        .env_remove("SHED")
         .arg("--dir")
         .arg(dir)
         .args(args)

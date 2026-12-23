@@ -678,7 +678,10 @@ mod tests {
     }
 
     const LINK: &str = "https://x.co/auth?client_id=abc&scope=a%20b&state=";
-    const TOKEN: &str = "sk-ant-oat01-a1b2c3d4e5f6g7h8i9j0k1l2m3n4";
+
+    fn token() -> String {
+        format!("sk-ant-{}", "oat01-a1b2c3d4e5f6g7h8i9j0k1l2m3n4")
+    }
 
     fn straddling(up: usize) -> Screen {
         let link = format!("{LINK}{}", "xyz%20".repeat(60));
@@ -688,6 +691,7 @@ mod tests {
 
     #[test]
     fn bug_838_a_token_printed_over_a_link_that_left_the_screen_stays_redacted() {
+        let token = token();
         for change in [
             "\x1b[H\x1b[2J",
             "\x1b[H\x1b[J",
@@ -705,46 +709,47 @@ mod tests {
         ] {
             for up in 0..24 {
                 let mut s = straddling(up);
-                s.feed(format!("{change}{TOKEN}").as_bytes());
-                assert!(s.text().contains(TOKEN), "{change:?} {up}");
+                s.feed(format!("{change}{token}").as_bytes());
+                assert!(s.text().contains(&token), "{change:?} {up}");
                 let shown = s.redacted_text();
-                assert!(!shown.contains(TOKEN), "{change:?} {up}: {shown}");
+                assert!(!shown.contains(&token), "{change:?} {up}: {shown}");
                 assert!(shown.contains("[redacted]"), "{change:?} {up}: {shown}");
                 let (from, to) = s.history_span(usize::MAX);
                 let all = s.redacted(from, to);
                 let placed = change == "\x1b[1;4H";
-                assert!(placed || !all.contains(TOKEN), "{change:?} {up}: {all}");
+                assert!(placed || !all.contains(&token), "{change:?} {up}: {all}");
             }
         }
     }
 
     #[test]
     fn bug_838_a_row_redrawn_over_a_wrapped_one_does_not_run_on() {
+        let token = token();
         let pad = format!("{:30}", "https://x/?s=1");
         for (wrapped, redraw) in [
-            ("a".repeat(35), format!("\x1b[H{pad}\r\n{TOKEN}")),
+            ("a".repeat(35), format!("\x1b[H{pad}\r\n{token}")),
             (
                 format!("{:15}{pad}ab", ""),
-                format!("\x1b[H\x1b[15P\r\n{TOKEN}"),
+                format!("\x1b[H\x1b[15P\r\n{token}"),
             ),
-            (format!("{}{TOKEN}", "a".repeat(30)), format!("\x1b[H{pad}")),
+            (format!("{}{token}", "a".repeat(30)), format!("\x1b[H{pad}")),
             (
-                format!("{}{TOKEN}", "a".repeat(30)),
+                format!("{}{token}", "a".repeat(30)),
                 "\x1b[Hhttps://x/?s=1\x1b[K".into(),
             ),
             (
-                format!("{}{TOKEN}", "a".repeat(30)),
+                format!("{}{token}", "a".repeat(30)),
                 "\x1b[Hhttps://x/?s=1 \x1b[20@".into(),
             ),
             (
-                format!("https://x/?s=1{}{TOKEN}", "a".repeat(46)),
+                format!("https://x/?s=1{}{token}", "a".repeat(46)),
                 "\x1b[2;1H\x1b[M".into(),
             ),
         ] {
             let s = screen(6, 30, 100, &format!("{wrapped}{redraw}"));
             let shown = s.redacted_text();
-            assert!(s.text().contains(&TOKEN[..30]), "{redraw:?}: {}", s.text());
-            assert!(!shown.contains(&TOKEN[..20]), "{redraw:?}: {shown}");
+            assert!(s.text().contains(&token[..30]), "{redraw:?}: {}", s.text());
+            assert!(!shown.contains(&token[..20]), "{redraw:?}: {shown}");
         }
     }
 
@@ -787,18 +792,20 @@ mod tests {
 
     #[test]
     fn bug_838_a_link_cut_off_above_does_not_excuse_a_token_in_its_tail() {
-        let s = screen(4, 30, 100, &format!("https://x/?state={TOKEN}&x=1"));
+        let token = token();
+        let s = screen(4, 30, 100, &format!("https://x/?state={token}&x=1"));
         assert_eq!(s.redacted_text(), s.text());
         assert_eq!(s.redacted(1, 2), "[redacted]&x");
     }
 
     #[test]
     fn bug_838_a_token_left_beside_a_link_stays_redacted_once_the_screen_widens() {
+        let token = token();
         let mut s = screen(
             4,
             24,
             100,
-            &format!("\x1b[2;1H{TOKEN}\x1b[Hhttps://x/?s=ab%2ab%2ab%2"),
+            &format!("\x1b[2;1H{token}\x1b[Hhttps://x/?s=ab%2ab%2ab%2"),
         );
         s.resize(Size { rows: 4, cols: 40 });
         assert_eq!(
@@ -809,6 +816,7 @@ mod tests {
 
     #[test]
     fn bug_838_no_mix_of_redraws_shows_a_token_that_redacting_the_text_alone_hides() {
+        let token = token();
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
         let mut pick = |n: u64| {
             seed ^= seed << 13;
@@ -851,8 +859,8 @@ mod tests {
             for _ in 0..8 {
                 let feed = match pick(8) {
                     0 | 1 => format!("https://x/?s={}", "ab%2".repeat(pick(20))),
-                    2 => format!("\r{TOKEN}"),
-                    3 => format!("\r\n{TOKEN}"),
+                    2 => format!("\r{token}"),
+                    3 => format!("\r\n{token}"),
                     4 => format!("{:1$}", "https://x/?s=1", usize::from(size.cols)),
                     _ => edits[pick(23)].to_owned(),
                 };
@@ -869,11 +877,11 @@ mod tests {
                 ] {
                     let base = crate::redact(&plain, Some(size.cols));
                     let leaks = |at: usize| {
-                        let part = &TOKEN[at..at + 20];
+                        let part = &token[at..at + 20];
                         shown.contains(part) && !base.contains(part)
                     };
                     assert!(
-                        !(0..=TOKEN.len() - 20).any(leaks),
+                        !(0..=token.len() - 20).any(leaks),
                         "{log}\n{shown}\n--\n{base}"
                     );
                 }

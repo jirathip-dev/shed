@@ -68,6 +68,9 @@ fn on_a_machine_run_read_kill_and_ls_reach_the_remote_server_and_versions_must_m
         &["machine", "rm", "old"],
     ] {
         record(&root, &mut text, args);
+        if args.starts_with(&["machine", "add", "box"]) {
+            eventually("the link to box", || crate::up(&root, "box"));
+        }
     }
     let direct = Command::new(SHED)
         .arg("--dir")
