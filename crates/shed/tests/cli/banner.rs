@@ -1,22 +1,30 @@
 use std::process::Command;
 
 use shed_core::{Size, Terminal};
+use shed_server::clock;
 use shed_server::proto::LONG_VERSION;
 
-use crate::SHED;
-use crate::common::{eventually, temp_dir};
+use super::SHED;
+use crate::common::temp_dir;
 
 const TAGLINE: &str = "a shed out back for your agents";
 
 fn on_a_tty(args: &[&str], no_color: &str, until: &str) -> String {
     let dir = temp_dir(&format!("banner-{}-{}", args[0], no_color.len()));
     let d = dir.to_str().expect("utf-8 dir");
-    let cmd = [&[SHED, "--dir", d], args].concat();
+    let held = ["sh", "-c", "\"$@\"; read held", "sh"];
+    let cmd = [&held[..], &[SHED, "--dir", d], args].concat();
     let size = Size { rows: 24, cols: 80 };
     let env = [("TERM", "xterm"), ("NO_COLOR", no_color)];
     let tty = Terminal::spawn(&cmd, &dir, env, size).expect("shed in a pty");
-    eventually(until, || tty.screen().contains(until));
-    tty.screen()
+    let shown = clock::poll(clock::PATIENCE, || tty.screen().contains(until));
+    let screen = tty.screen();
+    assert!(
+        shown,
+        "no {until} from {args:?}: {:?}, {screen}",
+        tty.try_wait()
+    );
+    screen
 }
 
 #[test]

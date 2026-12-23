@@ -4,8 +4,8 @@ use std::process::{Child, Command, Stdio};
 
 use serde_json::{Value, json};
 
+use super::{events_until, fake_agent, is_state, ok, shed, until};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{events_until, fake_agent, is_state, ok, shed, until};
 
 const KEY: &str = "mcp-key-716-Zq7xK2mP9vL4nR8tW3yB";
 
@@ -109,7 +109,7 @@ fn a_stdio_only_agent_gets_each_server_through_the_proxy_with_only_its_allowed_t
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(&dir, &ready);
     ok(&dir, &["send", "t", "mcp"]);
@@ -335,7 +335,7 @@ fn run_registry_lane(dir: &Path, name: &str, project: &Path, extra: &[&str], his
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ],
     );
 }

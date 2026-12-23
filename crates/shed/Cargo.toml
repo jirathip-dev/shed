@@ -7,10 +7,27 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = true
+autotests = false
 
 [[bin]]
 name = "shed"
 path = "src/main.rs"
+
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[[test]]
+name = "acp_bench"
+path = "tests/acp_bench.rs"
+
+[[test]]
+name = "drain_bench"
+path = "tests/drain_bench.rs"
+
+[[test]]
+name = "idle_bench"
+path = "tests/idle_bench.rs"
 
 [dependencies]
 anyhow.workspace = true

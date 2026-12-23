@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use shed_server::Paths;
 use shed_server::proto::BUILD;
 
+use super::{Conn, VERSION, ours};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{Conn, VERSION, ours};
 
 struct Goldens {
     dir: PathBuf,

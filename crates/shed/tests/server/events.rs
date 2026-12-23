@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
+use super::{Conn, hello, ours};
 use crate::common::{Server, temp_dir};
-use crate::{Conn, hello, ours};
 
 #[test]
 fn events_stream_in_seq_order_filter_by_label_and_replay_since() {

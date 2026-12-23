@@ -141,8 +141,12 @@ mod tests {
         )?;
         let frame = shed_proto::frame(&shed_proto::Input::Prompt("x".repeat(bytes)));
         let expected = format!("received {}", frame.len() - 1);
-        term.write(frame.as_bytes())?;
-        let deadline = shed_core::clock::now() + Duration::from_secs(5);
+        let wrote = term.write(frame.as_bytes());
+        assert!(
+            matches!(wrote, Ok(()) | Err(shed_core::Error::Stuck)),
+            "a prompt not taken yet stays queued, got {wrote:?}"
+        );
+        let deadline = shed_core::clock::now() + shed_core::clock::PATIENCE;
         let wake = term
             .wait_until(|t| t.screen().contains(&expected), Some(deadline))
             .await;

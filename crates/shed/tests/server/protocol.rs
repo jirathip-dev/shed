@@ -9,8 +9,8 @@ use shed_server::proto::{
     flow::Life,
 };
 
+use super::{Conn, VERSION, ours};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{Conn, VERSION, ours};
 
 #[test]
 fn a_kept_terminal_comes_back_as_a_shell_in_its_cwd() {
@@ -27,10 +27,11 @@ fn a_kept_terminal_comes_back_as_a_shell_in_its_cwd() {
         });
         client.call(Method::Run, &params).expect("run")
     };
-    let kept = run(&mut client, "kept", true);
-    run(&mut client, "lost", false);
     let ran = || std::fs::read_to_string(work.join("ran")).unwrap_or_default();
-    eventually("both tasks ran", || ran().lines().count() == 2);
+    let kept = run(&mut client, "kept", true);
+    eventually("the first task ran", || ran().lines().count() == 1);
+    run(&mut client, "lost", false);
+    eventually("the second task ran", || ran().lines().count() == 2);
     run(&mut client, "killed", true);
     eventually("the third task ran", || ran().lines().count() == 3);
     let killed: TerminalInfo = client

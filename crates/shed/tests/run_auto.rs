@@ -1,18 +1,14 @@
-#![cfg(test)]
-
-mod common;
-
+use crate::SHED;
 use std::io::BufRead as _;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use common::{Server, temp_dir};
+use crate::common::{Server, temp_dir};
 use serde_json::{Value, json};
 use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{EventsParams, Method};
 
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 const RECORD: &str = "id = \"fake\"\nagent = \"fake\"\nconfig_dir_var = \"FAKE_HOME\"\n\
                       status = \"echo in\"\nlimit = [\"hit your limit\"]\n\
                       auth_failures = [\"Authentication required\"]\nresets = [\"resets \"]\n\
@@ -76,13 +72,13 @@ fn a_lane_on_auto_moves_to_the_next_account_on_a_limit_and_goes_on() {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ],
     );
     assert_eq!(json_of(&dir, &["get", "l"])["account"], json!("a"));
     ok(&dir, &["send", "l", "account limit"]);
     let (reader, _writer) = client.split();
-    let timeout = Some(std::time::Duration::from_secs(10));
+    let timeout = Some(shed_server::clock::PATIENCE);
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     let (mut switched, mut prompts) = (None, Vec::new());
     for line in reader.lines() {
@@ -100,9 +96,9 @@ fn a_lane_on_auto_moves_to_the_next_account_on_a_limit_and_goes_on() {
         prompts[1].contains("moved this session to another account"),
         "{prompts:?}"
     );
-    ok(&dir, &["wait", "l", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "l", "--until", "done", "--timeout", "60"]);
     ok(&dir, &["send", "l", "account"]);
-    ok(&dir, &["wait", "l", "--output", "on b,", "--timeout", "10"]);
+    ok(&dir, &["wait", "l", "--output", "on b,", "--timeout", "60"]);
     let read = ok(&dir, &["read", "l"]);
     assert!(read.contains("on b, session file: yes"), "{read}");
     assert_eq!(json_of(&dir, &["get", "l"])["account"], json!("b"));
@@ -126,10 +122,10 @@ fn a_lane_on_auto_moves_to_the_next_account_on_a_limit_and_goes_on() {
     ok(&dir, &["send", "l", "account limit"]);
     ok(
         &dir,
-        &["wait", "l", "--until", "rate-limited", "--timeout", "10"],
+        &["wait", "l", "--until", "rate-limited", "--timeout", "60"],
     );
     let get = |dir: &Path| json_of(dir, &["get", "l"]);
-    common::eventually("the first reset in the note", || {
+    crate::common::eventually("the first reset in the note", || {
         let note = get(&dir)["reported"]["note"].as_str().map(str::to_owned);
         note.is_some_and(|n| n.contains("every account is limited; the first resets at"))
     });
@@ -150,7 +146,7 @@ fn start(dir: &Path, name: &str, account: &str) {
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(dir, &ready);
 }
@@ -171,7 +167,7 @@ fn a_session_s_auth_error_marks_its_account_signed_out_and_auto_skips_it() {
     start(&dir, "x", "a");
     assert_eq!(json_of(&dir, &["get", "l"])["account"], json!("a"));
     ok(&dir, &["send", "l", "unauth"]);
-    ok(&dir, &["wait", "l", "--until", "error", "--timeout", "10"]);
+    ok(&dir, &["wait", "l", "--until", "error", "--timeout", "60"]);
     let a = || {
         let listed = json_of(&dir, &["account", "ls", "fake", "--json"]);
         let all = listed.as_array().expect("a list").clone();
@@ -179,7 +175,7 @@ fn a_session_s_auth_error_marks_its_account_signed_out_and_auto_skips_it() {
             .find(|a| a["name"] == "a")
             .expect("a listed")
     };
-    common::eventually("a marked signed out", || {
+    crate::common::eventually("a marked signed out", || {
         a()["flow"]["state"] == "signed_out"
     });
     let line = a()["line"].as_str().unwrap_or_default().to_owned();

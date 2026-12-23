@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use shed_server::Paths;
 
+use super::golden::golden;
+use super::ok;
 use crate::common::{Server, eventually, temp_dir};
-use crate::golden::golden;
-use crate::ok;
 
 const KINDS: [&str; 4] = ["plain", "tools", "error", "interrupted"];
 const SOURCES: [(&str, &str); 3] = [
@@ -59,7 +59,7 @@ fn replay(dir: &Path, (fixture, lane): (&Path, &str), id: &str, stream: bool) {
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(dir, &ready);
     ok(

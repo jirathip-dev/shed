@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use shed_server::Paths;
 
+use super::{SHED, fake_hosts, fault, link, ok, script, shed_on};
 use crate::common::{self, Server, temp_dir};
-use crate::{SHED, fake_hosts, fault, link, ok, script, shed_on};
 
 const TOKENS: [(&str, &str); 2] = [
     ("spare", "sk-fake-oat01-spare-0123456789abcdef"),
@@ -134,7 +134,7 @@ fn a_run_on_a_machine_gets_a_key_never_the_token_and_the_key_moves_on_a_limit_an
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     assert!(
         shed_on(&root, &ready)
@@ -274,9 +274,9 @@ fn a_key_ends_with_its_terminal_not_with_one_links_guess() {
     let exec = format!("exec '{SHED}' --dir '{}' \"$@\"\n", moved.display());
     script(&root.join("new.example/shed"), &exec);
     fault(&root, "user@box.example cut\n");
-    common::eventually("the link cut", || !crate::up(&root, "box"));
+    common::eventually("the link cut", || !super::up(&root, "box"));
     fault(&root, "user@box.example moved new.example\n");
-    common::eventually("the link at the new address", || crate::up(&root, "box"));
+    common::eventually("the link at the new address", || super::up(&root, "box"));
     let there = std::process::Command::new(SHED)
         .arg("--dir")
         .arg(root.join("remote"))

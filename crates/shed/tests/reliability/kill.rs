@@ -1,7 +1,7 @@
 use serde_json::Value;
 
+use super::{alive, ok, pids, run_sh, run_shell};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{alive, ok, pids, run_sh, run_shell};
 
 #[test]
 fn kill_ends_only_its_own_tree_and_the_other_terminals_survive() {
@@ -34,13 +34,13 @@ fn bug_125_kill_ends_an_interactive_shell_without_waiting_out_the_grace() {
 }
 
 #[test]
-fn kill_lets_a_sigterm_handler_run_before_the_hangup() {
+fn kill_lets_a_sigterm_handler_finish() {
     let dir = temp_dir("rel-tidy");
     let _server = Server::start(&dir);
     run_sh(
         &dir,
         "tidy",
-        "trap 'exit 7' TERM; echo ready; while :; do sleep 1; done",
+        "trap '' HUP; trap 'exit 7' TERM; echo ready; while :; do sleep 1; done",
     );
     eventually("ready", || ok(&dir, &["read", "tidy"]).contains("ready"));
     assert_eq!(ok(&dir, &["kill", "tidy"]), "tidy exited 7\n");

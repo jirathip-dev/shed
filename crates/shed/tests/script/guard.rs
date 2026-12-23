@@ -3,8 +3,8 @@ use std::process::Command;
 use serde_json::{Value, json};
 use shed_server::Paths;
 
+use super::{SHED, alive, code, error_code, guard, hook, lines, script, start, touch};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{SHED, alive, code, error_code, guard, hook, lines, script, start, touch};
 
 #[test]
 fn no_guard_refuses_what_acts_and_a_read_needs_no_guard() {

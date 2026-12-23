@@ -6,8 +6,8 @@ use std::time::Duration;
 use serde_json::Value;
 use shed_server::proto::{EventsParams, Method};
 
+use super::{SHED, fake_hosts, fault, script};
 use crate::common::{self, Server, temp_dir};
-use crate::{SHED, fake_hosts, fault, script};
 
 fn shed(root: &Path, dir: &str, args: &[&str]) -> Value {
     let path = std::env::var("PATH").unwrap_or_default();

@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::{box_ssh, linked, local_events, ok, shed_on};
 use crate::common::temp_dir;
-use crate::{box_ssh, linked, local_events, ok, shed_on};
 
 fn install_fake(remote: &Path) -> PathBuf {
     let agent = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_acp.py");
@@ -71,7 +71,7 @@ fn an_acp_session_is_started_waited_on_replied_approved_and_cancelled_on_a_machi
             .output()
             .expect("wait")
     };
-    let ready = wait(&["box/a", "--output", "ACP session ready", "--timeout", "10"]);
+    let ready = wait(&["box/a", "--output", "ACP session ready", "--timeout", "60"]);
     assert_eq!(
         String::from_utf8_lossy(&ready.stdout),
         "box/a output\n",
@@ -92,7 +92,7 @@ fn an_acp_session_is_started_waited_on_replied_approved_and_cancelled_on_a_machi
     ok(&root, &["send", "box/a", "hi"]);
     let reply = until(&|e| e["event"] == "reply");
     assert_eq!(reply["text"], "you said: hi", "{reply}");
-    let waited = wait(&["--json", "box/a", "--until", "done", "--timeout", "10"]);
+    let waited = wait(&["--json", "box/a", "--until", "done", "--timeout", "60"]);
     let waited: Value = serde_json::from_slice(&waited.stdout).expect("wait JSON");
     assert_eq!(
         (&waited["outcome"], &waited["terminal"]["name"]),

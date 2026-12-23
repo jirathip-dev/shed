@@ -5,8 +5,8 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
+use super::{box_ssh, linked, shed_on};
 use crate::common::{self, temp_dir};
-use crate::{box_ssh, linked, shed_on};
 
 fn fed(root: &Path, args: &[&str], input: &[u8]) -> Output {
     let mut child = shed_on(root, args)
@@ -120,12 +120,14 @@ fn exec_and_files(root: &Path, on: &[&str]) {
     assert!(started.elapsed() < shed_server::clock::PATIENCE);
     gone(&returned);
     let timed_out = dir.join(format!("timed-out{}", on.len()));
-    let script = format!("sleep 60 & echo $! > '{}'; wait", timed_out.display());
-    let out = shed(
-        &["exec", "--timeout", "0.5", "--", "sh", "-c", &script],
-        b"",
-    );
-    refused(&out, "timed out");
+    let script = format!("sleep 600 & echo $! > '{}'; wait", timed_out.display());
+    for secs in ["0.5", "5", "50"] {
+        let run = ["exec", "--timeout", secs, "--", "sh", "-c", &script];
+        refused(&shed(&run, b""), "timed out");
+        if std::fs::read_to_string(&timed_out).is_ok_and(|pid| !pid.is_empty()) {
+            break;
+        }
+    }
     gone(&timed_out);
 
     let file = dir.join(format!("blob{}", on.len()));

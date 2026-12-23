@@ -6,8 +6,8 @@ use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{ErrorCode, Method};
 
+use super::{ok, registry, shed};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{ok, registry, shed};
 
 #[test]
 fn registry_installs_pinned_agents_from_a_fixture() {

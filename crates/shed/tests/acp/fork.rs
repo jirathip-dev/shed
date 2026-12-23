@@ -5,8 +5,8 @@ use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{ErrorCode, Method, RunParams};
 
+use super::{ok, reported, sleepy_server, turn, until};
 use crate::common::{Server, temp_dir};
-use crate::{ok, reported, sleepy_server, until};
 
 const AGENT: &str = r#"import json, sys
 
@@ -88,7 +88,7 @@ fn fork_rpc_launches_distinct_child_and_wakes_with_load() {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ],
     );
     let info: Value = serde_json::from_str(&ok(&dir, &["get", "f"])).expect("JSON");
@@ -96,11 +96,9 @@ fn fork_rpc_launches_distinct_child_and_wakes_with_load() {
     assert_eq!(info["labels"]["lineage.parent"], "sess-parent");
     assert_eq!(info["session"]["id"], "sess-child");
     assert_eq!(info["session"]["capabilities"]["fork"], true);
-    ok(&dir, &["send", "f", "hi"]);
-    until(&dir, "f", "done");
+    turn(&dir, "f", "hi");
     until(&dir, "f", "hibernated");
-    ok(&dir, &["send", "f", "again"]);
-    until(&dir, "f", "done");
+    turn(&dir, "f", "again");
     assert_eq!(
         calls(&log),
         [

@@ -6,10 +6,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use shed_server::proto::{BUILD, EventsParams, Method};
 
-use crate::common::{self, temp_dir};
-use crate::{
+use super::{
     OLD, SHED, VERSION, box_ssh, fake_hosts, fault, link, linked, local_events, ok, script, shed_on,
 };
+use crate::common::{self, temp_dir};
 
 #[test]
 fn over_a_held_link_remote_terminals_are_listed_and_controlled_and_another_version_is_refused() {

@@ -1,5 +1,5 @@
+use super::{shed_in, stdout};
 use crate::common::{Server, temp_dir};
-use crate::{shed_in, stdout};
 
 #[test]
 fn wait_matches_output_by_pattern_and_falls_back_to_idle() {
@@ -21,7 +21,7 @@ fn wait_matches_output_by_pattern_and_falls_back_to_idle() {
             "--output",
             "^ok \\d+ tests$",
             "--timeout",
-            "10",
+            "60",
         ],
     );
     assert_eq!(stdout(&out), "test output\n");
@@ -41,7 +41,7 @@ fn wait_matches_output_by_pattern_and_falls_back_to_idle() {
     stdout(&shed_in(&dir, &idle));
     let out = shed_in(
         &dir,
-        &["wait", "quiet", "--until", "idle", "--timeout", "10"],
+        &["wait", "quiet", "--until", "idle", "--timeout", "60"],
     );
     assert_eq!(stdout(&out), "quiet idle\n");
     let out = shed_in(

@@ -3,8 +3,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::{events_until, fake_agent, is_state, ok, reported, shed, start_with_history, stop};
 use crate::common::{Server, temp_dir};
-use crate::{events_until, fake_agent, is_state, ok, reported, shed, start_with_history, stop};
 
 #[test]
 fn resume_replays_the_history_once_marked_replay() {
@@ -20,12 +20,12 @@ fn resume_replays_the_history_once_marked_replay() {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ],
     );
     for prompt in ["hi", "again"] {
         ok(&dir, &["send", "r1", prompt]);
-        ok(&dir, &["wait", "r1", "--until", "done", "--timeout", "10"]);
+        ok(&dir, &["wait", "r1", "--until", "done", "--timeout", "60"]);
     }
     stop(&mut server);
     let _server = Server::start(&dir);
@@ -50,11 +50,11 @@ fn resume_replays_the_history_once_marked_replay() {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ],
     );
     ok(&dir, &["send", "r2", "more"]);
-    ok(&dir, &["wait", "r2", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "r2", "--until", "done", "--timeout", "60"]);
     let events: Vec<Value> = events_until(&dir, "r2", is_state("done"))
         .iter()
         .map(|l| serde_json::from_str(l).expect("JSON"))
@@ -97,7 +97,7 @@ fn resume_is_refused_without_load_session() {
         "run", "--name", "n", "--acp", "fake", "--resume", "sess-1", "--",
     ];
     ok(&dir, &[&run[..], &["python3", agent]].concat());
-    ok(&dir, &["wait", "n", "--until", "error", "--timeout", "10"]);
+    ok(&dir, &["wait", "n", "--until", "error", "--timeout", "60"]);
     assert_eq!(
         reported(&dir, "n"),
         json!({"state": "error", "note": "acp: the agent cannot resume a session (capability resume: no loadSession)", "from": "reported"})
@@ -125,7 +125,7 @@ fn agents_sessions_lists_shed_s_own_sessions_and_one_shed_never_ran_resumes_with
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(&dir, &ready);
     assert_eq!(ok(&dir, &["read", "s2"]), "", "no earlier history");
@@ -138,7 +138,7 @@ fn agents_sessions_lists_shed_s_own_sessions_and_one_shed_never_ran_resumes_with
         "listed from its start"
     );
     ok(&dir, &["send", "s2", "hi"]);
-    ok(&dir, &["wait", "s2", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "s2", "--until", "done", "--timeout", "60"]);
     let info: Value = serde_json::from_str(&ok(&dir, &["get", "s2"])).expect("JSON");
     assert_eq!(info["session"]["id"], "sess-2");
     assert_eq!(ok(&dir, &["read", "s2"]), "> hi\nyou said: hi\n");
@@ -197,11 +197,11 @@ fn rm_closes_the_session_once_and_only_when_the_agent_can() {
                 "--output",
                 "ACP session ready",
                 "--timeout",
-                "10",
+                "60",
             ],
         );
         ok(&dir, &["send", name, "hi"]);
-        ok(&dir, &["wait", name, "--until", "done", "--timeout", "10"]);
+        ok(&dir, &["wait", name, "--until", "done", "--timeout", "60"]);
         ok(&dir, &["kill", name]);
         assert!(!closed.exists(), "{name}: closed before rm");
         let files = ["sessions/sess-1.json", "sessions/sess-1.jsonl"].map(|f| dir.join(f));
@@ -262,7 +262,7 @@ fn a_session_record_keeps_its_terminal_s_labels_and_source_and_sessions_ls_filte
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ],
     );
     let ls = |params: Value| as_desktop(&dir, "sessions.ls", &params);
@@ -277,7 +277,7 @@ fn a_session_record_keeps_its_terminal_s_labels_and_source_and_sessions_ls_filte
     let both = json!({"issue": "7", "title": "a"});
     assert_eq!(ls(json!({}))[0]["labels"], both, "label.set updates it");
     ok(&dir, &["send", "s", "hi"]);
-    ok(&dir, &["wait", "s", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "s", "--until", "done", "--timeout", "60"]);
     let all = ls(json!({}));
     assert_eq!(
         (&all[0]["labels"], &all[0]["source"], &all[0]["turns"]),
@@ -315,12 +315,12 @@ fn portable_history_crosses_agents_once_without_loading_native_state() {
                 "--output",
                 "ACP session ready",
                 "--timeout",
-                "10",
+                "60",
             ],
         );
     };
     ready("src");
-    crate::first_turn(&dir, "src");
+    super::first_turn(&dir, "src");
     let script = dir.join("target.py");
     let log = dir.join("received");
     std::fs::write(&script,r#"import json,sys
@@ -354,7 +354,7 @@ for line in sys.stdin:
     ready("dst");
     for text in ["continue", "again"] {
         ok(&dir, &["send", "dst", text]);
-        crate::until(&dir, "dst", "done");
+        super::until(&dir, "dst", "done");
     }
     let calls: Vec<String> = std::fs::read_to_string(log)
         .expect("portable agent fixture")

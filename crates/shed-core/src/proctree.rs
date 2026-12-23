@@ -500,6 +500,42 @@ mod tests {
         Ok(())
     }
 
+    #[derive(Default)]
+    struct Deaf(std::cell::RefCell<Vec<(Signal, std::time::Instant)>>);
+
+    impl ProcessTable for Deaf {
+        fn list(&self) -> io::Result<Vec<ProcessInfo>> {
+            Ok(vec![p(31, 1, 31)])
+        }
+    }
+
+    impl Signals for Deaf {
+        fn alive(&self, _: Target) -> bool {
+            true
+        }
+
+        fn send(&self, _: Target, signal: Signal) {
+            let mut sent = self.0.borrow_mut();
+            if signal != Signal::CONT && sent.last().is_none_or(|(last, _)| *last != signal) {
+                sent.push((signal, crate::clock::now()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_program_has_100_ms_after_sigterm_before_the_hangup_and_the_grace_before_sigkill() {
+        let deaf = Deaf::default();
+        let grace = Duration::from_millis(300);
+        terminate(&deaf, 31, grace, || {}, &deaf);
+        let sent = deaf.0.into_inner();
+        let [(term, at), (hup, hung_up), (kill, killed)] = sent[..] else {
+            panic!("sent {sent:?}");
+        };
+        assert_eq!([term, hup, kill], [Signal::TERM, Signal::HUP, Signal::KILL]);
+        assert!(hung_up - at >= Duration::from_millis(100), "{sent:?}");
+        assert!(killed - at >= grace, "{sent:?}");
+    }
+
     #[test]
     fn tree_takes_the_group_descendants_and_known_orphans() {
         let procs = [

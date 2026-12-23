@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
+use super::{cli, code, error_code, guard, lines, script, skill};
 use crate::common::{Server, temp_dir};
-use crate::{cli, code, error_code, guard, lines, script, skill};
 
 #[test]
 fn check_parses_without_running() {

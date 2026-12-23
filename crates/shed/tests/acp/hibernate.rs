@@ -3,11 +3,12 @@ use std::path::Path;
 use serde_json::{Value, json};
 use shed_core::proctree::{self, ProcessTable as _};
 
-use crate::common::temp_dir;
-use crate::{
+use super::{
     events_until, fake_agent, first_turn, ok, reported, row, shed, sleepy_server, start_fake,
-    start_with_history, until,
+    start_with_history, turn, until,
 };
+use crate::common::temp_dir;
+use crate::turn::done_after;
 
 #[test]
 fn top_and_ls_show_a_hibernated_agent_as_hibernated() {
@@ -69,15 +70,17 @@ fn an_idle_agent_hibernates_but_not_mid_turn_or_while_a_request_waits() {
     past_the_delay();
     assert_eq!(reported(&dir, "h")["state"], "working");
     settles_at(&dir, "h", 2);
-    ok(&dir, &["cancel", "h"]);
-    until(&dir, "h", "done");
+    done_after(&dir, "h", || {
+        ok(&dir, &["cancel", "h"]);
+    });
     ok(&dir, &["send", "h", "tool"]);
     until(&dir, "h", "waiting-approval");
     past_the_delay();
     assert_eq!(reported(&dir, "h")["state"], "waiting-approval");
     settles_at(&dir, "h", 2);
-    ok(&dir, &["approve", "h", "allow-once"]);
-    until(&dir, "h", "done");
+    done_after(&dir, "h", || {
+        ok(&dir, &["approve", "h", "allow-once"]);
+    });
     until(&dir, "h", "hibernated");
     settles_at(&dir, "h", 1);
 }
@@ -128,12 +131,9 @@ fn a_prompt_wakes_the_agent_and_its_history_is_not_repeated() {
     let history = dir.join("history.jsonl");
     let _server = sleepy_server(&dir);
     start_with_history(&dir, "h", &history, &[]);
-    ok(&dir, &["send", "h", "hi"]);
-    until(&dir, "h", "done");
+    turn(&dir, "h", "hi");
     until(&dir, "h", "hibernated");
-    ok(&dir, &["send", "h", "more"]);
-    until(&dir, "h", "done");
-    settles_at(&dir, "h", 2);
+    turn(&dir, "h", "more");
     assert_eq!(
         ok(&dir, &["read", "h"]),
         "> hi\nyou said: hi\n> more\nyou said: more\n"

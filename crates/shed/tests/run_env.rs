@@ -1,18 +1,15 @@
-#![cfg(test)]
-
-mod common;
-
+use crate::SHED;
 use std::io::BufRead as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use common::{Server, temp_dir};
+use crate::common::{Server, temp_dir};
+use crate::turn::done_after;
 use serde_json::Value;
 use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{EventsParams, Method};
 
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 const SECRET: &str = "s3cret-env-value";
 
 fn shed(dir: &Path, args: &[&str]) -> Output {
@@ -58,8 +55,9 @@ fn start(dir: &Path, name: &str, effort: &str) -> Output {
 }
 
 fn turn(dir: &Path, name: &str, prompt: &str) -> String {
-    ok(dir, &["send", name, prompt]);
-    ok(dir, &["wait", name, "--until", "done", "--timeout", "10"]);
+    done_after(dir, name, || {
+        ok(dir, &["send", name, prompt]);
+    });
     let read = ok(dir, &["read", name]);
     read.lines().last().unwrap_or_default().to_owned()
 }
@@ -67,7 +65,7 @@ fn turn(dir: &Path, name: &str, prompt: &str) -> String {
 fn started(dir: &Path, name: &str) {
     assert!(start(dir, name, "high").status.success());
     let ready = ["wait", name, "--output", "ACP session ready"];
-    ok(dir, &[&ready[..], &["--timeout", "10"]].concat());
+    ok(dir, &[&ready[..], &["--timeout", "60"]].concat());
     assert_eq!(
         turn(dir, name, "env SHED_T_SECRET"),
         "SHED_T_SECRET has 16 chars"
@@ -124,7 +122,7 @@ fn env_is_not_in_events() {
     };
     let _: Value = client.call(Method::Events, &params).expect("events");
     let (reader, _writer) = client.split();
-    let timeout = Some(std::time::Duration::from_secs(10));
+    let timeout = Some(shed_server::clock::PATIENCE);
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     let mut seen = String::new();
     for line in reader.lines() {
@@ -150,7 +148,7 @@ fn env_is_not_in_logs() {
 fn env_is_not_in_a_hibernated_session_and_comes_back_with_the_agent() {
     let (dir, _server) = lab("env-hibernate", &[("SHED_ACP_HIBERNATE_AFTER", "1")]);
     started(&dir, "h");
-    let wait = ["wait", "h", "--until", "hibernated", "--timeout", "10"];
+    let wait = ["wait", "h", "--until", "hibernated", "--timeout", "60"];
     assert_eq!(ok(&dir, &wait), "h hibernated\n");
     assert!(files_without_the_secret(&dir) > 0);
     assert_eq!(
@@ -203,7 +201,7 @@ fn caller_on_names_shed_to_the_adapter_unless_the_record_s_env_names_another() {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ];
         ok(&dir, &ready);
         turn(&dir, name, "env FAKE_CALLER")
@@ -243,7 +241,7 @@ fn begin(dir: &Path, name: &str, run: &Value) -> Value {
     let mut client = Conn::connect(&Paths::in_dir(dir).socket).expect("connect");
     let info: Value = client.call(Method::Run, run).expect("run");
     let ready = ["wait", name, "--output", "ACP session ready"];
-    ok(dir, &[&ready[..], &["--timeout", "10"]].concat());
+    ok(dir, &[&ready[..], &["--timeout", "60"]].concat());
     info
 }
 

@@ -1,12 +1,7 @@
-#![cfg(test)]
-
-mod common;
-
 use std::io::{BufRead as _, Read as _, Write as _};
 use std::process::Command;
-use std::time::Duration;
 
-use common::{Server, temp_dir};
+use crate::common::{Server, temp_dir};
 use serde_json::{Value, json};
 use shed_client::{Conn, notification};
 use shed_server::Paths;
@@ -63,7 +58,7 @@ fn a_subscriber_that_never_reads_100k_events_is_dropped_and_serve_stays_under_10
     let after = rss_kb(server.0.id());
     never_read
         .get_ref()
-        .set_read_timeout(Some(Duration::from_secs(10)))
+        .set_read_timeout(Some(shed_server::clock::PATIENCE))
         .ok();
     let mut buffered = Vec::new();
     never_read
@@ -104,7 +99,7 @@ fn a_reconnect_with_since_after_5000_text_chunks_from_other_lanes_gets_every_sta
     };
     let _: Value = events.call(Method::Events, &params).expect("events");
     let reader = events.split().0;
-    let wait = Some(Duration::from_secs(10));
+    let wait = Some(shed_server::clock::PATIENCE);
     reader.get_ref().set_read_timeout(wait).expect("timeout");
     let mut got = Vec::new();
     for line in reader.lines().map_while(Result::ok) {

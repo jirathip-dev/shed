@@ -102,13 +102,14 @@ mod tests {
         let term = Arc::clone(reg.live("left").unwrap());
         let leader = term.pid();
         let registry: Shared = Arc::new(Mutex::new(reg));
-        let deadline = shed_core::clock::now() + Duration::from_secs(10);
+        let deadline = shed_core::clock::now() + shed_core::clock::PATIENCE;
         term.wait_until(|_| false, Some(deadline)).await.unwrap();
         lock(&registry).refresh().unwrap();
         assert!(group_alive(leader), "the child outlives its program");
         let now = shed_core::clock::unix_now();
         drive(&registry, now, true).await;
-        let gone = move || shed_core::clock::poll(Duration::from_secs(10), || !group_alive(leader));
+        let gone =
+            move || shed_core::clock::poll(shed_core::clock::PATIENCE, || !group_alive(leader));
         assert!(blocking(gone).await.unwrap(), "the child is ended");
         drive(&registry, now + 2, true).await;
         assert_eq!(lock(&registry).get("left").unwrap().flow.state, Life::Gone);

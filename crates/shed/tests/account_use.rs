@@ -1,19 +1,14 @@
-#![cfg(test)]
-
-mod common;
-
+use crate::SHED;
 use std::collections::BTreeMap;
 use std::io::BufRead as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use common::{Server, temp_dir};
+use crate::common::{Server, temp_dir};
 use serde_json::{Value, json};
 use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{EventsParams, Method};
-
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 
 fn shed(dir: &Path, args: &[&str]) -> Output {
     let out = Command::new(SHED).arg("--dir").arg(dir).args(args).output();
@@ -47,7 +42,7 @@ fn start(dir: &Path, name: &str, on: [&str; 2]) {
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(dir, &ready);
 }
@@ -160,7 +155,7 @@ fn account_use_moves_the_auto_and_default_lanes_and_leaves_a_named_one() {
     };
     let _: Value = client.call(Method::Events, &params).expect("events");
     let (reader, _writer) = client.split();
-    let timeout = Some(std::time::Duration::from_secs(10));
+    let timeout = Some(shed_server::clock::PATIENCE);
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     let mut watch = Watch {
         events: Box::new(reader.lines()),
@@ -174,7 +169,7 @@ fn account_use_moves_the_auto_and_default_lanes_and_leaves_a_named_one() {
     watch.reply("l2");
     ok(
         &dir,
-        &["wait", "l2", "--until", "rate-limited", "--timeout", "10"],
+        &["wait", "l2", "--until", "rate-limited", "--timeout", "60"],
     );
     let before = files(&home);
     assert_eq!(

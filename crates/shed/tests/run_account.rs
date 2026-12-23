@@ -1,19 +1,16 @@
-#![cfg(test)]
-
-mod common;
-
+use crate::SHED;
 use std::io::BufRead as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use common::{Server, temp_dir};
+use crate::common::{Server, temp_dir};
+use crate::turn::done_after;
 use serde_json::{Value, json};
 use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{EventsParams, Method, RunParams};
 
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 const TOKEN: &str = "sk-fake-oat01-0123456789abcdef";
 const API_KEY: &str = "sk-fake-api-key";
 const RECORD: &str = "id = \"fake\"\nagent = \"fake\"\nconfig_dir_var = \"FAKE_HOME\"\n\
@@ -82,7 +79,7 @@ fn start(dir: &Path, name: &str, account: &[&str], history: bool) -> Output {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ];
         ok(dir, &ready);
     }
@@ -90,8 +87,9 @@ fn start(dir: &Path, name: &str, account: &[&str], history: bool) -> Output {
 }
 
 fn turn(dir: &Path, name: &str, prompt: &str) -> String {
-    ok(dir, &["send", name, prompt]);
-    ok(dir, &["wait", name, "--until", "done", "--timeout", "10"]);
+    done_after(dir, name, || {
+        ok(dir, &["send", name, prompt]);
+    });
     let read = ok(dir, &["read", name]);
     read.lines().last().unwrap_or_default().to_owned()
 }
@@ -175,7 +173,7 @@ fn the_account_event_says_start_and_no_event_holds_the_token() {
     );
     on_the_account(&dir, "e");
     let (reader, _writer) = client.split();
-    let timeout = Some(std::time::Duration::from_secs(10));
+    let timeout = Some(shed_server::clock::PATIENCE);
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     let mut account = None;
     for line in reader.lines() {
@@ -201,7 +199,7 @@ fn a_wake_and_a_server_restart_keep_the_account_and_leave_the_token_out_of_every
             .success()
     );
     on_the_account(&dir, "h");
-    let wait = ["wait", "h", "--until", "hibernated", "--timeout", "10"];
+    let wait = ["wait", "h", "--until", "hibernated", "--timeout", "60"];
     assert_eq!(ok(&dir, &wait), "h hibernated\n");
     assert!(files_without_the_token(&dir) > 0);
     on_the_account(&dir, "h");

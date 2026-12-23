@@ -1,15 +1,11 @@
-#![cfg(test)]
-
-mod common;
-
+use crate::SHED;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use common::{Server, temp_dir};
+use crate::common::{Server, temp_dir};
 
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 const NAME: &str = "SHED_TEST_344_KEY";
 const VALUE: &str = "bk-test-344-Zq7xK2mP9vL4nR8tW3yB";
 

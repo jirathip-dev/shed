@@ -1,19 +1,14 @@
-#![cfg(test)]
-
-mod common;
-
+use crate::SHED;
 use std::io::BufRead as _;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 
-use common::{Server, temp_dir};
+use crate::common::{Server, temp_dir};
 use serde_json::Value;
 use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{EventsParams, Method};
-
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 
 fn run(dir: &Path, name: &str) {
     let args = ["run", "--name", name, "--acp", "fake", "--", "true"];
@@ -50,7 +45,7 @@ fn a_stale_empty_lock_is_removed_before_a_start_and_logged() {
     };
     let _: Value = client.call(Method::Events, &params).expect("events");
     let (reader, _writer) = client.split();
-    let timeout = Some(Duration::from_secs(10));
+    let timeout = Some(shed_server::clock::PATIENCE);
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     let event = (reader.lines())
         .map(|l| serde_json::from_str::<Value>(&l.expect("an event line")).expect("JSON"))

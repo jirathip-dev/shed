@@ -6,7 +6,7 @@ use std::process::Command;
 use serde_json::Value;
 use shed_server::proto::VERSION;
 
-use crate::SHED;
+use super::SHED;
 use crate::common::{Server, eventually, temp_dir};
 
 fn is_rfc3339_utc(v: &Value) -> bool {

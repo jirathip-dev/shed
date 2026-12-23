@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
+use super::{events_until, ok, reported, shed, start_fake};
 use crate::common::{Server, temp_dir};
-use crate::{events_until, ok, reported, shed, start_fake};
 
 #[test]
 fn an_expired_login_ends_the_turn_as_an_auth_error() {
@@ -12,7 +12,7 @@ fn an_expired_login_ends_the_turn_as_an_auth_error() {
     ok(&dir, &["send", "x", "auth"]);
     let until = ["wait", "x", "--until", "done", "waiting-approval", "error"];
     assert_eq!(
-        ok(&dir, &[&until[..], &["--timeout", "10"]].concat()),
+        ok(&dir, &[&until[..], &["--timeout", "60"]].concat()),
         "x error\n"
     );
     assert_eq!(

@@ -3,9 +3,9 @@ use std::process::{Command, Stdio};
 
 use shed_server::proto::LONG_VERSION;
 
+use super::{SHED, shed_in, stdout};
 use crate::common::{eventually, temp_dir};
 use crate::detached::Detached;
-use crate::{SHED, shed_in, stdout};
 
 #[test]
 fn run_autostart_starts_a_detached_server() {

@@ -1,16 +1,12 @@
-#![cfg(test)]
-
-mod common;
-
+use crate::SHED;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use common::{Server, temp_dir};
+use crate::common::{Server, temp_dir};
 use shed_server::Paths;
 
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 const STATE: &str = "Zq7xK2mP9vL4nR8tW3yB6cD1fG5hJ0kA";
 const WAIT_IN: &str = "while [ ! -f \\\"$FAKE_HOME/in\\\" ]; do sleep 0.1; done";
 

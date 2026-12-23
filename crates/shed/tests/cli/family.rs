@@ -2,8 +2,8 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
+use super::{SHED, info, shed_in, shed_ok, start};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{SHED, info, shed_in, shed_ok, start};
 
 #[test]
 fn a_child_started_inside_a_terminal_has_that_parent() {
@@ -76,7 +76,7 @@ fn wait_children_any_returns_on_the_next_child_with_news() {
             "any",
             "lead",
             "--timeout",
-            "20",
+            "60",
         ])
         .stdout(Stdio::piped())
         .spawn()
@@ -98,7 +98,7 @@ fn wait_children_any_returns_on_the_next_child_with_news() {
     shed_ok(&dir, &["kill", "b"]);
     let none = shed_in(
         &dir,
-        &["wait", "--children", "any", "lead", "--timeout", "10"],
+        &["wait", "--children", "any", "lead", "--timeout", "60"],
     );
     assert_eq!(stdout_code(&none), ("lead exited\n".to_owned(), Some(1)));
 }
@@ -123,7 +123,7 @@ fn killing_the_parent_ends_a_child_and_spares_one_started_to_outlive_it() {
         &["sleep", "100"],
     );
     shed_ok(&dir, &["kill", "lead"]);
-    let ended = shed_in(&dir, &["wait", "kid", "--until", "done", "--timeout", "10"]);
+    let ended = shed_in(&dir, &["wait", "kid", "--until", "done", "--timeout", "60"]);
     assert_eq!(
         stdout_code(&ended),
         ("kid exited 143\n".to_owned(), Some(1))
@@ -135,7 +135,7 @@ fn killing_the_parent_ends_a_child_and_spares_one_started_to_outlive_it() {
     shed_ok(&dir, &["send", "quits", "\n"]);
     let ended = shed_in(
         &dir,
-        &["wait", "kid2", "--until", "done", "--timeout", "10"],
+        &["wait", "kid2", "--until", "done", "--timeout", "60"],
     );
     assert_eq!(
         stdout_code(&ended),

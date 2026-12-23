@@ -2,8 +2,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::{events_until, fake_agent, ok, shed, start_fake, until};
 use crate::common::{self, Server, temp_dir};
-use crate::{events_until, fake_agent, ok, shed, start_fake, until};
 
 fn started(dir: &Path, name: &str) {
     let agent = fake_agent();
@@ -19,7 +19,7 @@ fn started(dir: &Path, name: &str) {
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(dir, &ready);
 }

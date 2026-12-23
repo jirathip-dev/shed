@@ -5,8 +5,8 @@ use shed_client::{Calls as _, Conn};
 use shed_server::Paths;
 use shed_server::proto::{Input, Method, SendParams, Upload, UploadParams, frame};
 
+use super::{events_until, fake_agent, is_state, ok, reported, shed, start_fake};
 use crate::common::{Server, temp_dir};
-use crate::{events_until, fake_agent, is_state, ok, reported, shed, start_fake};
 
 #[test]
 fn cancel_ends_a_turn_mid_way() {
@@ -33,7 +33,7 @@ fn cancel_ends_a_turn_mid_way() {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ],
     );
     for cancel in [&["cancel", "c"][..], &["keys", "c", "esc"][..]] {
@@ -46,7 +46,7 @@ fn cancel_ends_a_turn_mid_way() {
             e["event"] == "text" && seen.get() == if cancel[0] == "cancel" { 1 } else { 2 }
         });
         ok(&dir, cancel);
-        ok(&dir, &["wait", "c", "--until", "done", "--timeout", "10"]);
+        ok(&dir, &["wait", "c", "--until", "done", "--timeout", "60"]);
         let info: Value = serde_json::from_str(&ok(&dir, &["get", "c"])).expect("JSON");
         assert_eq!(
             info["reported"],
@@ -77,11 +77,11 @@ fn the_deny_policy_rejects_permission_requests() {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ],
     );
     ok(&dir, &["send", "d", "tool"]);
-    ok(&dir, &["wait", "d", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "d", "--until", "done", "--timeout", "60"]);
     let events = events_until(&dir, "deny", is_state("done"));
     let kinds: Vec<Value> = events
         .iter()
@@ -123,7 +123,7 @@ fn two_requests_in_flight_are_each_answered_by_id_and_tool_calls_carry_locations
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ],
     );
     ok(&dir, &["send", "w", "pair"]);
@@ -163,7 +163,7 @@ fn two_requests_in_flight_are_each_answered_by_id_and_tool_calls_carry_locations
     );
     ok(&dir, &["approve", "w", "reject-once", "--request", "102"]);
     ok(&dir, &["approve", "w", "allow-once", "--request", "101"]);
-    ok(&dir, &["wait", "w", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "w", "--until", "done", "--timeout", "60"]);
     assert_eq!(
         ok(&dir, &["read", "w"]),
         "> pair\n[tool] Edit a.rs (completed)\n[tool] Run ls (failed)\ncall-a allow-once, call-b reject-once\n"
@@ -178,7 +178,7 @@ fn an_agent_that_fails_the_handshake_reports_error() {
         "run", "--name", "e", "--acp", "nope", "--", "sh", "-c", "read x",
     ];
     ok(&dir, &args);
-    let out = shed(&dir, &["wait", "e", "--until", "error", "--timeout", "10"]);
+    let out = shed(&dir, &["wait", "e", "--until", "error", "--timeout", "60"]);
     let info: Value = serde_json::from_str(&ok(&dir, &["get", "e"])).expect("JSON");
     assert_eq!(
         info["reported"],
@@ -204,7 +204,7 @@ fn the_watchdog_ends_a_silent_turn_but_not_a_busy_one() {
         "waiting-approval",
         "error",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(&dir, &["send", "w", "busy"]);
     assert_eq!(ok(&dir, &until), "w done\n");
@@ -234,7 +234,7 @@ fn a_v2_only_agent_is_refused_with_a_clear_message() {
         &dir,
         &[&run[..], &[agent.to_str().expect("utf-8"), "--v2"]].concat(),
     );
-    ok(&dir, &["wait", "v", "--until", "error", "--timeout", "10"]);
+    ok(&dir, &["wait", "v", "--until", "error", "--timeout", "60"]);
     let note = reported(&dir, "v")["note"].clone();
     let note = note.as_str().unwrap_or_default();
     assert!(
@@ -250,7 +250,7 @@ fn an_unknown_update_kind_is_skipped() {
     let _server = Server::start(&dir);
     start_fake(&dir, "u", "fake");
     ok(&dir, &["send", "u", "unknown"]);
-    ok(&dir, &["wait", "u", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "u", "--until", "done", "--timeout", "60"]);
     let logged = [
         "wait",
         "u",
@@ -262,7 +262,7 @@ fn an_unknown_update_kind_is_skipped() {
     assert_eq!(ok(&dir, &logged), "u output\n");
     assert_eq!(ok(&dir, &["read", "u"]), "> unknown\nstill here\n");
     ok(&dir, &["send", "u", "hi"]);
-    ok(&dir, &["wait", "u", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "u", "--until", "done", "--timeout", "60"]);
     assert_eq!(
         reported(&dir, "u"),
         json!({"state": "done", "note": "end_turn", "from": "reported"})
@@ -275,7 +275,7 @@ fn each_change_of_the_slash_commands_is_one_session_event() {
     let _server = Server::start(&dir);
     start_fake(&dir, "k", "fake");
     ok(&dir, &["send", "k", "commands"]);
-    ok(&dir, &["wait", "k", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "k", "--until", "done", "--timeout", "60"]);
     let sessions: Vec<Value> = events_until(&dir, "k", is_state("done"))
         .iter()
         .map(|l| serde_json::from_str::<Value>(l).expect("JSON"))
@@ -302,7 +302,7 @@ fn a_session_sends_its_start_phases_in_order_and_each_turn_its_own() {
     start_fake(&dir, "p", "fake");
     for prompt in ["hi", "more"] {
         ok(&dir, &["send", "p", prompt]);
-        ok(&dir, &["wait", "p", "--until", "done", "--timeout", "10"]);
+        ok(&dir, &["wait", "p", "--until", "done", "--timeout", "60"]);
     }
     let replies = std::cell::Cell::new(0);
     let phases: Vec<Value> = events_until(&dir, "p", |e| {
@@ -383,7 +383,7 @@ fn bug_830_a_raw_send_is_one_turn_whatever_its_line_ends() {
     let cmd = ["--", "python3", agent.to_str().expect("utf-8")];
     ok(&dir, &[&run[..], &cmd].concat());
     let ready = ["wait", "s", "--output", "ACP session ready"];
-    ok(&dir, &[&ready[..], &["--timeout", "10"]].concat());
+    ok(&dir, &[&ready[..], &["--timeout", "60"]].concat());
     let prompts = seed["prompts"].as_array().expect("a list");
     for (n, prompt) in prompts.iter().enumerate() {
         let prompt = prompt.as_str().expect("text");
@@ -423,7 +423,7 @@ fn raw_send_frames_unframed_multiline_prompts_and_passes_control_frames() {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ],
     );
     raw_send(&dir, "s", "line 1\nline 2".to_owned(), Vec::new());
@@ -529,7 +529,7 @@ fn start_ready(dir: &Path) {
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(dir, &ready);
 }

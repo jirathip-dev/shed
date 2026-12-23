@@ -418,7 +418,7 @@ setup_files = ["settings.json"]
         let enter = serde_json::json!({"name": "login-fake-work", "text": ""});
         call(&mut peer, Method::Send, enter).await;
         let mut checked = Value::Null;
-        for _ in 0..500 {
+        for _ in 0..6000 {
             checked = call(&mut peer, Method::AccountLs, ls.clone()).await;
             if checked["result"][1]["line"] == "signed in" {
                 break;

@@ -1,12 +1,8 @@
-#![cfg(test)]
-
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use common::{Server, eventually, temp_dir};
+use crate::common::{Server, eventually, temp_dir};
 use serde_json::{Value, json};
 use shed_client::Conn;
 use shed_server::Paths;

@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use shed_server::Paths;
 
+use super::{SHED, alive, ok, pids, run_sh};
 use crate::common::{eventually, temp_dir};
-use crate::{SHED, alive, ok, pids, run_sh};
 use shed_server::clock;
 
 struct Serve(Child);

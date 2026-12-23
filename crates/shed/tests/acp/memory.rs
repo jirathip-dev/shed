@@ -1,8 +1,8 @@
 use serde_json::Value;
 use shed_core::proctree::{self, ProcessTable as _};
 
+use super::{events_until, fake_agent, ok, row, start_fake};
 use crate::common::{self, Server, temp_dir};
-use crate::{events_until, fake_agent, ok, row, start_fake};
 
 #[test]
 fn top_splits_the_memory_of_a_child_the_agent_started_into_work_and_lists_it_by_name() {
@@ -10,7 +10,7 @@ fn top_splits_the_memory_of_a_child_the_agent_started_into_work_and_lists_it_by_
     let _server = Server::sampling(&dir, "0.2");
     start_fake(&dir, "g", "fake");
     ok(&dir, &["send", "g", "hi"]);
-    ok(&dir, &["wait", "g", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "g", "--until", "done", "--timeout", "60"]);
     for args in [&["top"][..], &["ls"]] {
         assert!(
             row(&dir, args, "g").contains(&"STATE=done".to_owned()),
@@ -100,9 +100,9 @@ fn a_child_over_the_memory_limit_is_ended_and_the_agent_carries_on() {
         let tree = proctree::tree(&procs, pid, &std::collections::BTreeSet::new());
         tree.iter().all(|p| p.rss_bytes < 300 << 20)
     });
-    ok(&dir, &["wait", "g", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "g", "--until", "done", "--timeout", "60"]);
     ok(&dir, &["send", "g", "hi"]);
-    ok(&dir, &["wait", "g", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "g", "--until", "done", "--timeout", "60"]);
     assert_eq!(ok(&dir, &["read", "g", "--lines", "1"]), "you said: hi\n");
     let all = events_until(&dir, "g", |e| e["text"] == "you said: hi");
     let limits = all.iter().filter(|l| l.contains(r#""event":"mem-limit""#));

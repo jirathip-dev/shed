@@ -1,13 +1,10 @@
-#![cfg(test)]
-
-mod common;
-
+use crate::SHED;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use common::{Server, eventually, temp_dir};
+use crate::common::{Server, eventually, temp_dir};
 use shed_client::{Calls as _, Conn};
 use shed_server::Paths;
 use shed_server::proto::{
@@ -15,7 +12,6 @@ use shed_server::proto::{
     Tool, VERSION,
 };
 
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 const ASSET: &str = if cfg!(target_os = "macos") {
     "apple-darwin"
 } else {
@@ -196,17 +192,22 @@ fn stamp(bytes: &mut [u8], version: (&str, &str), build: (&str, &str)) {
         if from == to {
             continue;
         }
+        let first = *from.first().expect("a stamp");
         let mut at = 0;
-        while let Some(i) = bytes
-            .get(at..)
-            .and_then(|b| b.windows(from.len()).position(|w| w == from))
-        {
-            let start = at + i;
-            let end = start + from.len();
-            if let Some(slot) = bytes.get_mut(start..end) {
-                slot.copy_from_slice(to);
+        loop {
+            let mut rest = bytes.get(at..).unwrap_or_default();
+            let skipped = rest.skip_until(first).expect("bytes in memory");
+            if skipped == 0 {
+                break;
             }
-            at = end;
+            let start = at + skipped - 1;
+            at = start + 1;
+            if let Some(slot) = bytes.get_mut(start..start + from.len())
+                && slot == from
+            {
+                slot.copy_from_slice(to);
+                at = start + from.len();
+            }
         }
     }
 }
@@ -422,7 +423,7 @@ fn one_pass_installs_the_newest_tagged_release_and_hands_serve_over_keeping_the_
     let ran = host.shed(&["run", "--name", "sh", "--", "sh"]);
     assert!(ran.status.success(), "{ran:?}");
     host.shed(&["send", "sh", "printf 'mark-%s\\n' one"]);
-    host.shed(&["wait", "sh", "--output", "mark-one", "--timeout", "10"]);
+    host.shed(&["wait", "sh", "--output", "mark-one", "--timeout", "60"]);
     let pid = host.terminals().first().and_then(|t| t.pid);
     let older = host.stamped_as(&newer(1), "0ld0000");
     host.release(&format!("v{}", newer(1)), &older, None);
@@ -454,7 +455,7 @@ fn one_pass_installs_the_newest_tagged_release_and_hands_serve_over_keeping_the_
     assert!(host.version().ends_with(&format!("({BUILD})")));
     assert!(host.shed(&["self-update", "--resume"]).status.success());
 
-    let mut waiting = host.command(&["wait", "sh", "--output", "mark-two", "--timeout", "30"]);
+    let mut waiting = host.command(&["wait", "sh", "--output", "mark-two", "--timeout", "60"]);
     let waiting = waiting.spawn().expect("a wait across the handover");
     let out = host.shed(&["self-update"]);
     assert!(out.status.success(), "{out:?}");

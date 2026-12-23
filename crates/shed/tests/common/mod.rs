@@ -1,7 +1,9 @@
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 
 use shed_client::Conn;
 use shed_server::proto::{LsParams, Method, TerminalInfo};
@@ -23,7 +25,11 @@ impl Drop for Made {
 thread_local!(static MADE: Made = const { Made(RefCell::new(Vec::new())) });
 
 pub fn temp_dir(name: &str) -> PathBuf {
+    static NAMES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
     let dir = std::env::temp_dir().join(format!("shed-{name}-{}", std::process::id()));
+    let ours = MADE.with(|m| m.0.borrow().contains(&dir));
+    let new = NAMES.lock().expect("names").insert(name.to_owned());
+    assert!(ours || new, "two tests share the temp dir {name}");
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).expect("temp dir");
     MADE.with(|m| m.0.borrow_mut().push(dir.clone()));
@@ -37,7 +43,7 @@ pub fn eventually(what: &str, check: impl FnMut() -> bool) {
     );
 }
 
-pub struct Server(pub Child, PathBuf);
+pub struct Server(pub Child, pub PathBuf);
 
 impl Server {
     pub fn start(dir: &Path) -> Self {

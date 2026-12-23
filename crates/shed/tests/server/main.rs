@@ -1,22 +1,16 @@
-#![cfg(test)]
-
 mod changes;
-#[path = "../common/mod.rs"]
-mod common;
 mod events;
 mod golden;
 mod input;
 mod labels;
 mod protocol;
 mod screen;
-#[path = "../common/steady.rs"]
-mod steady;
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-use common::eventually;
+use crate::common::eventually;
 use serde_json::{Value, json};
 use shed_server::Paths;
 use shed_server::proto::Hello;
@@ -61,7 +55,7 @@ impl Conn {
     fn next(&mut self) -> String {
         self.reader
             .get_ref()
-            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .set_read_timeout(Some(shed_server::clock::PATIENCE))
             .expect("timeout");
         let mut line = String::new();
         self.reader.read_line(&mut line).expect("an event line");

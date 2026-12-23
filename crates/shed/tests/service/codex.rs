@@ -3,8 +3,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::{shed, text};
 use crate::common::{Server, temp_dir};
-use crate::{shed, text};
 
 const FAKE: &str = "#!/bin/sh\n\
 case \"$*\" in 'login status') echo 'Logged in using ChatGPT'; exit 0 ;; app-server) ;; *) exit 2 ;; esac\n\

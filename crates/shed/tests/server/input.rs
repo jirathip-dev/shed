@@ -1,7 +1,7 @@
 use serde_json::json;
 
+use super::{hello, shell};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{hello, shell};
 
 #[test]
 fn terminal_input_and_keys_arrive_and_a_readonly_client_is_refused() {

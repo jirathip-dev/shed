@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::fs::{File, TryLockError};
 use std::io::{self, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -25,6 +26,7 @@ pub const FORMAT: u32 = 1;
 const BATCH: usize = 64;
 const DRAIN: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(5);
+const FORKED_CHILD_EXECS: Duration = Duration::from_secs(5);
 const RECENT_SECS: u64 = 24 * 60 * 60;
 
 static DRAINING: AtomicBool = AtomicBool::new(false);
@@ -252,6 +254,17 @@ pub(crate) fn take(stdin: impl AsFd) -> Option<Inherited> {
         masters,
         early,
     })
+}
+
+pub(crate) fn hold(lock: &File, inherited: bool) -> Result<(), TryLockError> {
+    let mut locked = lock.try_lock();
+    if inherited {
+        shed_core::clock::poll(FORKED_CHILD_EXECS, || {
+            locked = lock.try_lock();
+            !matches!(locked, Err(TryLockError::WouldBlock))
+        });
+    }
+    locked
 }
 
 pub(crate) fn hand_over(to: impl AsFd, fds: &[BorrowedFd<'_>], said: &[u8]) -> io::Result<()> {

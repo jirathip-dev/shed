@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A self-update no longer ends the server when a process shed had just started still held the server's lock.
 - Shed ignores invalid and reserved process IDs during terminal cleanup so a bad ID cannot stop unrelated sessions or services.
 
 ## [0.3.4] - 2026-12-23

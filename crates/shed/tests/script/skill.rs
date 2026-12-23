@@ -2,8 +2,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::{cli, code, error_code, shed_ok, skill};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{cli, code, error_code, shed_ok, skill};
 
 #[test]
 fn the_skill_examples_are_the_goldens_and_run_on_a_real_server() {

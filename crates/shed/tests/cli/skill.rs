@@ -1,7 +1,7 @@
 use std::path::Path;
 
+use super::shed;
 use crate::common::temp_dir;
-use crate::shed;
 
 #[test]
 fn skill_writes_the_client_skill_and_its_examples_as_the_repo_has_them() {
@@ -26,7 +26,7 @@ fn skill_writes_the_client_skill_and_its_examples_as_the_repo_has_them() {
 }
 
 fn skill_in(cwd: &Path, args: &[&str]) -> std::process::Output {
-    std::process::Command::new(crate::SHED)
+    std::process::Command::new(super::SHED)
         .current_dir(cwd)
         .arg("skill")
         .args(args)
@@ -94,7 +94,7 @@ fn skill_ls_and_read_from_linked_claude_skills_print_the_same_bytes() {
 #[test]
 fn skill_ls_and_read_print_json() {
     let root = repo("skill-json");
-    let out = std::process::Command::new(crate::SHED)
+    let out = std::process::Command::new(super::SHED)
         .current_dir(&root)
         .args(["--json", "skill", "ls"])
         .output()
@@ -105,7 +105,7 @@ fn skill_ls_and_read_print_json() {
         serde_json::json!({"name": "review", "description": "Review a PR against the repo's rules."})
     );
     assert_eq!(ls["refused"], serde_json::json!([]));
-    let out = std::process::Command::new(crate::SHED)
+    let out = std::process::Command::new(super::SHED)
         .current_dir(&root)
         .args(["--json", "skill", "read", "review"])
         .output()

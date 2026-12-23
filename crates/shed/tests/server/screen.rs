@@ -2,8 +2,8 @@ use std::io::Write as _;
 
 use serde_json::{Value, json};
 
+use super::{Conn, hello, rows, shell};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{Conn, hello, rows, shell};
 
 fn until_row(watch: &mut Conn, text: &str) -> Vec<Value> {
     let mut updates = Vec::new();

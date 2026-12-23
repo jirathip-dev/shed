@@ -9,8 +9,8 @@ use shed_server::proto::{
     flow::{Link, Machine},
 };
 
+use super::{fake_hosts, ok};
 use crate::common::{self, Server, temp_dir};
-use crate::{fake_hosts, ok};
 
 #[test]
 fn machine_add_links_file_mode_exec_env_procs_and_top_then_machine_rm() {

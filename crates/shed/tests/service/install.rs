@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::{SHED, ctl_log, job_file, shed, text, uid};
 use crate::common::temp_dir;
-use crate::{SHED, ctl_log, job_file, shed, text, uid};
 
 #[test]
 fn install_writes_the_five_minute_update_job() {

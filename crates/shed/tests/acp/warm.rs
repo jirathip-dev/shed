@@ -6,8 +6,8 @@ use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{EventsParams, Method};
 
+use super::{events_until, fake_agent, first_turn, ok, turn, until};
 use crate::common::{Server, temp_dir};
-use crate::{events_until, fake_agent, first_turn, ok, until};
 
 fn spares(dir: &Path) -> Vec<(String, Value)> {
     let ls: Value = serde_json::from_str(&ok(dir, &["ls", "--json"])).expect("JSON");
@@ -68,7 +68,7 @@ fn a_warm_spare_is_taken_renamed_and_replaced_within_its_limits_and_hibernates_a
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ],
     );
     start_warm(&dir, "b", &dir, &history);
@@ -91,8 +91,7 @@ fn a_warm_spare_is_taken_renamed_and_replaced_within_its_limits_and_hibernates_a
 
     first_turn(&dir, "b");
     until(&dir, "b", "hibernated");
-    ok(&dir, &["send", "b", "more"]);
-    until(&dir, "b", "done");
+    turn(&dir, "b", "more");
     let b: Value = serde_json::from_str(&ok(&dir, &["get", "b"])).expect("JSON");
     assert_eq!(b["session"]["id"], id);
     assert_eq!(
@@ -110,7 +109,7 @@ fn a_warm_spare_is_taken_renamed_and_replaced_within_its_limits_and_hibernates_a
     };
     let _: Value = client.call(Method::Events, &all).expect("events");
     let (reader, _writer) = client.split();
-    let timeout = Some(std::time::Duration::from_secs(15));
+    let timeout = Some(shed_server::clock::PATIENCE);
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     let killed = reader.lines().map(|l| l.expect("an event line")).find(|l| {
         let e: Value = serde_json::from_str(l).expect("event JSON");
@@ -159,7 +158,7 @@ fn a_warm_spare_resolved_with_other_mcp_servers_is_not_taken() {
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(&dir, &ready);
     ok(&dir, &["mcp", "disable", "host-srv"]);

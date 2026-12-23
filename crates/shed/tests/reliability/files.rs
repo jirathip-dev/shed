@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use shed_client::Conn;
 use shed_server::Paths;
 
+use super::{connect, spawn};
 use crate::common::{eventually, temp_dir};
-use crate::{connect, spawn};
 
 struct Limited(Child);
 

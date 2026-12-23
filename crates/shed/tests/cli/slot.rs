@@ -6,8 +6,8 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 use shed_server::proto::{Hello, Method};
 
-use crate::common::{Server, temp_dir};
-use crate::{SHED, shed_in};
+use super::{SHED, shed_in};
+use crate::common::{Server, eventually, temp_dir};
 struct Holder {
     lines: Lines<BufReader<UnixStream>>,
     out: UnixStream,
@@ -50,9 +50,11 @@ fn slot_run_passes_its_commands_stdin_stdout_and_exit_code_through() {
     let out = child.output().expect("shed runs");
     assert_eq!(out.status.code(), Some(7), "{out:?}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "fed through\n");
-    let ls = shed_in(&dir, &["--json", "slot", "ls"]);
-    let slots: Value = serde_json::from_slice(&ls.stdout).expect("ls json");
-    assert_eq!(slots["line"], json!([]), "the slot outlived its command");
+    eventually("the slot to end with its command", || {
+        let ls = shed_in(&dir, &["--json", "slot", "ls"]);
+        let slots: Value = serde_json::from_slice(&ls.stdout).expect("ls json");
+        slots["line"] == json!([])
+    });
 }
 
 #[test]

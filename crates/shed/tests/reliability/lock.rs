@@ -4,9 +4,9 @@ use std::process::{Child, Command, Output, Stdio};
 
 use shed_server::Paths;
 
+use super::{SHED, alive, ok};
 use crate::common::{Server, eventually, temp_dir};
 use crate::detached::Detached;
-use crate::{SHED, alive, ok};
 use shed_server::clock;
 
 #[test]

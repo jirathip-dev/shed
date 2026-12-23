@@ -1,13 +1,10 @@
-#![cfg(test)]
-
 mod bench;
 mod cancel;
 mod check;
-#[path = "../common/mod.rs"]
-mod common;
 mod guard;
 mod skill;
 
+use crate::SHED;
 use std::io::Write as _;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -17,8 +14,6 @@ use serde_json::{Value, json};
 use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{Hello, Method, Request};
-
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 
 const GUARD: &str = r#"
 import json, os, sys

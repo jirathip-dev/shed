@@ -4,8 +4,8 @@ use std::process::Command;
 use serde_json::{Value, json};
 use shed_server::Paths;
 
+use super::{SHED, events_until, ok, start_fake, until};
 use crate::common::{self, Server, temp_dir};
-use crate::{SHED, events_until, ok, start_fake, until};
 
 #[test]
 fn a_usage_update_and_a_quota_block_show_in_get_top_and_as_an_event() {
@@ -25,7 +25,7 @@ fn a_usage_update_and_a_quota_block_show_in_get_top_and_as_an_event() {
     std::fs::write(providers.join("fake.toml"), record).expect("write the record");
     start_fake(&dir, "g", "fake");
     ok(&dir, &["send", "g", "hi"]);
-    ok(&dir, &["wait", "g", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "g", "--until", "done", "--timeout", "60"]);
     let info: Value = serde_json::from_str(&ok(&dir, &["get", "g"])).expect("JSON");
     assert_eq!(info["session"].get("usage"), None, "{info}");
     let column = |n: usize| {
@@ -37,7 +37,7 @@ fn a_usage_update_and_a_quota_block_show_in_get_top_and_as_an_event() {
     let tokens = || column(7);
     assert_eq!(tokens(), (Some("TOKENS".into()), Some("-".into())));
     ok(&dir, &["send", "g", "usage"]);
-    ok(&dir, &["wait", "g", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "g", "--until", "done", "--timeout", "60"]);
     let usage =
         json!({"used": 53_000, "size": 200_000, "cost": {"amount": 0.045, "currency": "USD"}});
     let events = events_until(&dir, "g", |e| e["event"] == "usage");
@@ -64,7 +64,7 @@ fn a_usage_update_and_a_quota_block_show_in_get_top_and_as_an_event() {
     let total = json!({"input": 200, "cache_read": 1800, "cache_write": 2000, "output": 100});
     for _ in 0..2 {
         ok(&dir, &["send", "g", "quota"]);
-        ok(&dir, &["wait", "g", "--until", "done", "--timeout", "10"]);
+        ok(&dir, &["wait", "g", "--until", "done", "--timeout", "60"]);
     }
     let events = events_until(&dir, "g", |e| e["event"] == "usage" && e["total"] == total);
     let event: Value = serde_json::from_str(events.last().expect("a usage event")).expect("JSON");

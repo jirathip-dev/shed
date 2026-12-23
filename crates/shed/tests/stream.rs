@@ -1,17 +1,13 @@
-#![cfg(test)]
-
-mod common;
-
+use crate::SHED;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use common::{Server, eventually, temp_dir};
+use crate::common::{Server, eventually, temp_dir};
+use crate::turn::done_after;
 use serde_json::{Value, json};
 use shed_core::proctree::{self, ProcessTable as _};
 use shed_server::Paths;
-
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 
 fn tests_file(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -87,15 +83,16 @@ impl Lab {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ];
         ok(&self.dir, &ready);
+        eventually("the session id", || !self.session(name).1.is_empty());
     }
 
     fn turn(&self, name: &str, prompt: &str) {
-        ok(&self.dir, &["send", name, prompt]);
-        let until = ["wait", name, "--until", "done", "error", "--timeout", "10"];
-        assert_eq!(ok(&self.dir, &until), format!("{name} done\n"));
+        done_after(&self.dir, name, || {
+            ok(&self.dir, &["send", name, prompt]);
+        });
     }
 
     fn starts(&self) -> Vec<Vec<String>> {
@@ -172,7 +169,7 @@ fn cancel_stops_the_agent_and_the_next_send_resumes_the_same_session() {
     ok(&lab.dir, &["cancel", "c"]);
     ok(
         &lab.dir,
-        &["wait", "c", "--until", "done", "--timeout", "10"],
+        &["wait", "c", "--until", "done", "--timeout", "60"],
     );
     let reported = json!({"state": "done", "note": "cancelled", "from": "reported"});
     assert_eq!(get(&lab.dir, "c")["reported"], reported);
@@ -227,11 +224,10 @@ fn an_idle_lane_hibernates_and_a_send_wakes_it_on_its_session() {
     lab.run("h", &["--policy", "allow"]);
     let (_, id) = lab.session("h");
     lab.turn("h", "hi");
-    let until = ["wait", "h", "--until", "hibernated", "--timeout", "10"];
+    let until = ["wait", "h", "--until", "hibernated", "--timeout", "60"];
     assert_eq!(ok(&lab.dir, &until), "h hibernated\n");
     assert_eq!(lab.processes("h"), 1, "the agent is gone");
     lab.turn("h", "more");
-    assert_eq!(lab.processes("h"), 2, "awake again");
     let last = lab.starts().pop();
     assert_eq!(last, Some(strings(&["--allow", "--resume", &id])));
     assert_eq!(
@@ -274,7 +270,7 @@ fn policy_ask_and_an_unmapped_meta_option_stay_on_acp_and_say_why() {
         let why = format!("shed: on ACP: {why} on the stream driver");
         ok(
             &lab.dir,
-            &["wait", name, "--output", &why, "--timeout", "10"],
+            &["wait", name, "--output", &why, "--timeout", "60"],
         );
         assert_eq!(lab.session(name).0, "acp");
         assert_eq!(

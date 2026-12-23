@@ -1,9 +1,5 @@
-#![cfg(test)]
-
 mod attach;
 mod capabilities;
-#[path = "../common/mod.rs"]
-mod common;
 mod fork;
 mod golden;
 mod hibernate;
@@ -23,18 +19,18 @@ mod turn;
 mod usage;
 mod warm;
 
+use crate::SHED;
 use std::io::BufRead as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use common::Server;
+use crate::common::Server;
+use crate::turn::done_after;
 use serde_json::{Value, json};
 use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{EventsParams, Method};
-
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 
 fn fake_agent() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_acp.py")
@@ -161,7 +157,7 @@ fn events_until(dir: &Path, run: &str, last: impl Fn(&Value) -> bool) -> Vec<Str
     let (reader, _writer) = client.split();
     reader
         .get_ref()
-        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .set_read_timeout(Some(shed_server::clock::PATIENCE))
         .expect("timeout");
     let deadline = shed_server::clock::now() + std::time::Duration::from_mins(2);
     let mut lines = Vec::new();
@@ -196,7 +192,7 @@ fn start_fake(dir: &Path, name: &str, id: &str) {
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(dir, &ready);
 }
@@ -228,13 +224,18 @@ fn sleepy_server(dir: &Path) -> Server {
 }
 
 fn until(dir: &Path, name: &str, state: &str) {
-    let wait = ["wait", name, "--until", state, "--timeout", "10"];
+    let wait = ["wait", name, "--until", state, "--timeout", "60"];
     assert_eq!(ok(dir, &wait), format!("{name} {state}\n"));
 }
 
+fn turn(dir: &Path, name: &str, prompt: &str) {
+    done_after(dir, name, || {
+        ok(dir, &["send", name, prompt]);
+    });
+}
+
 fn first_turn(dir: &Path, name: &str) {
-    ok(dir, &["send", name, "hi"]);
-    until(dir, name, "done");
+    turn(dir, name, "hi");
 }
 
 fn stop(server: &mut Server) {

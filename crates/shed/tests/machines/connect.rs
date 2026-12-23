@@ -6,8 +6,8 @@ use std::process::{Command, Stdio};
 
 use shed_server::proto::BUILD;
 
+use super::{SHED, VERSION, script, shed_on};
 use crate::common::{Server, temp_dir};
-use crate::{SHED, VERSION, script, shed_on};
 
 #[test]
 fn connect_carries_the_protocol_over_a_socketpair() {

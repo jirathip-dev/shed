@@ -8,8 +8,8 @@ use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{EventsParams, Method, RpcError};
 
+use super::{linked, shed_on};
 use crate::common::{self, Server, temp_dir};
-use crate::{linked, shed_on};
 
 const TOKEN: &str = "sk-fake-oat01-Zq7xK2mP9vL4nR8tW3yB6cD1fG5hJ0kA";
 const STATE: &str = "Wq8yK3mP0vL5nR9tX4zB7cD2fG6hJ1kB";

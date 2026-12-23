@@ -1,7 +1,7 @@
 use std::process::Command;
 
+use super::{SHED, shed_in, stdout};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{SHED, shed_in, stdout};
 use shed_server::clock;
 
 #[derive(serde::Deserialize)]

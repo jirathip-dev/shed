@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use shed_core::{Size, Terminal};
 
+use super::{SHED, shed_in, stdout};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{SHED, shed_in, stdout};
 
 #[test]
 fn attach_types_resizes_and_detaches_in_a_pty() {

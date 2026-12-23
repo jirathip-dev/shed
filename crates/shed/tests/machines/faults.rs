@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use shed_server::clock;
 
+use super::{SHED, fault, link, linked, machine, ok, script, shed_on, up};
 use crate::common::{Server, temp_dir};
-use crate::{SHED, fault, link, linked, machine, ok, script, shed_on, up};
 
 const CALL_BOUND: Duration = Duration::from_secs(10);
 const SILENT: Duration = Duration::from_secs(35);
@@ -161,7 +161,7 @@ fn packet_loss_delays_calls_and_every_one_answers() {
 fn a_stall_shorter_than_the_bound_is_waited_out_on_the_same_link() {
     let root = temp_dir("fault-stall");
     let _servers = two(&root);
-    let ssh = crate::box_ssh(&root);
+    let ssh = super::box_ssh(&root);
     fault(&root, "user@box.example stall 3\n");
     let (out, took) = within(CALL_BOUND, &root, &["--on", "box", "ls"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains("t1"));
@@ -170,7 +170,7 @@ fn a_stall_shorter_than_the_bound_is_waited_out_on_the_same_link() {
         "{took:?}: the stall never applied"
     );
     assert!(up(&root, "box"));
-    assert_eq!(crate::box_ssh(&root), ssh, "no reconnect for a stall");
+    assert_eq!(super::box_ssh(&root), ssh, "no reconnect for a stall");
 }
 
 #[test]
@@ -269,9 +269,9 @@ fn a_changed_host_key_keeps_the_link_down_until_it_is_fixed() {
         !up(&root, "box")
     });
     fault(&root, "user@box.example rekey\n");
-    let ssh = crate::box_ssh(&root);
+    let ssh = super::box_ssh(&root);
     until("a refused reconnect", REDIAL, || {
-        crate::box_ssh(&root) > ssh
+        super::box_ssh(&root) > ssh
     });
     assert!(!up(&root, "box"), "{}", link(&root, "box"));
     let (out, _) = within(Duration::from_secs(2), &root, &["get", "box/t1"]);

@@ -1,10 +1,6 @@
-#![cfg(test)]
-
 mod accounts;
 mod acp;
 mod changes;
-#[path = "../common/mod.rs"]
-mod common;
 mod connect;
 mod doctor;
 mod exec;
@@ -18,17 +14,16 @@ mod script;
 mod split;
 mod stats;
 
+use crate::SHED;
 use std::io::BufRead as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use common::Server;
+use crate::common::Server;
 use serde_json::Value;
 use shed_server::proto::{EventsParams, Hello, Method, PROTOCOL, Response, RpcError};
-
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -92,7 +87,7 @@ fn linked(root: &Path) -> (Server, Server) {
         let added = shed_on(root, &["machine", "add", name, target]).output();
         assert!(added.expect("machine add").status.success());
     }
-    common::eventually("the link to box", || up(root, "box"));
+    crate::common::eventually("the link to box", || up(root, "box"));
     (remote, local)
 }
 

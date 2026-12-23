@@ -1,24 +1,17 @@
-#![cfg(test)]
-
-#[path = "../common/mod.rs"]
-mod common;
-#[path = "../common/detached.rs"]
-mod detached;
 mod files;
 mod kill;
 mod lock;
 mod requests;
 mod signals;
 
+use crate::SHED;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use common::eventually;
+use crate::common::eventually;
 use serde_json::{Value, json};
 use shed_client::{Conn, Error};
 use shed_server::Paths;
-
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 
 fn shed_in(dir: &Path, args: &[&str]) -> Output {
     Command::new(SHED)

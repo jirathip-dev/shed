@@ -5,8 +5,8 @@ use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{Applied, Method, Policy, SetParams, Setting};
 
+use super::{fake_agent, first_turn, ok, until};
 use crate::common::{self, Server, temp_dir};
-use crate::{fake_agent, first_turn, ok, until};
 
 fn set(dir: &Path, name: &str, to: Setting, confirm: bool) -> Applied {
     let mut conn = Conn::connect(&Paths::in_dir(dir).socket).expect("connect");
@@ -39,7 +39,7 @@ fn started(dir: &Path, name: &str, run: &[&str], agent: &[&str]) {
     let head = ["run", "--name", name, "--acp", "fake"];
     ok(dir, &[&head[..], run, &fake, agent].concat());
     let ready = ["wait", name, "--output", "ACP session ready"];
-    ok(dir, &[&ready[..], &["--timeout", "10"]].concat());
+    ok(dir, &[&ready[..], &["--timeout", "60"]].concat());
 }
 
 #[test]

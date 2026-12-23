@@ -3,8 +3,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use super::{shed, text};
 use crate::common::{Server, temp_dir};
-use crate::{shed, text};
 
 const SAME: &str = "cred-same-5f1e";
 const OTHER: &str = "cred-other-9c3a";

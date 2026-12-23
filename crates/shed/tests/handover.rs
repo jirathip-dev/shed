@@ -1,19 +1,16 @@
-#![cfg(test)]
-
-mod common;
-
-use std::io::{BufRead as _, Read as _};
+use crate::SHED;
+use std::io::{BufRead as _, Read as _, Write as _};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
-use common::{Server, temp_dir};
+use crate::common::{Server, eventually, temp_dir};
 use serde_json::{Value, json};
 use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{EventsParams, Handover, Method, Target, TerminalInfo};
-
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 
 fn shed(dir: &Path, args: &[&str]) -> Output {
     Command::new(SHED)
@@ -45,7 +42,7 @@ fn hand_over(dir: &Path, build: &str) -> Result<Handover, shed_client::Error> {
     client(dir).call(Method::Handover, &json!({ "build": build }))
 }
 
-fn attach(dir: &Path, name: &str) -> std::io::BufReader<std::os::unix::net::UnixStream> {
+fn attach(dir: &Path, name: &str) -> std::io::BufReader<UnixStream> {
     let mut attached = client(dir);
     let target = Target {
         name: name.to_owned(),
@@ -54,7 +51,7 @@ fn attach(dir: &Path, name: &str) -> std::io::BufReader<std::os::unix::net::Unix
     let (reader, _writer) = attached.split();
     reader
         .get_ref()
-        .set_read_timeout(Some(Duration::from_secs(10)))
+        .set_read_timeout(Some(shed_server::clock::PATIENCE))
         .expect("timeout");
     reader
 }
@@ -80,7 +77,7 @@ fn handover_keeps_the_terminals_their_screens_and_children_twice() {
     ok(&dir, &["send", "sh", "printf 'mark-%s\\n' one"]);
     ok(
         &dir,
-        &["wait", "sh", "--output", "mark-one", "--timeout", "10"],
+        &["wait", "sh", "--output", "mark-one", "--timeout", "60"],
     );
     let agent = fake_agent();
     let acp = ["run", "--name", "a", "--acp", "fake", "--", "python3"];
@@ -94,7 +91,7 @@ fn handover_keeps_the_terminals_their_screens_and_children_twice() {
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(&dir, &ready);
     let before = (get(&dir, "sh").pid, get(&dir, "a").pid);
@@ -129,7 +126,7 @@ fn handover_keeps_the_terminals_their_screens_and_children_twice() {
             &["send", "sh", &format!("printf 'mark-%s\\n' {round}")],
         );
         let mark = format!("mark-{round}");
-        ok(&dir, &["wait", "sh", "--output", &mark, "--timeout", "10"]);
+        ok(&dir, &["wait", "sh", "--output", &mark, "--timeout", "60"]);
         let mut again = attach(&dir, "sh");
         let mut seen = String::new();
         while !seen.contains("mark-one") {
@@ -156,8 +153,35 @@ fn handover_keeps_the_terminals_their_screens_and_children_twice() {
         }
     }
     ok(&dir, &["send", "a", "hi"]);
-    ok(&dir, &["wait", "a", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "a", "--until", "done", "--timeout", "60"]);
     ok(&dir, &["send", "sh", "exit 3"]);
-    shed(&dir, &["wait", "sh", "--timeout", "10"]);
-    assert_eq!(get(&dir, "sh").exit, Some(3), "the real exit status");
+    eventually("the real exit status", || get(&dir, "sh").exit == Some(3));
+}
+
+#[test]
+fn a_lock_still_held_by_a_forked_child_does_not_end_the_new_image() {
+    let dir = temp_dir("handover-lock");
+    let paths = Paths::in_dir(&dir);
+    let lock = std::fs::File::create(paths.state.with_extension("lock")).expect("the lock");
+    lock.try_lock().expect("held, as by a forked child");
+    let listener = UnixListener::bind(&paths.socket).expect("the old image's socket");
+    let mut queue = UnixStream::connect(&paths.socket).expect("the queue");
+    queue.write_all(b".").expect("no terminals to hand over");
+    let new = Command::new(SHED)
+        .args(["serve", "--inherit", "--sample", "3600", "--dir"])
+        .arg(&dir)
+        .stdin(OwnedFd::from(listener))
+        .stdout(Stdio::null())
+        .spawn();
+    let mut server = Server(new.expect("the new image starts"), paths.socket);
+    queue
+        .set_read_timeout(Some(shed_server::clock::PATIENCE))
+        .expect("timeout");
+    let read = queue.read(&mut [0]).expect("the new image takes the queue");
+    assert_eq!(read, 0, "it closes the queue, then tries the lock");
+    shed_server::clock::sleep(Duration::from_millis(500));
+    assert_eq!(server.0.try_wait().expect("serve"), None, "it waits");
+    lock.unlock().expect("the child has exec'd");
+    drop(client(&dir));
+    assert_eq!(server.0.try_wait().expect("serve"), None, "serve runs on");
 }

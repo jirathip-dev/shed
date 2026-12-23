@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use shed_server::Paths;
 
+use super::{fake_agent, ok};
 use crate::common::{self, Server, temp_dir};
-use crate::{fake_agent, ok};
 
 fn lab(name: &str, accounts: &[(&str, &str, bool)]) -> (PathBuf, Server) {
     let dir = temp_dir(name);

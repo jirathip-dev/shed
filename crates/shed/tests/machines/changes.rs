@@ -1,11 +1,10 @@
 use std::io::BufRead as _;
-use std::time::Duration;
 
 use serde_json::{Value, json};
 use shed_server::proto::{Method, Target};
 
+use super::fake_hosts;
 use crate::common::{Server, temp_dir};
-use crate::fake_hosts;
 
 #[test]
 fn changes_stream_a_link_added_up_down_and_removed_by_machine_name() {
@@ -23,7 +22,7 @@ fn changes_stream_a_link_added_up_down_and_removed_by_machine_name() {
     let mut live = shed_client::Conn::connect(&socket).expect("connect");
     let _: Value = live.call(Method::Changes, &json!({})).expect("changes");
     let (reader, _writer) = live.split();
-    let timeout = Some(Duration::from_secs(20));
+    let timeout = Some(shed_server::clock::PATIENCE);
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     let mut changes = reader
         .lines()

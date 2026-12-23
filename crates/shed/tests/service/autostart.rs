@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
+use super::{ctl_log, shed, shed_with, text, uid};
 use crate::common::{self, temp_dir};
-use crate::{ctl_log, shed, shed_with, text, uid};
 
 fn autostart(home: &Path) -> Output {
     let guard = crate::detached::Detached::guard(home);

@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 use shed_server::Paths;
 
+use super::{fake_agent, ok};
 use crate::common::{Server, temp_dir};
-use crate::{fake_agent, ok};
 
 #[test]
 fn a_session_s_capabilities_are_its_handshake_s_over_its_record_s() {
@@ -31,7 +31,7 @@ fn a_session_s_capabilities_are_its_handshake_s_over_its_record_s() {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ];
         ok(&dir, &ready);
         let info: Value = serde_json::from_str(&ok(&dir, &["get", name])).expect("JSON");

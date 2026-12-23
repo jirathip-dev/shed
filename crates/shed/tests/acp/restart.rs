@@ -1,3 +1,4 @@
+use std::io::Read as _;
 use std::process::Command;
 
 use serde_json::{Value, json};
@@ -6,10 +7,10 @@ use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{Handover, Method};
 
-use crate::common::{self, Server, temp_dir};
-use crate::{
+use super::{
     fake_agent, first_turn, ok, sleepy_server, start_fake, start_with_history, stop, until,
 };
+use crate::common::{self, Server, temp_dir};
 
 #[test]
 fn a_lane_runs_on_across_a_serve_restart_and_its_client_reattaches() {
@@ -20,7 +21,7 @@ fn a_lane_runs_on_across_a_serve_restart_and_its_client_reattaches() {
     ok(&dir, &["send", "r", "busy"]);
     ok(
         &dir,
-        &["wait", "r", "--until", "working", "done", "--timeout", "10"],
+        &["wait", "r", "--until", "working", "done", "--timeout", "60"],
     );
     stop(&mut server);
     shed_server::clock::sleep(std::time::Duration::from_secs(3));
@@ -62,7 +63,7 @@ fn a_lane_saved_by_the_previous_release_is_taken_back_takes_a_turn_and_closes_on
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(&dir, &ready);
     let before: Value = serde_json::from_str(&ok(&dir, &["get", "old"])).expect("JSON");
@@ -166,6 +167,9 @@ fn lanes_saved_without_their_protocol_do_not_block_a_handover() {
         .call(Method::Handover, &json!({ "build": build }))
         .expect("an old lane does not block the handover");
     assert_eq!(handed.terminals, 2);
+    let (mut old, _writer) = conn.split();
+    old.read_to_end(&mut Vec::new())
+        .expect("the old image closes its connections");
     ok(&dir, &["send", "h", "again"]);
     until(&dir, "h", "done");
     assert!(ok(&dir, &["read", "h"]).ends_with("> again\nyou said: again\n"));

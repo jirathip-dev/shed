@@ -1,0 +1,1 @@
+- A self-update no longer ends the server when a process shed had just started still held the server's lock.

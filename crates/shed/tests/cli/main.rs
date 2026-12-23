@@ -1,11 +1,5 @@
-#![cfg(test)]
-
 mod attach;
 mod banner;
-#[path = "../common/mod.rs"]
-mod common;
-#[path = "../common/detached.rs"]
-mod detached;
 mod family;
 mod golden;
 mod hello;
@@ -15,16 +9,13 @@ mod serve;
 mod skill;
 mod slot;
 mod state;
-#[path = "../common/steady.rs"]
-mod steady;
 mod wait;
 
+use crate::SHED;
 use std::path::Path;
 use std::process::{Command, Output};
 
 use serde_json::Value;
-
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 
 fn shed(args: &[&str]) -> String {
     let out = Command::new(SHED).args(args).output().expect("shed runs");

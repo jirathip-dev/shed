@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
+use super::{Conn, ours};
 use crate::common::{Server, temp_dir};
-use crate::{Conn, ours};
 
 fn introduced(dir: &std::path::Path, hello: &Value) -> Conn {
     let mut c = Conn::open(dir);

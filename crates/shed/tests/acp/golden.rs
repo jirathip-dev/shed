@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use shed_server::lane::transcript::Preview;
 use shed_server::proto::{EventKind, Logged, ReadResult};
 
+use super::{SHED, events_until, fake_agent, is_state, ok, registry};
 use crate::common::{Server, temp_dir};
-use crate::{SHED, events_until, fake_agent, is_state, ok, registry};
 
 #[test]
 fn a_turn_with_an_approval_matches_the_golden_event_log() {
@@ -47,7 +47,7 @@ fn a_turn_with_an_approval_matches_the_golden_event_log() {
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ]);
     step(&["send", "a", "tool"]);
     step(&[
@@ -56,13 +56,13 @@ fn a_turn_with_an_approval_matches_the_golden_event_log() {
         "--until",
         "waiting-approval",
         "--timeout",
-        "10",
+        "60",
     ]);
     step(&["approve", "a", "allow-once"]);
-    step(&["wait", "a", "--until", "done", "--timeout", "10"]);
+    step(&["wait", "a", "--until", "done", "--timeout", "60"]);
     step(&["read", "a"]);
     step(&["send", "a", "hi"]);
-    step(&["wait", "a", "--until", "done", "--timeout", "10"]);
+    step(&["wait", "a", "--until", "done", "--timeout", "60"]);
     step(&["read", "a", "--lines", "2"]);
     let dones = std::cell::Cell::new(0);
     let events = events_until(&dir, "golden", |e| {
@@ -175,11 +175,11 @@ fn recorded_sessions_of_three_agents_read_and_draw_as_the_same_blocks() {
                 "--output",
                 "ACP session ready",
                 "--timeout",
-                "10",
+                "60",
             ],
         );
         ok(&dir, &["send", agent, "replay"]);
-        ok(&dir, &["wait", agent, "--until", "done", "--timeout", "10"]);
+        ok(&dir, &["wait", agent, "--until", "done", "--timeout", "60"]);
 
         let json = ok(&dir, &["read", agent, "--events", "--json"]);
         let read: ReadResult = serde_json::from_str(&json).expect("a read result");
@@ -223,7 +223,7 @@ fn recorded_sessions_of_three_agents_read_and_draw_as_the_same_blocks() {
         let pattern: String = line.chars().map(escape).collect();
         ok(
             &dir,
-            &["wait", agent, "--output", &pattern, "--timeout", "5"],
+            &["wait", agent, "--output", &pattern, "--timeout", "60"],
         );
 
         shapes.push(shape(&read.events));

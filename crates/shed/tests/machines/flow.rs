@@ -4,8 +4,8 @@ use std::process::Command;
 use serde_json::{Value, json};
 use shed_server::Paths;
 
+use super::{SHED, fake_hosts, ok};
 use crate::common::{Server, temp_dir};
-use crate::{SHED, fake_hosts, ok};
 
 fn key(id: &str, terminal: &str, run: &Value) -> Value {
     json!({"sha": id, "id": id, "terminal": terminal, "run": run, "provider": "fake",

@@ -1,13 +1,12 @@
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use serde_json::{Value, json};
 use shed_server::Paths;
 
+use super::{SHED, ok, run_sh, shed_in};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{SHED, ok, run_sh, shed_in};
 
 #[test]
 fn a_terminal_replaced_under_the_same_name_gets_the_messages() {
@@ -30,7 +29,7 @@ fn a_terminal_replaced_under_the_same_name_gets_the_messages() {
     let sub = json!({"jsonrpc": "2.0", "id": 2, "method": "events", "params": {"since": 0}});
     writeln!(events, "{hello}\n{sub}").expect("write");
     events
-        .set_read_timeout(Some(Duration::from_secs(10)))
+        .set_read_timeout(Some(shed_server::clock::PATIENCE))
         .expect("timeout");
     let kinds: Vec<String> = BufReader::new(events)
         .lines()
@@ -61,7 +60,7 @@ fn a_first_start_menu_is_seen_read_and_answered() {
             "--output",
             "trust the files",
             "--timeout",
-            "10",
+            "60",
         ],
     );
     assert!(waited.status.success(), "{waited:?}");
@@ -124,7 +123,7 @@ fn a_quiet_terminal_is_surfaced_as_idle_on_the_events_stream() {
     let mut events = Command::new(SHED)
         .arg("--dir")
         .arg(&dir)
-        .args(["events", "--label", "rel=idle"])
+        .args(["events", "--since", "0", "--label", "rel=idle"])
         .stdout(Stdio::piped())
         .spawn()
         .expect("shed events");

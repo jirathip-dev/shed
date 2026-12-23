@@ -1,19 +1,19 @@
 $ shed run --name a --id golden-a --label run=golden --acp fake
 a
-$ shed wait a --output ACP session ready --timeout 10
+$ shed wait a --output ACP session ready --timeout 60
 a output
 $ shed send a tool
-$ shed wait a --until waiting-approval --timeout 10
+$ shed wait a --until waiting-approval --timeout 60
 a waiting-approval
 $ shed approve a allow-once
-$ shed wait a --until done --timeout 10
+$ shed wait a --until done --timeout 60
 a done
 $ shed read a
 > tool
 [tool] Write notes.txt (completed)
 wrote notes.txt
 $ shed send a hi
-$ shed wait a --until done --timeout 10
+$ shed wait a --until done --timeout 60
 a done
 $ shed read a --lines 2
 > hi

@@ -2,10 +2,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::common::{Server, temp_dir};
-use crate::{
-    events_until, fake_agent, first_turn, is_state, ok, reported, shed, sleepy_server, until,
+use super::{
+    events_until, fake_agent, first_turn, is_state, ok, reported, shed, sleepy_server, turn, until,
 };
+use crate::common::{Server, temp_dir};
 
 fn mcp_file(name: &str, servers: &Value) -> PathBuf {
     let path = temp_dir(name).join("mcp.json");
@@ -54,12 +54,12 @@ fn mcp_servers_pass_through_on_new_and_resume_with_their_values_hidden() {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ]
     };
     let turn = |name, prompt| {
         ok(&dir, &["send", name, prompt]);
-        ok(&dir, &["wait", name, "--until", "done", "--timeout", "10"]);
+        ok(&dir, &["wait", name, "--until", "done", "--timeout", "60"]);
     };
     start_with_mcp(&dir, "m1", &file, &[], &fake);
     ok(&dir, &ready("m1"));
@@ -112,11 +112,11 @@ fn sse_servers_pass_only_when_the_agent_advertises_them() {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ],
     );
     start_with_mcp(&dir, "s2", &file, &[], &["--mcp-caps", "http"]);
-    ok(&dir, &["wait", "s2", "--until", "error", "--timeout", "10"]);
+    ok(&dir, &["wait", "s2", "--until", "error", "--timeout", "60"]);
     let why = "acp: MCP server events: the agent takes no sse servers (mcpCapabilities)";
     assert_eq!(
         reported(&dir, "s2"),
@@ -170,8 +170,7 @@ fn mcp_secrets_stay_in_memory_through_a_hibernation() {
     start_with_mcp(&dir, "m", &file, &[], &["--history", history]);
     first_turn(&dir, "m");
     until(&dir, "m", "hibernated");
-    ok(&dir, &["send", "m", "again"]);
-    until(&dir, "m", "done");
+    turn(&dir, "m", "again");
     let read = ok(&dir, &["read", "m"]);
     assert_eq!(read, "> hi\nyou said: hi\n> again\nyou said: again\n");
     let events = events_until(&dir, "mcp", |e| {

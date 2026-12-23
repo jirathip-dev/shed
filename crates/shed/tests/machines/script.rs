@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use shed_server::Paths;
 use shed_server::proto::{Hello, Method, Request};
 
+use super::{SHED, box_ssh, linked, shed_on};
 use crate::common::{self, temp_dir};
-use crate::{SHED, box_ssh, linked, shed_on};
 
 fn allow_all(dir: &Path) {
     let guard = "import json, sys\nfor l in sys.stdin:\n    print(json.dumps({'id': json.loads(l)['id'], 'allow': True}), flush=True)";

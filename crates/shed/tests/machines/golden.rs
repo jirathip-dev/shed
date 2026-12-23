@@ -4,8 +4,8 @@ use std::process::{Command, Output};
 
 use shed_server::proto::BUILD;
 
+use super::{SHED, VERSION, fake_hosts, shed_on};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{SHED, VERSION, fake_hosts, shed_on};
 
 fn record(root: &Path, text: &mut String, args: &[&str]) -> Output {
     let out = shed_on(root, args).output().expect("shed runs");
@@ -67,10 +67,10 @@ fn on_a_machine_run_read_kill_and_ls_reach_the_remote_server_and_versions_must_m
         &["machine", "rm", "old"],
         &["machine", "rm", "old"],
     ] {
-        record(&root, &mut text, args);
-        if args.starts_with(&["machine", "add", "box"]) {
-            eventually("the link to box", || crate::up(&root, "box"));
+        if args.starts_with(&["--on", "box"]) {
+            eventually("box's link up", || super::up(&root, "box"));
         }
+        record(&root, &mut text, args);
     }
     let direct = Command::new(SHED)
         .arg("--dir")
@@ -80,7 +80,7 @@ fn on_a_machine_run_read_kill_and_ls_reach_the_remote_server_and_versions_must_m
         .expect("shed ls");
     assert!(String::from_utf8_lossy(&direct.stdout).contains("t1"));
     let flows = |name: &str| {
-        let m = crate::machine(&root, name);
+        let m = super::machine(&root, name);
         (
             m["flow"]["state"].clone(),
             m["by"].clone(),

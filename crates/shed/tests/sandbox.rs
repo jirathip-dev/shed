@@ -1,18 +1,13 @@
-#![cfg(test)]
-
-mod common;
-
+use crate::SHED;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use common::{Server, temp_dir};
+use crate::common::{Server, temp_dir};
 use serde_json::{Value, json};
 use shed_server::proto::{ErrorCode, Hello, Method};
-
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 
 fn shed(dir: &Path, args: &[&str]) -> Output {
     let out = Command::new(SHED).arg("--dir").arg(dir).args(args).output();
@@ -208,7 +203,7 @@ fn a_sandboxed_run_says_so_keeps_its_rules_private_and_drops_them_with_the_termi
         );
     }
     assert!(shed(&lab.dir, &["kill", "s1"]).status.success());
-    common::eventually("s1 to exit", || {
+    crate::common::eventually("s1 to exit", || {
         shed(&lab.dir, &["rm", "s1"]).status.success()
     });
     assert!(!rules.exists(), "the rules outlived the terminal");
@@ -284,7 +279,7 @@ fn an_acp_terminals_bridge_starts_its_agent_inside_the_sandbox() {
         return;
     }
     assert!(out.status.success(), "{}", text(&out));
-    common::eventually("the agent to start", || seen.is_file());
+    crate::common::eventually("the agent to start", || seen.is_file());
     let listed = std::fs::read_to_string(&seen).expect("seen");
     assert!(
         !listed.contains("id_probe"),

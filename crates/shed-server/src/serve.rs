@@ -114,7 +114,7 @@ pub fn serve(
                 .create(dir)?;
         }
         let held = fs::File::create(paths.state.with_extension("lock"))?;
-        match held.try_lock() {
+        match handover::hold(&held, inherited.is_some()) {
             Err(fs::TryLockError::WouldBlock) => {
                 return Err(Error::AlreadyRunning(paths.socket.clone()));
             }

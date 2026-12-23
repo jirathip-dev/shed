@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 use shed_server::Paths;
 
+use super::{Conn, hello, ours};
 use crate::common::{Server, temp_dir};
-use crate::{Conn, hello, ours};
 
 const VALUE: &str = "bk-test-476-Hq3vN8sR2xL7pW4mZ9cJ";
 

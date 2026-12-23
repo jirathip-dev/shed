@@ -3,8 +3,8 @@ use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::Method;
 
+use super::linked;
 use crate::common::temp_dir;
-use crate::linked;
 
 #[test]
 fn a_linked_client_runs_doctor_on_the_machine_it_names() {

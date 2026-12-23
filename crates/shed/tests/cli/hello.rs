@@ -6,8 +6,8 @@ use serde_json::json;
 use shed_client::MIN_PROTOCOL;
 use shed_server::proto::{BUILD, LONG_VERSION, PROTOCOL};
 
+use super::{shed, shed_in, stdout};
 use crate::common::{Server, temp_dir};
-use crate::{shed, shed_in, stdout};
 use shed_server::clock;
 
 #[test]

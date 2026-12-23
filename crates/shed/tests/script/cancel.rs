@@ -7,8 +7,8 @@ use shed_server::Paths;
 use shed_server::clock;
 use shed_server::proto::Method;
 
+use super::{alive, error_code, guard, lines, raw, script, start};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{alive, error_code, guard, lines, raw, script, start};
 
 #[test]
 fn a_hung_wait_stops_at_the_deadline() {

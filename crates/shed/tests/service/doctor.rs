@@ -3,9 +3,9 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use serde_json::json;
 use shed_server::proto::{BUILD, LONG_VERSION, PROTOCOL};
 
+use super::install::old_files;
+use super::{job_file, shed, shed_with, text};
 use crate::common::{Server, temp_dir};
-use crate::install::old_files;
-use crate::{job_file, shed, shed_with, text};
 
 #[test]
 fn doctor_reports_a_missing_job_and_server_with_their_fix_lines() {
@@ -156,7 +156,7 @@ fn the_doctor_method_gives_the_checks_shed_doctor_prints() {
         ("HOME", d),
         ("XDG_RUNTIME_DIR", d),
         ("XDG_CONFIG_HOME", config.as_str()),
-        ("SHED_BIN", crate::SHED),
+        ("SHED_BIN", super::SHED),
         ("PATH", path.as_str()),
     ];
     let _server = Server::with_env(&home, "3600", &env);

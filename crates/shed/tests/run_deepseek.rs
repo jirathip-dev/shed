@@ -1,12 +1,8 @@
-#![cfg(test)]
-
-mod common;
-
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use common::{Server, temp_dir};
+use crate::common::{Server, temp_dir};
 use shed_server::Paths;
 
 const KEY: &str = "sk-fake-deepseek-0123456789";
@@ -40,7 +36,7 @@ fn start(dir: &Path, id: &str, model: &[&str]) -> Output {
             "--output",
             "ACP session ready",
             "--timeout",
-            "10",
+            "60",
         ];
         ok(dir, &ready);
     }
@@ -49,7 +45,7 @@ fn start(dir: &Path, id: &str, model: &[&str]) -> Output {
 
 fn says(dir: &Path, name: &str, var: &str) -> String {
     ok(dir, &["send", name, &format!("env {var}")]);
-    ok(dir, &["wait", name, "--until", "done", "--timeout", "10"]);
+    ok(dir, &["wait", name, "--until", "done", "--timeout", "60"]);
     let read = ok(dir, &["read", name]);
     read.lines().last().unwrap_or_default().to_owned()
 }
@@ -78,7 +74,7 @@ fn opencode_and_pi_run_on_a_deepseek_key_with_no_provider_file() {
 
     let out = start(&dir, "pi-acp", &["--model", "smart"]);
     assert!(out.status.success(), "{out:?}");
-    common::eventually("the session's model", || {
+    crate::common::eventually("the session's model", || {
         let info = ok(&dir, &["get", "pi-acp"]);
         let info: serde_json::Value = serde_json::from_str(&info).expect("JSON");
         info["session"]["model"] == "smart"

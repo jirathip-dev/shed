@@ -3,8 +3,8 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
-use crate::common::{Server, temp_dir};
-use crate::{SHED, shed_in, stdout};
+use super::{SHED, shed_in, stdout};
+use crate::common::{Server, eventually, temp_dir};
 use shed_server::clock;
 
 #[test]
@@ -13,7 +13,7 @@ fn a_child_allocating_50_mb_fires_a_resources_event_and_tops_the_list() {
     let d = dir.to_str().expect("utf-8 dir");
     let _server = Server::sampling(&dir, "0.2");
     let mut events = Command::new(SHED)
-        .args(["--dir", d, "events", "--label", "test=mem"])
+        .args(["--dir", d, "events", "--since", "0", "--label", "test=mem"])
         .stdout(Stdio::piped())
         .spawn()
         .expect("shed events");
@@ -114,7 +114,7 @@ fn timing_report() {
             ms[CALLS - 1],
         );
     }
-    for (program, signal) in [(&["sleep", "600"][..], 143), (&["sh"], 129)] {
+    for (program, prompt, signal) in [(&["sleep", "600"][..], "", 143), (&["sh"], "$", 129)] {
         let mut ms = [vec![], vec![], vec![]];
         for i in 0..8 {
             let name = format!("life{i}");
@@ -125,6 +125,11 @@ fn timing_report() {
                 let start = clock::now();
                 let said = stdout(&shed_in(&dir, args));
                 step.push(start.elapsed().as_secs_f64() * 1000.0);
+                if args[0] == "run" {
+                    eventually("the program's prompt", || {
+                        stdout(&shed_in(&dir, &["read", &name])).contains(prompt)
+                    });
+                }
                 if args[0] == "kill" {
                     assert_eq!(said, format!("{name} exited {signal}\n"), "{program:?}");
                 }

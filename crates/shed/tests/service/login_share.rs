@@ -1,7 +1,7 @@
 use serde_json::Value;
 
+use super::{shed, text};
 use crate::common::{Server, temp_dir};
-use crate::{shed, text};
 
 #[test]
 fn agents_json_shows_each_record_s_config_variable_and_sign_in_share() {

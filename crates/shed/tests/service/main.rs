@@ -1,22 +1,15 @@
-#![cfg(test)]
-
 mod antigravity;
 mod autostart;
 mod codex;
-#[path = "../common/mod.rs"]
-mod common;
-#[path = "../common/detached.rs"]
-mod detached;
 mod doctor;
 mod drift;
 mod install;
 mod login_share;
 
+use crate::SHED;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-const SHED: &str = env!("CARGO_BIN_EXE_shed");
 
 fn shed(home: &Path, args: &[&str]) -> Output {
     shed_with(home, args, &[])

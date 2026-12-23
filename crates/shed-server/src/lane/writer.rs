@@ -374,12 +374,14 @@ pub(super) async fn read_input(inputs: UnboundedSender<Input>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shed_core::clock::PATIENCE;
     use std::io::Read as _;
     use std::os::unix::net::UnixStream;
     use tokio::sync::mpsc::unbounded_channel;
 
     fn nonblocking_pair() -> (UnixStream, File) {
         let (reader, writer) = UnixStream::pair().unwrap();
+        reader.set_read_timeout(Some(PATIENCE)).unwrap();
         let file = File::from(OwnedFd::from(writer));
         rustix::io::ioctl_fionbio(&file, true).unwrap();
         (reader, file)
@@ -410,16 +412,14 @@ mod tests {
     }
 
     async fn wait_state(reported: &Arc<Mutex<Option<Reported>>>, want: &str, msg: &str) {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while crate::lock(reported)
-                .as_ref()
-                .is_none_or(|r| r.state != want)
-            {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect(msg);
+        let deadline = shed_core::clock::now() + PATIENCE;
+        while crate::lock(reported)
+            .as_ref()
+            .is_none_or(|r| r.state != want)
+        {
+            assert!(shed_core::clock::now() < deadline, "{msg}");
+            tokio::task::yield_now().await;
+        }
     }
 
     #[test]
@@ -444,7 +444,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn tty_redraw_retries_after_would_block_without_stalling_writer() {
         let (mut reader, mut tty_file) = nonblocking_pair();
         let mut fill = 0usize;
@@ -482,7 +482,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn tty_flushes_dirty_redraw_after_partial_frame_completes() {
         let (mut reader, tty_file) = nonblocking_pair();
         let mut tty = Tty::new(tty_file).unwrap();
@@ -511,7 +511,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn tty_drop_on_closed_reader_does_not_stall_writer() {
         let (reader, tty_file) = nonblocking_pair();
         drop(reader);
@@ -542,7 +542,7 @@ mod tests {
             .unwrap();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn bug_811_tty_redraw_delivers_latest_frame_across_repeated_would_block() {
         let (mut reader, mut tty_file) = nonblocking_pair();
         let mut fill = 0usize;

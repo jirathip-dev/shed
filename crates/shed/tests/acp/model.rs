@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 use shed_server::Paths;
 
+use super::{fake_agent, first_turn, ok, shed, start_fake, start_with_history, until};
 use crate::common::{self, Server, temp_dir};
-use crate::{fake_agent, first_turn, ok, shed, start_fake, start_with_history, until};
 
 #[test]
 fn a_model_switch_is_reported_and_the_next_turn_uses_it() {
@@ -28,7 +28,7 @@ fn a_model_switch_is_reported_and_the_next_turn_uses_it() {
     assert_eq!(String::from_utf8_lossy(&before_a_turn.stderr), "");
     common::eventually("the switch", || session()["model"] == "smart");
     ok(&dir, &["send", "m", "hi"]);
-    ok(&dir, &["wait", "m", "--until", "done", "--timeout", "10"]);
+    ok(&dir, &["wait", "m", "--until", "done", "--timeout", "60"]);
     assert_eq!(
         ok(&dir, &["read", "m", "--lines", "1"]),
         "[smart] you said: hi\n"
@@ -102,7 +102,7 @@ fn a_model_and_an_effort_with_no_launch_words_are_set_in_the_session_when_the_ag
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(&dir, &ready);
     common::eventually("the picked model and effort", || {

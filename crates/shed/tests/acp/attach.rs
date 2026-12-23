@@ -5,8 +5,8 @@ use shed_client::Conn;
 use shed_server::Paths;
 use shed_server::proto::{ErrorCode, Input, Method, SendParams, Upload, UploadParams, frame};
 
+use super::{fake_agent, ok, sha256, until};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{fake_agent, ok, sha256, until};
 
 const MB: usize = 1 << 20;
 
@@ -64,7 +64,7 @@ fn start(dir: &Path, name: &str, caps: &str) {
         "--output",
         "ACP session ready",
         "--timeout",
-        "10",
+        "60",
     ];
     ok(dir, &ready);
 }

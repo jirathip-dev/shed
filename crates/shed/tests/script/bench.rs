@@ -9,8 +9,8 @@ use shed_server::Paths;
 use shed_server::clock;
 use shed_server::proto::Method;
 
+use super::{code, guard, hook, raw, shed_ok, start};
 use crate::common::{Server, temp_dir};
-use crate::{code, guard, hook, raw, shed_ok, start};
 
 fn median(mut ms: Vec<f64>) -> (f64, f64, f64) {
     ms.sort_by(f64::total_cmp);

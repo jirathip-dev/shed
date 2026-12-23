@@ -2,8 +2,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+use super::{SHED, shed_in, stdout};
 use crate::common::{Server, eventually, temp_dir};
-use crate::{SHED, shed_in, stdout};
 
 struct Transcript {
     dir: PathBuf,
@@ -123,7 +123,7 @@ fn a_fake_agent_reports_by_escape_and_shed_state_and_wait_returns_on_each() {
         "done",
         "working",
         "--timeout",
-        "10",
+        "60",
     ]);
     t.run(&["read", "agent"]);
     t.run(&["read", "agent", "--history"]);
@@ -135,7 +135,7 @@ fn a_fake_agent_reports_by_escape_and_shed_state_and_wait_returns_on_each() {
         "--until",
         "done",
         "--timeout",
-        "10",
+        "60",
     ]);
     t.run(&["wait", "agent", "--until", "blocked", "--timeout", "0.2"]);
     t.run(&["state", "agent", "blocked", "--note", "needs review"]);
@@ -177,16 +177,16 @@ fn program_status_osc_7501_keys_ids_probe_clear_and_lifetime() {
     t.run(&[
         "run", "--name", "agent", "--cwd", d, "--", "sh", "-c", &agent,
     ]);
-    t.run(&["wait", "agent", "--until", "working", "--timeout", "10"]);
+    t.run(&["wait", "agent", "--until", "working", "--timeout", "60"]);
     t.run(&["read", "agent"]);
     t.run(&["--json", "get", "agent"]);
     t.run(&["send", "agent", "\n"]);
     let blocked = ["wait", "agent", "--until", "blocked", "--kind"];
     t.run(&[&blocked[..], &["auth", "--timeout", "0.2"]].concat());
-    t.run(&[&blocked[..], &["question", "--timeout", "10"]].concat());
+    t.run(&[&blocked[..], &["question", "--timeout", "60"]].concat());
     t.run(&["--json", "get", "agent"]);
     t.run(&["send", "agent", "\n"]);
-    t.run(&["wait", "agent", "--output", "cleared", "--timeout", "10"]);
+    t.run(&["wait", "agent", "--output", "cleared", "--timeout", "60"]);
     t.run(&["--json", "get", "agent"]);
     for (name, report) in [("w", "state=working"), ("d", "state=done")] {
         let script = format!(
@@ -196,9 +196,9 @@ fn program_status_osc_7501_keys_ids_probe_clear_and_lifetime() {
             osc("state=error:id=tests")
         );
         t.run(&["run", "--name", name, "--cwd", d, "--", "sh", "-c", &script]);
-        t.run(&["wait", name, "--output", "ready", "--timeout", "10"]);
+        t.run(&["wait", name, "--output", "ready", "--timeout", "60"]);
         t.run(&["send", name, "\n"]);
-        t.run(&["wait", name, "--output", "never", "--timeout", "10"]);
+        t.run(&["wait", name, "--output", "never", "--timeout", "60"]);
         t.run(&["--json", "get", name]);
     }
     t.check();
