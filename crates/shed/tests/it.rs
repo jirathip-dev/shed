@@ -9,6 +9,8 @@ mod backpressure;
 #[path = "cli/main.rs"]
 mod cli;
 mod common;
+#[path = "common/ctl.rs"]
+mod ctl;
 #[path = "common/detached.rs"]
 mod detached;
 mod handover;

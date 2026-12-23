@@ -1,0 +1,2 @@
+- A debug or test build never runs the host's own `launchctl` or `systemctl`: it uses the one in `$SHED_SERVICE_TOOLS`, or fails before it writes a job file.
+- `shed doctor` reports a job that launchd runs from another binary than its plist names, with the lines that repair it.

@@ -5,9 +5,9 @@ mod doctor;
 mod drift;
 mod install;
 mod login_share;
+mod manager;
 
-use crate::SHED;
-use std::os::unix::fs::PermissionsExt as _;
+use crate::{SHED, ctl};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -16,36 +16,33 @@ fn shed(home: &Path, args: &[&str]) -> Output {
 }
 
 fn shed_with(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    command(home, args, env).output().expect("shed runs")
+}
+
+fn command(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Command {
     let bin = home.join("fake-bin");
-    std::fs::create_dir_all(&bin).expect("fake bin");
-    for ctl in ["launchctl", "systemctl"] {
-        let file = bin.join(ctl);
-        let log = "echo \"$(basename \"$0\") $*\" >> \"$(dirname \"$0\")/ctl.log\"\n\
-                   [ -z \"$CTL_FAIL\" ] || case \"$*\" in *\"$CTL_FAIL\"*) exit 3; esac\n\
-                   case \"$*\" in *\" show \"*) printf 'ActiveState=active\\n\\nActiveState=active\\n'; esac\n\
-                   case \"$*\" in *\" start \"*|kickstart*) \"$SHED_BIN\" serve </dev/null >/dev/null 2>&1 & esac\n";
-        std::fs::write(&file, format!("#!/bin/sh\n{log}")).expect("fake ctl");
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    }
-    let path = std::env::var("PATH").unwrap_or_default();
-    Command::new(SHED)
-        .env("HOME", home)
+    let then = "case \"$1 $CTL_STATE\" in 'print inactive') exit 3; esac\n\
+                case \"$*\" in *\" show \"*) printf 'ActiveState=%s\\n\\n' \"${CTL_STATE:-active}\" \"${CTL_STATE:-active}\"; esac\n\
+                case \"$1$CTL_PROGRAM\" in print/*) echo \"program = $CTL_PROGRAM\"; esac\n\
+                case \"$*\" in *\" start \"*|kickstart*) \"$SHED_BIN\" serve </dev/null >/dev/null 2>&1 & esac\n";
+    ctl::fake(&bin, then);
+    let mut shed = Command::new(SHED);
+    shed.env("HOME", home)
         .env("XDG_RUNTIME_DIR", home)
         .env("SHED_BIN", SHED)
         .env("SHELL", "/bin/sh")
-        .env("PATH", format!("{}:{path}", bin.display()))
+        .env(ctl::TOOLS, bin)
         .env_remove("SHED")
         .env_remove("SHED_SOCKET")
         .env_remove("XDG_STATE_HOME")
         .env_remove("XDG_CONFIG_HOME")
         .envs(env.iter().copied())
-        .args(args)
-        .output()
-        .expect("shed runs")
+        .args(args);
+    shed
 }
 
 fn ctl_log(home: &Path) -> String {
-    std::fs::read_to_string(home.join("fake-bin/ctl.log")).unwrap_or_default()
+    ctl::log(&home.join("fake-bin"))
 }
 
 fn text(out: &Output) -> String {

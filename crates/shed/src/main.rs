@@ -4,6 +4,7 @@ mod account;
 mod args;
 mod attach;
 mod cx;
+mod manager;
 mod out;
 mod service;
 mod skill;

@@ -1,4 +1,4 @@
-use crate::SHED;
+use crate::{SHED, ctl};
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -37,14 +37,7 @@ impl Host {
     fn new(name: &str) -> Self {
         let dir = temp_dir(name);
         std::fs::create_dir(dir.join("bin")).expect("bin");
-        std::fs::create_dir(dir.join("fake-bin")).expect("fake bin");
-        for ctl in ["launchctl", "systemctl"] {
-            let file = dir.join("fake-bin").join(ctl);
-            let script =
-                "#!/bin/sh\necho \"$(basename \"$0\") $*\" >> \"$(dirname \"$0\")/ctl.log\"\n";
-            std::fs::write(&file, script).expect("fake ctl");
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-        }
+        ctl::fake(&dir.join("fake-bin"), "");
         let exe = dir.join("bin/shed");
         std::fs::copy(SHED, &exe).expect("the live binary");
         std::fs::create_dir(dir.join("releases")).expect("releases");
@@ -83,11 +76,9 @@ impl Host {
         let releases = format!("file://{}", self.dir.join("releases").display());
         let mut shed = Command::new(exe);
         shed.arg("--dir").arg(&self.dir).args(args);
-        let path = std::env::var("PATH").unwrap_or_default();
-        let path = format!("{}:{path}", self.dir.join("fake-bin").display());
         shed.env("HOME", &self.dir)
             .env("XDG_RUNTIME_DIR", &self.dir)
-            .env("PATH", path)
+            .env(ctl::TOOLS, self.dir.join("fake-bin"))
             .env_remove("SHED")
             .env_remove("XDG_CONFIG_HOME");
         shed.env("SHED_UPDATE_SIGNERS", self.dir.join("allowed_signers"))
@@ -564,6 +555,22 @@ fn a_pass_from_a_build_with_the_old_job_names_leaves_only_the_dev_shed_update_jo
     }
     let stamped = host.stamped(&newer(1));
     host.release(&format!("v{}", newer(1)), &stamped, None);
+
+    let decoy = host.dir.join("host-tools");
+    ctl::fake(&decoy, "");
+    let mut pass = host.command(&["self-update"]);
+    pass.env("PATH", ctl::before_path(&[&decoy]))
+        .env_remove(ctl::TOOLS);
+    let out = pass.output().expect("shed runs");
+    assert!(says(&out).contains("rejected: "), "{out:?}");
+    assert!(says(&out).contains("$SHED_SERVICE_TOOLS"), "{out:?}");
+    assert_eq!(ctl::log(&decoy), "", "PATH's tool stays unused");
+    let jobs = update_jobs(&host.dir, "dev.shed.update");
+    assert!(
+        !jobs.iter().any(|f| f.exists()),
+        "a refused pass writes no job"
+    );
+    assert!(old.iter().all(|f| f.exists()), "nor drops the old one");
 
     let out = host.shed(&["self-update"]);
     assert!(out.status.success(), "{out:?}");

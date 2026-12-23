@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 - A self-update no longer ends the server when a process shed had just started still held the server's lock.
 - Shed ignores invalid and reserved process IDs during terminal cleanup so a bad ID cannot stop unrelated sessions or services.
+- A debug or test build never runs the host's own `launchctl` or `systemctl`: it uses the one in `$SHED_SERVICE_TOOLS`, or fails before it writes a job file.
+- `shed doctor` reports a job that launchd runs from another binary than its plist names, with the lines that repair it.
 
 ## [0.3.4] - 2026-12-23
 

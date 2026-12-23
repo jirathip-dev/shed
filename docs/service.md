@@ -17,6 +17,14 @@ other contents is reported, not replaced, unless you pass `shed install --force`
 are farrier's golden copies in [`fixtures/units/`](https://github.com/jirathip-dev/farrier/tree/d34a7bb8388ef183c981dc01483634a87f0d3495/fixtures/units) (`dev.shed.serve.*`,
 `dev.shed.update.*`).
 
+launchd keeps running what it was last given, so a job can run another binary than its plist names. `shed doctor`
+then fails `loaded` (or `update`) with both paths and `fix: launchctl bootout … && launchctl bootstrap …`. Run that
+line outside shed, since it ends the server; `launchctl kickstart` and `shed install` keep the wrong binary.
+
+`$SHED_SERVICE_TOOLS` is an absolute folder whose `launchctl` or `systemctl` shed runs in place of the host's; the
+tests put a fake there. A debug build, or any build cargo runs (`$CARGO_MANIFEST_DIR` is set), never runs the
+host's own: without that folder every service command fails before it writes a job file.
+
 | | Socket (mode 0600) | State file (mode 0600) |
 |---|---|---|
 | macOS | `~/Library/Caches/shed/shed.sock` | `~/Library/Application Support/shed/state.json` |
@@ -57,7 +65,8 @@ Restarts. `shed install --force` rewrites a unit from before this policy and rel
 
 With the job installed, `--autostart` starts the job (`systemctl --user start dev.shed.serve.service`,
 `launchctl kickstart`) and waits for its socket; it never starts a server of its own. `shed doctor`
-flags a server that answers while the job is not loaded: it runs outside the job's restart policy.
+flags a server that answers while the job is not loaded: it runs outside the job's restart policy. When it
+cannot ask the service manager, it reports that error and says nothing about the server.
 
 ## Restarts
 

@@ -65,7 +65,7 @@ pub fn doctor(paths: &Paths) -> anyhow::Result<Vec<DoctorCheck>> {
 }
 
 fn services(drop_old: bool) -> anyhow::Result<[Service; 2]> {
-    let env = farrier_service::Env::host().context("this host's job manager")?;
+    let env = crate::manager::env()?;
     let exe = std::env::current_exe().context("this binary's path")?;
     let h = env.home.display();
     let path =
@@ -99,7 +99,8 @@ pub fn install(force: bool, update: bool) -> anyhow::Result<()> {
         .flatten()
         .collect();
     for service in &services {
-        if !force && service.status()?.files == Files::Differs {
+        let status = service.status()?;
+        if !force && status.files == Files::Differs {
             let label = service.label();
             bail!("{label} has other contents; `shed install --force` replaces it");
         }
@@ -143,6 +144,7 @@ pub fn migrate_updater() -> anyhow::Result<()> {
     if old_updater(&update).is_empty() {
         return Ok(());
     }
+    update.status()?;
     let [_, fresh] = services(false)?;
     fresh.install()?;
     update.install()?;

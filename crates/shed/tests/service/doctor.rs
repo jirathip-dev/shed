@@ -98,17 +98,13 @@ fn doctor_fails_when_the_server_runs_another_build() {
 }
 
 #[test]
-fn doctor_flags_a_server_outside_a_failed_job() {
+fn doctor_flags_a_server_outside_an_inactive_job() {
     let home = temp_dir("outside");
     let d = home.to_str().expect("utf-8 dir");
     assert!(shed(&home, &["install"]).status.success());
     let _server = Server::start(&home);
-    let inactive = if cfg!(target_os = "macos") {
-        "print"
-    } else {
-        "show"
-    };
-    let out = shed_with(&home, &["--dir", d, "doctor"], &[("CTL_FAIL", inactive)]);
+    let inactive = [("CTL_STATE", "inactive")];
+    let out = shed_with(&home, &["--dir", d, "doctor"], &inactive);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let line = format!(
         "FAIL  loaded   a server outside dev.shed.serve answers on {}; fix: stop that server, then ",
@@ -151,13 +147,13 @@ fn the_doctor_method_gives_the_checks_shed_doctor_prints() {
     let config = format!("{h}/.config");
     let fake = shed_with(&home, &["--version"], &[]);
     assert!(fake.status.success(), "{fake:?}");
-    let path = format!("{h}/fake-bin:{}", std::env::var("PATH").unwrap_or_default());
+    let tools = format!("{h}/fake-bin");
     let env = [
         ("HOME", d),
         ("XDG_RUNTIME_DIR", d),
         ("XDG_CONFIG_HOME", config.as_str()),
         ("SHED_BIN", super::SHED),
-        ("PATH", path.as_str()),
+        (crate::ctl::TOOLS, tools.as_str()),
     ];
     let _server = Server::with_env(&home, "3600", &env);
     let cli = shed_with(&home, &["--dir", d, "--json", "doctor"], &env[2..3]);
