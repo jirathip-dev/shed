@@ -22,6 +22,8 @@ pub mod events;
 pub use events::*;
 pub mod flow;
 pub use flow::{Report, ReportParams};
+#[cfg(kani)]
+mod flow_laws;
 pub mod handover;
 pub use handover::*;
 pub mod input;

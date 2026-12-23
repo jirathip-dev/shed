@@ -127,7 +127,7 @@ mod tests {
         let cmd = [
             "sh",
             "-c",
-            r#"IFS= read -r frame && printf 'received %s' "${#frame}""#,
+            r#"IFS= read -r frame && printf 'received %s' "${#frame}" && exec cat"#,
         ]
         .map(String::from);
         let term = spawn(

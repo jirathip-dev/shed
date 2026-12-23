@@ -608,8 +608,8 @@ glob = "*.rs"
 [[ban]]
 pattern = "Tracker"
 paths = ["crates/*/src/**"]
-except = ["crates/shed-proto/src/flow.rs", "crates/shed-server/src/flows.rs"]
-reason = "only the runner steps a flow: give it a fact"
+except = ["crates/shed-proto/src/flow.rs", "crates/shed-proto/src/flow_laws.rs", "crates/shed-server/src/flows.rs"]
+reason = "only the runner steps a flow: give it a fact; flow_laws.rs is the engine's Kani proof"
 
 [[collect]]
 dir = "docs/releases"

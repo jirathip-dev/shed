@@ -182,11 +182,8 @@ impl Perform for Grid {
             'S' => self.scroll_up(n),
             'T' => self.scroll_down(n),
             'r' => {
-                let (top, bottom) = (n - 1, param(params, 1, self.size().rows) - 1);
-                if top < bottom && bottom < self.rows {
-                    (self.top, self.bottom) = (top, bottom);
-                    self.goto(0, 0);
-                }
+                let bottom = param(params, 1, self.size().rows) - 1;
+                self.margins(n - 1, bottom);
             }
             'm' => self.sgr(params),
             's' => self.saved = (row, col),

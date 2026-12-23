@@ -1,0 +1,9 @@
+about = "Kani proof: a proxy key is live only while it is issued or in use; an ended key is never live"
+fix = "fix the key state check in crates/shed-accounts/src/keys.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-accounts --lib --exact --harness keys::laws::only_an_issued_or_used_key_is_live"
+setup = ["rust"]
+paths = ["crates/shed-accounts/src/keys.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-accounts/src/keys.rs"]

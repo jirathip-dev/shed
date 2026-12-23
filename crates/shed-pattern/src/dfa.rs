@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::compile::{ByteClasses, Inst};
 
-const DFA_MAX_STATES: usize = 1024;
+pub(crate) const DFA_MAX_STATES: usize = 1024;
 const UNKNOWN: u16 = 0;
 const MATCH: u16 = 1;
 const DEAD: u16 = 2;
@@ -98,6 +98,17 @@ impl DfaCache {
             state = next;
         }
         self.check_eoi(spec, state)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sizes(&self) -> [usize; 4] {
+        let rows = self.trans.len() / self.stride.max(1);
+        [
+            self.states.len(),
+            self.intern.len(),
+            self.eoi.len(),
+            rows.saturating_sub(usize::from(FIRST_STATE)),
+        ]
     }
 
     fn reset(&mut self, pattern_id: u64, prog_len: usize, num_classes: usize) {

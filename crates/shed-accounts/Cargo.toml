@@ -23,4 +23,5 @@ test_secs = 20
 workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "process", "time", "net", "io-util", "test-util"] }

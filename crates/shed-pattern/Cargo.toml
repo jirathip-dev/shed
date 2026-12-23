@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish = true
 
+[dev-dependencies]
+proptest.workspace = true
+
 [package.metadata.gate]
 test_secs = 5
 

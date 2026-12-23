@@ -1848,7 +1848,7 @@ impl<H: Host> Run<'_, H> {
         }
         if let Some((s, len)) = self.str_info(from) {
             let slice: Option<Box<str>> = if len == s.len() {
-                s.get(at..at + 1).map(Into::into)
+                s.get(at..=at).map(Into::into)
             } else {
                 s.char_indices()
                     .nth(at)

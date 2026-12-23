@@ -95,6 +95,9 @@ fn hiding(low: &str) -> bool {
             && HIDE.iter().any(|h| low.contains(h)))
 }
 
+#[cfg(test)]
+mod props;
+
 /// The gate on a library file: the first line with active content, a secret-shaped string or an instruction to hide something from the owner.
 pub fn gate(text: &str) -> Result<(), Gated> {
     for (n, line) in text.lines().enumerate() {

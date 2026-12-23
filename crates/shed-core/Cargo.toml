@@ -17,6 +17,9 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "
 unicode-width.workspace = true
 vte.workspace = true
 
+[dev-dependencies]
+proptest.workspace = true
+
 [package.metadata.gate]
 test_secs = 20
 

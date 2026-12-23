@@ -282,6 +282,13 @@ impl Grid {
         self.wrap_next = false;
     }
 
+    pub(super) fn margins(&mut self, top: usize, bottom: usize) {
+        if top < bottom && bottom < self.rows {
+            (self.top, self.bottom) = (top, bottom);
+            self.goto(0, 0);
+        }
+    }
+
     pub(super) fn erase(&mut self, row: usize, from: usize, to: usize) {
         if self.cells.get(row).is_none_or(|line| from >= line.len()) {
             return;

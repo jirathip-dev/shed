@@ -1,4 +1,4 @@
 all_features = true
-exclude_globs = ["crates/shed-accounts/src/choice_laws.rs"]
+exclude_globs = ["crates/**/*laws.rs"]
 exclude_re = ["\\blaws::"]
 test_tool = "nextest"

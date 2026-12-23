@@ -161,3 +161,16 @@ async fn prompt_response_usage_populates_turn_and_total_tokens_with_or_without_u
         }]
     );
 }
+
+proptest::proptest! {
+    #[test]
+    fn prop_a_cache_share_is_the_exact_floor_percentage(
+        counts in proptest::array::uniform4(proptest::prop_oneof![0..200_u64, proptest::num::u64::ANY]),
+    ) {
+        let [input, cache_read, cache_write, output] = counts;
+        let tokens = Tokens { input, cache_read, cache_write, output };
+        let all: u128 = [input, cache_read, cache_write].map(u128::from).iter().sum();
+        let exact = (u128::from(cache_read) * 100).checked_div(all);
+        proptest::prop_assert_eq!(tokens.cache_share().map(u128::from), exact);
+    }
+}

@@ -220,6 +220,9 @@ pub(crate) fn redact_rows(
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::redact;
     use crate::{Screen, Size};

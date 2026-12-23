@@ -1,5 +1,9 @@
 mod grid;
+#[cfg(any(test, kani))]
+mod laws;
 mod paint;
+#[cfg(test)]
+mod props;
 pub mod report;
 mod vt;
 

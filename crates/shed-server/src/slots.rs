@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use crate::proto::{Slot, SlotLimits, Slots, Ticket};
 
 mod held;
@@ -49,28 +47,27 @@ impl Line {
         self.admit(now);
     }
 
+    fn held(&self, kind: Option<&str>) -> u32 {
+        let of_kind = |t: &Ticket| kind.is_none_or(|k| t.kind == k);
+        let held = self.tickets.iter().filter(|(_, t)| t.running && of_kind(t));
+        held.fold(0, |n, _| n + 1)
+    }
+
     fn admit(&mut self, now: u64) {
-        let mut kinds: BTreeMap<String, u32> = BTreeMap::new();
-        let running = self.tickets.iter().filter(|(_, t)| t.running);
-        for (_, t) in running {
-            *kinds.entry(t.kind.clone()).or_default() += 1;
-        }
-        let mut all: u32 = kinds.values().sum();
-        for (_, t) in self.tickets.iter_mut().filter(|(_, t)| !t.running) {
-            if all >= self.limits.max {
+        for at in 0..self.tickets.len() {
+            let Some((_, t)) = self.tickets.get(at).filter(|(_, t)| !t.running) else {
+                continue;
+            };
+            if self.held(None) >= self.limits.max {
                 return;
             }
-            let of_kind = kinds.entry(t.kind.clone()).or_default();
-            if self
-                .limits
-                .kinds
-                .get(&t.kind)
-                .is_some_and(|l| *of_kind >= *l)
-            {
+            let cap = self.limits.kinds.get(&t.kind);
+            if cap.is_some_and(|cap| self.held(Some(&t.kind)) >= *cap) {
                 continue;
             }
-            (t.running, t.since) = (true, now);
-            (*of_kind, all) = (*of_kind + 1, all + 1);
+            if let Some((_, t)) = self.tickets.get_mut(at) {
+                (t.running, t.since) = (true, now);
+            }
         }
     }
 
@@ -86,7 +83,12 @@ impl Line {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     type Case = (
@@ -173,5 +175,111 @@ mod tests {
         assert_eq!(order, [("b", 9), ("c", 3), ("d", 4)]);
         line.limit(SlotLimits::default(), 10);
         assert_eq!(running(&line), ["b", "c", "d"], "a raised max admits");
+    }
+}
+
+#[cfg(kani)]
+mod laws {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    fn any_kind() -> String {
+        String::from(char::from(b'a' + kani::any::<bool>() as u8))
+    }
+
+    fn any_limits(capped: bool) -> SlotLimits {
+        let mut kinds = BTreeMap::new();
+        if capped {
+            kinds.insert("a".to_owned(), kani::any());
+        }
+        SlotLimits {
+            machine: None,
+            max: kani::any(),
+            kinds,
+        }
+    }
+
+    fn any_line<const N: usize>(capped: bool) -> (Line, [bool; N]) {
+        let was: [bool; N] = kani::any();
+        let mut line = Line::new(any_limits(capped));
+        line.tickets.reserve(N + 1);
+        for running in was {
+            line.next += 1;
+            let ticket = Ticket {
+                kind: any_kind(),
+                holder: String::new(),
+                cmd: String::new(),
+                since: 0,
+                running,
+            };
+            line.tickets.push((line.next, ticket));
+        }
+        (line, was)
+    }
+
+    fn check<const N: usize>(line: &Line, was: [bool; N], now: u64) {
+        let capped = |t: &Ticket| t.kind.as_bytes()[0] == b'a';
+        let cap = line.limits.kinds.get("a").copied();
+        let (mut all, mut of_a) = (0, 0);
+        for (_, t) in &line.tickets {
+            all += u32::from(t.running);
+            of_a += u32::from(t.running && capped(t));
+        }
+        let mut waiting = [false; 2];
+        for (id, t) in &line.tickets {
+            let was = was.get(*id as usize - 1).is_some_and(|w| *w);
+            let kind = usize::from(capped(t));
+            assert!(t.running || !was);
+            if t.running && !was {
+                assert!(t.since == now && !waiting[kind] && all <= line.limits.max);
+                assert!(!capped(t) || cap.is_none_or(|c| of_a <= c));
+            }
+            if !t.running {
+                let full = capped(t) && cap.is_some_and(|c| of_a >= c);
+                assert!(all >= line.limits.max || full);
+                waiting[kind] = true;
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn a_join_keeps_order_and_the_global_cap() {
+        let (mut line, was) = any_line::<1>(true);
+        let now = kani::any();
+        let slot = Slot {
+            kind: any_kind(),
+            holder: String::new(),
+            cmd: String::new(),
+            wait_s: 0,
+        };
+        let id = line.join(&slot, now);
+        assert!(id == 2 && line.tickets.len() == 2);
+        assert!(line.running(id) == line.tickets[1].1.running);
+        check(&line, was, now);
+        core::mem::forget(line);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn a_leave_frees_only_its_own_slot() {
+        let (mut line, was) = any_line::<2>(true);
+        let (now, gone) = (kani::any(), kani::any());
+        line.leave(gone, now);
+        let left = if (1..=2).contains(&gone) { 1 } else { 2 };
+        assert!(line.tickets.len() == left && !line.running(gone));
+        check(&line, was, now);
+        core::mem::forget(line);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn new_limits_stop_no_running_ticket() {
+        let (mut line, was) = any_line::<2>(false);
+        let now = kani::any();
+        line.limit(any_limits(true), now);
+        check(&line, was, now);
+        core::mem::forget(line);
     }
 }

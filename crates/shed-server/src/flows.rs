@@ -230,6 +230,145 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
 }
 
 #[cfg(test)]
+mod props {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+
+    use shed_proto::flow::account::State as A;
+    use shed_proto::flow::link::State as L;
+    use shed_proto::flow::machine::State as M;
+    use shed_proto::flow::terminal::State as S;
+    use shed_proto::flow::{self, Step, Stuck, Tracker};
+
+    use super::*;
+
+    type Steps = Vec<(Option<prop::sample::Index>, u64)>;
+
+    fn steps() -> impl Strategy<Value = Steps> {
+        let fact = proptest::option::weighted(0.6, any::<prop::sample::Index>());
+        let gap = prop_oneof![9 => 0_u64..400, 1 => 0..=u64::MAX / 4];
+        vec((fact, gap), 0..60)
+    }
+
+    fn walk<T: Table>(steps: &Steps) -> Result<(), TestCaseError> {
+        let report = driven::<T>();
+        let mut flow = Driven::<T>::new(&report, 0);
+        let (mut now, mut fed) = (0_u64, Vec::new());
+        let (mut fired, mut unexpected, mut stuck) = (0_u64, 0_u64, 0_u64);
+        for (fact, gap) in steps {
+            now = now.saturating_add(*gap);
+            let from = flow.state();
+            let step = if let Some(at) = fact {
+                let fact = T::FACTS[at.index(T::FACTS.len())];
+                fed.push(name(fact, '_'));
+                Some(flow.step(fact, now))
+            } else {
+                flow.ticked(now)
+            };
+            if let Some(step) = &step {
+                prop_assert_eq!(step.from, from);
+                let counted = fact.is_some() || step.stuck.is_some();
+                fired += u64::from(counted);
+                unexpected += u64::from(counted && step.unexpected);
+                stuck += u64::from(step.stuck.is_some());
+            }
+            let kept = flow.kept();
+            prop_assert_eq!(step.map_or(from, |s| s.to), kept.state);
+            prop_assert!(kept.since <= now);
+            prop_assert!(
+                kept.stuck
+                    .is_none_or(|s| s.since <= now && s.since >= kept.since)
+            );
+            let again = Driven::<T>::resume(&report, &flow.kept());
+            prop_assert_eq!(again.kept(), flow.kept());
+            if gap % 7 == 0 {
+                flow = again;
+            }
+        }
+        let report = lock(&report);
+        let sum = |map: &BTreeMap<String, u64>| map.values().sum::<u64>();
+        prop_assert_eq!(sum(&report.fired), fired);
+        prop_assert_eq!(sum(&report.unexpected), unexpected);
+        prop_assert_eq!(sum(&report.stuck), stuck);
+        for (row, times) in &report.unexpected {
+            prop_assert_eq!(
+                report.fired.get(row),
+                Some(times),
+                "a never row fires as nothing else"
+            );
+        }
+        for fact in T::FACTS.iter().filter(|f| **f != T::GAVE_UP) {
+            let fact = name(fact, '_');
+            prop_assert_ne!(report.never_seen.contains(&fact), fed.contains(&fact));
+        }
+        Ok(())
+    }
+
+    fn resumes<T: Table>(states: &[T::State], now: u64) -> Result<(), TestCaseError> {
+        for state in states {
+            for fact in T::FACTS {
+                let mut live = Tracker::<T>::new(now);
+                let mut kept = live.kept();
+                kept.state = *state;
+                live = Tracker::resume(&kept);
+                let step = live.on(*fact, now);
+                if step.from == step.to {
+                    continue;
+                }
+                let mut again = Tracker::<T>::resume(&live.kept());
+                prop_assert_eq!(again.kept(), live.kept());
+                prop_assert_eq!(again.due(), live.due(), "{:?} {:?}", state, fact);
+                let soon = now.saturating_add(9_000).min(u64::MAX - 1);
+                while let Some(due) = live.due().filter(|due| *due <= soon) {
+                    let (a, b) = (again.tick(due), live.tick(due));
+                    let ran = |s: &Step<T>| (s.row.id, s.from, s.to, s.run, s.stuck);
+                    prop_assert_eq!(a.as_ref().map(ran), b.as_ref().map(ran));
+                    prop_assert_eq!(again.kept(), live.kept());
+                }
+                let mut stuck = live.kept();
+                stuck.stuck = Some(Stuck {
+                    why: String::new(),
+                    row: String::new(),
+                    since: now,
+                });
+                prop_assert_eq!(Tracker::<T>::resume(&stuck).due(), None);
+            }
+        }
+        Ok(())
+    }
+
+    proptest! {
+        #[test]
+        fn prop_a_report_counts_every_fact_and_every_give_up(steps in steps()) {
+            walk::<Terminal>(&steps)?;
+            walk::<Link>(&steps)?;
+            walk::<Machine>(&steps)?;
+            walk::<Account>(&steps)?;
+            walk::<Key>(&steps)?;
+            walk::<shed_proto::flow::drain::Drain>(&steps)?;
+        }
+
+    #[test]
+    fn prop_a_resumed_subject_owes_what_it_owed(
+        now in prop_oneof![any::<u64>(), Just(u64::MAX), Just(u64::MAX - 120)],
+    ) {
+        resumes::<flow::terminal::Terminal>(
+            &[S::Free, S::Starting, S::Running, S::Asleep, S::Done, S::Exited, S::Gone],
+            now,
+        )?;
+        resumes::<flow::link::Link>(&[L::Down, L::Reconnecting, L::Up, L::Slow, L::Hung], now)?;
+        resumes::<flow::machine::Machine>(
+            &[M::Removed, M::Added, M::Up, M::Offline, M::Draining, M::KeyChanged],
+            now,
+        )?;
+        resumes::<flow::account::Account>(&[A::SignedOut, A::SignedIn, A::AtLimit, A::Switched], now)?;
+        resumes::<flow::drain::Drain>(&[flow::drain::State::Serving, flow::drain::State::Draining], now)?;
+        resumes::<flow::key::Key>(&[flow::key::State::Issued, flow::key::State::InUse, flow::key::State::Ended], now)?;
+    }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::io::Read as _;
 

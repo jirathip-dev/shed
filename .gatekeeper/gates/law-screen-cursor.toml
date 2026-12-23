@@ -1,0 +1,9 @@
+about = "Kani proof: on a screen of any size up to 65,535 by 65,535, every cursor move, line feed, control byte, escape and region change leaves the cursor on the screen, the region inside it, and a pending wrap only in the last column (ESC E excluded, #863)"
+fix = "fix goto, linefeed, reverse_index or margins in crates/shed-core/src/screen/grid.rs, or the dispatch in vt.rs, to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-core --lib --exact --harness screen::laws::proofs::every_cursor_move_stays_on_the_screen_and_in_its_region"
+setup = ["rust"]
+paths = ["crates/shed-core/src/screen/**", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-core/src/screen/laws.rs"]

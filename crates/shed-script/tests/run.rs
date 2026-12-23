@@ -56,6 +56,7 @@ macro_rules! returns {
 returns! {
     arithmetic: "return [1 + 2 * 3, 7 % 4, 2 ** 10, 1 / 2, -(3), 10 - 2 - 3]" => json!([7, 3, 1024, 0.5, -3, 5]);
     whole_numbers_reach_json_as_integers: "return { lines: 15, big: 2 ** 53, half: 1.5 }" => json!({"lines": 15, "big": 9_007_199_254_740_992_i64, "half": 1.5});
+    a_string_at_no_whole_index_is_undefined: "return ['ab'[2.5], 'ab'[-1], 'ab'[9], 'ab'[NaN], 'é'[0.5], 'ab'[1]].map((c) => c ?? 0)" => json!([0, 0, 0, 0, 0, "b"]);
     strings_join_and_compare: "return ['a' + 1, 'b' < 'c', 'x' === 'x', `n=${1 + 1} ${[1, 'a']} ${null}`]" => json!(["a1", true, true, "n=2 [1,\"a\"] null"]);
     numbers_as_text: "return `${0.1 + 0.2} ${1e21} ${1e-7} ${-0} ${123.5} ${NaN} ${-Infinity}`" => json!("0.30000000000000004 1e+21 1e-7 0 123.5 NaN -Infinity");
     logic_short_circuits: "let n = 0; const f = () => { n++; return 1 }; const a = false && f(); const b = null ?? 2; const c = 0 || 'x'; return [a, b, c, n]" => json!([false, 2, "x", 0]);

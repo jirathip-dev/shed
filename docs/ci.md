@@ -36,8 +36,8 @@ around each deadline, resumes from the kept record, starts near `u64::MAX`) besi
 `flows/*.md`, and fails on any difference or on a row no walk fires.
 
 `.cargo/mutants.toml` sets how `cargo mutants` runs: with all features, so the `schema` tests run, and without the
-`#[cfg(kani)]` `laws` modules, which no test build compiles. `rust/mutants` stays off until every crate is at no
-surviving mutant (#821).
+`#[cfg(kani)]` `laws` modules, which no test build compiles, or any `*laws.rs` file. `rust/mutants` stays off until
+every crate is at no surviving mutant (#821).
 
 Never run mutants on a shared or fleet host: a changed process identity once reached the real cleanup path and ended
 unrelated services (#860). Run them only in a disposable machine with nothing else on it, one crate or file at a time

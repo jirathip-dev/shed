@@ -12,6 +12,8 @@ pub mod heap;
 mod json;
 mod lex;
 mod parse;
+#[cfg(test)]
+mod props;
 mod task;
 pub mod value;
 pub mod vm;

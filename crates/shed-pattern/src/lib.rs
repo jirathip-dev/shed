@@ -458,6 +458,9 @@ fn find_ascii_ci(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::{Flags, Pattern, Scratch, Threads};
     use std::sync::mpsc;
