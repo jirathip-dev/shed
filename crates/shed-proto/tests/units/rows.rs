@@ -1,9 +1,4 @@
-#![cfg(test)]
-
-#[path = "../build/collect.rs"]
-mod collect;
-
-use collect::{Record, check, record};
+use crate::collect::{Record, check, record};
 
 const METHOD: [&str; 2] = ["wire", "params"];
 const ERROR: [&str; 2] = ["name", "code"];

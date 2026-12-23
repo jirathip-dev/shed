@@ -210,6 +210,9 @@ impl Registry {
 }
 
 #[cfg(test)]
+mod bridge_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::registry::tests::{dir, sleeper};
@@ -220,18 +223,7 @@ mod tests {
     use shed_proto::{LsParams, Sample};
 
     use std::fs;
-    use std::os::fd::AsFd as _;
     use std::path::Path;
-
-    #[test]
-    fn a_bridge_that_hung_up_once_it_lent_its_pty_is_still_adopted() {
-        let (ours, bridge) = UnixStream::pair().unwrap();
-        let (pty, _peer) = UnixStream::pair().unwrap();
-        crate::handover::hand_over(&bridge, &[pty.as_fd()], b"null").unwrap();
-        drop(bridge);
-        let (fds, said) = borrow(&ours).unwrap();
-        assert_eq!((fds.len(), said), (1, b"null".to_vec()));
-    }
 
     #[test]
     fn state_files_of_every_past_release_load() {

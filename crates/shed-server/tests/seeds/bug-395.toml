@@ -1,0 +1,4 @@
+bug = 395
+kind = "owned"
+owner = "crates/shed/tests/update.rs"
+link = "link/shed"

@@ -131,8 +131,8 @@ is 0 to 5 ms slower than the prototype in wall time: the CLI, the socket round t
 wrapper shell, which the one-process prototype does not pay. With no needle the engine runs on every line,
 as the ADR expects, at 2.5 times rg.
 
-**The perf gate.** `crates/shed-search/tests/perf.rs` runs these queries (plus `retries` -w, `self` -F
+**The perf gate.** `crates/shed-search/tests/units/perf.rs` runs these queries (plus `retries` -w, `self` -F
 --count and `fn|def|class` -i) over `crates/shed-search/tests/golden` and checks each one's files read, bytes
 read (the smallest byte limit it passes), rows and text and JSON bytes against
 `crates/shed-search/tests/perf-baseline.txt`. A changed count fails `just test`; a meant one is
-`SHED_BLESS=1 cargo test -p shed-search --test perf` and the new baseline in the PR.
+`SHED_BLESS=1 cargo test -p shed-search --test units perf` and the new baseline in the PR.

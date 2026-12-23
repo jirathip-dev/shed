@@ -72,11 +72,20 @@ fn refused(out: &Output, code: &str) {
 }
 
 #[test]
-fn a_hung_link_never_blocks_a_call_to_another_machine_and_comes_back_when_it_clears() {
+fn bug_308_a_hung_link_never_blocks_a_call_to_another_machine_and_comes_back_when_it_clears() {
+    let seed: toml::Table = toml::from_str(include_str!(
+        "../../../shed-server/tests/seeds/bug-308.toml"
+    ))
+    .expect("seed");
+    let secs = |key: &str| {
+        let secs = seed[key].as_integer().and_then(|s| u64::try_from(s).ok());
+        Duration::from_secs(secs.expect("seconds"))
+    };
     let root = temp_dir("fault-hang");
     let _servers = two(&root);
-    fault(&root, "user@box.example hang\n");
-    let bound = CALL_BOUND + Duration::from_secs(3);
+    let hang = seed["fault"].as_str().expect("a fault");
+    fault(&root, &format!("{hang}\n"));
+    let bound = secs("call_secs");
     let (out, took) = within(bound, &root, &["--on", "b2", "ls"]);
     let listed = String::from_utf8_lossy(&out.stdout);
     assert!(listed.contains("t1"), "{listed} after {took:?}");
@@ -86,7 +95,9 @@ fn a_hung_link_never_blocks_a_call_to_another_machine_and_comes_back_when_it_cle
         listed.contains("b2/t1") && !listed.contains("box/t1"),
         "{listed}"
     );
-    until("box silent, then cut", SILENT, || !up(&root, "box"));
+    until("box silent, then cut", secs("silent_secs"), || {
+        !up(&root, "box")
+    });
     assert_eq!(flow(&root, "b2"), "up", "the other link stays up");
     fault(&root, "");
     until("box back up", REDIAL, || up(&root, "box"));
@@ -178,12 +189,17 @@ fn a_cut_link_fails_calls_at_once_and_reconnects_when_the_host_answers() {
 }
 
 #[test]
-fn a_dial_that_fails_shows_ssh_last_stderr_line_while_reconnecting() {
+fn bug_487_a_dial_that_fails_shows_ssh_last_stderr_line_while_reconnecting() {
+    let seed: toml::Table = toml::from_str(include_str!(
+        "../../../shed-server/tests/seeds/bug-487.toml"
+    ))
+    .expect("seed");
+    let text = |key: &str| seed[key].as_str().expect("text");
     let root = temp_dir("fault-said");
     let _servers = linked(&root);
     script(
         &root.join("user@box.example/shed"),
-        "echo 'zsh:1: command not found: shed' >&2\nexit 127\n",
+        &format!("echo '{}' >&2\nexit 127\n", text("stderr")),
     );
     fault(&root, "user@box.example cut\n");
     until("box marked not up", Duration::from_secs(3), || {
@@ -191,10 +207,7 @@ fn a_dial_that_fails_shows_ssh_last_stderr_line_while_reconnecting() {
     });
     fault(&root, "");
     until("ssh's line as the error", REDIAL, || {
-        link(&root, "box")["error"]
-            == "no answer from shed on box: zsh:1: command not found: shed; \
-             check that `ssh user@box.example shed hello` works with key login and that a server \
-             runs there (`shed serve --detach`)"
+        link(&root, "box")["error"] == text("error")
     });
     assert_eq!(link(&root, "box")["flow"]["state"], "reconnecting");
 }

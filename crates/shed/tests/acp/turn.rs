@@ -371,6 +371,31 @@ fn of_kind<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
 }
 
 #[test]
+fn bug_830_a_raw_send_is_one_turn_whatever_its_line_ends() {
+    let seed: toml::Table = toml::from_str(include_str!(
+        "../../../shed-server/tests/seeds/bug-830.toml"
+    ))
+    .expect("seed");
+    let dir = temp_dir("acp-send-lines");
+    let _server = Server::start(&dir);
+    let agent = fake_agent();
+    let run = ["run", "--name", "s", "--label", "run=s", "--acp", "fake"];
+    let cmd = ["--", "python3", agent.to_str().expect("utf-8")];
+    ok(&dir, &[&run[..], &cmd].concat());
+    let ready = ["wait", "s", "--output", "ACP session ready"];
+    ok(&dir, &[&ready[..], &["--timeout", "10"]].concat());
+    let prompts = seed["prompts"].as_array().expect("a list");
+    for (n, prompt) in prompts.iter().enumerate() {
+        let prompt = prompt.as_str().expect("text");
+        raw_send(&dir, "s", prompt.to_owned(), Vec::new());
+        let events = wait_replies(&dir, "s", n + 1);
+        let turns = of_kind(&events, "turn");
+        assert_eq!(turns.len(), n + 1, "{prompt:?}: {turns:?}");
+        assert_eq!(turns[n]["prompt"], prompt);
+    }
+}
+
+#[test]
 fn raw_send_frames_unframed_multiline_prompts_and_passes_control_frames() {
     let dir = temp_dir("acp-send-frame");
     let _server = Server::start(&dir);

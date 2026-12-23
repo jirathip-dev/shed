@@ -183,8 +183,12 @@ fn civil_days(y: u64, m: u64, d: u64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use serde_json::Value;
+
     use super::{DAY, civil_days, when};
-    use crate::{EndPhase, day_start};
+    use crate::{BalanceProbe, EndPhase, Provider, UsageProbe, WindowRead, day_start};
 
     fn day(y: u64, m: u64, d: u64) -> u64 {
         civil_days(y, m, d).unwrap_or(u64::MAX) * DAY
@@ -240,5 +244,90 @@ mod tests {
         assert_eq!(EndPhase::of(end, end - DAY), EndPhase::Ending);
         assert_eq!(EndPhase::of(end, end - 1), EndPhase::Ending);
         assert_eq!(EndPhase::of(end, end), EndPhase::Ended);
+    }
+
+    #[test]
+    fn when_holds_its_edges() {
+        let nine = day(2026, 11, 10) + 9 * 3600;
+        assert_eq!(when("9am", nine), Some(nine));
+        assert_eq!(when("3:60pm", nine), None);
+        assert_eq!(when("in 1d 30s", nine), Some(nine + DAY + 30));
+        assert_eq!(
+            when("Nov 9 at 10pm", nine),
+            Some(day(2026, 11, 9) + 22 * 3600)
+        );
+        assert_eq!(
+            when("Dec 31 at 11pm", day(2027, 1, 1) + 3600),
+            Some(day(2026, 12, 31) + 23 * 3600)
+        );
+        assert_eq!(when("2026-12-07T23:59:60Z", nine), Some(day(2026, 12, 8)));
+        for bad in [
+            "2026-12-07T24:00:00Z",
+            "2026-12-07T00:60:00Z",
+            "2026-12-07T00:00:61Z",
+        ] {
+            assert_eq!(when(bad, nine), None, "{bad}");
+        }
+    }
+
+    fn probe() -> Provider {
+        let window = |id: &str, line: &str| WindowRead {
+            id: id.to_owned(),
+            line: line.to_owned(),
+            used: "% used".to_owned(),
+            resets: "resets".to_owned(),
+        };
+        let usage = UsageProbe {
+            command: "usage".to_owned(),
+            env: BTreeMap::new(),
+            unset: Vec::new(),
+            fresh: 60,
+            hold: 60,
+            windows: vec![window("5h", "Session:"), window("7d", "Week:")],
+            extra: Some("Extra usage on".to_owned()),
+        };
+        let balance = BalanceProbe {
+            url: "https://balance.test".to_owned(),
+            auth: "bearer".to_owned(),
+            currency: vec![Value::from("data"), Value::from(0), Value::from("cur")],
+            total: vec![Value::from("data"), Value::from(0), Value::from("total")],
+            fresh: 60,
+        };
+        Provider {
+            usage: Some(usage),
+            balance: Some(Box::new(balance)),
+            ..Provider::default()
+        }
+    }
+
+    #[test]
+    fn a_probe_reads_its_windows_and_its_balance() {
+        let p = probe();
+        let out = "  Session: 42% used, resets in 1h\nWeek: 7% used\n Extra usage on\n";
+        let usage = p.read_usage(out, 1_000).unwrap();
+        let read: Vec<_> = (usage.windows.iter())
+            .map(|w| (w.id.as_str(), w.used_pct, w.resets_at))
+            .collect();
+        assert_eq!(read, [("5h", 42, Some(4_600)), ("7d", 7, None)]);
+        assert_eq!((usage.read_at, usage.extra), (1_000, Some(true)));
+        assert_eq!(p.read_usage("nothing here", 1_000), None);
+        let body = r#"{"data":[{"cur":"USD","total":"12.5"}]}"#;
+        let balance = p.read_balance(body, 7).unwrap();
+        assert_eq!(
+            (balance.currency.as_str(), balance.total, balance.read_at),
+            ("USD", 12.5, 7)
+        );
+        let number = r#"{"data":[{"cur":"EUR","total":3}]}"#;
+        assert_eq!(p.read_balance(number, 7).map(|b| b.total), Some(3.0));
+        assert_eq!(p.read_balance(r#"{"data":{}}"#, 7), None);
+    }
+
+    #[test]
+    fn a_plain_status_is_one_line() {
+        let status = Provider::default().read_status(true, "", "  signed\n   in  as  me \n");
+        assert_eq!(
+            (status.signed_in, status.line.as_str()),
+            (true, "signed in as me")
+        );
     }
 }

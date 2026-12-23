@@ -1,0 +1,4 @@
+bug = 844
+kind = "owned"
+owner = "crates/shed-server/src/registry/run/spawn.rs"
+prompt_bytes = [1, 1023, 1024, 16384]

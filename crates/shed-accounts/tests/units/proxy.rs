@@ -1,5 +1,3 @@
-#![cfg(test)]
-
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
@@ -14,22 +12,9 @@ use shed_proto::{AccountAdd, Provider, ProxyRecord};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{UnixListener, UnixStream};
 
+use crate::support::Temp;
+
 const TOKEN: &str = "sk-fake-oat01-0123456789abcdef";
-
-struct Temp(PathBuf);
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).ok();
-    }
-}
-
-fn temp(name: &str) -> Temp {
-    let dir = std::env::temp_dir().join(format!("shed-proxy-{name}-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    Temp(dir)
-}
 
 type Seen = Arc<Mutex<Vec<String>>>;
 
@@ -126,7 +111,7 @@ async fn raw(socket: &Path, request: &str) -> (String, String) {
 
 #[tokio::test]
 async fn a_chunked_body_goes_upstream_whole_and_its_scratch_file_is_removed() {
-    let dir = temp("chunked");
+    let dir = Temp::new("proxy-chunked");
     let (port, seen) = upstream("200 OK");
     let (state, socket) = served(&dir.0, &record(port));
     let (key, _) = Keys::beside(&state)
@@ -147,7 +132,7 @@ async fn a_chunked_body_goes_upstream_whole_and_its_scratch_file_is_removed() {
 
 #[tokio::test]
 async fn an_oversized_or_malformed_body_is_refused_before_upstream() {
-    let dir = temp("oversized");
+    let dir = Temp::new("proxy-oversized");
     let (port, seen) = upstream("200 OK");
     let (state, socket) = served(&dir.0, &record(port));
     let (key, _) = Keys::beside(&state)
@@ -180,7 +165,7 @@ async fn an_oversized_or_malformed_body_is_refused_before_upstream() {
 
 #[tokio::test]
 async fn a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_reaches_upstream() {
-    let dir = temp("signed");
+    let dir = Temp::new("proxy-signed");
     let (port, seen) = upstream("200 OK");
     let (state, socket) = served(&dir.0, &record(port));
     let keys = Keys::beside(&state);
@@ -263,7 +248,7 @@ async fn a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_re
 
 #[tokio::test]
 async fn the_path_is_checked_before_the_token_file_opens() {
-    let dir = temp("path-first");
+    let dir = Temp::new("proxy-path-first");
     let (port, seen) = upstream("200 OK");
     let (state, socket) = served(&dir.0, &record(port));
     let (key, _) = Keys::beside(&state)
@@ -286,7 +271,7 @@ async fn the_path_is_checked_before_the_token_file_opens() {
 
 #[tokio::test]
 async fn an_upstream_401_marks_the_token_rejected_once_not_per_lane() {
-    let dir = temp("rejected");
+    let dir = Temp::new("proxy-rejected");
     let (port, seen) = upstream("401 Unauthorized");
     let provider = record(port);
     let (state, socket) = served(&dir.0, &provider);

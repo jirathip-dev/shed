@@ -1,19 +1,10 @@
-#![cfg(test)]
-
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use shed_accounts::session;
 use shed_proto::Provider;
 
-struct Gone(PathBuf);
-
-impl Drop for Gone {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).ok();
-    }
-}
+use crate::support::Temp;
 
 fn claude(folder: &Path, cwd: &Path, args: &[&str]) -> String {
     let out = Command::new("claude")
@@ -40,9 +31,7 @@ fn a_session_copied_between_two_account_folders_loads() {
         std::process::id(),
         secs % (1 << 48)
     );
-    let cwd = std::env::temp_dir().join(format!("shed-live-session-{}", std::process::id()));
-    fs::create_dir_all(&cwd).expect("cwd");
-    let cwd = Gone(cwd);
+    let cwd = Temp::new("live-session");
     let cwd = cwd.0.as_path();
     let first = "The code word is kumquat. Reply with just: ok";
     claude(&from, cwd, &["-p", "--session-id", &session, first]);

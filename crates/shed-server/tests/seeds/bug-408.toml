@@ -1,0 +1,4 @@
+bug = 408
+kind = "owned"
+owner = "crates/shed-server/src/registry/load/bridge_tests.rs"
+said_bytes = [1, 4, 4095, 4096]

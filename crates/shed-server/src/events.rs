@@ -463,13 +463,20 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_live_reader_within_the_ring_gets_every_text_chunk() {
+    async fn bug_301_a_live_reader_within_the_ring_gets_every_text_chunk() {
+        let seed: toml::Table =
+            toml::from_str(include_str!("../tests/seeds/bug-301.toml")).expect("seed");
+        for flood in seed["floods"].as_array().expect("a list") {
+            hears_all(flood.as_integer().expect("a count")).await;
+        }
+    }
+
+    async fn hears_all(flood: i64) {
         let mut events = Events::default();
         let (server, client) = tokio::net::UnixStream::pair().expect("pair");
         let (_read, mut out) = server.into_split();
         let sub = events.subscribe(EventsParams::default());
         tokio::spawn(async move { sub.stream(&mut out, false).await });
-        let flood = 1_000;
         for _ in 0..flood {
             events.emit(&named("a"), text());
         }

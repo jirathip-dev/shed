@@ -3,12 +3,14 @@ use std::fs;
 use shed_proto::{Kind, Lang, OutlineParams};
 use shed_search::{Error, Limit, Limits, Over, outline};
 
+use crate::support::Temp;
+
 const TEXT: &str = "fn a() {}\nfn b() {}\nfn c() {}\n";
 
 #[test]
 fn outline_reads_the_file_and_stops_at_each_limit() {
-    let path = std::env::temp_dir().join(format!("shed-search-limits-{}.rs", std::process::id()));
-    fs::write(&path, TEXT).unwrap();
+    let dir = Temp::new("search-limits");
+    let path = dir.put("a.rs", TEXT).0.join("a.rs");
     let p = OutlineParams {
         path: path.clone(),
         machine: None,

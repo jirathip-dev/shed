@@ -1,0 +1,41 @@
+bug = 90
+kind = "owned"
+owner = "crates/shed-server/src/lane/tests.rs"
+idle = 1800
+
+[[turn]]
+name = "a turn silent past the old 120 s limit finishes"
+steps = [{ after = 121, does = "text" }, { after = 1799, does = "text" }]
+
+[[turn]]
+name = "silence for the whole window ends it"
+steps = []
+ends_at = 1800
+
+[[turn]]
+name = "text restarts the window"
+steps = [{ after = 1000, does = "text" }]
+ends_at = 2800
+
+[[turn]]
+name = "a finished tool call restarts it"
+steps = [{ after = 1000, does = "tool_done" }]
+ends_at = 2800
+
+[[turn]]
+name = "error output alone keeps the turn alive for one more window"
+steps = [{ after = 1000, does = "stderr" }]
+ends_at = 3600
+
+[[turn]]
+name = "error output again and again never ends it"
+steps = [
+  { after = 1700, does = "stderr" },
+  { after = 1700, does = "stderr" },
+  { after = 1700, does = "stderr" },
+  { after = 100, does = "text" },
+]
+
+[[turn]]
+name = "an open tool call may stay silent for hours"
+steps = [{ after = 10, does = "tool_open" }, { after = 90000, does = "tool_done" }]

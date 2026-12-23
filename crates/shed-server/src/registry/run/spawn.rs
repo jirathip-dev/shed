@@ -114,7 +114,16 @@ mod tests {
     use super::*;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn first_prompt_arrives_before_bridge_setup() -> Result<(), Box<dyn std::error::Error>> {
+    async fn bug_844_first_prompt_arrives_before_bridge_setup()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let seed: toml::Table = toml::from_str(include_str!("../../../tests/seeds/bug-844.toml"))?;
+        for bytes in seed["prompt_bytes"].as_array().ok_or("a list")? {
+            arrives_whole(usize::try_from(bytes.as_integer().ok_or("a count")?)?).await?;
+        }
+        Ok(())
+    }
+
+    async fn arrives_whole(bytes: usize) -> Result<(), Box<dyn std::error::Error>> {
         let cmd = [
             "sh",
             "-c",
@@ -130,7 +139,7 @@ mod tests {
             &[],
             Some(&Order::default()),
         )?;
-        let frame = shed_proto::frame(&shed_proto::Input::Prompt("x".repeat(16_384)));
+        let frame = shed_proto::frame(&shed_proto::Input::Prompt("x".repeat(bytes)));
         let expected = format!("received {}", frame.len() - 1);
         term.write(frame.as_bytes())?;
         let deadline = shed_core::clock::now() + Duration::from_secs(5);

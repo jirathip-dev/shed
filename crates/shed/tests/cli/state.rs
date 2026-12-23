@@ -4,8 +4,29 @@ use crate::common::{Server, eventually, temp_dir};
 use crate::{SHED, shed_in, stdout};
 use shed_server::clock;
 
+#[derive(serde::Deserialize)]
+struct Seed195 {
+    case: Vec<Silent>,
+}
+
+#[derive(serde::Deserialize)]
+struct Silent {
+    timeout: String,
+    says: String,
+}
+
 #[test]
-fn state_gives_up_on_a_server_that_never_answers_within_its_deadline() {
+fn bug_195_state_gives_up_on_a_server_that_never_answers_within_its_deadline() {
+    let seed: Seed195 = toml::from_str(include_str!(
+        "../../../shed-server/tests/seeds/bug-195.toml"
+    ))
+    .expect("seed");
+    for case in seed.case {
+        gives_up(&case);
+    }
+}
+
+fn gives_up(case: &Silent) {
     let dir = temp_dir("state-deadline");
     let listener = std::os::unix::net::UnixListener::bind(dir.join("shed.sock")).expect("bind");
     let (done, held) = std::sync::mpsc::channel::<()>();
@@ -17,16 +38,13 @@ fn state_gives_up_on_a_server_that_never_answers_within_its_deadline() {
         .arg("--dir")
         .arg(&dir)
         .args(["state", "t1", "working"])
-        .env("SHED_STATE_TIMEOUT", "0.5")
+        .env("SHED_STATE_TIMEOUT", &case.timeout)
         .output()
         .expect("shed runs");
     done.send(()).ok();
     let held_on = server.join().expect("fake server");
     assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
-        "shed: no answer from the server within 500ms ($SHED_STATE_TIMEOUT)\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&out.stderr), case.says);
     assert!(held_on, "the client waited for the server to hang up");
 }
 

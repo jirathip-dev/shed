@@ -110,3 +110,124 @@ fn closing_all_links_shuts_their_lines_and_forgets_them() {
     held.fact(Fact::Dialed, 1);
     assert!(links.up().is_empty(), "a closed link takes no more facts");
 }
+
+fn sent(rx: &mut tokio::sync::broadcast::Receiver<crate::events::Line>) -> Vec<Value> {
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .map(|line| {
+            assert_eq!(line.last(), Some(&b'\n'), "one change a line");
+            serde_json::from_slice(&line).unwrap()
+        })
+        .collect()
+}
+
+fn told(changes: &[crate::proto::Change]) -> Vec<Value> {
+    changes
+        .iter()
+        .map(|c| serde_json::to_value(c).unwrap())
+        .collect()
+}
+
+#[test]
+fn account_changes_tell_only_what_moved_since_the_first_look() {
+    use crate::proto::Change;
+    use shed_proto::flow::account::State as Account;
+    let changes = crate::changes::Changes::default();
+    let mut rx = changes.subscribe();
+    let look = |rows: &[(&str, Account)]| {
+        let rows = rows
+            .iter()
+            .map(|(name, state)| (("p".to_owned(), (*name).to_owned()), *state));
+        changes.accounts(rows.collect());
+    };
+    let (provider, name) = ("p".to_owned(), str::to_owned);
+    look(&[("a", Account::SignedIn), ("b", Account::SignedIn)]);
+    assert!(sent(&mut rx).is_empty(), "the first look is no change");
+    look(&[("a", Account::SignedIn), ("b", Account::SignedIn)]);
+    assert!(sent(&mut rx).is_empty(), "nothing moved");
+    look(&[("b", Account::AtLimit), ("c", Account::SignedOut)]);
+    let want = [
+        Change::AccountState {
+            provider: provider.clone(),
+            name: name("b"),
+            state: Account::AtLimit,
+        },
+        Change::AccountAdded {
+            provider: provider.clone(),
+            name: name("c"),
+            state: Account::SignedOut,
+        },
+        Change::AccountRemoved {
+            provider,
+            name: name("a"),
+        },
+    ];
+    assert_eq!(sent(&mut rx), told(&want));
+}
+
+#[test]
+fn link_changes_tell_added_and_removed_machines_and_no_state_of_an_unknown_one() {
+    use crate::proto::Change;
+    let changes = crate::changes::Changes::default();
+    let mut rx = changes.subscribe();
+    let machine = |name: &str| Machine {
+        name: name.into(),
+        target: "box.example".into(),
+    };
+    changes.link("box", State::Up);
+    assert!(sent(&mut rx).is_empty(), "no such machine yet");
+    changes.links(&[machine("box"), machine("old")]);
+    changes.links(&[machine("box"), machine("old")]);
+    changes.link("box", State::Up);
+    changes.links(&[machine("box")]);
+    changes.link("old", State::Up);
+    let added = |machine: &str| Change::LinkAdded {
+        machine: machine.into(),
+        state: State::Down,
+    };
+    let want = [
+        added("box"),
+        added("old"),
+        Change::LinkState {
+            machine: "box".into(),
+            state: State::Up,
+        },
+        Change::LinkRemoved {
+            machine: "old".into(),
+        },
+    ];
+    assert_eq!(sent(&mut rx), told(&want));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_stream_beats_in_quiet_sends_changes_whole_and_ends_on_a_lag() {
+    use tokio::io::{AsyncBufReadExt as _, BufReader};
+    let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+    let (tx, rx) = tokio::sync::broadcast::channel::<crate::events::Line>(2);
+    let line = |s: &str| crate::events::Line::from(s.as_bytes());
+    let serve = async move {
+        let (_read, mut write) = theirs.into_split();
+        crate::changes::stream(rx, &mut write, true).await;
+    };
+    let hear = async {
+        let mut lines = BufReader::new(ours).lines();
+        let mut heard = Vec::new();
+        while let Some(got) = lines.next_line().await.unwrap() {
+            if heard.last() == Some(&got) {
+                continue;
+            }
+            match got.as_str() {
+                "one" => (0..4).for_each(|_| drop(tx.send(line("late\n")))),
+                _ if heard.is_empty() => drop(tx.send(line("one\n"))),
+                _ => {}
+            }
+            heard.push(got);
+        }
+        heard
+    };
+    let ((), heard) = tokio::join!(serve, hear);
+    let notice = |method: &str| format!(r#"{{"jsonrpc":"2.0","method":"{method}"}}"#);
+    assert_eq!(
+        heard,
+        [notice("heartbeat"), "one".to_owned(), notice("lagged")]
+    );
+}

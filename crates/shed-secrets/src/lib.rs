@@ -231,6 +231,10 @@ pub(crate) mod tests {
         }
         assert!(matches!(Secret::new(String::new()), Err(Error::Size)));
         assert!(matches!(Secret::new("x".repeat(8193)), Err(Error::Size)));
+        assert!(Secret::new("x".repeat(8192)).is_ok());
+        for good in ["a", "A.b_c-9", "-", &"x".repeat(128)] {
+            assert_eq!(s.file(good).unwrap(), d.0.join("secrets").join(good));
+        }
     }
 
     #[test]

@@ -1,0 +1,13 @@
+bug = 295
+kind = "login_drift"
+missing = 44
+cases = [
+  { file = "one", prints = "one", drift = "clear", signed_in = true },
+  { file = "one\n", prints = "one", drift = "clear", signed_in = true },
+  { file = "one", prints = "one\n", drift = "clear", signed_in = true },
+  { file = "one", prints = "two", drift = "drifted", signed_in = false },
+  { file = "one", prints = "", drift = "drifted", signed_in = false },
+  { file = "one", prints = "one", exit = 44, drift = "clear", signed_in = true },
+  { file = "one", prints = "one", exit = 1, drift = "unknown", signed_in = true },
+  { prints = "two", drift = "clear", signed_in = true },
+]

@@ -10,7 +10,11 @@ use crate::{SHED, alive, ok};
 use shed_server::clock;
 
 #[test]
-fn a_second_server_is_refused_and_a_dead_ones_lock_is_taken_over() {
+fn bug_116_a_second_server_is_refused_and_a_dead_ones_lock_is_taken_over() {
+    let seed: toml::Table = toml::from_str(include_str!(
+        "../../../shed-server/tests/seeds/bug-116.toml"
+    ))
+    .expect("seed");
     let dir = temp_dir("rel-lock");
     let paths = Paths::in_dir(&dir);
     let first = Server::start(&dir);
@@ -37,7 +41,7 @@ fn a_second_server_is_refused_and_a_dead_ones_lock_is_taken_over() {
     assert!(!status.success());
     let out = second.wait_with_output().expect("stderr");
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("already runs"),
+        String::from_utf8_lossy(&out.stderr).contains(seed["refusal"].as_str().expect("text")),
         "{out:?}"
     );
 

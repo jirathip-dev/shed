@@ -21,11 +21,16 @@ fn kill_ends_only_its_own_tree_and_the_other_terminals_survive() {
 }
 
 #[test]
-fn kill_ends_an_interactive_shell_without_waiting_out_the_grace() {
+fn bug_125_kill_ends_an_interactive_shell_without_waiting_out_the_grace() {
+    let seed: toml::Table = toml::from_str(include_str!(
+        "../../../shed-server/tests/seeds/bug-125.toml"
+    ))
+    .expect("seed");
     let dir = temp_dir("rel-shell");
     let _server = Server::start(&dir);
     run_shell(&dir, "sh");
-    assert_eq!(ok(&dir, &["kill", "sh"]), "sh exited 129\n");
+    let said = ok(&dir, &["kill", "sh"]);
+    assert_eq!(Some(said.as_str()), seed["says"].as_str());
 }
 
 #[test]

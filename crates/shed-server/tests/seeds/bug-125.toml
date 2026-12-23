@@ -1,0 +1,4 @@
+bug = 125
+kind = "owned"
+owner = "crates/shed/tests/reliability/kill.rs"
+says = "sh exited 129\n"

@@ -7,6 +7,7 @@ enum Step {
     Wait(u64),
     Hear(Heard),
     Type(Input),
+    Stir,
     Approved,
 }
 
@@ -17,6 +18,7 @@ struct Scripted {
     at: Option<Instant>,
     approved: bool,
     resumable: bool,
+    stirred: Arc<AtomicBool>,
 }
 
 impl Driver for Scripted {
@@ -30,7 +32,7 @@ impl Driver for Scripted {
             session: Heard::Prompted,
             capabilities: Capabilities::default(),
             pid: None,
-            stirred: Arc::default(),
+            stirred: Arc::clone(&self.stirred),
         })
     }
 
@@ -48,6 +50,7 @@ impl Driver for Scripted {
                     self.at = None;
                 }
                 Some(Step::Hear(heard)) => return Some(heard),
+                Some(Step::Stir) => self.stirred.store(true, Ordering::Relaxed),
                 Some(Step::Type(input)) => self.typed.send(input).expect("the lane reads"),
                 Some(Step::Approved) if self.approved => {}
                 Some(Step::Approved) => {
@@ -141,6 +144,7 @@ fn harness(
         at: None,
         approved: false,
         resumable,
+        stirred: Arc::default(),
     };
     let (out, outs) = unbounded_channel();
     let lane = Lane::new(out, Policy::Ask, rules, Duration::from_hours(1));
@@ -412,4 +416,97 @@ async fn limit_hit_error_emits_rate_limited_reply_and_state() {
             if report.state == "rate-limited"
                 && report.note.as_deref() == Some("Dec 23 at 8am (UTC+7)")
     )));
+}
+
+#[derive(serde::Deserialize)]
+struct IdleSeed {
+    idle: u64,
+    turn: Vec<IdleTurn>,
+}
+
+#[derive(serde::Deserialize)]
+struct IdleTurn {
+    name: String,
+    steps: Vec<IdleStep>,
+    ends_at: Option<u64>,
+}
+
+#[derive(serde::Deserialize)]
+struct IdleStep {
+    after: u64,
+    does: String,
+}
+
+#[tokio::test(start_paused = true)]
+async fn bug_90_any_traffic_restarts_the_idle_window_and_only_silence_ends_a_turn() {
+    let seed: IdleSeed =
+        toml::from_str(include_str!("../../tests/seeds/bug-90.toml")).expect("seed");
+    if crate::config::var("SHED_TURN_IDLE_TIMEOUT").is_none() {
+        assert_eq!(turn_idle_timeout(), Duration::from_secs(seed.idle));
+    }
+    for turn in seed.turn {
+        let mut steps = Vec::new();
+        for step in turn.steps {
+            steps.push(Step::Wait(step.after));
+            steps.push(Step::Stir);
+            match step.does.as_str() {
+                "text" => steps.push(text("still here")),
+                "stderr" => {}
+                "tool_open" => steps.push(tool("in_progress")),
+                "tool_done" => steps.push(tool("completed")),
+                other => panic!("no step {other}"),
+            }
+        }
+        if turn.ends_at.is_some() {
+            steps.push(Step::Wait(1_000_000));
+        }
+        steps.push(end(1));
+        let (mut lane, mut driver, mut inputs, mut outs) =
+            harness("go", vec![steps], Provider::default(), false);
+        lane.idle = Duration::from_secs(seed.idle);
+        let started = shed_core::clock::tokio_now();
+        let failed = async {
+            while let Some(out) = outs.recv().await {
+                if let Out::State(r) = out
+                    && r.state == "error"
+                {
+                    return Some((started.elapsed().as_secs(), r.note));
+                }
+            }
+            None
+        };
+        let drive = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+        let got = tokio::select! {
+            biased;
+            got = failed => got,
+            done = drive => {
+                assert_eq!(done, Ok(false), "{}", turn.name);
+                None
+            }
+        };
+        let want = turn.ends_at.map(|at| (at, Some("no response".to_owned())));
+        assert_eq!(got, want, "{}", turn.name);
+    }
+}
+
+#[tokio::test]
+async fn a_raw_input_shows_up_to_4096_bytes_of_json() {
+    let (mut lane, _driver, _inputs, mut outs) = harness("go", vec![], Provider::default(), false);
+    for (bytes, shown) in [(2, true), (4096, true), (4097, false)] {
+        let input = json!("x".repeat(bytes - 2));
+        lane.tool(Tool {
+            id: "call-1".into(),
+            title: None,
+            kind: None,
+            status: None,
+            locations: Vec::new(),
+            raw_input: Some(input.clone()),
+            parent: None,
+            exit_code: None,
+        });
+        let Ok(Out::Emit(EventKind::ToolCall { raw_input, .. })) = outs.try_recv() else {
+            panic!("no tool call at {bytes}");
+        };
+        assert_eq!(raw_input, shown.then_some(input), "{bytes} bytes");
+    }
 }

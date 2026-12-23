@@ -1,5 +1,3 @@
-#![cfg(test)]
-
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
@@ -9,22 +7,9 @@ use shed_accounts::{Store, check};
 use shed_proto::flow::account::State;
 use shed_proto::{AccountAdd, BalanceProbe, ErrorCode, Money, Provider, Tokens};
 
+use crate::support::Temp;
+
 const KEY: &str = "sk-fake-balance-0123456789abcdef";
-
-struct Temp(PathBuf);
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).ok();
-    }
-}
-
-fn temp(name: &str) -> Temp {
-    let dir = std::env::temp_dir().join(format!("shed-balance-{name}-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    Temp(dir)
-}
 
 type Seen = Arc<Mutex<Vec<String>>>;
 
@@ -90,7 +75,7 @@ fn add(name: &str, token_file: Option<PathBuf>, folder: Option<PathBuf>) -> Acco
 
 #[tokio::test]
 async fn a_key_only_account_reads_its_balance_and_shows_no_key() {
-    let dir = temp("read");
+    let dir = Temp::new("balance-read");
     let status = Arc::new(Mutex::new("200 OK"));
     let (port, seen) = provider_api(Arc::clone(&status), Arc::new(Mutex::new("42.50")));
     let provider = record(port);
@@ -179,7 +164,7 @@ fn key_account(dir: &Temp, provider: &Provider) -> Store {
 
 #[tokio::test]
 async fn with_no_tokens_reported_the_months_cost_is_the_balances_drops() {
-    let dir = temp("drop");
+    let dir = Temp::new("balance-drop");
     let total = Arc::new(Mutex::new("5.57"));
     let (port, _) = provider_api(Arc::new(Mutex::new("200 OK")), Arc::clone(&total));
     let provider = record(port);

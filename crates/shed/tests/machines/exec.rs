@@ -33,12 +33,21 @@ fn gone(pid_file: &Path) {
 }
 
 #[test]
-fn a_heartbeat_is_not_held_behind_a_large_exec_reply() {
+fn bug_405_a_heartbeat_is_not_held_behind_a_large_exec_reply() {
     use shed_server::clock;
     use shed_server::proto::{EventsParams, ExecParams, ExecResult, Method};
     use std::io::BufRead as _;
     use std::time::Duration;
 
+    let seed: toml::Table = toml::from_str(include_str!(
+        "../../../shed-server/tests/seeds/bug-405.toml"
+    ))
+    .expect("seed");
+    let number = |key: &str| {
+        let n = seed[key].as_integer().and_then(|n| u64::try_from(n).ok());
+        n.expect("a number")
+    };
+    let bytes = number("reply_bytes");
     let root = temp_dir("exec-beat");
     let dir = root.join("remote");
     let _server = common::Server::start(&dir);
@@ -51,7 +60,7 @@ fn a_heartbeat_is_not_held_behind_a_large_exec_reply() {
         .call(Method::Events, &EventsParams::default())
         .expect("events");
     let start = clock::now();
-    let beat = Duration::from_secs(15);
+    let beat = Duration::from_secs(number("beat_secs"));
     let (reader, _writer) = events.split();
     reader
         .get_ref()
@@ -61,7 +70,7 @@ fn a_heartbeat_is_not_held_behind_a_large_exec_reply() {
         clock::sleep(beat.saturating_sub(Duration::from_millis(500)));
         let mut calls = shed_client::Conn::connect(&socket).expect("connect");
         let params = ExecParams {
-            cmd: ["head", "-c", "8388608", "/dev/zero"]
+            cmd: ["head", "-c", &bytes.to_string(), "/dev/zero"]
                 .map(str::to_owned)
                 .into(),
             ..ExecParams::default()
@@ -72,9 +81,12 @@ fn a_heartbeat_is_not_held_behind_a_large_exec_reply() {
     let line = reader.lines().next().expect("a line").expect("a beat");
     let late = start.elapsed();
     assert!(line.contains("\"heartbeat\""), "{line}");
-    assert_eq!(exec.join().expect("exec ends"), 8 << 20);
+    assert_eq!(
+        u64::try_from(exec.join().expect("exec ends")).ok(),
+        Some(bytes)
+    );
     assert!(
-        late < beat + Duration::from_secs(1),
+        late < beat + Duration::from_millis(number("late_ms")),
         "the beat came {late:?} after the stream started, held behind the reply"
     );
 }

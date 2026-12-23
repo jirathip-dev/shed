@@ -1,5 +1,9 @@
+#[path = "../src/temp.rs"]
+mod temp;
+
 use shed_core::history::{BYTES, LINES};
 use shed_core::{History, Screen, Size, Terminal, clock};
+use temp::Temp;
 
 #[test]
 fn throughput_report_with_full_scrollback() {
@@ -31,9 +35,8 @@ fn throughput_report_with_full_scrollback() {
 
 #[test]
 fn a_terminal_starts_from_its_log() {
-    let dir = std::env::temp_dir().join(format!("shed-history-term-{}", std::process::id()));
-    let log = dir.join("t.log");
-    std::fs::create_dir_all(&dir).expect("dir");
+    let dir = Temp::new("history-term");
+    let log = dir.0.join("t.log");
     std::fs::write(&log, "before\r\n").expect("log");
     let history = History {
         log: Some(log.clone()),
@@ -42,7 +45,7 @@ fn a_terminal_starts_from_its_log() {
     let size = Size { rows: 5, cols: 20 };
     let t = Terminal::spawn_with(
         &["sh", "-c", "echo after; sleep 100"],
-        &dir,
+        &dir.0,
         [("A", "b")],
         size,
         &history,
@@ -59,7 +62,6 @@ fn a_terminal_starts_from_its_log() {
         "the log never got the output"
     );
     assert_eq!(t.with_screen(|s| s.history(usize::MAX)), "before\n\nafter");
-    std::fs::remove_dir_all(dir).expect("clean");
 }
 
 #[test]

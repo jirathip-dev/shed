@@ -1,0 +1,81 @@
+bug = 837
+kind = "flow_schedule"
+
+[[schedule]]
+flow = "terminal"
+start_back = 0
+steps = [
+  { back = 127, fact = "run", row = "T1", state = "starting", due_back = 0 },
+  { back = 1, state = "starting", due_back = 0 },
+  { back = 0, row = "T8", stuck = "start-slow", state = "starting" },
+  { back = 0, fact = "ready", row = "T4", state = "running" },
+]
+
+[[schedule]]
+flow = "link"
+start_back = 400
+steps = [
+  { back = 1, fact = "dial_failed", row = "L2", state = "down", due_back = 0 },
+  { back = 0, row = "L2", state = "down", due_back = 0 },
+  { back = 0, row = "L2", state = "down", due_back = 0 },
+  { back = 0, fact = "dialed", row = "L1", state = "up" },
+]
+
+[[schedule]]
+flow = "terminal"
+start = 0
+steps = [
+  { at = 0, fact = "run", row = "T1", state = "starting", due = 180 },
+  { at = 1, fact = "ready", row = "T4", state = "running" },
+  { at = 100, fact = "exit", row = "T9", state = "exited", due = 110 },
+  { at = 110, row = "T9", due = 120 },
+  { at = 120, row = "T9", due = 130 },
+  { at = 129 },
+  { at = 130, row = "T33", stuck = "tree-left", state = "exited" },
+  { at = 131, fact = "empty", row = "T26", state = "gone" },
+]
+
+[[schedule]]
+flow = "machine"
+start = 0
+steps = [
+  { at = 0, fact = "add", row = "M1", state = "added", due = 120 },
+  { at = 10, fact = "link_up", row = "M4", state = "up" },
+  { at = 20, fact = "draining", row = "M13", state = "draining", due = 3620 },
+  { at = 3620, row = "M18", stuck = "drain-slow", state = "draining" },
+  { at = 3621, fact = "serving", row = "M16", state = "up" },
+]
+
+[[schedule]]
+flow = "account"
+start = 0
+steps = [
+  { at = 0, fact = "in", row = "A1", state = "signed_in" },
+  { at = 5, fact = "limited", row = "A4", state = "at_limit", due = 35 },
+  { at = 35, row = "A4", due = 65 },
+  { at = 65, row = "A4", due = 95 },
+  { at = 95, row = "A10", stuck = "no-switch", state = "at_limit" },
+  { at = 96, fact = "reset", row = "A7", state = "signed_in" },
+]
+
+[[schedule]]
+flow = "drain"
+start = 0
+steps = [
+  { at = 0, fact = "drain", row = "D1", state = "draining" },
+  { at = 1, fact = "drain", row = "D4", state = "draining" },
+  { at = 2, fact = "lift", row = "D2", state = "serving" },
+]
+
+[[schedule]]
+flow = "key"
+start = 0
+steps = [
+  { at = 0, fact = "unknown", row = "K3", state = "issued", due = 60 },
+  { at = 60, row = "K3", due = 120 },
+  { at = 120, row = "K3", due = 180 },
+  { at = 180, row = "K5", stuck = "key-unknown", state = "issued" },
+  { at = 181, fact = "started", row = "K1", state = "in_use" },
+  { at = 182, fact = "revoke", row = "K4", state = "ended" },
+  { at = 183, fact = "alive", row = "K9", state = "ended" },
+]

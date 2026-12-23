@@ -430,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn terminal_cleanup_invalid_roots_never_select_a_tree() {
+    fn bug_860_invalid_roots_never_select_a_tree() {
         let known = BTreeSet::from([25]);
         for root in [i32::MIN, -42, -1, 0, 1] {
             let table = [p(root, 0, root), p(24, root, root), p(25, 2, 25)];
@@ -439,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn terminal_cleanup_rejects_invalid_roots_before_any_process_operation() {
+    fn bug_860_rejects_invalid_roots_before_any_process_operation() {
         for root in [i32::MIN, -42, -1, 0, 1] {
             let fake = Recorder::default();
             let mut reaps = 0;
@@ -452,8 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn terminal_cleanup_skips_malformed_members_and_their_descendants() -> Result<(), &'static str>
-    {
+    fn bug_860_skips_malformed_members_and_their_descendants() -> Result<(), &'static str> {
         let known = BTreeSet::from([i32::MIN, -5, -1, 0, 1, 21]);
         let mut table = vec![p(20, 1, 20), p(21, 20, 21), p(22, 1, 22)];
         table.extend(
@@ -480,8 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn terminal_cleanup_keeps_the_valid_group_fallback_when_the_table_fails()
-    -> Result<(), &'static str> {
+    fn bug_860_keeps_the_valid_group_fallback_when_the_table_fails() -> Result<(), &'static str> {
         let fake = Recorder::default();
         terminate(&fake, 31, Duration::ZERO, || {}, &fake);
         let pid = terminal_pid(31).ok_or("valid PID rejected")?;

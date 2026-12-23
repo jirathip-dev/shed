@@ -422,6 +422,28 @@ mod tests {
         .expect(msg);
     }
 
+    #[test]
+    fn an_emit_line_wraps_the_event_and_marks_a_replay() {
+        let line = |kind: &[u8], replay| {
+            let mut out = b"before\n".to_vec();
+            push_emit(&mut out, "a\"b", kind, replay);
+            String::from_utf8(out).unwrap()
+        };
+        let head = r#"{"jsonrpc":"2.0","method":"emit","params":{"name":"a\"b""#;
+        assert_eq!(
+            line(br#"{"kind":"x"}"#, false),
+            format!("before\n{head},\"kind\":\"x\"}}}}\n")
+        );
+        assert_eq!(
+            line(br#"{"kind":"x"}"#, true),
+            format!("before\n{head},\"kind\":\"x\",\"replay\":true}}}}\n")
+        );
+        assert_eq!(line(b"{}", false), format!("before\n{head}}}}}\n"));
+        for bad in [&b"[1]"[..], b"", b"{"] {
+            assert_eq!(line(bad, true), "before\n", "{bad:?}");
+        }
+    }
+
     #[tokio::test]
     async fn tty_redraw_retries_after_would_block_without_stalling_writer() {
         let (mut reader, mut tty_file) = nonblocking_pair();

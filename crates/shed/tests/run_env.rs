@@ -160,13 +160,22 @@ fn env_is_not_in_a_hibernated_session_and_comes_back_with_the_agent() {
 }
 
 #[test]
-fn the_lanes_own_variables_do_not_reach_the_agent() {
+fn bug_241_the_lanes_own_variables_do_not_reach_the_agent() {
+    let seed: toml::Table =
+        toml::from_str(include_str!("../../shed-server/tests/seeds/bug-241.toml")).expect("seed");
     let (dir, _server) = lab("env-lane-only", &[("SHED_ACP_HIBERNATE_AFTER", "3600")]);
-    started(&dir, "o");
-    assert_eq!(
-        turn(&dir, "o", "env SHED_ACP_HIBERNATE_AFTER"),
-        "no SHED_ACP_HIBERNATE_AFTER"
-    );
+    let mut run = whole_run(&dir, "o");
+    run["resume"] = "kept-1".into();
+    let cmd = run["cmd"].as_array_mut().expect("the agent's command");
+    cmd.push("--unique".into());
+    begin(&dir, "o", &run);
+    let shown: Value = serde_json::from_str(&ok(&dir, &["--json", "get", "o"])).expect("json");
+    assert_eq!(shown["session"]["id"], "kept-1", "{shown}");
+    for var in seed["vars"].as_array().expect("a list") {
+        let var = var.as_str().expect("a name");
+        let said = turn(&dir, "o", &format!("env {var}"));
+        assert_eq!(said, format!("no {var}"));
+    }
 }
 
 #[test]
@@ -209,45 +218,45 @@ fn caller_on_names_shed_to_the_adapter_unless_the_record_s_env_names_another() {
     assert_eq!(said("own", &own), "FAKE_CALLER has 10 chars");
 }
 
-#[test]
-fn a_lane_s_command_line_is_the_agent_s_and_its_whole_run_reaches_it() {
-    let (dir, _server) = lab("env-order", &[]);
+fn whole_run(dir: &Path, name: &str) -> Value {
     let agent = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_acp.py");
     let meta = serde_json::json!({"big": "m".repeat(300 << 10)});
     let mcp = serde_json::json!([{"name": "m", "command": "true", "args": [], "env": []}]);
-    let (meta_file, mcp_file) = (dir.join("meta.json"), dir.join("mcp.json"));
-    std::fs::write(&meta_file, meta.to_string()).expect("write the meta");
-    std::fs::write(&mcp_file, mcp.to_string()).expect("write the MCP servers");
-    let fake: Vec<String> = [
+    let file = |kind: &str| dir.join(format!("{name}.{kind}"));
+    std::fs::write(file("meta"), meta.to_string()).expect("write the meta");
+    std::fs::write(file("mcp"), mcp.to_string()).expect("write the MCP servers");
+    let fake = serde_json::json!([
         "python3",
-        agent.to_str().expect("utf-8"),
+        agent,
         "--meta",
-        meta_file.to_str().expect("utf-8"),
+        file("meta"),
         "--mcp",
-        mcp_file.to_str().expect("utf-8"),
-    ]
-    .map(str::to_owned)
-    .into();
-    let run = serde_json::json!({"name": "w", "cwd": dir, "cmd": fake, "acp": "fake",
-        "policy": "judge", "judge": ["true"], "mcp_servers": mcp, "meta": meta, "no_hibernate": true});
-    let mut client = Conn::connect(&Paths::in_dir(&dir).socket).expect("connect");
-    let info: Value = client.call(Method::Run, &run).expect("run");
-    let bridge = ["acp-bridge", "--"].map(str::to_owned);
-    let want: Vec<String> = bridge.into_iter().chain(fake).collect();
+        file("mcp"),
+        "--history",
+        file("jsonl")
+    ]);
+    serde_json::json!({"name": name, "cwd": dir, "cmd": fake, "acp": "fake", "policy": "judge",
+        "judge": ["true"], "mcp_servers": mcp, "meta": meta})
+}
+
+fn begin(dir: &Path, name: &str, run: &Value) -> Value {
+    let mut client = Conn::connect(&Paths::in_dir(dir).socket).expect("connect");
+    let info: Value = client.call(Method::Run, run).expect("run");
+    let ready = ["wait", name, "--output", "ACP session ready"];
+    ok(dir, &[&ready[..], &["--timeout", "10"]].concat());
+    info
+}
+
+#[test]
+fn a_lane_s_command_line_is_the_agent_s_and_its_whole_run_reaches_it() {
+    let (dir, _server) = lab("env-order", &[]);
+    let mut run = whole_run(&dir, "w");
+    run["no_hibernate"] = true.into();
+    let info = begin(&dir, "w", &run);
     let cmd = info["cmd"].as_array().expect("cmd");
-    assert_eq!(
-        cmd[1..],
-        serde_json::json!(want).as_array().expect("want")[..]
-    );
-    let ready = [
-        "wait",
-        "w",
-        "--output",
-        "ACP session ready",
-        "--timeout",
-        "10",
-    ];
-    ok(&dir, &ready);
+    let fake = run["cmd"].as_array().expect("the agent's command");
+    assert_eq!(cmd[1..3], ["acp-bridge", "--"]);
+    assert_eq!(cmd[3..], fake[..]);
     for var in [
         "SHED_SANDBOX",
         "SHED_ACP_MCP",

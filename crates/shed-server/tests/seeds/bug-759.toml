@@ -1,0 +1,6 @@
+bug = 759
+kind = "wire_fields"
+answers = [
+  { method = "get", has = ["/flow/state"], gone = ["/state"] },
+  { method = "machine.ls", has = ["/0/flow/state", "/0/link/flow/state"], gone = ["/0/state", "/0/link/state"] },
+]

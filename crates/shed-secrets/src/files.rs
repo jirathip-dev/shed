@@ -98,7 +98,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::tests::{set_mode, store, temp};
+    use crate::tests::{secret, set_mode, store, temp};
 
     const VALUE: &str = "s3cret-value";
 
@@ -159,6 +159,53 @@ mod tests {
         assert!(listed[0].at.is_some_and(|at| at > 1_700_000_000));
         shred(&f).unwrap();
         assert!(!f.exists());
+    }
+
+    #[test]
+    fn any_bit_for_others_is_too_wide_and_the_owners_bits_are_not() {
+        let d = temp("bits");
+        let f = path(&d.0, "TOKEN");
+        fs::write(&f, VALUE).unwrap();
+        let dir = d.0.join("secrets");
+        for bit in 0..6 {
+            set_mode(&f, 0o600 | 1 << bit);
+            assert!(matches!(get(&f), Err(Error::Open(p)) if p == f), "{bit}");
+            assert!(matches!(&wide(&dir)[..], [Error::Open(p)] if *p == f));
+        }
+        for mode in [0o400, 0o600, 0o700] {
+            set_mode(&f, mode);
+            assert!(get(&f).unwrap() == Some(secret(VALUE)), "{mode:o}");
+            assert!(wide(&dir).is_empty(), "{mode:o}");
+        }
+    }
+
+    #[test]
+    fn a_new_value_replaces_the_whole_old_one_and_leaves_no_temp_file() {
+        let d = temp("replace");
+        let dir = d.0.join("secrets");
+        let f = dir.join("TOKEN");
+        for value in ["a much longer first value", "short"] {
+            set(&f, &secret(value)).unwrap();
+            assert_eq!(fs::read_to_string(&f).unwrap(), value);
+        }
+        let left = fs::read_dir(&dir).unwrap().count();
+        assert_eq!(left, 1);
+        remove(&f).unwrap();
+        remove(&f).unwrap();
+        assert!(get(&f).unwrap().is_none() && saved(&dir).unwrap().is_empty());
+        assert!(saved(&d.0.join("gone")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_path_that_cannot_be_read_is_an_error_and_not_a_missing_secret() {
+        let d = temp("not-a-folder");
+        let f = path(&d.0, "TOKEN");
+        set(&f, &secret(VALUE)).unwrap();
+        let under = f.join("INNER");
+        assert!(matches!(get(&under), Err(Error::Io(_))));
+        assert!(matches!(remove(&under), Err(Error::Io(_))));
+        assert!(matches!(saved(&f), Err(Error::Io(_))));
+        assert!(matches!(shred(&path(&d.0, "GONE")), Err(Error::Io(_))));
     }
 
     #[cfg(not(target_os = "macos"))]

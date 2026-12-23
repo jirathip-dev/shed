@@ -22,3 +22,24 @@ put it on PATH as `ssh` and set `FAKE_LINK_HOSTS` and `FAKE_LINK_FAULTS`.
 The `soak` pipeline runs `scripts/soak.py` once a day on the fleet's host with a
 shed built at the integration head, timed against `ci/soak.toml`. The run's kept files hold the numbers; a missed
 target fails the run, and the pipeline's failure alert carries its miss lines.
+
+## Bug seeds and mutants (#839)
+
+Each fixed bug gets a seed, `crates/shed-server/tests/seeds/bug-<n>.toml`: its `kind` and the inputs and outcomes
+that broke. `crates/shed-server/tests/bug_seeds.rs` runs every file there, so a seed cannot be skipped; an `owned`
+seed is read by the test beside the code it guards. A `flow_schedule` seed steps any of the six flow tables fact by
+fact and tick by tick, with times written as `at` or as `back` from `u64::MAX`. A test linked to a bug is named
+`bug_<n>_<what>`.
+
+`crates/shed-proto/tests/units/flow_sim.rs` walks every flow table on seeded random schedules (facts, clock ticks at and
+around each deadline, resumes from the kept record, starts near `u64::MAX`) beside a plain interpreter of
+`flows/*.md`, and fails on any difference or on a row no walk fires.
+
+`.cargo/mutants.toml` sets how `cargo mutants` runs: with all features, so the `schema` tests run, and without the
+`#[cfg(kani)]` `laws` modules, which no test build compiles. `rust/mutants` stays off until every crate is at no
+surviving mutant (#821).
+
+Never run mutants on a shared or fleet host: a changed process identity once reached the real cleanup path and ended
+unrelated services (#860). Run them only in a disposable machine with nothing else on it, one crate or file at a time
+(`-p`, `-f`). Code that ends processes (`proctree.rs`, `terminal/`, `runner/`) is tested through a recording fake that
+sends no signal. `cargo mutants --list -f <file>` only reads the source and is safe anywhere.

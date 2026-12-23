@@ -488,13 +488,15 @@ fn one_pass_installs_the_newest_tagged_release_and_hands_serve_over_keeping_the_
 }
 
 #[test]
-fn a_pass_through_a_symlink_swaps_its_target_and_keeps_the_symlink() {
+fn bug_395_a_pass_through_a_symlink_swaps_its_target_and_keeps_the_symlink() {
+    let seed: toml::Table =
+        toml::from_str(include_str!("../../shed-server/tests/seeds/bug-395.toml")).expect("seed");
     let mut host = Host::new("update-symlink");
     host.serve();
     let stamped = host.stamped(&newer(1));
     host.release(&format!("v{}", newer(1)), &stamped, None);
-    std::fs::create_dir(host.dir.join("link")).expect("link dir");
-    let link = host.dir.join("link/shed");
+    let link = host.dir.join(seed["link"].as_str().expect("a path"));
+    std::fs::create_dir(link.parent().expect("its folder")).expect("link dir");
     std::os::unix::fs::symlink(&host.exe, &link).expect("symlink");
 
     let out = host

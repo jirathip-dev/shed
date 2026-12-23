@@ -1,16 +1,25 @@
 #![cfg(test)]
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::Deserialize;
-use shed_accounts::check::{merge_quota, merge_usage, stale};
+use shed_accounts::check::{drift, merge_quota, merge_usage, stale};
 use shed_accounts::store::{Reading, Store, Unanswered};
 use shed_catalog::Catalog;
+use shed_core::proctree::{ProcessInfo, tree};
 use shed_core::redact::redact;
 use shed_core::screen::{Screen, Size};
-use shed_proto::flow::account as account_flow;
-use shed_proto::{Account, AccountAdd, Hello, OLDEST_PROTOCOL, PROTOCOL, Provider, Usage, Window};
+use shed_proto::flow::{
+    Table, Tracker, account as account_flow, drain, key, link, machine, terminal,
+};
+use shed_proto::{
+    Account, AccountAdd, Cost, CredentialsRecord, Drift, EventKind, Hello, Money, OLDEST_PROTOCOL,
+    PROTOCOL, Provider, Tokens, Usage, Window,
+};
+use shed_server::stale_lock;
 
 struct Temp(PathBuf);
 
@@ -46,6 +55,133 @@ enum SeedCase {
     ScreenRedraw(ScreenRedrawSeed),
     QuotaMerge(QuotaMergeSeed),
     Owned(OwnedSeed),
+    FlowSchedule(FlowScheduleSeed),
+    CacheShare(CacheShareSeed),
+    CostSum(CostSumSeed),
+    LoginDrift(LoginDriftSeed),
+    StaleLock(StaleLockSeed),
+    WireFields(WireFieldsSeed),
+    ProcessTree(ProcessTreeSeed),
+}
+
+#[derive(Deserialize)]
+struct ProcessTreeSeed {
+    cases: Vec<ProcessTreeCase>,
+}
+
+#[derive(Deserialize)]
+struct ProcessTreeCase {
+    root: i32,
+    known: BTreeSet<i32>,
+    procs: Vec<[i32; 3]>,
+    tree: Vec<i32>,
+}
+
+#[derive(Deserialize)]
+struct LoginDriftSeed {
+    missing: i32,
+    cases: Vec<LoginDriftCase>,
+}
+
+#[derive(Deserialize)]
+struct LoginDriftCase {
+    file: Option<String>,
+    prints: String,
+    #[serde(default)]
+    exit: i32,
+    drift: Drift,
+    signed_in: bool,
+}
+
+#[derive(Deserialize)]
+struct StaleLockSeed {
+    provider: String,
+    file: String,
+    secs: u64,
+    cases: Vec<StaleLockCase>,
+}
+
+#[derive(Deserialize)]
+struct StaleLockCase {
+    is: LockKind,
+    #[serde(default)]
+    text: String,
+    age: u64,
+    stale: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LockKind {
+    File,
+    Folder,
+    Link,
+    Missing,
+}
+
+#[derive(Deserialize)]
+struct WireFieldsSeed {
+    answers: Vec<WireAnswer>,
+}
+
+#[derive(Deserialize)]
+struct WireAnswer {
+    method: String,
+    has: Vec<String>,
+    gone: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct FlowScheduleSeed {
+    schedule: Vec<Schedule>,
+}
+
+#[derive(Deserialize)]
+struct Schedule {
+    flow: String,
+    #[serde(default)]
+    start: u64,
+    start_back: Option<u64>,
+    steps: Vec<FlowStep>,
+}
+
+#[derive(Deserialize)]
+struct FlowStep {
+    #[serde(default)]
+    at: u64,
+    back: Option<u64>,
+    fact: Option<String>,
+    row: Option<String>,
+    stuck: Option<String>,
+    state: Option<String>,
+    due: Option<u64>,
+    due_back: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct CacheShareSeed {
+    cases: Vec<CacheShareCase>,
+}
+
+#[derive(Deserialize)]
+struct CacheShareCase {
+    input: u64,
+    cache_read: u64,
+    cache_write: u64,
+    share: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct CostSumSeed {
+    cases: Vec<CostSumCase>,
+}
+
+#[derive(Deserialize)]
+struct CostSumCase {
+    a: f64,
+    b: f64,
+    b_currency: Option<String>,
+    sum: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -349,7 +485,228 @@ fn run_owned(bug: u64, s: &OwnedSeed) {
     assert!(owner.contains(&seed), "{} never reads {seed}", s.owner);
 }
 
-fn execute_seed(path: &Path) -> u64 {
+fn time(at: u64, back: Option<u64>) -> u64 {
+    back.map_or(at, |b| u64::MAX - b)
+}
+
+fn snake(debug: &str) -> String {
+    let mut out = String::new();
+    for c in debug.chars() {
+        if c.is_ascii_uppercase() && !out.is_empty() {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
+fn run_schedule<T: Table>(s: &Schedule) {
+    let mut tracker = Tracker::<T>::new(time(s.start, s.start_back));
+    for (n, step) in s.steps.iter().enumerate() {
+        let at = format!("{} step {n}", s.flow);
+        let now = time(step.at, step.back);
+        let fired = match &step.fact {
+            Some(name) => {
+                let fact = T::FACTS
+                    .iter()
+                    .copied()
+                    .find(|f| snake(&format!("{f:?}")) == *name)
+                    .unwrap_or_else(|| panic!("{at}: no fact {name}"));
+                Some(tracker.on(fact, now))
+            }
+            None => tracker.tick(now),
+        };
+        let got = fired.map(|f| (f.row.id.to_owned(), f.stuck.map(str::to_owned)));
+        let want = step.row.clone().map(|r| (r, step.stuck.clone()));
+        assert_eq!(got, want, "{at}: fired");
+        if let Some(state) = &step.state {
+            let wire = serde_json::to_value(tracker.state()).expect("state");
+            assert_eq!(wire.as_str(), Some(state.as_str()), "{at}: state");
+        }
+        let due = step.due.or(step.due_back.map(|b| u64::MAX - b));
+        if due.is_some() {
+            assert_eq!(tracker.due(), due, "{at}: due");
+        }
+    }
+}
+
+fn run_flow_schedule(s: &FlowScheduleSeed) {
+    for schedule in &s.schedule {
+        match schedule.flow.as_str() {
+            "terminal" => run_schedule::<terminal::Terminal>(schedule),
+            "link" => run_schedule::<link::Link>(schedule),
+            "machine" => run_schedule::<machine::Machine>(schedule),
+            "drain" => run_schedule::<drain::Drain>(schedule),
+            "account" => run_schedule::<account_flow::Account>(schedule),
+            "key" => run_schedule::<key::Key>(schedule),
+            other => panic!("no flow {other}"),
+        }
+    }
+}
+
+fn run_cache_share(s: &CacheShareSeed) {
+    for c in &s.cases {
+        let tokens = Tokens {
+            input: c.input,
+            cache_read: c.cache_read,
+            cache_write: c.cache_write,
+            output: 0,
+        };
+        assert_eq!(tokens.cache_share(), c.share, "{tokens:?}");
+    }
+}
+
+fn run_cost_sum(s: &CostSumSeed) {
+    let usd = |amount: f64, currency: &str| Money {
+        amount,
+        currency: currency.to_owned(),
+    };
+    for c in &s.cases {
+        let b_currency = c.b_currency.as_deref().unwrap_or("USD");
+        let got = Cost::of(Some(usd(c.a, "USD"))).plus(Some(usd(c.b, b_currency)));
+        let want = Cost::of(c.sum.map(|sum| usd(sum, "USD")));
+        assert_eq!(got, want, "{} + {} {b_currency}", c.a, c.b);
+    }
+}
+
+async fn run_login_drift(s: &LoginDriftSeed) {
+    let dir = temp("bug-295");
+    let store = Store::beside(&dir.0.join("state.json"));
+    for (n, c) in s.cases.iter().enumerate() {
+        let script = format!("printf %s \"$1\"; exit {}", c.exit);
+        let keychain = ["sh", "-c", &script, "{service}", &c.prints];
+        let provider = Provider {
+            agent: format!("fake-{n}"),
+            config_dir_var: Some("FAKE_HOME".into()),
+            credentials: Some(CredentialsRecord {
+                file: "login".into(),
+                default_dir: ".fake".into(),
+                service: "Fake".into(),
+                folder_hash: 8,
+                keychain: keychain.map(str::to_owned).to_vec(),
+                missing: s.missing,
+            }),
+            ..Provider::default()
+        };
+        let add = AccountAdd {
+            provider: provider.agent.clone(),
+            name: "work".into(),
+            ..AccountAdd::default()
+        };
+        let added = store.add(&provider, &add).expect("added");
+        if let Some(text) = &c.file {
+            let folder = added.folder.expect("its folder");
+            fs::write(folder.join("login"), text).expect("login file");
+        }
+        let signed = Reading {
+            signed_in: true,
+            checked_at: Some(1),
+            ..Reading::default()
+        };
+        store.keep(&provider, "work", signed).expect("kept");
+        let found = drift(&store, &provider, "work", &dir.0).await;
+        assert_eq!(found.expect("checked"), Some(c.drift), "case {n}");
+        let account = store.account(&provider, "work").expect("account");
+        let state = account.flow.map(|f| f.state);
+        assert_eq!(account.drift, Some(c.drift), "case {n}");
+        assert_eq!(
+            state == Some(account_flow::State::SignedIn),
+            c.signed_in,
+            "case {n}: {state:?}"
+        );
+    }
+}
+
+fn run_stale_lock(s: &StaleLockSeed) {
+    let record = Catalog::built_in_ref()
+        .by_agent(&s.provider)
+        .expect("built-in provider");
+    let lock = record.stale_lock.as_ref().expect("a stale lock record");
+    assert_eq!((lock.file.as_str(), lock.secs), (s.file.as_str(), s.secs));
+    for (n, c) in s.cases.iter().enumerate() {
+        let dir = temp(&format!("bug-385-{n}"));
+        let path = dir.0.join(&s.file);
+        let at = 1_000_000;
+        let dated = |path: &Path| {
+            fs::write(path, &c.text).expect("write");
+            let file = fs::File::options().write(true).open(path).expect("open");
+            file.set_modified(UNIX_EPOCH + Duration::from_secs(at))
+                .expect("date");
+        };
+        let mut now = at + c.age;
+        match c.is {
+            LockKind::File => dated(&path),
+            LockKind::Link => {
+                let target = dir.0.join("target");
+                dated(&target);
+                std::os::unix::fs::symlink(target, &path).expect("link");
+                now = u64::MAX;
+            }
+            LockKind::Folder => {
+                fs::create_dir(&path).expect("folder");
+                now = u64::MAX;
+            }
+            LockKind::Missing => {}
+        }
+        let found = stale_lock::found(record, &dir.0, now);
+        let want = c.stale.then(|| EventKind::LockCleared {
+            path: path.clone(),
+            size: 0,
+            age_secs: c.age,
+        });
+        assert_eq!(found, want, "case {n}: {:?} aged {}", c.is, c.age);
+        assert_eq!(
+            fs::symlink_metadata(&path).is_ok(),
+            !matches!(c.is, LockKind::Missing),
+            "case {n}: a look removes nothing"
+        );
+        assert_eq!(stale_lock::found(&Provider::default(), &dir.0, now), None);
+    }
+}
+
+fn run_wire_fields(s: &WireFieldsSeed) {
+    let doc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/protocol.md");
+    let doc = fs::read_to_string(doc).expect("the generated protocol doc");
+    for a in &s.answers {
+        let (_, section) = doc
+            .split_once(&format!("### `{}`\n", a.method))
+            .expect("the method's section");
+        let line = section
+            .lines()
+            .take_while(|l| !l.starts_with("### "))
+            .find(|l| l.starts_with(r#"{"jsonrpc":"2.0","id":1,"result":"#))
+            .expect("an example answer");
+        let answer: serde_json::Value = serde_json::from_str(line).expect("JSON");
+        let result = answer.get("result").expect("a result");
+        for at in &a.has {
+            assert!(result.pointer(at).is_some(), "{} has no {at}", a.method);
+        }
+        for at in &a.gone {
+            assert_eq!(result.pointer(at), None, "{} still has {at}", a.method);
+        }
+    }
+}
+
+fn run_process_tree(s: &ProcessTreeSeed) {
+    for c in &s.cases {
+        let procs: Vec<ProcessInfo> = (c.procs.iter())
+            .map(|&[pid, ppid, pgid]| ProcessInfo {
+                pid,
+                ppid,
+                pgid,
+                rss_bytes: 0,
+                cpu: Duration::ZERO,
+                elapsed: Duration::ZERO,
+                zombie: false,
+            })
+            .collect();
+        let found = tree(&procs, c.root, &c.known);
+        let pids: Vec<i32> = found.iter().map(|p| p.pid).collect();
+        assert_eq!(pids, c.tree, "root {}", c.root);
+    }
+}
+
+async fn execute_seed(path: &Path) -> u64 {
     let raw = fs::read_to_string(path).expect("read seed");
     let seed: SeedFile = toml::from_str(&raw).expect("parse seed");
     let expected_name = format!("bug-{}.toml", seed.bug);
@@ -367,12 +724,19 @@ fn execute_seed(path: &Path) -> u64 {
         SeedCase::ScreenRedraw(s) => run_screen_redraw(s),
         SeedCase::QuotaMerge(s) => run_quota_merge(s),
         SeedCase::Owned(s) => run_owned(seed.bug, s),
+        SeedCase::FlowSchedule(s) => run_flow_schedule(s),
+        SeedCase::CacheShare(s) => run_cache_share(s),
+        SeedCase::CostSum(s) => run_cost_sum(s),
+        SeedCase::LoginDrift(s) => run_login_drift(s).await,
+        SeedCase::StaleLock(s) => run_stale_lock(s),
+        SeedCase::WireFields(s) => run_wire_fields(s),
+        SeedCase::ProcessTree(s) => run_process_tree(s),
     }
     seed.bug
 }
 
-#[test]
-fn deterministic_bug_seed_corpus_runs_every_seed() {
+#[tokio::test]
+async fn deterministic_bug_seed_corpus_runs_every_seed() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seeds");
     let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
         .expect("seeds dir")
@@ -381,6 +745,16 @@ fn deterministic_bug_seed_corpus_runs_every_seed() {
         .collect();
     paths.sort();
     assert!(!paths.is_empty(), "seed corpus must not be empty");
-    let bugs: Vec<u64> = paths.iter().map(|p| execute_seed(p)).collect();
-    assert_eq!(bugs, [403, 740, 763, 767, 781, 806, 811, 817, 822, 838]);
+    let mut bugs = Vec::new();
+    for path in &paths {
+        bugs.push(execute_seed(path).await);
+    }
+    bugs.sort_unstable();
+    assert_eq!(
+        bugs,
+        [
+            90, 116, 125, 195, 241, 295, 301, 308, 385, 395, 403, 405, 408, 486, 487, 504, 740,
+            759, 763, 767, 781, 806, 811, 817, 822, 830, 836, 837, 838, 844, 852, 860
+        ]
+    );
 }

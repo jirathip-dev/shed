@@ -277,6 +277,15 @@ mod tests {
         Arc::clone(registry.live(name).unwrap())
     }
 
+    #[test]
+    fn an_exit_code_is_its_own_or_128_past_its_signal() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let code = |raw| exit::exit_code(shed_core::runner::ExitStatus::from_raw(raw));
+        for (raw, want) in [(0, 0), (3 << 8, 3), (255 << 8, 255), (9, 137), (15, 143)] {
+            assert_eq!(code(raw), Some(want), "status {raw:#x}");
+        }
+    }
+
     pub(super) fn saved(path: &Path) -> serde_json::Value {
         serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
     }

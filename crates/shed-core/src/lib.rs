@@ -9,6 +9,11 @@ pub mod runner;
 pub mod screen;
 pub mod terminal;
 
+#[cfg(test)]
+mod log_tests;
+#[cfg(test)]
+mod temp;
+
 pub use history::History;
 pub use proctree::Usage;
 pub use redact::redact;

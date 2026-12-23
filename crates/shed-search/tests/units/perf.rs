@@ -1,5 +1,3 @@
-#![cfg(test)]
-
 use std::path::Path;
 
 use shed_proto::{FindParams, GrepParams};

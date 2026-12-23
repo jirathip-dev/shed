@@ -1,7 +1,4 @@
-#![cfg(test)]
-
-#[path = "../build/flows.rs"]
-mod flows;
+use crate::table as flows;
 
 use std::path::Path;
 

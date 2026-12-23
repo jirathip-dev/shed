@@ -287,3 +287,50 @@ impl Lang {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Kind, Lang};
+
+    fn wire<T: serde::Serialize>(value: T) -> String {
+        serde_json::to_value(value)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn every_name_is_its_wire_value() {
+        let kinds = [
+            Kind::Fn,
+            Kind::Struct,
+            Kind::Enum,
+            Kind::Trait,
+            Kind::Impl,
+            Kind::Mod,
+            Kind::Const,
+            Kind::Type,
+            Kind::Macro,
+            Kind::Class,
+            Kind::Interface,
+            Kind::Section,
+            Kind::Block,
+        ];
+        for kind in kinds {
+            assert_eq!(kind.name(), wire(kind));
+        }
+        let langs = [
+            Lang::Rust,
+            Lang::Typescript,
+            Lang::Javascript,
+            Lang::Python,
+            Lang::Markdown,
+            Lang::Toml,
+            Lang::Text,
+        ];
+        for lang in langs {
+            assert_eq!(lang.name(), wire(lang));
+        }
+    }
+}

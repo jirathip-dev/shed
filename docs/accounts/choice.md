@@ -37,4 +37,8 @@ starts there, else on the same account. shed starts no turn by itself, and moves
 stays `rate-limited`. A fallback to another agent (Claude, then Codex) is the caller's.
 
 The live check that a Claude Code session copied between two folders loads is
-`crates/shed-accounts/tests/live_session.rs` (ignored by default; its header has the command).
+`crates/shed-accounts/tests/units/live_session.rs`, ignored by default. With two signed-in config folders:
+
+```sh
+SHED_LIVE_FROM=<folder> SHED_LIVE_TO=<folder> cargo nextest run -p shed-accounts --test units --run-ignored only live_session
+```

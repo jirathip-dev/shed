@@ -1,0 +1,10 @@
+bug = 836
+kind = "cache_share"
+cases = [
+  { input = 0, cache_read = 184467440737095517, cache_write = 0, share = 100 },
+  { input = 9000000000000000000, cache_read = 9000000000000000000, cache_write = 0, share = 50 },
+  { input = 9000000000000000000, cache_read = 9000000000000000000, cache_write = 9000000000000000000, share = 33 },
+  { input = 10, cache_read = 90, cache_write = 0, share = 90 },
+  { input = 0, cache_read = 0, cache_write = 5, share = 0 },
+  { input = 0, cache_read = 0, cache_write = 0 },
+]

@@ -1,45 +1,13 @@
-#![cfg(test)]
-
 use std::cell::Cell;
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value;
 use shed_proto::{FindParams, GrepParams, GrepResult};
 use shed_search::{Error, LIMITS, Limit, Limits, Over, find, grep, text};
 
-struct Temp(PathBuf);
-
-impl Temp {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("shed-grep-{name}-{}", std::process::id()));
-        fs::remove_dir_all(&dir).ok();
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn put(&self, rel: &str, bytes: &[u8]) -> &Self {
-        let path = self.0.join(rel);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, bytes).unwrap();
-        self
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).ok();
-    }
-}
-
-fn params(root: &Path, pattern: &str) -> GrepParams {
-    GrepParams {
-        root: root.to_path_buf(),
-        pattern: pattern.into(),
-        ..GrepParams::default()
-    }
-}
+use crate::support::{Temp, params};
 
 fn run(p: &GrepParams) -> GrepResult {
     grep(p, &LIMITS, &|| false).unwrap()
@@ -56,7 +24,7 @@ fn samples(name: &str) -> Temp {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
         if let Some(name) = name.strip_suffix(".in") {
-            tmp.put(name, &fs::read(&path).unwrap());
+            tmp.put(name, fs::read(&path).unwrap());
         }
     }
     tmp
@@ -69,7 +37,7 @@ fn golden(name: &str) -> String {
 
 #[test]
 fn the_grep_goldens_hold() {
-    let tmp = samples("samples");
+    let tmp = samples("grep-samples");
     let p = GrepParams {
         word: true,
         ..params(&tmp.0, "retries")
@@ -85,7 +53,7 @@ fn the_grep_goldens_hold() {
 
 #[test]
 fn the_find_golden_holds() {
-    let tmp = samples("find-samples");
+    let tmp = samples("grep-find-samples");
     let p = FindParams {
         root: tmp.0.clone(),
         query: "Queue retries queue".into(),
@@ -99,7 +67,7 @@ fn the_find_golden_holds() {
 
 #[test]
 fn find_ranks_names_paths_and_tests_and_says_why() {
-    let tmp = Temp::new("find");
+    let tmp = Temp::new("grep-find");
     tmp.put("lane/cap.rs", b"fn cap() {}\n")
         .put("lane/tests/cap_test.rs", b"fn cap() {}\n")
         .put("src/caplimit.rs", b"x\n")
@@ -150,7 +118,7 @@ fn find_ranks_names_paths_and_tests_and_says_why() {
 
 #[test]
 fn the_walk_keeps_to_the_ignore_rules_in_name_order() {
-    let tmp = Temp::new("walk");
+    let tmp = Temp::new("grep-walk");
     tmp.put("store/info/exclude", b"excluded.txt\n")
         .put("store/worktrees/wt/commondir", b"../..\n")
         .put("wt/.git", b"gitdir: ../store/worktrees/wt\n")
@@ -199,7 +167,7 @@ fn the_walk_keeps_to_the_ignore_rules_in_name_order() {
 
 #[test]
 fn flags_and_counts_shape_the_answer() {
-    let tmp = Temp::new("flags");
+    let tmp = Temp::new("grep-flags");
     tmp.put("a.rs", b"fn wait() {}\nfn waits() {}\nWAIT\nx.y\n");
     let lines = |p: GrepParams| -> Vec<usize> {
         let r = run(&p);
@@ -241,7 +209,7 @@ fn flags_and_counts_shape_the_answer() {
 
 #[test]
 fn a_long_matched_line_comes_back_clipped_with_its_length() {
-    let tmp = Temp::new("clip");
+    let tmp = Temp::new("grep-clip");
     let long = format!("{}é needle {}", "a".repeat(4095), "b".repeat(900));
     tmp.put("long.txt", format!("short needle\n{long}\n").as_bytes());
     let r = run(&params(&tmp.0, "needle"));
@@ -268,7 +236,7 @@ fn a_long_matched_line_comes_back_clipped_with_its_length() {
 
 #[test]
 fn each_limit_stops_the_query_and_names_itself() {
-    let tmp = Temp::new("limits");
+    let tmp = Temp::new("grep-limits");
     tmp.put("a.txt", b"x\nx\n")
         .put("b.txt", b"x\n")
         .put("c.txt", b"x\n");
@@ -316,7 +284,7 @@ fn each_limit_stops_the_query_and_names_itself() {
 
 #[test]
 fn globs_support_dir_only_and_negated_reinclusion() {
-    let tmp = Temp::new("globs-dir");
+    let tmp = Temp::new("grep-globs-dir");
     tmp.put("Cargo.toml", b"needle\n")
         .put("src/a.rs", b"needle\n")
         .put("src/sub/b.rs", b"needle\n")
@@ -353,7 +321,7 @@ fn globs_support_dir_only_and_negated_reinclusion() {
 
 #[test]
 fn parallel_walk_preserves_order_limits_and_skips_binary() {
-    let tmp = Temp::new("parallel");
+    let tmp = Temp::new("grep-parallel");
     let mut bin = vec![b'x'; 24 * 1024];
     bin[100] = 0;
     tmp.put("bin.dat", &bin);
@@ -406,7 +374,7 @@ fn parallel_walk_preserves_order_limits_and_skips_binary() {
 
 #[test]
 fn fixed_word_fast_path_checks_all_occurrences_on_a_line() {
-    let tmp = Temp::new("fixed-word");
+    let tmp = Temp::new("grep-fixed-word");
     tmp.put(
         "a.txt",
         b"waits wait\nwait_x _wait\nwait_x wait\nWAIT\nre_wait\n",
@@ -459,7 +427,7 @@ fn lang_extensions_are_case_insensitive_and_outlines_scale() {
 
 #[test]
 fn grep_groups_interleaved_nested_scopes() {
-    let tmp = Temp::new("nested-groups");
+    let tmp = Temp::new("grep-nested-groups");
     tmp.put(
         "lib.rs",
         b"impl Foo {\n    foo!(hit);\n    fn bar() {\n        let x = hit;\n    }\n    bar!(hit);\n}\n",

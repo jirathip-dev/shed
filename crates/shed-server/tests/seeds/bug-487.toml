@@ -1,0 +1,5 @@
+bug = 487
+kind = "owned"
+owner = "crates/shed/tests/machines/faults.rs"
+stderr = "zsh:1: command not found: shed"
+error = "no answer from shed on box: zsh:1: command not found: shed; check that `ssh user@box.example shed hello` works with key login and that a server runs there (`shed serve --detach`)"

@@ -1,3 +1,4 @@
+mod addresses;
 mod app_row;
 mod balance;
 mod built_in;

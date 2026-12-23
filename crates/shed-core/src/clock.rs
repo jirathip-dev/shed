@@ -49,3 +49,21 @@ pub fn poll(within: Duration, mut done: impl FnMut() -> bool) -> bool {
         sleep(Duration::from_millis(20));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wall_clock_is_past_its_epoch_and_sleep_waits() {
+        let secs = unix_now();
+        let ms = unix_ms();
+        assert!(secs > 1_700_000_000, "{secs}");
+        assert!(ms / 1000 >= secs && ms / 1000 <= secs + 60, "{ms} {secs}");
+        let start = now();
+        sleep(Duration::from_millis(5));
+        assert!(now() >= start + Duration::from_millis(5));
+        assert!(poll(Duration::ZERO, || true));
+        assert!(!poll(Duration::ZERO, || false));
+    }
+}
