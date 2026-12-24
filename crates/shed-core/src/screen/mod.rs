@@ -7,7 +7,7 @@ mod props;
 pub mod report;
 mod vt;
 
-pub use report::{Report, STATES};
+pub use report::{Child, Report, STATES};
 pub(crate) use vt::cells;
 
 use std::borrow::Cow;

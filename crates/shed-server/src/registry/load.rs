@@ -1,5 +1,7 @@
 use super::log::{Held, StateFile, write_state};
-use super::{Change, Entry, GRACE, Registry, handover::picked_up, run::size, run::spawn};
+use super::{
+    Change, Entry, GRACE, Registry, handover::picked_up, io::to_children, run::size, run::spawn,
+};
 use crate::events::RING;
 use shed_core::{History, Report, Terminal};
 use shed_proto::flow::Life;
@@ -34,6 +36,7 @@ pub(super) fn adopt(socket: &Path, state: &Path, info: &TerminalInfo) -> Option<
         term.set_report(Report {
             state: r.state,
             note: r.note,
+            children: to_children(r.children),
             ..Report::default()
         });
     }
@@ -42,7 +45,9 @@ pub(super) fn adopt(socket: &Path, state: &Path, info: &TerminalInfo) -> Option<
 
 fn borrow(bridge: &UnixStream) -> io::Result<(Vec<OwnedFd>, Vec<u8>)> {
     bridge.set_read_timeout(Some(GRACE)).ok();
-    crate::handover::take_over(bridge, 4096)
+    let (fds, mut said) = crate::handover::take_over(bridge, 4096)?;
+    io::Read::read_to_end(&mut &*bridge, &mut said).ok();
+    Ok((fds, said))
 }
 
 fn this_boot(state: &Path) -> bool {

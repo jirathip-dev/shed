@@ -1,0 +1,7 @@
+bug = 894
+kind = "owned"
+owner = "crates/shed-lane/src/drivers/acp/tests/watchdog.rs"
+script = '''read _; /bin/sh -c ': says nothing of what it runs for its first sixty characters; "$@" & wait' sh sleep 901 & sleep 900; :'''
+helper = '''/bin/sh -c : says nothing of what it runs for its first sixty characters; "$@" & wait sh sleep 901'''
+below_helper = "sleep 901"
+job = "sleep 900"

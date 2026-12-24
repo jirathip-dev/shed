@@ -55,6 +55,23 @@ pub struct Reported {
     /// A one-line description (OSC 7501's `msg`, decoded).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub msg: Option<String>,
+    /// ACP, `running` after the turn ended: every live process the agent left running, with those below it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<ChildProc>,
+}
+
+/// A process an ACP agent started that outlived its turn, as `reported.children` lists it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct ChildProc {
+    /// Its id.
+    pub pid: i32,
+    /// Its parent's id: another child's, or the agent's own process for a top-level one.
+    pub ppid: i32,
+    /// Seconds since it started, as of this report.
+    pub elapsed_s: u64,
+    /// Its whole command line, arguments joined by spaces.
+    pub command: String,
 }
 
 /// A terminal's process tree's resource use at the last sample.
@@ -78,7 +95,8 @@ pub struct Resources {
 /// nothing of it runs) with `since`, `row` and `stuck` while a row gave up; `exit` is the
 /// exit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;
 /// `pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC
-/// 7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, or `stuck` while the program has left
+/// 7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, an ACP lane's `children` (every process its
+/// agent left running after the turn, with its whole command), or `stuck` while the program has left
 /// input unread for over a second (`send`, `keys` and `acp.model` then fail, their input queued); `records` are
 /// its OSC 7501 reports with an `id`, one per id; `idle_after` is set when the `idle` fallback is on;
 /// `resources` is the process tree's memory (MiB) and CPU (percent of one core) at the last sample, while

@@ -1,5 +1,5 @@
 use super::log::{Held, StateFile, write_state};
-use super::{Registry, load::adopt, load::history};
+use super::{Registry, io::to_children, load::adopt, load::history};
 use crate::handover::Control;
 use serde::{Deserialize, Serialize};
 use shed_core::{Detached, Report, Terminal};
@@ -44,6 +44,7 @@ fn inherit(state: &Path, info: &TerminalInfo, master: OwnedFd, repaint: &str) ->
             title,
             msg,
             from: None,
+            children: to_children(r.children),
         };
         term.set_report(report);
     }

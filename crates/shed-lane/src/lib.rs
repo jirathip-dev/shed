@@ -2,6 +2,7 @@
 
 mod account;
 mod bridge;
+mod children;
 mod driver;
 mod drivers;
 mod hear;
@@ -30,12 +31,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use shed_core::clock::{rest_until, tokio_now};
-use shed_core::proctree::{self, ProcessInfo, ProcessTable as _};
 use shed_host::lane::AUTH;
 use shed_host::{Error, lock};
 use shed_proto::{
-    AcpSession, ApprovalOption, EventKind, Input, Phase, Policy, Provider, Reported, Setting,
-    Tokens, TurnTime,
+    AcpSession, ApprovalOption, ChildProc, EventKind, Input, Phase, Policy, Provider, Reported,
+    Setting, Tokens, TurnTime,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::time::Instant;
@@ -72,7 +72,8 @@ pub(crate) struct Lane {
     seen: BTreeSet<i32>,
     open: Vec<String>,
     ended: Option<String>,
-    child: Option<String>,
+    children: Vec<ChildProc>,
+    told: Vec<ChildProc>,
     restart: bool,
     cancel_by: Option<Instant>,
     relaunch: Option<Setting>,
@@ -117,7 +118,8 @@ impl Lane {
             seen: BTreeSet::new(),
             open: Vec::new(),
             ended: None,
-            child: None,
+            children: Vec::new(),
+            told: Vec::new(),
             restart: false,
             cancel_by: None,
             relaunch: None,
@@ -159,9 +161,12 @@ impl Lane {
         if state != "hibernated" {
             self.last = (state.to_owned(), note.clone());
         }
+        let children = (state == "running").then_some(&self.children);
+        self.told = children.cloned().unwrap_or_default();
         self.send(Out::State(Reported {
             state: state.to_owned(),
             note,
+            children: self.told.clone(),
             ..Reported::default()
         }))
         .ok();
@@ -198,31 +203,6 @@ impl Lane {
         }
         self.state("error", Some(auth.unwrap_or(why)));
         cancelled
-    }
-
-    fn settle(&mut self) {
-        if !self.asks.is_empty() || ["error", "rate-limited"].contains(&self.last.0.as_str()) {
-            return;
-        }
-        let tool = (self.open.last()).and_then(|id| self.titles.get(id));
-        let (state, note) = match (tool, &self.ended, &self.child) {
-            (Some((title, _)), ..) => ("running", Some(title.clone())),
-            _ if self.turns > 0 => ("working", None),
-            (None, Some(_), Some(child)) => ("running", Some(child.clone())),
-            (None, Some(why), None) => ("done", Some(why.clone())),
-            (None, None, _) => return,
-        };
-        if self.last != (state.to_owned(), note.clone()) {
-            self.state(state, note);
-        }
-    }
-
-    fn tree(&mut self) -> Option<(i32, Vec<ProcessInfo>)> {
-        let pid = self.pid?;
-        let procs = proctree::system().under(pid).ok()?;
-        let tree = proctree::tree(&procs, pid, &BTreeSet::new());
-        self.seen = tree.iter().map(|p| p.pid).collect();
-        Some((pid, tree))
     }
 
     async fn asleep(&mut self, inputs: &mut UnboundedReceiver<Input>) -> Option<Input> {
@@ -269,7 +249,7 @@ impl Lane {
         D::NAME.clone_into(&mut self.shown.driver);
         self.shown.capabilities = opened.capabilities.over(self.rules.capabilities);
         self.hear(opened.session, driver).await?;
-        (self.ended, self.child) = (None, None);
+        (self.ended, self.children) = (None, Vec::new());
         self.tree();
         let ready = format!("shed: ACP session ready ({}); send a prompt", self.shown.id);
         self.say(ready)?;
@@ -322,7 +302,7 @@ impl Lane {
                         self.heard = tokio_now();
                     }
                     if self.ended.is_some() && tokio_now() - polled >= Duration::from_secs(5) {
-                        (self.child, polled) = (self.spawned(), tokio_now());
+                        (self.children, polled) = (self.spawned(), tokio_now());
                         self.settle();
                     }
                     let quiet = tokio_now() - self.heard;

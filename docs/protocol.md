@@ -26,7 +26,8 @@ terminal flow (`starting`, `running`, `asleep`, `done`, `exited` while shed ends
 nothing of it runs) with `since`, `row` and `stuck` while a row gave up; `exit` is the
 exit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;
 `pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC
-7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, or `stuck` while the program has left
+7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, an ACP lane's `children` (every process its
+agent left running after the turn, with its whole command), or `stuck` while the program has left
 input unread for over a second (`send`, `keys` and `acp.model` then fail, their input queued); `records` are
 its OSC 7501 reports with an `id`, one per id; `idle_after` is set when the `idle` fallback is on;
 `resources` is the process tree's memory (MiB) and CPU (percent of one core) at the last sample, while

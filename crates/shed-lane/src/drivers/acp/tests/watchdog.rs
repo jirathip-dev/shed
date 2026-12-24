@@ -140,7 +140,7 @@ async fn a_child_left_running_after_the_turn_keeps_the_lane_running_until_it_exi
         api_vars: Vec::new(),
     });
     let steps = vec![
-        Step::Spawn(stdin),
+        Step::Spawn(stdin, Vec::new()),
         Step::EndTurn("started it"),
         Step::Wait(70),
         Step::Kill,
@@ -169,7 +169,7 @@ async fn a_child_left_running_after_the_turn_keeps_the_lane_running_until_it_exi
 async fn a_copy_of_the_agent_left_after_the_turn_lets_the_lane_be_done_until_the_next_prompt() {
     let (mut agent, pid, stdin) = sh_agent(&seed_781().helper);
     let steps = vec![
-        Step::Spawn(stdin),
+        Step::Spawn(stdin, Vec::new()),
         Step::EndTurn("started"),
         Step::Next,
         Step::Kill,
@@ -213,4 +213,54 @@ async fn a_copy_of_the_agent_left_after_the_turn_lets_the_lane_be_done_until_the
     let (working, done) = (st("working", None), st("done", Some("end_turn")));
     assert_eq!(states, [working.clone(), done.clone(), working, done]);
     assert!(ended.is_ok(), "the second turn never ended");
+}
+
+#[derive(serde::Deserialize)]
+struct Seed894 {
+    script: String,
+    helper: String,
+    below_helper: String,
+    job: String,
+}
+
+#[tokio::test(start_paused = true)]
+async fn bug_894_every_child_left_running_is_reported_with_its_whole_command() {
+    let seed: Seed894 = toml::from_str(include_str!(
+        "../../../../../shed-server/tests/seeds/bug-894.toml"
+    ))
+    .unwrap();
+    let (mut agent, pid, stdin) = sh_agent(&seed.script);
+    let steps = vec![
+        Step::Spawn(stdin, vec![seed.below_helper.clone(), seed.job.clone()]),
+        Step::EndTurn("started them"),
+        Step::Wait(20),
+        Step::Kill,
+    ];
+    let (reports, _) = reports(steps, pid, fake("fake-acp")).await;
+    agent.wait().await.unwrap();
+    let [working, running, .., done] = reports.as_slice() else {
+        panic!("reports {reports:?}");
+    };
+    assert_eq!(
+        (working.state.as_str(), done.state.as_str()),
+        ("working", "done")
+    );
+    assert!(working.children.is_empty() && done.children.is_empty());
+    assert_eq!(running.state, "running");
+    let find = |command: &str| {
+        let found = running.children.iter().find(|c| c.command == command);
+        found.unwrap_or_else(|| panic!("no {command:?} in {running:?}"))
+    };
+    let (helper, below, job) = (
+        find(&seed.helper),
+        find(&seed.below_helper),
+        find(&seed.job),
+    );
+    assert_eq!(running.children.len(), 3, "{running:?}");
+    assert!(seed.helper.find(&seed.below_helper) > Some(60));
+    assert_eq!((helper.ppid, below.ppid), (pid.unwrap(), helper.pid));
+    assert_eq!(job.ppid, pid.unwrap());
+    let note = running.note.as_deref().unwrap();
+    assert!(note.ends_with("m) +1 more"), "{note}");
+    assert!(note.chars().count() < 90, "{note}");
 }

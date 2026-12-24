@@ -247,7 +247,7 @@ pub fn command(pid: i32) -> Option<(String, Duration)> {
         return stand::command(pid);
     }
     let pid = pid.to_string();
-    let args = ["-o", "stat=,etime=,args=", "-p", &pid];
+    let args = ["-ww", "-o", "stat=,etime=,args=", "-p", &pid];
     let out = crate::runner::output("ps", args, &[("LC_ALL", "C")]).ok()?;
     let out = String::from_utf8_lossy(&out.stdout);
     let (stat, rest) = out.trim().split_once(' ')?;
@@ -284,13 +284,14 @@ pub fn commands(pids: &[i32]) -> BTreeMap<i32, String> {
         return all;
     }
     let list: Vec<String> = pids.iter().map(i32::to_string).collect();
-    let args = ["-o", "pid=,args=", "-p", &list.join(",")];
+    let args = ["-ww", "-o", "pid=,stat=,args=", "-p", &list.join(",")];
     let out = crate::runner::output("ps", args, &[("LC_ALL", "C")]);
     let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     let text = text.unwrap_or_default();
     let row = |l: &str| {
-        let (pid, args) = l.trim().split_once(' ')?;
-        Some((pid.parse().ok()?, args.trim().to_owned()))
+        let (pid, rest) = l.trim().split_once(' ')?;
+        let (stat, args) = rest.trim_start().split_once(' ')?;
+        (!stat.starts_with('Z')).then_some((pid.parse().ok()?, args.trim().to_owned()))
     };
     all.extend(text.lines().filter_map(row));
     all
@@ -811,6 +812,7 @@ mod tests {
             rustix::process::WaitIdOptions::EXITED | rustix::process::WaitIdOptions::NOWAIT;
         rustix::process::waitid(rustix::process::WaitId::Pid(pid), exited).unwrap();
         assert_eq!(command(pid.as_raw_nonzero().get()), None);
+        assert_eq!(commands(&[pid.as_raw_nonzero().get()]), BTreeMap::new());
         child.wait().unwrap();
     }
 

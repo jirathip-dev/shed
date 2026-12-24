@@ -3915,6 +3915,17 @@
             ],
             "description": "A one-line description (OSC 7501's `msg`, decoded)."
           }
+        },
+        {
+          "name": "children",
+          "required": false,
+          "schema": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChildProc"
+            },
+            "description": "ACP, `running` after the turn ended: every live process the agent left running, with those below it."
+          }
         }
       ],
       "result": {
@@ -6986,7 +6997,7 @@
           "cmd",
           "keep"
         ],
-        "description": "A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `id` is its run's id; `flow` is its place in the\nterminal flow (`starting`, `running`, `asleep`, `done`, `exited` while shed ends what the program left, `gone` once\nnothing of it runs) with `since`, `row` and `stuck` while a row gave up; `exit` is the\nexit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;\n`pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC\n7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, or `stuck` while the program has left\ninput unread for over a second (`send`, `keys` and `acp.model` then fail, their input queued); `records` are\nits OSC 7501 reports with an `id`, one per id; `idle_after` is set when the `idle` fallback is on;\n`resources` is the process tree's memory (MiB) and CPU (percent of one core) at the last sample, while\nrunning; an ACP terminal's `session` is its agent session (`id`, for `run`'s `resume`; the current `model`\nand the `models`, `[id, name]`; `run`'s `mcp_servers` with each env and header value as `***`; the agent's\nslash `commands`, `[name, description, hint]`; its last `usage`: `used` and `size` of the context window in\ntokens, and the `cost` when sent); `parent` names the terminal that started it (absent without one), with\n`outlive` and `notify` as `run` set them; `redacted` (a login's terminal) means `read`, `screen.watch`,\n`wait`'s `output` and its events show its text with anything like a token as `[redacted]`, and `attach` is refused;\n`account` is the account it runs on."
+        "description": "A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `id` is its run's id; `flow` is its place in the\nterminal flow (`starting`, `running`, `asleep`, `done`, `exited` while shed ends what the program left, `gone` once\nnothing of it runs) with `since`, `row` and `stuck` while a row gave up; `exit` is the\nexit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;\n`pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC\n7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, an ACP lane's `children` (every process its\nagent left running after the turn, with its whole command), or `stuck` while the program has left\ninput unread for over a second (`send`, `keys` and `acp.model` then fail, their input queued); `records` are\nits OSC 7501 reports with an `id`, one per id; `idle_after` is set when the `idle` fallback is on;\n`resources` is the process tree's memory (MiB) and CPU (percent of one core) at the last sample, while\nrunning; an ACP terminal's `session` is its agent session (`id`, for `run`'s `resume`; the current `model`\nand the `models`, `[id, name]`; `run`'s `mcp_servers` with each env and header value as `***`; the agent's\nslash `commands`, `[name, description, hint]`; its last `usage`: `used` and `size` of the context window in\ntokens, and the `cost` when sent); `parent` names the terminal that started it (absent without one), with\n`outlive` and `notify` as `run` set them; `redacted` (a login's terminal) means `read`, `screen.watch`,\n`wait`'s `output` and its events show its text with anything like a token as `[redacted]`, and `attach` is refused;\n`account` is the account it runs on."
       },
       "Flow2": {
         "type": "object",
@@ -7136,12 +7147,51 @@
               "null"
             ],
             "description": "A one-line description (OSC 7501's `msg`, decoded)."
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChildProc"
+            },
+            "description": "ACP, `running` after the turn ended: every live process the agent left running, with those below it."
           }
         },
         "required": [
           "state"
         ],
         "description": "A state a terminal's program reported."
+      },
+      "ChildProc": {
+        "type": "object",
+        "properties": {
+          "pid": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its id."
+          },
+          "ppid": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its parent's id: another child's, or the agent's own process for a top-level one."
+          },
+          "elapsed_s": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds since it started, as of this report."
+          },
+          "command": {
+            "type": "string",
+            "description": "Its whole command line, arguments joined by spaces."
+          }
+        },
+        "required": [
+          "pid",
+          "ppid",
+          "elapsed_s",
+          "command"
+        ],
+        "description": "A process an ACP agent started that outlived its turn, as `reported.children` lists it."
       },
       "Resources": {
         "type": "object",

@@ -27,7 +27,7 @@ enum Step {
     Update(Value),
     Ask(&'static str),
     EndTurn(&'static str),
-    Spawn(shed_core::runner::Input),
+    Spawn(shed_core::runner::Input, Vec<String>),
     Kill,
     Next,
 }
@@ -84,9 +84,13 @@ async fn scripted(stdio: tokio::io::DuplexStream, mut steps: Vec<Step>, pid: i32
                             "content": {"type": "text", "text": text}})));
                     sent.push(json!({"id": msg["id"], "result": {"stopReason": "end_turn"}}));
                 }
-                Step::Spawn(mut input) => {
+                Step::Spawn(mut input, awaited) => {
                     input.write_all(b"go\n").await.unwrap();
-                    while below(pid).is_empty() {
+                    let up = |pids: &[i32]| {
+                        let commands = proctree::commands(pids);
+                        awaited.iter().all(|a| commands.values().any(|c| c == a))
+                    };
+                    while Some(below(pid)).is_none_or(|p| p.is_empty() || !up(&p)) {
                         tokio::time::sleep(Duration::from_millis(10)).await;
                     }
                     kept.push(input);
@@ -116,6 +120,16 @@ async fn scripted(stdio: tokio::io::DuplexStream, mut steps: Vec<Step>, pid: i32
 type States = Vec<(String, Option<String>)>;
 
 async fn lane(steps: Vec<Step>, pid: Option<i32>, rules: Provider) -> (States, Option<Duration>) {
+    let (reports, slept) = reports(steps, pid, rules).await;
+    let states = reports.into_iter().map(|r| (r.state, r.note));
+    (states.collect(), slept)
+}
+
+async fn reports(
+    steps: Vec<Step>,
+    pid: Option<i32>,
+    rules: Provider,
+) -> (Vec<Reported>, Option<Duration>) {
     let (bridge, fake) = tokio::io::duplex(1 << 16);
     let (_, err_ours) = tokio::io::duplex(1 << 16);
     tokio::spawn(scripted(fake, steps, pid.unwrap_or(0)));
@@ -132,13 +146,13 @@ async fn lane(steps: Vec<Step>, pid: Option<i32>, rules: Provider) -> (States, O
     }));
     let slept = tokio::time::timeout(Duration::from_hours(2), lane).await;
     let slept = matches!(slept, Ok(Ok(true))).then(|| started.elapsed());
-    let mut states = Vec::new();
+    let mut reports = Vec::new();
     while let Ok(o) = outs.try_recv() {
         if let Out::State(r) = o {
-            states.push((r.state, r.note));
+            reports.push(r);
         }
     }
-    (states, slept)
+    (reports, slept)
 }
 
 fn st(state: &str, note: Option<&str>) -> (String, Option<String>) {

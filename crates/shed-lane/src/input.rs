@@ -24,7 +24,7 @@ impl Lane {
                 if self.turns == 0 {
                     self.reply.clear();
                 }
-                (self.ended, self.child) = (None, None);
+                (self.ended, self.children) = (None, Vec::new());
                 self.open.clear();
                 self.own.clone_from(&self.seen);
                 self.emit(EventKind::Turn {
@@ -146,7 +146,7 @@ impl Lane {
         let text = std::mem::take(&mut self.reply);
         let stop_reason = "cancelled".to_owned();
         self.emit(EventKind::Reply { text, stop_reason });
-        (self.ended, self.child) = (Some("cancelled".to_owned()), None);
+        (self.ended, self.children) = (Some("cancelled".to_owned()), Vec::new());
         self.settle();
     }
 }

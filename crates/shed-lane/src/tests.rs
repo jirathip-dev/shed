@@ -527,3 +527,44 @@ async fn a_raw_input_shows_up_to_4096_bytes_of_json() {
         assert_eq!(raw_input, shown.then_some(input), "{bytes} bytes");
     }
 }
+
+#[test]
+fn a_change_of_the_processes_left_running_is_told_once_even_under_the_same_note() {
+    let (mut lane, _, _, mut outs) = harness("go", Vec::new(), Provider::default(), false);
+    let child = |pid, ppid, elapsed_s, command: &str| ChildProc {
+        pid,
+        ppid,
+        elapsed_s,
+        command: command.into(),
+    };
+    let helper = |age| child(20, 10, age, "helper --watch");
+    let mut told = |children: Vec<ChildProc>| {
+        (lane.ended, lane.children) = (Some("end_turn".into()), children);
+        lane.settle();
+        let mut reports = std::iter::from_fn(|| outs.try_recv().ok()).filter_map(|o| match o {
+            Out::State(r) => Some((r.state, r.note.unwrap_or_default(), r.children)),
+            _ => None,
+        });
+        let report = reports.next();
+        assert!(reports.next().is_none(), "told twice");
+        report
+    };
+    let running = |note: &str, children: &[ChildProc]| {
+        Some(("running".to_owned(), note.to_owned(), children.to_vec()))
+    };
+    let alone = vec![helper(0)];
+    assert_eq!(
+        told(alone.clone()),
+        running("running: helper --watch (0m)", &alone)
+    );
+    assert_eq!(told(vec![helper(5)]), None, "only older");
+    let both = vec![helper(10), child(30, 10, 0, "make test")];
+    let note = "running: helper --watch (0m) +1 more";
+    assert_eq!(told(both.clone()), running(note, &both));
+    let next = vec![helper(15), child(31, 10, 0, "make lint")];
+    assert_eq!(told(next.clone()), running(note, &next), "the same note");
+    let below = vec![next[0].clone(), next[1].clone(), child(32, 31, 0, "cc")];
+    assert_eq!(told(below), None, "one below them can wait for the minute");
+    let done = Some(("done".to_owned(), "end_turn".to_owned(), Vec::new()));
+    assert_eq!(told(Vec::new()), done);
+}

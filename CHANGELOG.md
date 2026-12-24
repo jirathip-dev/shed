@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows
   feed is `unreachable` with its reason. A `source` set in the config file is kept.
 - A debug or test build never runs the host's own `launchctl` or `systemctl`: it uses the one in `$SHED_SERVICE_TOOLS`, or fails before it writes a job file.
 - `shed doctor` reports a job that launchd runs from another binary than its plist names, with the lines that repair it.
+- An ACP lane that is `running` after its turn lists every process the agent left running in `reported.children`, each with its pid, parent pid, age and whole command, and its note counts the others (`+1 more`).
 
 ## [0.3.4] - 2026-12-23
 

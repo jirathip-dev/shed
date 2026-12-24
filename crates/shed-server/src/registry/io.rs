@@ -2,10 +2,10 @@ use super::read::{last_lines, read_screen};
 use super::{Registry, internal, load::history, run::size};
 use crate::input::{DRAFT_WAIT, Input};
 use crate::lane::sessions;
-use shed_core::{Report, STATES, Size, Terminal};
+use shed_core::{Child, Report, STATES, Size, Terminal};
 use shed_proto::{
-    ErrorCode, KeysParams, Logged, ReadParams, ReadResult, Reported, ResizeParams, RpcError,
-    SendParams, StateParams, TerminalInfo,
+    ChildProc, ErrorCode, KeysParams, Logged, ReadParams, ReadResult, Reported, ResizeParams,
+    RpcError, SendParams, StateParams, TerminalInfo,
 };
 use std::fs;
 use std::sync::Arc;
@@ -22,7 +22,26 @@ fn to_reported(r: Report) -> Reported {
         app: r.app,
         title: r.title,
         msg: r.msg,
+        children: (r.children.into_iter())
+            .map(|c| ChildProc {
+                pid: c.pid,
+                ppid: c.ppid,
+                elapsed_s: c.elapsed_s,
+                command: c.command,
+            })
+            .collect(),
     }
+}
+
+pub(super) fn to_children(children: Vec<ChildProc>) -> Vec<Child> {
+    (children.into_iter())
+        .map(|c| Child {
+            pid: c.pid,
+            ppid: c.ppid,
+            elapsed_s: c.elapsed_s,
+            command: c.command,
+        })
+        .collect()
 }
 
 pub(super) fn told(term: &Terminal) -> (Option<Reported>, Vec<Reported>) {
@@ -189,6 +208,7 @@ impl Registry {
         self.live(&p.name)?.set_report(Report {
             state: p.report.state,
             note: p.report.note,
+            children: to_children(p.report.children),
             ..Report::default()
         });
         self.refresh()?;
