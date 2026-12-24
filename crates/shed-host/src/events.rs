@@ -3,7 +3,7 @@ mod format;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 
-use shed_proto::{Event, EventKind, EventsParams, TerminalInfo};
+use shed_proto::{Event, EventKind, EventsParams, PROTOCOL, TerminalInfo};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::watch;
 
@@ -137,6 +137,7 @@ impl Events {
             filter: p.labels,
             last: self.last.subscribe(),
             own: false,
+            protocol: Some(PROTOCOL),
         }
     }
 }
@@ -147,11 +148,18 @@ pub struct Subscriber {
     filter: Labels,
     last: watch::Receiver<u64>,
     pub own: bool,
+    pub protocol: Option<u32>,
 }
 
 impl Subscriber {
     pub fn take(&mut self) -> Vec<Line> {
-        self.take_with(|(_, line, _)| Arc::clone(line))
+        let protocol = self.protocol;
+        self.take_with(|(event, line, _)| {
+            crate::older::event(protocol, event).map_or_else(
+                || Arc::clone(line),
+                |event| format::line(&mut Vec::new(), &mut Vec::new(), &event),
+            )
+        })
     }
 
     pub fn events(&mut self) -> Vec<Event> {

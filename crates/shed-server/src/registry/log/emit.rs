@@ -10,6 +10,7 @@ use std::time::Instant;
 impl Registry {
     pub(crate) fn emit_only(&mut self, mut p: EmitParams) -> Result<Option<After>, RpcError> {
         accepted(&p.kind)?;
+        shed_host::older::unzero(shed_host::older::usage(&mut p.kind));
         p.name = self.named(&p.name);
         self.live(&p.name)?;
         let entry = self
@@ -285,8 +286,8 @@ mod tests {
 
     fn used(reg: &mut Registry, name: &str, input: u64, output: u64, cost: Option<f64>) {
         let usage = AcpUsage {
-            used: 0,
-            size: 0,
+            used: None,
+            size: None,
             cost: cost.map(|c| json!({"amount": c, "currency": "USD"})),
             turn: None,
             total: Some(Tokens {
@@ -378,6 +379,33 @@ mod tests {
             replay,
         };
         reg.emit(p).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_older_lane_s_window_of_zeros_is_kept_as_none_reported() {
+        let (mut reg, store) = registry("older-window", PRICED);
+        let lane = account(&mut reg, &store, "a");
+        for (used, size, want) in [
+            (0, 0, (None, None)),
+            (7, 0, (Some(7), None)),
+            (0, 9, (Some(0), Some(9))),
+        ] {
+            let usage = AcpUsage {
+                used: Some(used),
+                size: Some(size),
+                ..AcpUsage::default()
+            };
+            let p = EmitParams {
+                name: "lane-a".into(),
+                kind: EventKind::Usage(usage),
+                replay: false,
+            };
+            reg.emit(p).unwrap();
+            let kept = reg.get("lane-a").unwrap().session.unwrap().usage.unwrap();
+            assert_eq!((kept.used, kept.size), want);
+        }
+        lane.kill(Duration::ZERO).unwrap();
+        fs::remove_dir_all(reg.path.parent().unwrap()).ok();
     }
 
     #[tokio::test]
@@ -536,8 +564,8 @@ mod tests {
             reg.emit(EmitParams {
                 name: "lane-work".into(),
                 kind: EventKind::Usage(AcpUsage {
-                    used,
-                    size: 1_048_576,
+                    used: Some(used),
+                    size: Some(1_048_576),
                     cost: None,
                     turn: total,
                     total,

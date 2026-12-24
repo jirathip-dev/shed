@@ -1,4 +1,5 @@
 use super::Registry;
+use crate::call::Session;
 use crate::events::Subscriber;
 use shed_core::Terminal;
 use shed_proto::{ErrorCode, EventsParams, RpcError, TerminalInfo};
@@ -35,9 +36,9 @@ async fn pump(out: &mut OwnedWriteHalf, mut bytes: Vec<u8>, mut rx: Receiver<Arc
 }
 
 impl Registry {
-    pub(crate) fn subscribe(&mut self, p: EventsParams, own: bool) -> Stream {
+    pub(crate) fn subscribe(&mut self, p: EventsParams, session: &Session) -> Stream {
         let mut events = self.log.events.subscribe(p);
-        events.own = own;
+        (events.own, events.protocol) = (session.link, session.protocol);
         Stream::Events(events)
     }
 

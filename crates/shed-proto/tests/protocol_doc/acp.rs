@@ -83,8 +83,8 @@ pub(crate) fn session_record() -> SessionRecord {
 
 fn usage() -> AcpUsage {
     AcpUsage {
-        used: 53_000,
-        size: 200_000,
+        used: Some(53_000),
+        size: Some(200_000),
         cost: Some(json!({"amount": 0.045, "currency": "USD"})),
         turn: Some(Tokens {
             input: 100,

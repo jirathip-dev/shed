@@ -27,6 +27,11 @@ All notable changes to this project are documented here. The format follows
 - `shed self-update` reads a GitHub repo's releases (`https://github.com/<owner>/<repo>/releases`), and shed's own
   GitHub releases are the default source: the old default, the GitLab feed, stops at v0.2.5. A rate-limited or missing
   feed is `unreachable` with its reason. A `source` set in the config file is kept.
+- A session whose agent counts tokens but sent no `usage_update` no longer shows a context window of 0 of 0: its `usage`
+  leaves `used` and `size` out, and `shed top` shows `-`. Protocol 13: `AcpUsage.used` and `AcpUsage.size` are optional
+  (`Option<u64>` in `shed-proto`); a client on an older protocol still gets them as 0, also in `read`'s events. The state
+  file and the transcripts keep the 0s, so the release before still reads them after a rollback, and a window of 0 an
+  older build saved shows as `-`.
 - A debug or test build never runs the host's own `launchctl` or `systemctl`: it uses the one in `$SHED_SERVICE_TOOLS`, or fails before it writes a job file.
 - `shed doctor` reports a job that launchd runs from another binary than its plist names, with the lines that repair it.
 - An ACP lane that is `running` after its turn lists every process the agent left running in `reported.children`, each with its pid, parent pid, age and whole command, and its note counts the others (`+1 more`).

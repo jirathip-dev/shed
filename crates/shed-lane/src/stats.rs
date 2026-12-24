@@ -1,5 +1,5 @@
 use super::Lane;
-use shed_proto::{AcpUsage, EventKind, TurnTime};
+use shed_proto::{EventKind, TurnTime};
 
 impl Lane {
     pub(super) fn clock(&mut self, waiting: bool) {
@@ -42,14 +42,8 @@ impl Lane {
     }
 
     pub(super) fn show_usage(&mut self) {
-        if self.shown.usage.is_none() && self.tokens.is_some() {
-            self.shown.usage = Some(AcpUsage {
-                used: 0,
-                size: 0,
-                cost: None,
-                turn: None,
-                total: None,
-            });
+        if self.tokens.is_some() {
+            self.shown.usage.get_or_insert_default();
         }
         if let Some(usage) = &mut self.shown.usage {
             (usage.turn, usage.total) = (self.tokens.map(|t| t.0), self.tokens.map(|t| t.1));

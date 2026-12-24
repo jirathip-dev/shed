@@ -49,6 +49,8 @@ impl Entry {
     ) -> Self {
         held.info.pid = term.as_ref().map(|t| t.pid());
         held.leader = held.info.pid.or(held.leader);
+        let usage = held.info.session.as_mut().and_then(|s| s.usage.as_mut());
+        shed_host::older::unzero(usage);
         Self {
             flow: Driven::resume(life, &held.info.flow),
             held,

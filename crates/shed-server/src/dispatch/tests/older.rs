@@ -5,8 +5,8 @@ use serde_json::json;
 
 use crate::call::{Session, empty};
 use crate::dispatch::dispatch;
-use crate::proto::{Method, Request};
-use crate::registry::Registry;
+use crate::proto::{EventKind, EventsParams, Method, Request, TerminalInfo};
+use crate::registry::{Registry, Stream};
 use crate::{lock, temp_dir};
 use serde_json::Value;
 use shed_host::older::fill;
@@ -147,4 +147,151 @@ fn bug_767_fill_maps_every_legacy_method_and_flow_state_before_protocol_12() {
     let mut unrelated = json!({"flow": {"state": "running"}});
     fill(Method::Hello, Some(11), &mut unrelated);
     assert!(unrelated.get("state").is_none());
+}
+
+#[test]
+fn a_client_before_protocol_13_gets_a_window_of_zeros_where_none_was_reported() {
+    let turn = json!({"input": 1, "cache_read": 2, "cache_write": 3, "output": 4});
+    let bare = json!({"session": {"id": "s", "usage": {"turn": turn}}});
+    let zeros = json!({"used": 0, "size": 0, "turn": turn});
+    for (method, value, at) in [
+        (Method::Get, bare.clone(), "/session/usage"),
+        (Method::Ls, json!([bare]), "/0/session/usage"),
+        (
+            Method::Wait,
+            json!({"terminal": bare}),
+            "/terminal/session/usage",
+        ),
+        (
+            Method::Read,
+            json!({"events": [{"seq": 1, "event": "session", "id": "s", "usage": {"turn": turn}}]}),
+            "/events/0/usage",
+        ),
+    ] {
+        let old = filled(method, 12, value.clone());
+        assert_eq!(old.pointer(at), Some(&zeros), "{method:?}");
+        assert_eq!(filled(method, 13, value.clone()), value, "{method:?}");
+    }
+    let read = json!({"events": [{"seq": 1, "event": "usage", "turn": turn}, {"seq": 2, "event": "reply", "text": ""}]});
+    let old = filled(Method::Read, 12, read.clone());
+    let both = json!([{"seq": 1, "event": "usage", "used": 0, "size": 0, "turn": turn}, read["events"][1]]);
+    assert_eq!(old["events"], both);
+    assert_eq!(filled(Method::Read, 13, read.clone()), read);
+    let known = json!({"session": {"id": "s", "usage": {"used": 5, "size": 9}}});
+    assert_eq!(filled(Method::Get, 12, known.clone()), known);
+    let none = json!({"session": {"id": "s"}});
+    assert_eq!(filled(Method::Get, 12, none.clone()), none);
+}
+
+#[tokio::test]
+async fn an_events_stream_before_protocol_13_carries_a_window_in_every_usage() {
+    let mut reg = registry("protocol-12-events");
+    let info = json!({"name": "t", "labels": {}, "cwd": "/", "cmd": [], "keep": false,
+        "flow": {"state": "running", "since": 0, "row": "T4"}, "exit": null, "pid": null});
+    let info: TerminalInfo = serde_json::from_value(info).expect("a terminal");
+    let seen = [12, 13].map(|protocol| {
+        let session = Session {
+            protocol: Some(protocol),
+            ..Session::default()
+        };
+        match reg.subscribe(EventsParams::default(), &session) {
+            Stream::Events(sub) => sub,
+            _ => unreachable!("events gives an events stream"),
+        }
+    });
+    let bare = json!({"turn": {"input": 1, "cache_read": 0, "cache_write": 0, "output": 2}});
+    let mut usage = bare.clone();
+    usage["event"] = json!("usage");
+    for kind in [
+        usage,
+        json!({"event": "session", "id": "s", "usage": bare}),
+        json!({"event": "session", "id": "s"}),
+    ] {
+        let kind: EventKind = serde_json::from_value(kind).expect("an event kind");
+        reg.log.events.emit(&info, kind);
+    }
+    let [old, new] = seen.map(|mut sub| {
+        let lines = sub.take();
+        let parse = |line: &[u8]| serde_json::from_slice::<Value>(line).expect("JSON");
+        lines.iter().map(|line| parse(line)).collect::<Vec<_>>()
+    });
+    let window = |event: &Value| [event.get("used").cloned(), event.get("size").cloned()];
+    assert_eq!(window(&old[0]), [Some(json!(0)), Some(json!(0))]);
+    assert_eq!(window(&old[1]["usage"]), [Some(json!(0)), Some(json!(0))]);
+    assert_eq!(window(&new[0]), [None, None]);
+    assert_eq!(window(&new[1]["usage"]), [None, None]);
+    assert_eq!(old[0]["turn"], bare["turn"]);
+    assert_eq!(old[2], new[2]);
+    assert_eq!(old[2].get("usage"), None);
+}
+
+#[derive(Debug, serde::Deserialize, PartialEq, Eq)]
+struct Usage12 {
+    used: u64,
+    size: u64,
+}
+
+#[tokio::test]
+async fn a_window_no_agent_reported_is_zeros_on_disk_and_to_protocol_12_and_absent_to_13() {
+    let path = temp_dir("window-on-disk").join("state.json");
+    let zeros = json!({"used": 0, "size": 0});
+    let filling = json!({"used": 7, "size": 0});
+    let saved = |name: &str, usage: &Value| {
+        json!({"name": name, "labels": {}, "cwd": "/", "cmd": ["x"], "keep": false, "exit": 0,
+            "flow": {"state": "exited", "since": 0, "row": "T4"}, "pid": null, "acp": "fake",
+            "session": {"id": name, "usage": usage}})
+    };
+    let terminals = [
+        saved("bare", &json!({})),
+        saved("filling", &filling),
+        saved("zeros", &zeros),
+    ];
+    let file = json!({"version": 2, "terminals": terminals});
+    std::fs::write(&path, file.to_string()).expect("a state file");
+    let log = path.with_file_name("sessions").join("zeros.jsonl");
+    std::fs::create_dir_all(log.parent().expect("a folder")).expect("the sessions folder");
+    let lines = [
+        json!({"event": "usage"}),
+        json!({"event": "usage", "used": 0, "size": 0}),
+        json!({"event": "session", "id": "zeros", "usage": zeros}),
+    ];
+    std::fs::write(&log, lines.map(|l| l.to_string()).join("\n")).expect("a transcript");
+    let reg = Registry::load(&path, &path.with_file_name("shed.sock"), Vec::new());
+    let reg = Arc::new(Mutex::new(reg.expect("a registry")));
+
+    let kept: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the file")).expect("JSON");
+    let on_disk = |at: usize| kept["terminals"][at]["session"]["usage"].clone();
+    assert_eq!(
+        [on_disk(0), on_disk(1), on_disk(2)],
+        [zeros.clone(), filling, zeros]
+    );
+
+    let ask = async |protocol, method, params| {
+        let mut session = Session {
+            protocol: Some(protocol),
+            ..Session::default()
+        };
+        let asked = dispatch(&reg, &mut session, &Request::new(1, method, params)).await;
+        asked.expect("an answer")
+    };
+    let read = json!({"name": "zeros", "events": true});
+    let new = ask(13, Method::Ls, empty()).await;
+    let usage = |at: usize| new[at]["session"]["usage"].clone();
+    assert_eq!(
+        [usage(0), usage(1), usage(2)],
+        [json!({}), json!({"used": 7}), json!({})]
+    );
+    let new = ask(13, Method::Read, read.clone()).await;
+    let bare = json!({"seq": 1, "event": "usage"});
+    assert_eq!(new["events"][0], bare);
+    assert_eq!(new["events"][1], json!({"seq": 2, "event": "usage"}));
+    assert_eq!(new["events"][2]["usage"], json!({}));
+
+    let old = ask(12, Method::Read, read).await;
+    let events = &old["events"];
+    for usage in [&events[0], &events[1], &events[2]["usage"]] {
+        let usage = serde_json::from_value::<Usage12>(usage.clone()).expect("protocol 12's usage");
+        assert_eq!(usage, Usage12 { used: 0, size: 0 });
+    }
 }

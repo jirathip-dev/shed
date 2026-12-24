@@ -3,6 +3,7 @@ use super::{Registry, internal, load::history, run::size};
 use crate::input::{DRAFT_WAIT, Input};
 use crate::lane::sessions;
 use shed_core::{Child, Report, STATES, Size, Terminal};
+use shed_host::older;
 use shed_proto::{
     ChildProc, ErrorCode, KeysParams, Logged, ReadParams, ReadResult, Reported, ResizeParams,
     RpcError, SendParams, StateParams, TerminalInfo,
@@ -97,7 +98,8 @@ impl Registry {
                     .collect();
                 let mut events = Vec::with_capacity(raw.len().min(limit));
                 for (seq, line) in raw.into_iter().rev() {
-                    if let Ok(kind) = serde_json::from_str(line) {
+                    if let Ok(mut kind) = serde_json::from_str(line) {
+                        older::unzero(older::usage(&mut kind));
                         events.push(Logged { seq, kind });
                         if events.len() >= limit {
                             break;

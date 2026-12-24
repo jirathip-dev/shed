@@ -6,11 +6,8 @@ use shed_host::Paths;
 use super::{events_until, ok, start_fake, until};
 use crate::common::{self, Server, temp_dir};
 
-#[test]
-fn a_usage_update_and_a_quota_block_show_in_get_top_and_as_an_event() {
-    let dir = temp_dir("acp-usage");
-    let _server = Server::start(&dir);
-    let providers = Paths::in_dir(&dir).providers();
+fn quota_record(dir: &Path) {
+    let providers = Paths::in_dir(dir).providers();
     std::fs::create_dir_all(&providers).expect("providers dir");
     let claude = include_str!("../../../../shed-catalog/providers/claude/tokens.toml");
     let quota = claude
@@ -22,6 +19,36 @@ fn a_usage_update_and_a_quota_block_show_in_get_top_and_as_an_event() {
         quota.split("\n[").next().unwrap_or("")
     );
     std::fs::write(providers.join("fake.toml"), record).expect("write the record");
+}
+
+#[test]
+fn a_turns_tokens_without_a_usage_update_show_no_context_window() {
+    let dir = temp_dir("acp-tokens");
+    let _server = Server::start(&dir);
+    quota_record(&dir);
+    start_fake(&dir, "g", "fake");
+    ok(&dir, &["send", "g", "tokens"]);
+    ok(&dir, &["wait", "g", "--until", "done", "--timeout", "60"]);
+    let turn = json!({"input": 100, "cache_read": 900, "cache_write": 1000, "output": 50});
+    let info: Value = serde_json::from_str(&ok(&dir, &["get", "g"])).expect("JSON");
+    assert_eq!(
+        info["session"]["usage"],
+        json!({"turn": turn, "total": turn})
+    );
+    let events = events_until(&dir, "g", |e| e["event"] == "usage");
+    let event: Value = serde_json::from_str(events.last().expect("a usage event")).expect("JSON");
+    assert_eq!((event.get("used"), event.get("size")), (None, None));
+    let top = ok(&dir, &["top"]);
+    let row = top.lines().find(|l| l.starts_with("g ")).expect("g's row");
+    let cells: Vec<_> = row.split_whitespace().skip(7).take(2).collect();
+    assert_eq!(cells, ["-", "45%"], "{top}");
+}
+
+#[test]
+fn a_usage_update_and_a_quota_block_show_in_get_top_and_as_an_event() {
+    let dir = temp_dir("acp-usage");
+    let _server = Server::start(&dir);
+    quota_record(&dir);
     start_fake(&dir, "g", "fake");
     ok(&dir, &["send", "g", "hi"]);
     ok(&dir, &["wait", "g", "--until", "done", "--timeout", "60"]);

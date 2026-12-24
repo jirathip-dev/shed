@@ -61,9 +61,10 @@ pub fn table(list: &[TerminalInfo], top: bool) -> String {
             ));
         }
         if top {
-            row.push(dash(
-                usage.map(|u| format!("{}k/{}k", u.used / 1000, u.size / 1000)),
-            ));
+            let window = usage.and_then(|u| u.used.zip(u.size));
+            row.push(dash(window.map(|(used, size)| {
+                format!("{}k/{}k", used / 1000, size / 1000)
+            })));
             let cache = usage.and_then(|u| u.turn?.cache_share());
             row.push(dash(cache.map(|p| format!("{p}%"))));
             row.push(dash(

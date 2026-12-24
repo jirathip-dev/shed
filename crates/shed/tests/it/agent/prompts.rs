@@ -29,6 +29,7 @@ pub(super) fn run(agent: &mut Agent, text: &str) -> Go<Value> {
         "replay" => replay,
         "silent" => silent,
         "slow" => slow,
+        "tokens" => |_: &mut Agent, _: &str| Ok(counted()),
         "tool" => tool,
         "unauth" => |_: &mut Agent, _: &str| {
             Ok(json!({"error": {"code": -32000, "message": "Authentication required"}}))
@@ -364,9 +365,13 @@ fn proxy(agent: &mut Agent, text: &str) -> Go<Value> {
 
 fn quota(agent: &mut Agent, text: &str) -> Go<Value> {
     usage(agent, text)?;
+    Ok(counted())
+}
+
+fn counted() -> Value {
     let counts = json!({"totalTokens": 2050, "inputTokens": 100, "cachedInputTokens": 900,
         "cachedWriteTokens": 1000, "outputTokens": 50, "reasoningOutputTokens": 0});
-    Ok(json!({"stopReason": "end_turn", "_meta": {"quota": {"token_count": counts}}}))
+    json!({"stopReason": "end_turn", "_meta": {"quota": {"token_count": counts}}})
 }
 
 fn replay(agent: &mut Agent, _: &str) -> Go<Value> {

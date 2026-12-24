@@ -44,7 +44,8 @@ ACP's `usage_update` has no cache counts, so for an agent whose provider record 
 also reads the turn's tokens from each prompt response's `_meta` (for `claude-acp`, `_meta.quota.token_count`):
 `usage.turn` and `usage.total` (the session's sum since the lane started, kept through a hibernation) each
 hold `input`, `cache_read`, `cache_write` and `output`. A response without them, or with a counter that is
-not a number, leaves both out. `shed top`'s `CACHE` is the last turn's cache reads as a share of all its input,
+not a number, leaves both out. An agent that sends token counts but no `usage_update` has a `usage` without
+`used` and `size`, and `-` as its `TOKENS`. `shed top`'s `CACHE` is the last turn's cache reads as a share of all its input,
 `cache_read / (input + cache_read + cache_write)`, and `-` without a count. A low share on a turn that
 follows others means the prompt cache was lost: a model switch, a changed system prompt or tools, or a gap
 past the cache's lifetime (minutes) before a hibernated lane woke. The first turn of a session is always low,

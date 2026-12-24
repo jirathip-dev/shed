@@ -152,7 +152,9 @@ impl Entry {
     fn snapshot(&mut self) -> Held {
         let session = self.held.info.session.as_mut();
         let offers = session.map(|s| (take(&mut s.models), take(&mut s.commands)));
-        let held = self.held.clone();
+        let mut held = self.held.clone();
+        let usage = held.info.session.as_mut().and_then(|s| s.usage.as_mut());
+        shed_host::older::zero(usage);
         if let (Some(s), Some(offers)) = (&mut self.held.info.session, offers) {
             (s.models, s.commands) = offers;
         }

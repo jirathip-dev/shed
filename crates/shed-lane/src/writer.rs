@@ -17,6 +17,7 @@ use super::Input;
 use shed_client::Conn;
 use shed_host::lane::sessions;
 use shed_host::lane::transcript::{Preview, stdout_style};
+use shed_host::older;
 
 const DRAIN_TIMEOUT: Duration = Duration::from_millis(200);
 
@@ -211,7 +212,8 @@ impl Writer {
             calls.clear();
             for out in batch.drain(..) {
                 match out {
-                    Out::Emit(kind) => {
+                    Out::Emit(mut kind) => {
+                        older::zero(older::usage(&mut kind));
                         scratch.clear();
                         if serde_json::to_writer(&mut scratch, &kind).is_ok() {
                             push_emit(&mut calls, &self.name, &scratch, false);
@@ -402,6 +404,7 @@ pub(super) async fn read_input(
 mod tests {
     use super::*;
     use shed_core::clock::PATIENCE;
+    use shed_proto::AcpUsage;
     use std::io::Read as _;
     use std::os::unix::net::UnixStream;
     use tokio::sync::mpsc::unbounded_channel;
@@ -486,6 +489,27 @@ mod tests {
         for bad in [&b"[1]"[..], b"", b"{"] {
             assert_eq!(line(bad, true), "before\n", "{bad:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_usage_without_a_window_is_logged_and_sent_in_the_shape_the_release_before_reads() {
+        let dir = crate::temp_dir("writer-window");
+        let (mut server, lane) = UnixStream::pair().unwrap();
+        lane.set_nonblocking(true).unwrap();
+        let mut writer = writer(dir.join("state.json"), None);
+        writer.server = Some(tokio::net::UnixStream::from_std(lane).unwrap());
+        let (tx, rx) = unbounded_channel();
+        tx.send(Out::Session("one".to_owned(), false)).unwrap();
+        tx.send(Out::Emit(EventKind::Usage(AcpUsage::default())))
+            .unwrap();
+        drop(tx);
+        writer.run(rx).await;
+        let window = r#""event":"usage","used":0,"size":0"#;
+        let kept = fs::read_to_string(sessions::transcript(&dir.join("state.json"), "one"));
+        assert_eq!(kept.unwrap(), format!("{{{window}}}\n"));
+        let mut heard = String::new();
+        server.read_to_string(&mut heard).unwrap();
+        assert!(heard.contains(window), "{heard}");
     }
 
     #[tokio::test(start_paused = true)]

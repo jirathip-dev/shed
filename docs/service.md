@@ -82,7 +82,8 @@ it is written at once on a normal stop, and before `run`, `kill` and `rm` answer
 log: the terminals as every change so far left them, and the log's `seq`. After a restart the log goes on 4,096 past
 that `seq`, so a client that asks for events `since` its last one gets a `reset` and then every event of the new
 server; a server killed with more events than that since its last save sends no `reset`. A handover goes on from the exact
-`seq`. A version 1 file is read once and rewritten, and the release before reads the new one. A terminal that is `gone`
+`seq`. A version 1 file is read once and rewritten, and the release before reads the new one. For that release, a
+context window no agent reported is saved as `used` and `size` 0, and a `size` of 0 is read back as none reported. A terminal that is `gone`
 (nothing of it runs) is dropped from the list with its log `$SHED_PRUNE_AFTER` seconds (default a day) after it went.
 
 ## Crash log and `/status` heartbeat

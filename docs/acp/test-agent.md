@@ -28,6 +28,7 @@ A prompt's first word picks what it does; any other prompt gets the reply `you s
 | `quota`, `usage` | A `usage_update`, with an adapter's token counts for `quota`. |
 | `replay` | The recorded updates of `--replay FILE`. |
 | `silent`, `slow` | Nothing, or one chunk, then waits for a cancel. |
+| `tokens` | An adapter's token counts, with no `usage_update`. |
 | `tool` | A plan, a mode change, a tool call and a permission request. |
 | `unknown` | An update of a kind no schema has. |
 

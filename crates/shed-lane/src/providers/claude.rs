@@ -140,8 +140,8 @@ impl Claude {
         let size = size.find_map(|(_, m)| m["contextWindow"].as_u64());
         let cost = (line["total_cost_usd"].as_f64()).map(|c| json!({"amount": c, "currency": "USD"}));
         let usage = size.map(|size| AcpUsage {
-            used: self.used,
-            size,
+            used: Some(self.used),
+            size: Some(size),
             cost,
             turn: None,
             total: None,

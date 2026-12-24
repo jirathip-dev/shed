@@ -116,22 +116,22 @@ async fn prompt_response_usage_populates_turn_and_total_tokens_with_or_without_u
         seen,
         vec![
             AcpUsage {
-                used: 50_000,
-                size: 1_048_576,
+                used: Some(50_000),
+                size: Some(1_048_576),
                 cost: None,
                 turn: None,
                 total: None,
             },
             AcpUsage {
-                used: 50_000,
-                size: 1_048_576,
+                used: Some(50_000),
+                size: Some(1_048_576),
                 cost: None,
                 turn: Some(t1),
                 total: Some(t1),
             },
             AcpUsage {
-                used: 50_000,
-                size: 1_048_576,
+                used: Some(50_000),
+                size: Some(1_048_576),
                 cost: None,
                 turn: Some(t2),
                 total: Some(t1.plus(t2)),
@@ -153,8 +153,8 @@ async fn prompt_response_usage_populates_turn_and_total_tokens_with_or_without_u
     assert_eq!(
         without_ctx,
         vec![AcpUsage {
-            used: 0,
-            size: 0,
+            used: None,
+            size: None,
             cost: None,
             turn: Some(t),
             total: Some(t),

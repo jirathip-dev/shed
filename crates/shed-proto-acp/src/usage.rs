@@ -4,13 +4,15 @@ use serde_json::Value;
 use shed_record::Record;
 
 /// An ACP session's context window use and cost, as the agent last reported it.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct AcpUsage {
-    /// Tokens in context.
-    pub used: u64,
-    /// The context window, in tokens.
-    pub size: u64,
+    /// Tokens in context, once the agent has reported them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<u64>,
+    /// The context window, in tokens, once the agent has reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
     /// The session's total cost so far (`amount`, `currency`), when the agent reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<Value>,

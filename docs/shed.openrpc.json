@@ -3,7 +3,7 @@
   "info": {
     "title": "shed",
     "version": "0.3.4",
-    "x-protocol": 12,
+    "x-protocol": 13,
     "x-oldest": 1
   },
   "methods": [
@@ -7404,16 +7404,22 @@
         "type": "object",
         "properties": {
           "used": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "uint64",
             "minimum": 0,
-            "description": "Tokens in context."
+            "description": "Tokens in context, once the agent has reported them."
           },
           "size": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "uint64",
             "minimum": 0,
-            "description": "The context window, in tokens."
+            "description": "The context window, in tokens, once the agent has reported it."
           },
           "cost": {
             "description": "The session's total cost so far (`amount`, `currency`), when the agent reports it."
@@ -7441,10 +7447,6 @@
             "description": "The session's tokens over its turns so far, when the agent's prompt responses carry them."
           }
         },
-        "required": [
-          "used",
-          "size"
-        ],
         "description": "An ACP session's context window use and cost, as the agent last reported it."
       },
       "AcpStats": {
