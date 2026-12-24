@@ -796,7 +796,7 @@ fn gitlab_answer(releases: &Path, path: &str) -> Option<Vec<u8>> {
     std::fs::read(releases.join(tag).join(file)).ok()
 }
 
-fn gitlab(releases: PathBuf, private: bool) -> String {
+fn feed(answer: impl Fn(&str) -> (String, Vec<u8>) + Send + 'static) -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bound");
     let port = listener.local_addr().expect("addr").port();
     std::thread::spawn(move || {
@@ -809,15 +809,7 @@ fn gitlab(releases: PathBuf, private: bool) -> String {
                 header.clear();
                 reader.read_line(&mut header).expect("a header");
             }
-            let path = request.split_whitespace().nth(1).unwrap_or_default();
-            let found = (!private).then(|| gitlab_answer(&releases, path)).flatten();
-            let (status, body) = match found {
-                Some(body) => ("200 OK", body),
-                None => (
-                    "404 Not Found",
-                    br#"{"message":"404 Project Not Found"}"#.to_vec(),
-                ),
-            };
+            let (status, body) = answer(request.split_whitespace().nth(1).unwrap_or_default());
             let head = format!(
                 "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
@@ -825,6 +817,26 @@ fn gitlab(releases: PathBuf, private: bool) -> String {
             conn.write_all(head.as_bytes()).expect("head");
             conn.write_all(&body).expect("body");
         }
+    });
+    port
+}
+
+fn found(body: Option<Vec<u8>>, missing: &str) -> (String, Vec<u8>) {
+    match body {
+        Some(body) => ("200 OK".to_owned(), body),
+        None => (
+            "404 Not Found".to_owned(),
+            serde_json::json!({"message": missing})
+                .to_string()
+                .into_bytes(),
+        ),
+    }
+}
+
+fn gitlab(releases: PathBuf, private: bool) -> String {
+    let port = feed(move |path| {
+        let body = (!private).then(|| gitlab_answer(&releases, path)).flatten();
+        found(body, "404 Project Not Found")
     });
     format!("http://127.0.0.1:{port}/guyjrt/shed/-/releases")
 }
@@ -923,6 +935,204 @@ fn doctor_names_an_unreachable_gitlab_feed_and_its_error() {
     );
     assert!(row.contains("404"), "{row}");
     assert!(row.contains(&format!("; source {feed};")), "{row}");
+}
+
+#[derive(serde::Deserialize)]
+struct Seed876 {
+    source: String,
+    api: String,
+}
+
+fn seed_876() -> Seed876 {
+    toml::from_str(include_str!("../../shed-server/tests/seeds/bug-876.toml")).expect("seed")
+}
+
+fn listed(tag: &str, draft: bool, prerelease: bool) -> serde_json::Value {
+    serde_json::json!({"tag_name": tag, "draft": draft, "prerelease": prerelease})
+}
+
+struct GitHub {
+    path: String,
+    asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl GitHub {
+    fn new(host: &Host, list: Vec<serde_json::Value>) -> Self {
+        let releases = host.dir.join("releases");
+        Self::answering(host, move |path| {
+            if let Some(query) = path.strip_prefix("/api/repos/jirathip-dev/shed/releases?") {
+                let page = query.strip_prefix("per_page=100").expect("full pages");
+                let page = page
+                    .strip_prefix("&page=")
+                    .map_or(1, |p| p.parse().expect("page"));
+                let page: Vec<_> = list.iter().skip((page - 1) * 100).take(100).collect();
+                return found(serde_json::to_vec(&page).ok(), "");
+            }
+            let file = path.strip_prefix("/jirathip-dev/shed/releases/download/");
+            found(
+                file.and_then(|f| std::fs::read(releases.join(f)).ok()),
+                "Not Found",
+            )
+        })
+    }
+
+    fn answering(host: &Host, answer: impl Fn(&str) -> (String, Vec<u8>) + Send + 'static) -> Self {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = std::sync::Arc::clone(&asked);
+        let port = feed(move |path| {
+            if let Some(api) = path.strip_prefix("/api/") {
+                log.lock().expect("log").push(api.to_owned());
+            }
+            answer(path)
+        });
+        let bin = host.dir.join("github-bin");
+        std::fs::create_dir_all(&bin).expect("github-bin");
+        let real = std::env::var("PATH").expect("PATH");
+        let curl = format!(
+            r#"#!/bin/sh
+PATH='{real}'
+for a do
+  shift
+  case $a in
+    https://api.github.com/*) a="http://127.0.0.1:{port}/api/${{a#https://api.github.com/}}" ;;
+    https://github.com/*) a="http://127.0.0.1:{port}/${{a#https://github.com/}}" ;;
+  esac
+  set -- "$@" "$a"
+done
+exec curl "$@"
+"#
+        );
+        std::fs::write(bin.join("curl"), curl).expect("curl");
+        let runs = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(bin.join("curl"), runs).expect("chmod");
+        Self {
+            path: ctl::before_path(&[&bin]),
+            asked,
+        }
+    }
+
+    fn shed(&self, host: &Host, args: &[&str]) -> Output {
+        let mut shed = host.command(args);
+        shed.env("PATH", &self.path)
+            .env_remove("SHED_UPDATE_RELEASES");
+        shed.output().expect("runs")
+    }
+
+    fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut *self.asked.lock().expect("log"))
+    }
+}
+
+#[test]
+fn the_default_github_feed_takes_the_newest_published_v_release_and_honours_the_pin() {
+    let host = Host::new("update-github");
+    for by in [1, 2] {
+        host.release(&format!("v{}", newer(by)), &host.stamped(&newer(by)), None);
+    }
+    let mut list = vec![
+        listed(&format!("v{}", newer(5)), true, false),
+        listed(&format!("v{}", newer(4)), false, true),
+        listed(&format!("client-v{}", newer(3)), false, false),
+        listed("build-3a1b000", false, false),
+    ];
+    let build = |n: usize| listed(&format!("build-staging-{n:07x}"), false, true);
+    list.extend((list.len()..100).map(build));
+    list.extend([1, 2].map(|by| listed(&format!("v{}", newer(by)), false, false)));
+    list.extend((list.len()..250).map(build));
+    let github = GitHub::new(&host, list);
+    let seed = seed_876();
+    let page = |n| match n {
+        1 => "repos/jirathip-dev/shed/releases?per_page=100".to_owned(),
+        n => format!("repos/jirathip-dev/shed/releases?per_page=100&page={n}"),
+    };
+
+    let dry = github.shed(&host, &["self-update", "--dry-run"]);
+    assert!(dry.status.success(), "{dry:?}");
+    let dry = says(&dry);
+    assert!(
+        dry.contains(&format!("source   {}\n", seed.source)),
+        "{dry}"
+    );
+    assert!(dry.contains(&format!("target   v{}\n", newer(2))), "{dry}");
+    let asked = github.asked();
+    assert_eq!(asked, [page(1), page(2)], "no page past the first release");
+
+    let pin = newer(1);
+    let config = format!("[update]\npin = \"{pin}\"\n");
+    std::fs::write(host.dir.join("config.toml"), config).expect("config");
+    let out = github.shed(&host, &["self-update"]);
+    assert!(out.status.success(), "{out:?}");
+    let line = format!("updated {VERSION} ({BUILD}) -> {pin} ({})", host.main);
+    assert!(says(&out).contains(&line), "{out:?}");
+    assert!(
+        host.version().contains(&format!("{pin} (")),
+        "{}",
+        host.version()
+    );
+}
+
+#[test]
+fn an_up_to_date_pass_asks_github_once() {
+    let host = Host::new("update-github-once");
+    let mut list = vec![listed(&format!("v{VERSION}"), false, false)];
+    list.extend((0..150).map(|n| listed(&format!("build-staging-{n:07x}"), false, true)));
+    let github = GitHub::new(&host, list);
+    let out = github.shed(&host, &["self-update"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        says(&out).contains(&format!("up to date on {VERSION} ({BUILD})")),
+        "{out:?}"
+    );
+    assert_eq!(github.asked().len(), 1);
+}
+
+#[test]
+fn a_github_release_without_its_signature_is_refused() {
+    let host = Host::new("update-github-unsigned");
+    let tag = format!("v{}", newer(1));
+    host.release(&tag, &host.stamped(&newer(1)), None);
+    let at = host.dir.join("releases").join(&tag);
+    std::fs::remove_file(at.join("SHA256SUMS.sig")).expect("unsigned");
+    let github = GitHub::new(&host, vec![listed(&tag, false, false)]);
+    let before = host.version();
+
+    let out = github.shed(&host, &["self-update"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let line = format!("rejected: {tag}: UNSTAGED: signature: SHA256SUMS.sig");
+    assert!(says(&out).contains(&line), "{out:?}");
+    assert_eq!(host.version(), before, "the live binary stays");
+}
+
+#[test]
+fn doctor_names_a_rate_limited_or_missing_github_feed_and_its_reason() {
+    let host = Host::new("update-github-unreachable");
+    let installed = host.shed(&["install"]);
+    assert!(installed.status.success(), "{installed:?}");
+    let seed = seed_876();
+    let limit = "API rate limit exceeded for 192.0.2.1. (But here's the good news)";
+    for (status, message, why) in [
+        ("403 Forbidden", limit, "rate limited (HTTP 403): "),
+        ("429 Too Many Requests", "", "rate limited (HTTP 429): "),
+        ("404 Not Found", "Not Found", "HTTP 404: Not Found"),
+    ] {
+        let github = GitHub::answering(&host, move |_| {
+            let body = serde_json::json!({"message": message}).to_string();
+            (status.to_owned(), body.into_bytes())
+        });
+        let out = github.shed(&host, &["self-update"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let line = format!("update source {}: {why}", seed.api);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.starts_with(&format!("shed: {line}")), "{err}");
+        assert_eq!(err.lines().count(), 1, "{err}");
+        assert!(!says(&out).contains("up to date"), "{out:?}");
+
+        let report = says(&github.shed(&host, &["doctor"]));
+        let row = (report.lines().find(|l| l.contains(" update "))).unwrap_or_default();
+        let fails = format!("FAIL  update   unreachable: {line}");
+        assert!(row.starts_with(&fails), "{report}");
+        assert!(row.contains(&format!("; source {};", seed.source)), "{row}");
+    }
 }
 
 #[test]

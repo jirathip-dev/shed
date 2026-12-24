@@ -13,7 +13,7 @@ struct File {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Update {
-    /// The releases feed: a GitLab project's `<project>/-/releases`, or an http(s) or `file://` folder of `v<semver>` folders.
+    /// The releases feed: a GitHub repo's `https://github.com/<owner>/<repo>/releases`, a GitLab project's `<project>/-/releases`, or an http(s) or `file://` folder of `v<semver>` folders.
     pub source: String,
     /// `false`: every pass is a no-op and `shed install` writes no update job.
     pub enabled: bool,
@@ -24,7 +24,7 @@ pub struct Update {
 impl Default for Update {
     fn default() -> Self {
         Self {
-            source: "https://gitlab.com/guyjrt/shed/-/releases".to_owned(),
+            source: "https://github.com/jirathip-dev/shed/releases".to_owned(),
             enabled: true,
             pin: None,
         }
@@ -63,4 +63,19 @@ pub fn update_signers() -> Option<PathBuf> {
 #[must_use]
 pub fn update_crates() -> String {
     var("SHED_UPDATE_CRATES").unwrap_or_else(|| "https://index.crates.io".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_source_is_github_and_an_explicit_one_is_never_rewritten() {
+        let config = crate::temp_dir("update-source").join("config.toml");
+        let source = || update(&config).unwrap().source;
+        assert_eq!(source(), "https://github.com/jirathip-dev/shed/releases");
+        let gitlab = "https://gitlab.com/guyjrt/shed/-/releases";
+        std::fs::write(&config, format!("[update]\nsource = \"{gitlab}\"\n")).unwrap();
+        assert_eq!(source(), gitlab);
+    }
 }

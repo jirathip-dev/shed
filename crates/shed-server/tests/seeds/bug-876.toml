@@ -1,0 +1,5 @@
+bug = 876
+kind = "owned"
+owner = "crates/shed/tests/update.rs"
+source = "https://github.com/jirathip-dev/shed/releases"
+api = "https://api.github.com/repos/jirathip-dev/shed/releases?per_page=100"

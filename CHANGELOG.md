@@ -16,6 +16,9 @@ All notable changes to this project are documented here. The format follows
 
 - A self-update no longer ends the server when a process shed had just started still held the server's lock.
 - Shed ignores invalid and reserved process IDs during terminal cleanup so a bad ID cannot stop unrelated sessions or services.
+- `shed self-update` reads a GitHub repo's releases (`https://github.com/<owner>/<repo>/releases`), and shed's own
+  GitHub releases are the default source: the old default, the GitLab feed, stops at v0.2.5. A rate-limited or missing
+  feed is `unreachable` with its reason. A `source` set in the config file is kept.
 - A debug or test build never runs the host's own `launchctl` or `systemctl`: it uses the one in `$SHED_SERVICE_TOOLS`, or fails before it writes a job file.
 - `shed doctor` reports a job that launchd runs from another binary than its plist names, with the lines that repair it.
 

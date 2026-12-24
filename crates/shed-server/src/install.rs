@@ -57,10 +57,21 @@ fn curl(url: &str) -> Result<Vec<u8>, String> {
     ran.status.success().then_some(ran.stdout).ok_or(err)
 }
 
+/// The `<owner>/<repo>` of a GitHub releases page, `https://github.com/<owner>/<repo>/releases`.
+#[must_use]
+pub fn github(releases: &str) -> Option<&str> {
+    let page = releases.strip_prefix("https://github.com/")?;
+    let repo = page.strip_suffix("/releases")?;
+    let (owner, name) = repo.split_once('/')?;
+    (!owner.is_empty() && !name.is_empty() && !name.contains('/')).then_some(repo)
+}
+
 fn url(src: &Source, file: &str) -> String {
     let (releases, tag) = (&src.releases, &src.tag);
     if releases.ends_with("/-/releases") {
         format!("{releases}/{tag}/downloads/{file}")
+    } else if github(releases).is_some() {
+        format!("{releases}/download/{tag}/{file}")
     } else {
         format!("{releases}/{tag}/{file}")
     }
@@ -244,6 +255,21 @@ mod tests {
         fs::write(path, format!("#!/bin/sh\necho '{said}'\n")).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         sha256(path).unwrap()
+    }
+
+    #[test]
+    fn only_a_repos_releases_page_on_github_is_a_github_source() {
+        let repo = github("https://github.com/jirathip-dev/shed/releases");
+        assert_eq!(repo, Some("jirathip-dev/shed"));
+        for folder in [
+            "https://github.com/jirathip-dev/shed/releases/download",
+            "https://github.com/jirathip-dev/releases",
+            "https://github.com/a/b/c/releases",
+            "https://example.com/jirathip-dev/shed/releases",
+            "https://gitlab.com/guyjrt/shed/-/releases",
+        ] {
+            assert_eq!(github(folder), None, "{folder}");
+        }
     }
 
     #[test]
