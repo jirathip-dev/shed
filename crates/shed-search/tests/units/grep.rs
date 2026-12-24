@@ -158,7 +158,14 @@ fn the_walk_keeps_to_the_ignore_rules_in_name_order() {
     let missing = grep(&params(&tmp.0.join("gone"), "x"), &LIMITS, &|| false);
     assert!(matches!(missing, Err(Error::Io(why)) if why.contains("gone")));
     let bad = grep(&params(&wt, "a(?=b)"), &LIMITS, &|| false);
-    assert!(matches!(bad, Err(Error::Query(why)) if why.contains("lookahead")));
+    assert!(matches!(bad, Err(Error::Query(why)) if why.contains("look-around")));
+    let glob = vec!["[z-a]".to_owned()];
+    let bad = GrepParams {
+        glob,
+        ..params(&wt, "needle")
+    };
+    let bad = grep(&bad, &LIMITS, &|| false);
+    assert!(matches!(bad, Err(Error::Query(why)) if why.contains("bad glob")));
     assert!(matches!(
         grep(&params(&wt, ""), &LIMITS, &|| false),
         Err(Error::Query(_))
@@ -320,6 +327,32 @@ fn globs_support_dir_only_and_negated_reinclusion() {
 }
 
 #[test]
+fn a_glob_with_no_rule_in_it_is_ignored_and_a_brace_is_plain() {
+    let tmp = Temp::new("grep-globs-empty");
+    for name in ["#x", "a.rs", "b.txt", "c.{rs,txt}"] {
+        tmp.put(name, b"needle\n");
+    }
+    for (globs, want) in [
+        (&[""][..], &["#x", "a.rs", "b.txt", "c.{rs,txt}"][..]),
+        (&["#x"], &["#x", "a.rs", "b.txt", "c.{rs,txt}"]),
+        (&["/"], &["#x", "a.rs", "b.txt", "c.{rs,txt}"]),
+        (&["!", " ", "!/"], &["#x", "a.rs", "b.txt", "c.{rs,txt}"]),
+        (&["", "*.rs"], &["a.rs"]),
+        (&["*.rs", ""], &["a.rs"]),
+        (&["*.rs\n*.txt\n"], &["a.rs", "b.txt"]),
+        (&["!#x"], &["a.rs", "b.txt", "c.{rs,txt}"]),
+        (&["*.{rs,txt}"], &["c.{rs,txt}"]),
+        (&["!*.{rs,txt}"], &["#x", "a.rs", "b.txt"]),
+    ] {
+        let found = run(&GrepParams {
+            glob: globs.iter().map(|&g| g.to_owned()).collect(),
+            ..params(&tmp.0, "needle")
+        });
+        assert_eq!(paths(&found), want, "{globs:?}");
+    }
+}
+
+#[test]
 fn parallel_walk_preserves_order_limits_and_skips_binary() {
     let tmp = Temp::new("grep-parallel");
     let mut bin = vec![b'x'; 24 * 1024];
@@ -441,4 +474,71 @@ fn grep_groups_interleaved_nested_scopes() {
         [2, 6]
     );
     assert_eq!(groups[1].lines.iter().map(|l| l.n).collect::<Vec<_>>(), [4]);
+}
+
+#[test]
+fn a_folded_query_finds_the_wide_letters_that_fold_to_it() {
+    let tmp = Temp::new("grep-fold");
+    tmp.put("a.txt", "300 \u{212a}\nſet\nCAFÉ\nplain\n");
+    let line = |pattern: &str, fixed| {
+        let p = GrepParams {
+            ignore_case: true,
+            fixed,
+            ..params(&tmp.0, pattern)
+        };
+        let r = run(&p);
+        r.files.first().map(|f| f.groups[0].lines[0].n)
+    };
+    for fixed in [true, false] {
+        assert_eq!(line("k", fixed), Some(1));
+        assert_eq!(line("set", fixed), Some(2));
+        assert_eq!(line("café", fixed), Some(3));
+        assert_eq!(line("none", fixed), None);
+    }
+}
+
+#[test]
+fn a_matched_line_may_hold_broken_utf8_before_a_needle() {
+    let tmp = Temp::new("grep-raw");
+    tmp.put("a.txt", b"\xff needle\nno\nneedle \xfe\n");
+    let r = run(&params(&tmp.0, "needle"));
+    let lines: Vec<_> = r.files[0].groups.iter().flat_map(|g| &g.lines).collect();
+    assert_eq!(lines.iter().map(|l| l.n).collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(lines[0].text, "\u{fffd} needle");
+}
+
+#[test]
+fn the_deepest_ignore_file_with_a_say_wins() {
+    let tmp = Temp::new("grep-deepest");
+    tmp.put(".git/info/exclude", "*.tmp\n/top.txt\n")
+        .put(".gitignore", "*.log\n!kept.tmp\n/only.txt\n.env\n!.env\n")
+        .put("sub/.gitignore", "!*.log\n/x.txt\n");
+    for name in [
+        "a.log",
+        "sub/a.log",
+        "b.tmp",
+        "kept.tmp",
+        "top.txt",
+        "sub/top.txt",
+        "only.txt",
+        "sub/only.txt",
+        "sub/x.txt",
+        "sub/deep/x.txt",
+        ".env",
+    ] {
+        tmp.put(name, "needle\n");
+    }
+    let kept = [
+        "kept.tmp",
+        "sub/a.log",
+        "sub/deep/x.txt",
+        "sub/only.txt",
+        "sub/top.txt",
+    ];
+    assert_eq!(paths(&run(&params(&tmp.0, "needle"))), kept);
+    let below = run(&params(&tmp.0.join("sub"), "needle"));
+    assert_eq!(
+        paths(&below),
+        ["a.log", "deep/x.txt", "only.txt", "top.txt"]
+    );
 }

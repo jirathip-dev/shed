@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use crate::ignore::RuleSet;
-use crate::needle::has_nul;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+
 use crate::{Error, Limit, Limits, Over};
 
 const BINARY_PROBE: usize = 8192;
@@ -57,33 +57,106 @@ struct Processed<T> {
     outcome: Option<T>,
 }
 
-struct Runner<'r, Init, Work, Collect> {
-    init: &'r Init,
+struct Runner<'r, Work, Collect> {
     work: &'r Work,
     collect: &'r mut Collect,
 }
 
-struct Walk<'a, S> {
+struct PathGlob {
+    drops: bool,
+    dirs: bool,
+    rule: Gitignore,
+}
+
+impl PathGlob {
+    fn read(glob: &str, root: &Path) -> Result<Self, Error> {
+        let mut rule = GitignoreBuilder::new(root);
+        let rule = rule
+            .add_line(None, &as_git_reads(glob))
+            .and_then(|rule| rule.build())
+            .map_err(|e| Error::Query(format!("bad glob {glob:?}: {e}")))?;
+        let drops = rule.num_whitelists() > 0;
+        Ok(Self {
+            drops,
+            dirs: drops || glob.trim_end().ends_with('/'),
+            rule,
+        })
+    }
+}
+
+fn ignore_file(file: &Path, root: &Path) -> Gitignore {
+    let mut rules = GitignoreBuilder::new(root);
+    let bytes = fs::read(file).unwrap_or_default();
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    for line in text.split(|&b| b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if let Ok(line) = str::from_utf8(line) {
+            rules.add_line(None, &as_git_reads(line)).ok();
+        }
+    }
+    rules.build().unwrap_or_else(|_| Gitignore::empty())
+}
+
+fn as_git_reads(rule: &str) -> String {
+    let mut out = String::with_capacity(rule.len());
+    let mut rest = rule;
+    let mut sets = true;
+    while let Some(c) = rest.chars().next() {
+        let (plain, len) = match c {
+            '\\' if rest.starts_with(r"\\") => (Some(r"[\]"), 2),
+            '\\' if rest.trim_end_matches(' ') == r"\/" => (Some(r"[\]"), 1),
+            '\\' => (None, 1 + rest.chars().nth(1).map_or(0, char::len_utf8)),
+            '{' => (Some(r"\{"), 1),
+            '}' => (Some(r"\}"), 1),
+            '[' => {
+                let set = if sets { set_len(rest) } else { None };
+                sets = set.is_some();
+                set.map_or((Some(r"\["), 1), |len| (None, len))
+            }
+            _ => (None, c.len_utf8()),
+        };
+        let (read, after) = rest.split_at(len);
+        out.push_str(plain.unwrap_or(read));
+        rest = after;
+    }
+    out
+}
+
+fn set_len(rule: &str) -> Option<usize> {
+    let body = rule.strip_prefix('[')?;
+    let body = body.strip_prefix(['!', '^']).unwrap_or(body);
+    let mut rest = body;
+    loop {
+        let c = rest.chars().next()?;
+        if c == ']' && rest.len() < body.len() {
+            return Some(rule.len() - rest.len() + 1);
+        }
+        let class = rest.strip_prefix("[:").and_then(|name| {
+            let end = name.trim_start_matches(|c: char| c.is_ascii_lowercase());
+            end.strip_prefix(":]")
+        });
+        rest = class.or_else(|| rest.get(c.len_utf8()..))?;
+    }
+}
+
+struct Walk<'a> {
     tree: &'a Tree<'a>,
-    globs: RuleSet,
-    rules: RuleSet,
+    globs: Vec<PathGlob>,
+    rules: Vec<Gitignore>,
     files: usize,
     bytes: u64,
     pending: Vec<Candidate>,
     buf: Vec<u8>,
-    scratch: S,
     threads: usize,
 }
 
-pub(crate) fn walk_parallel<S, T, Init, Work, Collect>(
+pub(crate) fn walk_parallel<T, Work, Collect>(
     tree: &Tree<'_>,
-    init: &Init,
     work: &Work,
     collect: &mut Collect,
 ) -> Result<usize, Error>
 where
-    Init: Fn() -> S + Sync,
-    Work: Fn(&str, &[u8], &mut S, &dyn Fn() -> bool) -> Option<T> + Sync,
+    Work: Fn(&str, &[u8], &dyn Fn() -> bool) -> Option<T> + Sync,
     T: Send,
     Collect: FnMut(&str, T) -> Result<(), Error>,
 {
@@ -92,40 +165,37 @@ where
     let threads = thread::available_parallelism()
         .map_or(1, NonZeroUsize::get)
         .min(MAX_THREADS);
+    let lines = tree.globs.iter().flat_map(|g| g.lines());
+    let mut globs = lines
+        .map(|g| PathGlob::read(g, &root))
+        .collect::<Result<Vec<_>, _>>()?;
+    globs.retain(|g| !g.rule.is_empty());
     let mut w = Walk {
         tree,
-        globs: RuleSet::default(),
-        rules: RuleSet::default(),
+        globs,
+        rules: Vec::new(),
         files: 0,
         bytes: 0,
         pending: Vec::new(),
         buf: Vec::new(),
-        scratch: init(),
         threads,
     };
-    for g in tree.globs {
-        w.globs.parse(g, "");
-    }
-    let mut runner = Runner {
-        init,
-        work,
-        collect,
-    };
+    let mut runner = Runner { work, collect };
     if root.is_file() {
         let name = root.file_name().unwrap_or_default().to_string_lossy();
         w.enqueue(root.clone(), name.into_owned(), &mut runner)?;
     } else {
-        let top_rel = w.above(&root);
-        w.dir(&root, &top_rel, "", None, &mut runner)?;
+        w.above(&root);
+        w.dir(&root, "", None, &mut runner)?;
     }
     w.flush(&mut runner)?;
     Ok(w.files)
 }
 
-impl<S> Walk<'_, S> {
-    fn above(&mut self, root: &Path) -> String {
+impl Walk<'_> {
+    fn above(&mut self, root: &Path) {
         let Some(top) = root.ancestors().find(|d| d.join(".git").exists()) else {
-            return String::new();
+            return;
         };
         let git = top.join(".git");
         let git_dir = match fs::read_to_string(&git) {
@@ -136,20 +206,30 @@ impl<S> Walk<'_, S> {
             }
             Err(_) => git,
         };
-        if let Ok(text) = fs::read_to_string(git_dir.join("info/exclude")) {
-            self.rules.parse(&text, "");
-        }
-        let mut base = String::new();
-        let mut dir = top.to_path_buf();
-        for part in root.strip_prefix(top).unwrap_or(root).components() {
-            if let Ok(text) = fs::read_to_string(dir.join(".gitignore")) {
-                self.rules.parse(&text, &base);
-            }
-            dir.push(part);
-            base.push_str(&part.as_os_str().to_string_lossy());
-            base.push('/');
-        }
-        base
+        self.rules
+            .push(ignore_file(&git_dir.join("info/exclude"), top));
+        let mut above: Vec<_> = root.ancestors().skip(1).collect();
+        above.retain(|dir| dir.starts_with(top));
+        let above = above.iter().rev();
+        self.rules
+            .extend(above.map(|dir| ignore_file(&dir.join(".gitignore"), dir)));
+    }
+
+    fn ignored(&self, path: &Path, is_dir: bool) -> bool {
+        let mut verdicts = self.rules.iter().rev().map(|r| r.matched(path, is_dir));
+        verdicts
+            .find(|m| !m.is_none())
+            .is_some_and(|m| m.is_ignore())
+    }
+
+    fn last_glob(&self, path: &Path, is_dir: bool) -> Option<usize> {
+        self.globs
+            .iter()
+            .rposition(|g| (g.dirs || !is_dir) && !g.rule.matched(path, is_dir).is_none())
+    }
+
+    fn drops(&self, glob: usize) -> bool {
+        self.globs.get(glob).is_some_and(|g| g.drops)
     }
 
     fn check(&self, at: &str) -> Result<(), Error> {
@@ -163,25 +243,22 @@ impl<S> Walk<'_, S> {
         Ok(())
     }
 
-    fn wanted(&self, rel: &str, dir_glob: Option<usize>) -> bool {
-        let file_glob = self.globs.last_idx(rel, false);
-        let best = max_opt(dir_glob, file_glob);
-        best.map_or(!self.globs.has_positive(), |idx| {
-            !self.globs.is_negated(idx)
-        })
+    fn wanted(&self, path: &Path, dir_glob: Option<usize>) -> bool {
+        match dir_glob.max(self.last_glob(path, false)) {
+            Some(glob) => !self.drops(glob),
+            None => self.globs.iter().all(|g| g.drops),
+        }
     }
 
-    fn dir<T, Init, Work, Collect>(
+    fn dir<T, Work, Collect>(
         &mut self,
         dir: &Path,
-        top_rel: &str,
         rel: &str,
         dir_glob: Option<usize>,
-        runner: &mut Runner<'_, Init, Work, Collect>,
+        runner: &mut Runner<'_, Work, Collect>,
     ) -> Result<(), Error>
     where
-        Init: Fn() -> S + Sync,
-        Work: Fn(&str, &[u8], &mut S, &dyn Fn() -> bool) -> Option<T> + Sync,
+        Work: Fn(&str, &[u8], &dyn Fn() -> bool) -> Option<T> + Sync,
         T: Send,
         Collect: FnMut(&str, T) -> Result<(), Error>,
     {
@@ -189,10 +266,8 @@ impl<S> Walk<'_, S> {
         let io = |e: std::io::Error| Error::Io(format!("{}: {e}", dir.display()));
         let mut entries: Vec<_> = fs::read_dir(dir).map_err(io)?.flatten().collect();
         let kept = self.rules.len();
-        if entries.iter().any(|e| e.file_name() == ".gitignore")
-            && let Ok(text) = fs::read_to_string(dir.join(".gitignore"))
-        {
-            self.rules.parse(&text, top_rel);
+        if entries.iter().any(|e| e.file_name() == ".gitignore") {
+            self.rules.push(ignore_file(&dir.join(".gitignore"), dir));
         }
         entries.sort_by_key(fs::DirEntry::file_name);
         for entry in entries {
@@ -201,45 +276,34 @@ impl<S> Walk<'_, S> {
                 continue;
             };
             let hidden = name.starts_with('.') && !self.tree.hidden;
-            if name == ".git" || hidden || kind.is_symlink() {
-                continue;
-            }
-            let (in_top, in_root) = (format!("{top_rel}{name}"), format!("{rel}{name}"));
-            if self.rules.ignored(&in_top, kind.is_dir()) {
+            let path = entry.path();
+            if name == ".git" || hidden || kind.is_symlink() || self.ignored(&path, kind.is_dir()) {
                 continue;
             }
             if kind.is_dir() {
-                let child_glob = max_opt(dir_glob, self.globs.last_dir_glob_idx(&in_root));
-                let dropped = child_glob.is_some_and(|idx| {
-                    self.globs.is_negated(idx) && !self.globs.has_positive_after(idx)
+                let glob = dir_glob.max(self.last_glob(&path, true));
+                let dropped = glob.is_some_and(|at| {
+                    self.drops(at) && self.globs.iter().skip(at).all(|g| g.drops)
                 });
                 if !dropped {
-                    let path = entry.path();
-                    self.dir(
-                        &path,
-                        &format!("{in_top}/"),
-                        &format!("{in_root}/"),
-                        child_glob,
-                        runner,
-                    )?;
+                    self.dir(&path, &format!("{rel}{name}/"), glob, runner)?;
                 }
-            } else if kind.is_file() && self.wanted(&in_root, dir_glob) {
-                self.enqueue(entry.path(), in_root, runner)?;
+            } else if kind.is_file() && self.wanted(&path, dir_glob) {
+                self.enqueue(path, format!("{rel}{name}"), runner)?;
             }
         }
         self.rules.truncate(kept);
         Ok(())
     }
 
-    fn enqueue<T, Init, Work, Collect>(
+    fn enqueue<T, Work, Collect>(
         &mut self,
         path: PathBuf,
         rel: String,
-        runner: &mut Runner<'_, Init, Work, Collect>,
+        runner: &mut Runner<'_, Work, Collect>,
     ) -> Result<(), Error>
     where
-        Init: Fn() -> S + Sync,
-        Work: Fn(&str, &[u8], &mut S, &dyn Fn() -> bool) -> Option<T> + Sync,
+        Work: Fn(&str, &[u8], &dyn Fn() -> bool) -> Option<T> + Sync,
         T: Send,
         Collect: FnMut(&str, T) -> Result<(), Error>,
     {
@@ -253,13 +317,12 @@ impl<S> Walk<'_, S> {
         Ok(())
     }
 
-    fn flush<T, Init, Work, Collect>(
+    fn flush<T, Work, Collect>(
         &mut self,
-        runner: &mut Runner<'_, Init, Work, Collect>,
+        runner: &mut Runner<'_, Work, Collect>,
     ) -> Result<(), Error>
     where
-        Init: Fn() -> S + Sync,
-        Work: Fn(&str, &[u8], &mut S, &dyn Fn() -> bool) -> Option<T> + Sync,
+        Work: Fn(&str, &[u8], &dyn Fn() -> bool) -> Option<T> + Sync,
         T: Send,
         Collect: FnMut(&str, T) -> Result<(), Error>,
     {
@@ -273,13 +336,13 @@ impl<S> Walk<'_, S> {
         self.flush_par(batch, runner)
     }
 
-    fn flush_seq<T, Init, Work, Collect>(
+    fn flush_seq<T, Work, Collect>(
         &mut self,
         batch: Vec<Candidate>,
-        runner: &mut Runner<'_, Init, Work, Collect>,
+        runner: &mut Runner<'_, Work, Collect>,
     ) -> Result<(), Error>
     where
-        Work: Fn(&str, &[u8], &mut S, &dyn Fn() -> bool) -> Option<T>,
+        Work: Fn(&str, &[u8], &dyn Fn() -> bool) -> Option<T>,
         Collect: FnMut(&str, T) -> Result<(), Error>,
     {
         let limits = self.tree.limits;
@@ -299,9 +362,7 @@ impl<S> Walk<'_, S> {
                 return Err(over(Limit::Bytes, limits.bytes, &cand.rel));
             }
             if matches!(read, FileRead::Text(_)) {
-                let Some(item) =
-                    (runner.work)(&cand.rel, &self.buf, &mut self.scratch, self.tree.expired)
-                else {
+                let Some(item) = (runner.work)(&cand.rel, &self.buf, self.tree.expired) else {
                     return Err(over(Limit::Deadline, limits.deadline.as_secs(), &cand.rel));
                 };
                 (runner.collect)(&cand.rel, item)?;
@@ -310,14 +371,13 @@ impl<S> Walk<'_, S> {
         Ok(())
     }
 
-    fn flush_par<T, Init, Work, Collect>(
+    fn flush_par<T, Work, Collect>(
         &mut self,
         batch: Vec<Candidate>,
-        runner: &mut Runner<'_, Init, Work, Collect>,
+        runner: &mut Runner<'_, Work, Collect>,
     ) -> Result<(), Error>
     where
-        Init: Fn() -> S + Sync,
-        Work: Fn(&str, &[u8], &mut S, &dyn Fn() -> bool) -> Option<T> + Sync,
+        Work: Fn(&str, &[u8], &dyn Fn() -> bool) -> Option<T> + Sync,
         T: Send,
         Collect: FnMut(&str, T) -> Result<(), Error>,
     {
@@ -325,7 +385,6 @@ impl<S> Walk<'_, S> {
         let room = limits.bytes.saturating_sub(self.bytes);
         let workers = self.threads.min(batch.len());
         let next = AtomicUsize::new(0);
-        let init = runner.init;
         let work = runner.work;
         let chunks: Vec<Vec<(usize, Processed<T>)>> = thread::scope(|scope| {
             let mut handles = Vec::with_capacity(workers);
@@ -334,7 +393,6 @@ impl<S> Walk<'_, S> {
                 let next_ref = &next;
                 handles.push(scope.spawn(move || {
                     let mut buf = Vec::new();
-                    let mut state = init();
                     let mut out = Vec::new();
                     let never = || false;
                     loop {
@@ -350,7 +408,7 @@ impl<S> Walk<'_, S> {
                             },
                             FileRead::Text(size) => Processed {
                                 size,
-                                outcome: work(&cand.rel, &buf, &mut state, &never),
+                                outcome: work(&cand.rel, &buf, &never),
                             },
                         };
                         out.push((idx, processed));
@@ -406,7 +464,7 @@ fn read_text_file(path: &Path, max_bytes: u64, buf: &mut Vec<u8>) -> FileRead {
     if file.by_ref().take(probe_u64).read_to_end(buf).is_err() {
         return FileRead::Skip(size);
     }
-    if has_nul(buf) {
+    if memchr::memchr(0, buf).is_some() {
         return FileRead::Skip(size);
     }
     if buf.len() >= BINARY_PROBE {
@@ -420,14 +478,6 @@ fn read_text_file(path: &Path, max_bytes: u64, buf: &mut Vec<u8>) -> FileRead {
         }
     }
     FileRead::Text(size)
-}
-
-fn max_opt(a: Option<usize>, b: Option<usize>) -> Option<usize> {
-    match (a, b) {
-        (Some(x), Some(y)) => Some(x.max(y)),
-        (Some(x), None) | (None, Some(x)) => Some(x),
-        (None, None) => None,
-    }
 }
 
 fn over(limit: Limit, max: u64, at: &str) -> Error {

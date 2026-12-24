@@ -190,9 +190,10 @@ impl<H: Host> Run<'_, H> {
             return Ok(Value::Bool(compiled.is_match(s)));
         }
         let owned: Box<str> = pat.into();
-        let compiled =
-            Pattern::new(&owned).map_err(|e| Flow::Error("SyntaxError", e.to_string()))?;
-        let matched = compiled.is_match(s);
+        let compiled = Pattern::new(pat).map(|p| (p.is_match(s), p));
+        self.compiled = true;
+        let (matched, compiled) =
+            compiled.map_err(|e| Flow::Error("SyntaxError", e.to_string()))?;
         if self.patterns.len() >= 32 {
             self.patterns.remove(0);
         }

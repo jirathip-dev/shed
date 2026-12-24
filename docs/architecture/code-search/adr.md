@@ -9,6 +9,10 @@ Open questions: (1) the script design (#192) moves the matcher into the API-type
 **Status:** proposed, for the owner. Read on staging `ce4424e`. Usage, data shapes, module boundaries, the
 statechart, the rules and the goldens: [README.md](README.md).
 
+**Amended by #857** (owner, ask q7192, 2026-12-23): option C is reopened for `memchr`, `regex`, `regex-syntax` and
+`ignore`. The parts below about an engine, a needle scan and ignore rules of shed's own are history; what
+stands, and what changed, is [Amendment: maintained crates](#amendment-maintained-crates-857).
+
 ## The question
 
 A lane's worktree is on the machine that runs it. Searching it from the orchestrator is `shed exec rg …`:
@@ -23,7 +27,7 @@ third-party search code, and fast enough that nobody goes back to `exec rg`?
 |---|---|---|
 | A | Keep `exec rg` | a process per call, rg on every host, raw lines: the problem as filed |
 | B | Run rg from the server and group its lines | still rg on every host, and the crate would start a process |
-| C | The `ignore`, `regex` and `grep` crates, or tree-sitter | ruled out by the owner |
+| C | The `ignore`, `regex` and `grep` crates, or tree-sitter | ruled out by the owner; reopened for `ignore` and `regex` by #857 |
 | D | In-house, with a lexer or parser per language | exact ranges, at several hundred lines a language; the line rules already agree with a bracket-matching lexer on 1,518 of the 1,519 symbols in shed's own Rust, and the odd one is the lexer's miss |
 | E | **In-house: a pattern crate, a search crate, line rules** | chosen |
 
@@ -89,6 +93,45 @@ Inside E:
 8. **Served** as `code.grep`, `code.find` and `code.outline`, each with `machine`, routed like `exec` and
    run on a blocking thread. A script (#192) calls them through `dispatch`; they read any file the
    server's user can, so there they take the class `file.read` gets (#192's open question 2).
+
+## Amendment: maintained crates (#857)
+
+The two crates, their API and every limit stay. Inside them:
+
+- **`shed-pattern` is the `regex` crate behind shed's limits.** The dialect is `regex`'s. `syntax.rs` walks the
+  parsed pattern once: it refuses a count over 1,000, groups nested over 100 deep and a program over 4,000
+  steps, counted as before, and turns `\d \w \s \b` into their ASCII forms. ASCII keeps every match shed
+  gave, and keeps a counted class small: `\w{1000}` compiles to 93 KiB. A compiled pattern is at
+  most 4 MiB, over the 3 MiB the largest pattern inside the old limits needs. Any syntax nests at most 250 deep,
+  `regex`'s own default, so compiling one takes under 256 KiB of stack in a release build.
+- **One compile is bounded in time too.** Folding a wide class walks every character in it, about 12 ms for all of
+  Unicode, so `(?i)` with 100 wide ranges joined by `&&` took over a second. A pattern's text is at most 64 KiB,
+  and its classes may fold 64 times all of Unicode.
+- **`.` still matches a line end.** `code grep` and `wait` match one line at a time; a script's `matches` may not.
+- **A match is `find`, not `is_match`.** In `regex` 1.13.2 `is_match` answers no for `(?:.|\B){2}` on `0ı_` when
+  `\B` is ASCII, and `find` finds it. A test holds this.
+- **Needles** are read from the parsed pattern, inner text included, so `fn \w+_limit` is still found by `_limit`.
+  They are read with the case already folded: `[ab--B]` holds `a` and `b` as written, but only `a` with `-i`.
+  A prefix or suffix set alone loses the `pub fn ` of `^\s*pub fn [a-z_]+`. One `regex::bytes`
+  search looks for all of them, folding case by Unicode as the pattern does, which fixes #867.
+- **`ignore` gives the rules, not the walk.** Its walker resolves a relative `gitdir:` against the process's
+  folder, skips `info/exclude` when a git folder has no `commondir`, and shows a hidden file that a `!` rule
+  names. shed's walk keeps its order, limits, deadline and batches, and asks the crate's `Gitignore`.
+- **A rule is respelled before `ignore` reads it**, one line at a time, in ignore files and in `glob`. The crate
+  expands `{a,b}`; git has no such syntax, so `*.{js,map}` would hide every tracked `.js`. A brace outside a
+  `[…]` set gets a `\`, so it is plain. The crate also takes the `\` off a last `\/`; it is kept, so `foo\/` does not
+  hide `foo/`, as in git. A `glob` line with no rule in it (empty, `#…`, `/`) is skipped.
+- **`memchr`** finds line ends, counts lines and probes for a NUL byte.
+
+What a caller sees change: `\0`, a plain `{` or a `[` inside `[…]` need an escape; `\<` and `\>` are word edges;
+`(?i)`, named groups, `[[:alpha:]]`, `\p{L}` and `a**` work; errors are worded by `regex`. With `-i`,
+`k`, `s` and `é` find their non-ASCII cases, and `[\W_]` no longer finds `s`. In an ignore rule or glob a set
+such as `[!é]` and a `?` read bytes, as git does (`?.rs` no longer matches `é.rs`, `??.rs` does), `[[:alpha:]]` works, and a glob that does not parse is `INVALID_PARAMS`.
+Braces in a rule or glob stay plain, as before. A `[` that nothing closes is still plain text, where git's rule
+matches nothing.
+
+Checked against the old crates: 23,516 random patterns, each on 12 texts, both flags, differ only in the `-i`
+cases above; 16 queries over 3,306 files give the same counts, at 15% less user CPU and the same wall time.
 
 ## Benchmark
 

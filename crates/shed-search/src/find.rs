@@ -1,22 +1,24 @@
+use memchr::{memchr, memchr_iter};
+use shed_pattern::Finder;
 use shed_proto::{Found, Symbol};
 
-use crate::lang;
-use crate::needle::{Needle, count_byte, find_byte};
+use crate::{Error, lang};
 
 pub(crate) struct Word {
     text: String,
-    needle: Needle,
+    finder: Finder,
 }
 
-pub(crate) fn words(query: &str) -> Vec<Word> {
+pub(crate) fn words(query: &str) -> Result<Vec<Word>, Error> {
     let mut words: Vec<Word> = Vec::new();
     for text in query.split_whitespace().map(str::to_lowercase) {
         if !words.iter().any(|w| w.text == text) {
-            let needle = Needle::new(&text, true);
-            words.push(Word { text, needle });
+            let finder = Finder::new(std::slice::from_ref(&text), true)
+                .ok_or_else(|| Error::Query("a word is too long to find".into()))?;
+            words.push(Word { text, finder });
         }
     }
-    words
+    Ok(words)
 }
 
 const REASONS: [&str; 4] = ["name is", "name has", "path has", "lines:"];
@@ -47,7 +49,7 @@ pub(crate) fn rank(words: &[Word], rel: &str, hay: &[u8]) -> Option<Found> {
             let exact = dirs.split('/').any(|d| d == word);
             earn(6 + 6 * u32::from(exact), 2, word.to_owned());
         }
-        let lines = count_lines(&w.needle, hay);
+        let lines = count_lines(&w.finder, hay);
         if lines > 0 {
             let symbols = outlined.get_or_insert_with(|| {
                 lang::outline(lang, &String::from_utf8_lossy(hay))
@@ -106,12 +108,12 @@ fn symbol_points(symbols: &[(String, Symbol)], word: &str, named: &mut Vec<(bool
     points
 }
 
-fn count_lines(needle: &Needle, hay: &[u8]) -> usize {
+fn count_lines(finder: &Finder, hay: &[u8]) -> usize {
     let (mut lines, mut from) = (0, 0);
-    while let Some(at) = needle.find(hay, from) {
+    while let Some(at) = finder.find(hay, from) {
         lines += 1;
-        let rest = hay.get(at..).unwrap_or_default();
-        from = find_byte(rest, b'\n').map_or(hay.len(), |i| at + i + 1);
+        let rest = hay.get(at.start..).unwrap_or_default();
+        from = memchr(b'\n', rest).map_or(hay.len(), |i| at.start + i + 1);
     }
     lines
 }
@@ -120,7 +122,7 @@ fn count_total_lines(hay: &[u8]) -> usize {
     if hay.is_empty() {
         return 0;
     }
-    let nl = count_byte(hay, b'\n');
+    let nl = memchr_iter(b'\n', hay).count();
     nl + usize::from(hay.last() != Some(&b'\n'))
 }
 

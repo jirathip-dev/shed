@@ -111,7 +111,7 @@ pub struct OutlineResult {
 pub struct GrepParams {
     /// A folder or one file.
     pub root: PathBuf,
-    /// shed's pattern syntax, or plain text with `fixed`.
+    /// A pattern in the `regex` crate's syntax with ASCII `\d \w \s \b`, or plain text with `fixed`.
     pub pattern: String,
     /// The pattern is plain text.
     #[serde(default)]
@@ -128,7 +128,7 @@ pub struct GrepParams {
     /// Also dot files and dot folders, never `.git`.
     #[serde(default)]
     pub hidden: bool,
-    /// `*.rs` keeps, `!tests/` drops, in `.gitignore` syntax.
+    /// `*.rs` keeps, `!tests/` drops, in `.gitignore` syntax: a brace is plain, an empty one is skipped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub glob: Vec<String>,
     /// The machine it is on, over its held link.
@@ -202,7 +202,7 @@ pub struct FindParams {
     /// Also dot files and dot folders, never `.git`.
     #[serde(default)]
     pub hidden: bool,
-    /// `*.rs` keeps, `!tests/` drops, in `.gitignore` syntax.
+    /// `*.rs` keeps, `!tests/` drops, in `.gitignore` syntax: a brace is plain, an empty one is skipped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub glob: Vec<String>,
     /// The machine it is on, over its held link.

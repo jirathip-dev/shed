@@ -139,9 +139,9 @@ fn hides(rule: &str, name: &str) -> bool {
 }
 
 #[test]
-fn a_set_reads_a_non_ascii_name_by_character_where_git_reads_bytes() {
-    assert!(hides("caf[!é]", "cafü") && !hides("caf[!é]", "café"));
-    assert!(hides("[]é]x", "éx") && !hides("[]é]x", "üx"));
+fn a_set_reads_a_non_ascii_name_by_byte_as_git_does() {
+    assert!(!hides("caf[!é]", "cafü") && !hides("caf[!é]", "café"));
+    assert!(!hides("[]é]x", "éx") && !hides("[]é]x", "üx"));
 }
 
 #[test]
@@ -186,6 +186,53 @@ fn an_ignore_rule_hides_the_names_git_would() {
         ("é\\?", "é?", true),
         ("é\\*?", "é*b", true),
         ("é?", "é", false),
+        ("?.rs", "a.rs", true),
+        ("?.rs", "é.rs", false),
+        ("??.rs", "é.rs", true),
+        ("*.o", "a/b/c.o", true),
+        ("*.o", "c.oo", false),
+        ("/build", "build/x", true),
+        ("/build", "src/build/x", false),
+        ("build/", "src/build/x", true),
+        ("build/", "build", false),
+        ("doc/frotz", "doc/frotz/x", true),
+        ("doc/frotz", "a/doc/frotz/x", false),
+        ("**/foo", "a/b/foo", true),
+        ("**/foo", "foo", true),
+        ("abc/**", "abc/x/y", true),
+        ("abc/**", "abc", false),
+        ("a/**/b", "a/b", true),
+        ("a/**/b", "a/x/y/b", true),
+        ("a/**/**/**/b", "a/x/y/b", true),
+        ("a/**/**/**/b", "a/x/y/c", false),
+        ("\\#hash", "#hash", true),
+        ("# comment", "# comment", false),
+        ("\\!bang", "!bang", true),
+        ("x\\*", "x*", true),
+        ("x\\*", "xy", false),
+        ("foo   ", "foo", true),
+        ("foo\\ ", "foo ", true),
+        ("foo\\ ", "foo", false),
+        ("café", "a/café", true),
+        ("*.{js,map}", "a.js", false),
+        ("*.{js,map}", "a.{js,map}", true),
+        ("{a}", "a", false),
+        ("{a}", "{a}", true),
+        ("{{cookiecutter.x}}/", "{{cookiecutter.x}}/a", true),
+        ("foo{", "foo{", true),
+        ("*.tmp}", "x.tmp}", true),
+        ("foo\\{", "foo{", true),
+        ("\\\\{a}", "\\{a}", true),
+        ("[{]a", "{a", true),
+        ("[{]a", "\\a", false),
+        ("[!{]a", "{a", false),
+        ("[]{]a", "]a", true),
+        ("[]{]a", "{a", true),
+        ("[a-{]x", "bx", true),
+        ("[[:alpha:]{]x", "{x", true),
+        ("[[:alpha:]{]x", "\\x", false),
+        ("a\\/", "a/x", false),
+        ("a\\\\/", "a\\/x", true),
     ] {
         assert_eq!(hides(rule, name), hidden, "{rule} on {name}");
     }

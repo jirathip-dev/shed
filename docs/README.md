@@ -223,6 +223,7 @@ The design behind each larger change: an overview, its ADR and its shapes.
 - [ADR: cool the hot files by domain, not by layer](architecture/hotspots-by-domain/adr.md)
 - [ADR: a lane's order: the run reaches the lane as one typed value (#445)](architecture/lane-order/adr.md)
 - [ADR: scripts in a JavaScript subset, on shed's own machine, behind a guard (#192)](architecture/script/adr.md)
+- [Spike: scripts on an embedded engine (#857)](architecture/script/engine-spike.md)
 - [ADR: self-update from main's releases, and a serve handover that keeps the terminals (#161)](architecture/self-update-handover/adr.md)
 - [ADR: one shed client and one provider catalog, both shed's (#191)](architecture/shed-client/adr.md)
 - [ADR: skills are a leaf crate in shed; a repo's skills are `<repo>/.agents/skills/` at its root (#671)](architecture/skills/adr.md)

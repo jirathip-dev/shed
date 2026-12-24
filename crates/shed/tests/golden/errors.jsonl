@@ -7,7 +7,7 @@
 {"jsonrpc":"2.0","id":20,"method":"wait","params":{"name":"build"}}
 {"jsonrpc":"2.0","id":20,"error":{"code":-32602,"message":"INVALID_PARAMS: give until, output or children"}}
 {"jsonrpc":"2.0","id":21,"method":"wait","params":{"name":"build","output":"[a"}}
-{"jsonrpc":"2.0","id":21,"error":{"code":-32602,"message":"INVALID_PARAMS: bad pattern \"[a\": unclosed ["}}
+{"jsonrpc":"2.0","id":21,"error":{"code":-32602,"message":"INVALID_PARAMS: bad pattern \"[a\": unclosed character class"}}
 {"jsonrpc":"2.0","id":9,"method":"get","params":{"name":"nope"}}
 {"jsonrpc":"2.0","id":9,"error":{"code":-32002,"message":"NO_SUCH_TERMINAL: nope"}}
 {"jsonrpc":"2.0","id":10,"method":"rm","params":{"name":"build"}}

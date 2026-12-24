@@ -738,7 +738,7 @@
             "items": {
               "type": "string"
             },
-            "description": "`*.rs` keeps, `!tests/` drops, in `.gitignore` syntax."
+            "description": "`*.rs` keeps, `!tests/` drops, in `.gitignore` syntax: a brace is plain, an empty one is skipped."
           }
         },
         {
@@ -778,7 +778,7 @@
           "required": true,
           "schema": {
             "type": "string",
-            "description": "shed's pattern syntax, or plain text with `fixed`."
+            "description": "A pattern in the `regex` crate's syntax with ASCII `\\d \\w \\s \\b`, or plain text with `fixed`."
           }
         },
         {
@@ -834,7 +834,7 @@
             "items": {
               "type": "string"
             },
-            "description": "`*.rs` keeps, `!tests/` drops, in `.gitignore` syntax."
+            "description": "`*.rs` keeps, `!tests/` drops, in `.gitignore` syntax: a brace is plain, an empty one is skipped."
           }
         },
         {
@@ -4329,7 +4329,7 @@
               "string",
               "null"
             ],
-            "description": "A pattern (`.`, `[…]`, `\\d \\w \\s`, `( | )`, `* + ? {n,m}`, `\\b`, `^ $`) that ends the wait when a screen line matches."
+            "description": "A pattern in the `regex` crate's syntax (ASCII `\\d \\w \\s \\b`) that ends the wait when a screen line matches."
           }
         },
         {

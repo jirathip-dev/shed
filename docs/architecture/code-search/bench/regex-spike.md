@@ -1,8 +1,8 @@
 # Spike: shed-pattern on the regex crate (#857)
 
 A measured spike for #857 (replace shed's in-house engines with maintained crates), from the shrink run #834 on
-`d3d8439e`. It is a record, not a decision: the [ADR](../adr.md) rules out the `regex` crate (option C), and only the
-owner can reopen that.
+`d3d8439e`. It is a record: the owner has since approved the swap (ask q7192), and what was built
+is in the [ADR's amendment](../adr.md#amendment-maintained-crates-857).
 
 ## What was tried
 

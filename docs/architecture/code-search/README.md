@@ -6,7 +6,8 @@ Decision: shed gets its own code search in two small crates with no outside depe
 Slices: (1) the pattern crate, also behind wait-for-output, +380; (2) outlines and the outline method, +690; (3) the walk and grouped grep, +690; (4) find, +250. About +2,010 source lines in all.
 Open questions: (1) the script design (#192) moves the matcher into the API-types crate, this one gives it a crate of its own that the script crate may then use: own crate (recommended), or the API-types crate? (2) wait-for-output takes the new syntax too, so brackets and the bar in a caller's existing pattern become operators: accept (recommended), or keep the old syntax there? (3) One cap raise of 2,200 before slice 1, on top of whatever #192 gets (recommended), or one per slice? (4) Let the file-read method take a line range, +15 lines in slice 2, so a caller on another machine can read just the span a result names: add (recommended), or leave it out?
 
-The question, the options, the benchmark and the consequences: [adr.md](adr.md). Measured with
+Since #857 the matcher, the needle scan and the ignore rules are the `regex`, `memchr` and `ignore` crates:
+[the amendment](adr.md#amendment-maintained-crates-857). The question, the options, the benchmark and the consequences: [adr.md](adr.md). Measured with
 [bench/prototype.rs](bench/prototype.rs), a throwaway that is not product code (it indexes, unwraps and prints).
 
 ## How it reads
@@ -113,12 +114,16 @@ use shed_pattern::Pattern;
 ### The two crates
 
 ```rust
-// shed-pattern: std only
+// shed-pattern: regex and regex-syntax
 impl Pattern {
     pub fn new(re: &str) -> Result<Self, Error>;                  // wait --output
     pub fn with(re: &str, flags: Flags) -> Result<Self, Error>;   // Flags { ignore_case, word, fixed }
     pub fn is_match(&self, text: &str) -> bool;                   // one line; linear in its length
     pub fn needles(&self) -> &[String];   // every match holds one of these; empty when none is known
+}
+impl Finder {                             // fixed texts in raw bytes, any case with ignore_case
+    pub fn new(texts: &[String], ignore_case: bool) -> Option<Self>;
+    pub fn find(&self, hay: &[u8], from: usize) -> Option<Range<usize>>;
 }
 
 // shed-search: shed-pattern and shed-proto's types
@@ -138,7 +143,7 @@ document describe them like every other method (`just generate`).
 ```rust
 pub struct GrepParams {
     pub root: PathBuf,          // a folder or one file; relative to the server's folder, as exec's cwd
-    pub pattern: String,        // shed's pattern syntax; `fixed` takes it as plain text
+    pub pattern: String,        // the regex crate's syntax; `fixed` takes it as plain text
     pub fixed: bool,
     pub ignore_case: bool,
     pub word: bool,             // the match must start and end at a word boundary
@@ -216,7 +221,7 @@ constants in one `Limits`; the tests pass their own small ones.
 
 | the crate says | the socket answers |
 |---|---|
-| `Query`: a pattern or glob that does not parse, an empty pattern, no words | `INVALID_PARAMS: pattern "a(?=b)": only (?:…) groups; no lookaround, flags or names` |
+| `Query`: a pattern or glob that does not parse, an empty pattern, no words | `INVALID_PARAMS: bad pattern "a(?=b)": look-around, including look-ahead and look-behind, is not supported` |
 | `Limit` | `LIMIT: …` |
 | `Io`: the root is missing, or a file cannot be read | `IO: /srv/lanes/x: No such file or directory` |
 
@@ -234,11 +239,9 @@ shed (cli) ──► shed-server ──► shed-core
 
 | module | does | may call |
 |---|---|---|
-| `shed-pattern` | parse a pattern, compile it, match one line, name its needles | std |
-| `shed-search::walk` | list a tree in name order and read its files: hidden, symlinks, binary, the byte and file limits. The one file in the crate that names `std::fs` | `ignore` |
-| `shed-search::ignore` | `.gitignore` rules and globs | nothing |
-| `shed-search::needle` | fixed-text search over bytes (Horspool), any ASCII case | nothing |
-| `shed-search::matcher` | a query to the matched lines of one file | `needle`, `shed-pattern` |
+| `shed-pattern` | hold a pattern to shed's limits, match one line, name its needles and find them | `regex`, `regex-syntax` |
+| `shed-search::walk` | list a tree in name order and read its files: hidden, symlinks, binary, the byte and file limits. The one file in the crate that names `std::fs` | the `ignore` crate's `Gitignore` |
+| `shed-search::matcher` | a query to the matched lines of one file | `memchr`, `shed-pattern` |
 | `shed-search::lang` | `Lang::of(path)`, the shared range rule, one file per language under `lang/` | nothing |
 | `shed-search::{grep, find, outline}` | the three entry points | `walk`, `matcher`, `lang` |
 | `shed-search::text` | a result as plain text | the proto types |
@@ -290,22 +293,29 @@ scanner itself has two states per line, plain and skipped: inside a Markdown cod
 - Never `.git`. Names starting with `.` only with `hidden`. No symlink is followed, to a file or a folder.
   A file with a NUL byte in its first 8 KiB is binary and skipped.
 - The root is searched even when a rule above would ignore it.
-- `glob` uses the same syntax: with any plain glob a file must match one; a `!` glob drops files and prunes
-  folders.
+- `{` and `}` are plain characters, as in git: `*.{js,map}` does not hide `a.js`.
+- `glob` uses the same syntax, braces included: with any plain glob a file must match one; a `!` glob drops files
+  and prunes folders; an empty glob or a `#` comment is skipped.
 
 ## Patterns
 
-| | construct |
+The syntax is the [`regex` crate's](https://docs.rs/regex/latest/regex/#syntax), with two differences: `\d \w \s \b`
+are ASCII, and `.` matches a line end.
+
+| refused | at |
 |---|---|
-| as today | literals, `.`, `[a-z_]`, `[^…]`, `\d \w \s`, `\` escapes, `*`, `+`, `?`, `^` first, `$` last |
-| new | `( … )`, `(?: … )`, `a\|b`, a quantifier on a group, `{n}` `{n,}` `{n,m}` up to 1,000, `\b`, `\D \W \S`, `\n \t`, `\d` inside `[…]`, lazy `*?` `+?` `??` (same answer for a yes or no match) |
-| changed | `^` and `$` are anchors anywhere (they were plain characters except first and last); `(`, `)` and `\|` are operators (they were plain characters); `{` stays plain unless a count follows |
-| refused, by name | backreferences, lookaround, inline flags, named groups, a compiled pattern over 4,000 steps |
+| lookaround, backreferences | by `regex`, which names them |
+| a count | over 1,000 |
+| nested groups | over 100 |
+| any nested syntax | over 250 |
+| a pattern with its counts expanded | over 4,000 steps |
+| a compiled pattern | over 4 MiB |
+| its text | over 64 KiB |
+| its character classes, by the characters folded to read them | over 64 times all of Unicode: 64 `\p{…}`, say |
 
 A query is a pattern unless `fixed`. Its needles are the fixed text every match must hold: the longest run
-of plain characters, or one per branch of a top-level alternation. The file is scanned for the needles as
-bytes and the engine runs only on the lines that hold one; a pattern with no needle runs on every line. A
-pattern that is only plain characters never reaches the engine.
+of plain characters, or one per branch of an alternation. The file is scanned for the needles as
+bytes and the pattern runs only on the lines that hold one; a pattern with no needle runs on every line.
 
 ## Outlines
 
