@@ -1,37 +1,26 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
 use shed_accounts::keys::Keys;
-use shed_proto::flow::key::{self as table, Action, Fact, State};
-use shed_proto::flow::{Flow, FlowName, FlowReport, Life};
+use shed_proto::flow::key::{self as table, Fact, State};
+use shed_proto::flow::{FlowName, FlowReport, Life};
 use shed_proto::{ErrorCode, Event, EventKind, Method, ProxyKey, RpcError, TerminalInfo};
 
-use super::{Driven, driven};
+use super::{Driven, Fold, placed};
 use crate::links::Links;
 use crate::{Shared, lock};
 
-struct Held {
-    report: Arc<Mutex<FlowReport>>,
-    keys: Mutex<BTreeMap<String, Arc<Driven<table::Key>>>>,
-    flying: Mutex<BTreeSet<String>>,
-    owed: Mutex<Vec<String>>,
+#[derive(Default)]
+struct Flying(Mutex<BTreeSet<String>>);
+
+pub(super) fn held() -> Arc<Fold<table::Key>> {
+    shed_core::host::own()
 }
 
-impl Default for Held {
-    fn default() -> Self {
-        Self {
-            report: driven::<table::Key>(),
-            keys: Mutex::default(),
-            flying: Mutex::default(),
-            owed: Mutex::default(),
-        }
-    }
-}
-
-fn held() -> Arc<Held> {
+fn flying() -> Arc<Flying> {
     shed_core::host::own()
 }
 
@@ -40,34 +29,23 @@ fn is_live(k: &ProxyKey) -> bool {
 }
 
 fn tracker(k: &ProxyKey) -> Arc<Driven<table::Key>> {
-    let resume = || {
-        let flow = k.flow.clone().unwrap_or_else(|| Flow {
-            state: State::Ended,
-            since: k.created,
-            row: String::new(),
-            stuck: None,
-        });
-        Arc::new(Driven::resume(&held().report, &flow))
-    };
-    Arc::clone(
-        lock(&held().keys)
-            .entry(k.id.clone())
-            .or_insert_with(resume),
-    )
+    held().subject(&k.id, || {
+        k.flow
+            .clone()
+            .unwrap_or_else(|| placed(State::Ended, k.created))
+    })
 }
 
 fn step(keys: &Keys, k: &ProxyKey, fact: Fact, terminal: Option<&str>) {
     let driven = tracker(k);
-    if let Some(Action::Find) = driven.on(fact, shed_core::clock::unix_now()) {
-        lock(&held().owed).push(k.id.clone());
-    }
+    held().on(&k.id, &driven, fact, shed_core::clock::unix_now());
     save(keys, &k.id, &driven, terminal);
 }
 
 fn save(keys: &Keys, id: &str, driven: &Driven<table::Key>, terminal: Option<&str>) {
     let flow = driven.kept();
     if flow.state == State::Ended {
-        lock(&held().keys).remove(id);
+        lock(&held().held).remove(id);
     }
     keys.flowed(id, &flow, terminal);
 }
@@ -77,7 +55,7 @@ fn on(k: &ProxyKey, machine: &str) -> bool {
         && k.terminal
             .split_once('/')
             .is_some_and(|(m, _)| m == machine)
-        && !lock(&held().flying).contains(&k.id)
+        && !lock(&flying().0).contains(&k.id)
 }
 
 pub(crate) fn issue(
@@ -88,13 +66,13 @@ pub(crate) fn issue(
 ) -> Result<(String, ProxyKey), RpcError> {
     let terminal = format!("{machine}/{name}");
     let (secret, key) = Keys::beside(state).mint((&terminal, run), who, auto)?;
-    lock(&held().flying).insert(key.id.clone());
+    lock(&flying().0).insert(key.id.clone());
     tracker(&key);
     Ok((secret, key))
 }
 
 pub(crate) fn answered(state: &Path, key: &ProxyKey, answer: &Result<Value, RpcError>) {
-    lock(&held().flying).remove(&key.id);
+    lock(&flying().0).remove(&key.id);
     let lost = [ErrorCode::NoLink, ErrorCode::Version].map(ErrorCode::code);
     let (fact, terminal) = match answer {
         Ok(info) => (Fact::Started, info.get("name").and_then(Value::as_str)),
@@ -168,24 +146,13 @@ pub(crate) fn moved(state: &Path, e: &Event) {
 }
 
 pub(crate) fn tick(state: &Path, now: u64) {
-    let all: Vec<_> = (lock(&held().keys).iter())
-        .map(|(id, d)| (id.clone(), Arc::clone(d)))
-        .collect();
-    for (id, driven) in all {
-        let Some(step) = driven.ticked(now) else {
-            continue;
-        };
-        if step.stuck.is_some() {
-            save(&Keys::beside(state), &id, &driven, None);
-        }
-        if let Some(Action::Find) = step.run {
-            lock(&held().owed).push(id);
-        }
-    }
+    held().tick(now, |id, driven| {
+        save(&Keys::beside(state), id, driven, None);
+    });
 }
 
 pub(crate) async fn act(registry: &Shared, links: &Links) {
-    let owed = std::mem::take(&mut *lock(&held().owed));
+    let owed: BTreeSet<String> = held().owed().into_iter().map(|(id, _)| id).collect();
     if owed.is_empty() {
         return;
     }
@@ -213,19 +180,11 @@ pub(crate) async fn act(registry: &Shared, links: &Links) {
 }
 
 pub(crate) fn resume(kept: &FlowReport, state: &Path) {
-    *lock(&held().report) = kept.clone();
+    held().resume(kept);
     for k in Keys::beside(state).ls() {
         if is_live(&k) {
             tracker(&k);
         }
-    }
-}
-
-pub(crate) fn report() -> FlowReport {
-    let subjects = u64::try_from(lock(&held().keys).len()).unwrap_or(u64::MAX);
-    FlowReport {
-        subjects,
-        ..lock(&held().report).clone()
     }
 }
 

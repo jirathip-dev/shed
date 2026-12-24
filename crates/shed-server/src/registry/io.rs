@@ -2,7 +2,7 @@ use super::read::{last_lines, read_screen};
 use super::{Registry, internal, load::history, run::size};
 use crate::input::{DRAFT_WAIT, Input};
 use crate::lane::sessions;
-use shed_core::{Report, STATES, Size};
+use shed_core::{Report, STATES, Size, Terminal};
 use shed_proto::{
     ErrorCode, KeysParams, Logged, ReadParams, ReadResult, Reported, ResizeParams, RpcError,
     SendParams, StateParams, TerminalInfo,
@@ -10,7 +10,7 @@ use shed_proto::{
 use std::fs;
 use std::sync::Arc;
 
-pub(super) fn to_reported(r: Report) -> Reported {
+fn to_reported(r: Report) -> Reported {
     Reported {
         state: r.state,
         note: r.note,
@@ -23,6 +23,11 @@ pub(super) fn to_reported(r: Report) -> Reported {
         title: r.title,
         msg: r.msg,
     }
+}
+
+pub(super) fn told(term: &Terminal) -> (Option<Reported>, Vec<Reported>) {
+    let records = term.records().into_iter().map(to_reported).collect();
+    (term.report().map(to_reported), records)
 }
 
 fn acp_frames(text: String) -> Result<String, RpcError> {

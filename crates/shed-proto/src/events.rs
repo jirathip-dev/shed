@@ -29,7 +29,7 @@ pub struct EventsParams {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Event {
     /// Counts up from 1 for every event the server emits, so a reconnecting client can ask for what it
-    /// missed with `since`.
+    /// missed with `since`; a restarted server goes on past the last count it saved.
     pub seq: u64,
     /// The terminal's name.
     pub name: String,

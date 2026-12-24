@@ -11,5 +11,5 @@ crates/shed-server/src/drivers/acp/tests/mod.rs: time::sleep( #3
 crates/shed-server/src/drivers/acp/tests/mod.rs: time::sleep( #4
 crates/shed-server/src/input.rs: time::sleep( #1
 crates/shed-server/src/input.rs: time::sleep( #2
-crates/shed-server/src/registry/save.rs: time::sleep( #1
-crates/shed-server/src/registry/save.rs: time::sleep( #2
+crates/shed-server/src/registry/log/save.rs: time::sleep( #1
+crates/shed-server/src/registry/log/save.rs: time::sleep( #2

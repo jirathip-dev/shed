@@ -1,5 +1,6 @@
-use super::{Entry, Registry, not_found};
+use super::{Change, Entry};
 use crate::lane::sessions;
+use crate::registry::{Registry, not_found};
 use shed_accounts::store::DEFAULT;
 use shed_proto::flow::terminal::Fact;
 use shed_proto::{AcpSession, AcpUsage, EmitParams, ErrorCode, EventKind, Phase, RpcError, Usage};
@@ -16,7 +17,6 @@ impl Registry {
             .get_mut(&p.name)
             .ok_or_else(|| not_found(&p.name))?;
         let named = entry.unstamped && matches!(p.kind, EventKind::Session(_));
-        let noted = note(entry, &mut p, shed_core::clock::now());
         let ready = !p.replay
             && matches!(
                 p.kind,
@@ -25,17 +25,14 @@ impl Registry {
                     ..
                 }
             );
-        self.events.emit_as(&entry.info, p.kind, p.replay);
+        let after = self.log.append(entry, Change::Emit(p.kind, p.replay));
         if ready {
             self.fact(&p.name, Fact::Ready)?;
         }
         if named {
             self.stamp_session(&p.name, sessions::BRIEF);
         }
-        if noted.save {
-            self.save();
-        }
-        Ok(noted.after)
+        Ok(after)
     }
 
     #[cfg(test)]
@@ -47,11 +44,7 @@ impl Registry {
     }
 }
 
-#[derive(Default)]
-struct Noted {
-    save: bool,
-    after: Option<After>,
-}
+pub(super) type Noted = (bool, Option<After>);
 
 pub(crate) enum After {
     Timed {
@@ -132,23 +125,22 @@ fn ms(since: Instant, now: Instant) -> u64 {
     u64::try_from(took).unwrap_or(u64::MAX)
 }
 
-fn note(entry: &mut Entry, p: &mut EmitParams, now: Instant) -> Noted {
-    let replay = p.replay;
-    match &mut p.kind {
+pub(super) fn note(entry: &mut Entry, kind: &mut EventKind, replay: bool, now: Instant) -> Noted {
+    match kind {
         EventKind::Turn { agent, .. } => turn(entry, std::mem::take(agent), replay, now),
         EventKind::Session(s) => session(entry, s, replay, now),
         EventKind::Reply { .. } if !replay => reply(entry),
         EventKind::Account { account: to, .. } if !replay => account(entry, to),
         EventKind::Mode { mode } => {
-            let session = entry.info.session.get_or_insert_default();
+            let session = entry.held.info.session.get_or_insert_default();
             let save = session.mode.as_ref() != Some(mode);
             session.mode = Some(mode.clone());
-            Noted { save, after: None }
+            (save, None)
         }
         EventKind::Usage(u) => usage(entry, u, replay),
         EventKind::Quota(u) => quota(entry, u, replay),
         EventKind::Text { .. } if !replay => text(entry, now),
-        _ => Noted::default(),
+        _ => (false, None),
     }
 }
 
@@ -157,11 +149,11 @@ fn turn(entry: &mut Entry, agent: Vec<i32>, replay: bool, now: Instant) -> Noted
         entry.agent = Some(agent.into_iter().collect());
         entry.prompted = entry.prompted.or(Some(now));
     }
-    Noted::default()
+    (false, None)
 }
 
 fn session(entry: &mut Entry, s: &AcpSession, replay: bool, now: Instant) -> Noted {
-    let old = entry.info.session.clone().unwrap_or_default();
+    let old = entry.held.info.session.clone().unwrap_or_default();
     let ready = (!replay).then_some(entry.started).flatten();
     let new = AcpSession {
         turn_ended: old.turn_ended,
@@ -169,38 +161,34 @@ fn session(entry: &mut Entry, s: &AcpSession, replay: bool, now: Instant) -> Not
         first_token_ms: old.first_token_ms,
         ..s.clone()
     };
-    let save = (entry.info.session)
+    let save = (entry.held.info.session)
         .replace(new.clone())
         .is_none_or(|old| old != new);
     let reported = (s.driver == "acp" && !s.models.is_empty() && !replay).then_some(());
-    let after = (entry.info.acp.clone()).zip(reported).map(|(acp, ())| {
-        let account = (entry.info.account.clone()).unwrap_or_else(|| DEFAULT.to_owned());
-        After::Models {
-            on: (acp, account),
-            models: s.models.clone(),
-        }
-    });
-    Noted { save, after }
+    let after = (entry.held.info.acp.clone())
+        .zip(reported)
+        .map(|(acp, ())| {
+            let account = (entry.held.info.account.clone()).unwrap_or_else(|| DEFAULT.to_owned());
+            After::Models {
+                on: (acp, account),
+                models: s.models.clone(),
+            }
+        });
+    (save, after)
 }
 
 fn reply(entry: &mut Entry) -> Noted {
-    entry.info.session.get_or_insert_default().turn_ended = Some(shed_core::clock::unix_now());
-    Noted {
-        save: true,
-        after: None,
-    }
+    entry.held.info.session.get_or_insert_default().turn_ended = Some(shed_core::clock::unix_now());
+    (true, None)
 }
 
 fn account(entry: &mut Entry, account: &str) -> Noted {
-    entry.info.account = Some(account.to_owned());
-    Noted {
-        save: true,
-        after: None,
-    }
+    entry.held.info.account = Some(account.to_owned());
+    (true, None)
 }
 
 fn usage(entry: &mut Entry, u: &AcpUsage, replay: bool) -> Noted {
-    let info = &mut entry.info;
+    let info = &mut entry.held.info;
     let was = info
         .session
         .get_or_insert_default()
@@ -214,14 +202,11 @@ fn usage(entry: &mut Entry, u: &AcpUsage, replay: bool) -> Noted {
             was: was.map(Box::new),
             now: Box::new(u.clone()),
         });
-    Noted {
-        save: !replay,
-        after,
-    }
+    (!replay, after)
 }
 
 fn quota(entry: &Entry, u: &Usage, replay: bool) -> Noted {
-    let info = &entry.info;
+    let info = &entry.held.info;
     let after = (info.acp.clone()).filter(|_| !replay).map(|acp| {
         let account = (info.account.clone()).unwrap_or_else(|| DEFAULT.to_owned());
         After::Quota {
@@ -229,27 +214,24 @@ fn quota(entry: &Entry, u: &Usage, replay: bool) -> Noted {
             usage: u.clone(),
         }
     });
-    Noted { save: false, after }
+    (false, after)
 }
 
 fn text(entry: &mut Entry, now: Instant) -> Noted {
-    let session = entry.info.session.get_or_insert_default();
+    let session = entry.held.info.session.get_or_insert_default();
     if session.first_token_ms.is_some() {
-        return Noted::default();
+        return (false, None);
     }
     let first = entry.prompted.map(|since| ms(since, now));
     session.first_token_ms = first;
-    let after = (entry.info.acp.clone())
+    let after = (entry.held.info.acp.clone())
         .zip(session.ready_ms.zip(first))
         .map(|(agent, (ready_ms, first_token_ms))| After::Timed {
             agent,
             ready_ms,
             first_token_ms,
         });
-    Noted {
-        save: first.is_some(),
-        after,
-    }
+    (first.is_some(), after)
 }
 
 #[cfg(test)]
@@ -297,7 +279,7 @@ mod tests {
         let lane = format!("lane-{name}");
         let term = sleeper(reg, &lane);
         let entry = reg.entries.get_mut(&lane).unwrap();
-        (entry.info.acp, entry.info.account) = (Some("key".into()), Some(name.into()));
+        (entry.held.info.acp, entry.held.info.account) = (Some("key".into()), Some(name.into()));
         term
     }
 
@@ -454,7 +436,7 @@ mod tests {
         reg.stamp_late();
         assert_eq!(sessions::read(&reg.path, "s"), Some(record));
         let path = reg.path.clone();
-        crate::registry::save::write_state(&path, &reg.state_file()).unwrap();
+        crate::registry::log::write_state(&path, &reg.state_file()).unwrap();
         drop(reg);
         let reg = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
         let reg = Arc::new(std::sync::Mutex::new(reg));
@@ -473,7 +455,7 @@ mod tests {
         let (mut reg, store) = registry("models-kept", PRICED);
         let lane = account(&mut reg, &store, "a");
         let bare = sleeper(&mut reg, "bare");
-        reg.entries.get_mut("bare").unwrap().info.acp = Some("key".into());
+        reg.entries.get_mut("bare").unwrap().held.info.acp = Some("key".into());
         let rows = |reg: &Registry| {
             let now = shed_core::clock::unix_ms();
             crate::models::ls(&reg.path, &ModelsParams::default(), now)
@@ -548,7 +530,8 @@ mod tests {
         store.add(provider, &add).unwrap();
         let lane = sleeper(&mut reg, "lane-work");
         let entry = reg.entries.get_mut("lane-work").unwrap();
-        (entry.info.acp, entry.info.account) = (Some("plan-acp".into()), Some("work".into()));
+        (entry.held.info.acp, entry.held.info.account) =
+            (Some("plan-acp".into()), Some("work".into()));
         let emit_usage = |reg: &mut Registry, used: u64, total: Option<Tokens>| {
             reg.emit(EmitParams {
                 name: "lane-work".into(),

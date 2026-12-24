@@ -8235,7 +8235,7 @@
             "type": "integer",
             "format": "uint64",
             "minimum": 0,
-            "description": "Counts up from 1 for every event the server emits, so a reconnecting client can ask for what it\nmissed with `since`."
+            "description": "Counts up from 1 for every event the server emits, so a reconnecting client can ask for what it\nmissed with `since`; a restarted server goes on past the last count it saved."
           },
           "name": {
             "type": "string",

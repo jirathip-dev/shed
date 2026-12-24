@@ -78,7 +78,11 @@ ACP terminals (`run --acp`) keep running while the server is down and are taken 
 listed as `exited` with no exit status while shed ends what they left running, then `gone`. `shed hello` exits 1 when the running server is another build.
 
 The file is written compactly at most every 500 ms, so a killed server loses at most the last half second;
-it is written at once on a normal stop, and before `run`, `kill` and `rm` answer. A terminal that is `gone`
+it is written at once on a normal stop, and before `run`, `kill` and `rm` answer. It is a snapshot of the event
+log: the terminals as every change so far left them, and the log's `seq`. After a restart the log goes on 4,096 past
+that `seq`, so a client that asks for events `since` its last one gets a `reset` and then every event of the new
+server; a server killed with more events than that since its last save sends no `reset`. A handover goes on from the exact
+`seq`. A version 1 file is read once and rewritten, and the release before reads the new one. A terminal that is `gone`
 (nothing of it runs) is dropped from the list with its log `$SHED_PRUNE_AFTER` seconds (default a day) after it went.
 
 ## Crash log and `/status` heartbeat

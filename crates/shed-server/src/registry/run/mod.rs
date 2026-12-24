@@ -7,7 +7,7 @@ mod sandbox;
 mod spawn;
 pub(crate) mod tools;
 
-use super::{Entry, Registry, warm::recipe};
+use super::{Change, Entry, Registry, log::Held, warm::recipe};
 use crate::drivers::launch;
 use shed_proto::{RpcError, RunParams, SOURCE, TerminalInfo};
 pub(super) use spawn::{size, spawn};
@@ -92,15 +92,12 @@ impl Registry {
         let mem_max_mb = p.mem_max_mb.or_else(crate::config::mem_max);
         let term = spawn::start(&p, &name, &history, &env, order.as_ref(), mem_max_mb)?;
         let flags = (redacted, auto, sandboxed);
-        let info = info::running(p, (name, id), term.pid(), mem_max_mb, flags, source);
-        self.started(info.clone(), term, flow);
-        if let Some(entry) = self.entries.get_mut(&info.name) {
-            entry.tools = tools;
+        let info = info::running(p, (name.clone(), id), flow, mem_max_mb, flags, source);
+        self.started(Held::new(info, tools), term);
+        if let (Some(entry), Some(cleared)) = (self.entries.get_mut(&name), env.cleared) {
+            self.log.append(entry, Change::Emit(cleared, false));
         }
-        if let Some(cleared) = env.cleared {
-            self.events.emit(&info, cleared);
-        }
-        let info = self.get(&info.name)?;
+        let info = self.get(&name)?;
         Ok(self.saved(info))
     }
 }

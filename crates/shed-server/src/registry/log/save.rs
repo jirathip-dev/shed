@@ -1,61 +1,65 @@
-use super::{Entry, Registry, handover::Handed};
+use super::Entry;
+use crate::registry::{Registry, handover::Handed};
 use serde::{Deserialize, Serialize};
 use shed_proto::TerminalInfo;
 use std::cell::Cell;
 use std::fs;
 use std::io::{self, Write};
+use std::mem::take;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
 
-pub(super) const FILE_VERSION: u32 = 1;
+const FILE_VERSION: u32 = 2;
 
-pub(super) const SAVE_EVERY: Duration = Duration::from_millis(500);
+const SAVE_EVERY: Duration = Duration::from_millis(500);
 
-#[derive(Serialize, Deserialize)]
-pub(super) struct StateFile {
-    pub(super) version: u32,
-    pub(super) terminals: Vec<Saved>,
+#[derive(Default, Serialize, Deserialize)]
+pub(in crate::registry) struct StateFile {
+    pub(in crate::registry) version: u32,
+    #[serde(default)]
+    pub(in crate::registry) seq: u64,
+    pub(in crate::registry) terminals: Vec<Held>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) handover: Option<Handed>,
+    pub(in crate::registry) handover: Option<Handed>,
 }
 
-#[derive(Serialize, Deserialize)]
-pub(super) struct Saved {
+#[derive(Clone, Serialize, Deserialize)]
+pub(in crate::registry) struct Held {
     #[serde(flatten)]
-    pub(super) info: TerminalInfo,
+    pub(in crate::registry) info: TerminalInfo,
     #[serde(default, skip_serializing)]
-    pub(super) state: Option<String>,
+    pub(in crate::registry) state: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) leader: Option<i32>,
+    pub(in crate::registry) leader: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) recipe: Option<String>,
+    pub(in crate::registry) recipe: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) was: Option<String>,
+    pub(in crate::registry) was: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) notes: Vec<String>,
+    pub(in crate::registry) notes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) speaks: Option<u32>,
+    pub(in crate::registry) speaks: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) tools: Option<shed_proto::Tools>,
+    pub(in crate::registry) tools: Option<shed_proto::Tools>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) unstamped: bool,
+    pub(in crate::registry) unstamped: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct Saver {
-    pub(super) dirty: Arc<Notify>,
-    pub(super) urgent: Arc<Notify>,
-    pub(super) changes: u64,
-    pub(super) wanted: u64,
-    pub(super) closing: bool,
-    pub(super) written: tokio::sync::watch::Sender<u64>,
+    dirty: Arc<Notify>,
+    urgent: Arc<Notify>,
+    changes: u64,
+    wanted: u64,
+    closing: bool,
+    written: tokio::sync::watch::Sender<u64>,
 }
 
 impl Saver {
-    fn changed(&mut self, urgent: bool) {
+    pub(in crate::registry) fn changed(&mut self, urgent: bool) {
         self.changes += 1;
         self.dirty.notify_one();
         if urgent {
@@ -91,27 +95,24 @@ pub(crate) async fn answering<T>(request: impl Future<Output = T>) -> (T, u64) {
 
 pub(crate) async fn keep_saved(registry: Arc<Mutex<Registry>>) {
     let (dirty, urgent) = {
-        let saver = &crate::lock(&registry).saver;
+        let saver = &crate::lock(&registry).log.saver;
         (Arc::clone(&saver.dirty), Arc::clone(&saver.urgent))
     };
     loop {
         dirty.notified().await;
         let (path, file, generation, closing) = {
-            let reg = crate::lock(&registry);
-            let saver = &reg.saver;
-            if saver.changes == *saver.written.borrow() && !saver.closing {
+            let mut reg = crate::lock(&registry);
+            let saver = &reg.log.saver;
+            let (changes, closing) = (saver.changes, saver.closing);
+            if changes == *saver.written.borrow() && !closing {
                 continue;
             }
-            (
-                reg.path.clone(),
-                reg.state_file(),
-                saver.changes,
-                saver.closing,
-            )
+            (reg.path.clone(), reg.state_file(), changes, closing)
         };
         let write = move || write_state(&path, &file).ok();
         tokio::task::spawn_blocking(write).await.ok();
         crate::lock(&registry)
+            .log
             .saver
             .written
             .send_replace(generation);
@@ -125,7 +126,7 @@ pub(crate) async fn keep_saved(registry: Arc<Mutex<Registry>>) {
     }
 }
 
-pub(super) fn write_state(path: &Path, file: &StateFile) -> io::Result<()> {
+pub(in crate::registry) fn write_state(path: &Path, file: &StateFile) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::DirBuilder::new()
             .recursive(true)
@@ -148,76 +149,42 @@ pub(super) fn write_state(path: &Path, file: &StateFile) -> io::Result<()> {
 }
 
 impl Entry {
-    fn saved(&self) -> Saved {
-        let info = TerminalInfo {
-            session: self.info.session.as_ref().map(|s| shed_proto::AcpSession {
-                id: s.id.clone(),
-                driver: s.driver.clone(),
-                model: s.model.clone(),
-                models: Vec::new(),
-                mode: s.mode.clone(),
-                modes: s.modes.clone(),
-                effort: s.effort.clone(),
-                effort_live: s.effort_live,
-                policy: s.policy,
-                policy_live: s.policy_live,
-                mcp_servers: s.mcp_servers.clone(),
-                commands: Vec::new(),
-                usage: s.usage.clone(),
-                turn_ended: s.turn_ended,
-                cache_lifetime: s.cache_lifetime,
-                cache_likely: s.cache_likely.clone(),
-                ready_ms: s.ready_ms,
-                first_token_ms: s.first_token_ms,
-                stats: s.stats,
-                capabilities: s.capabilities,
-            }),
-            flow: self.flow.kept(),
-            ..self.info.clone()
-        };
-        Saved {
-            info,
-            state: None,
-            leader: self.leader,
-            recipe: self.recipe.clone(),
-            was: self.was.clone(),
-            notes: self.notes.clone(),
-            speaks: self.speaks,
-            tools: self.tools.clone(),
-            unstamped: self.unstamped,
+    fn snapshot(&mut self) -> Held {
+        let session = self.held.info.session.as_mut();
+        let offers = session.map(|s| (take(&mut s.models), take(&mut s.commands)));
+        let held = self.held.clone();
+        if let (Some(s), Some(offers)) = (&mut self.held.info.session, offers) {
+            (s.models, s.commands) = offers;
         }
+        held
     }
 }
 
 impl Registry {
-    pub(super) fn state_file(&self) -> StateFile {
+    pub(in crate::registry) fn state_file(&mut self) -> StateFile {
         StateFile {
             version: FILE_VERSION,
-            terminals: self.entries.values().map(Entry::saved).collect(),
+            seq: self.log.events.seq(),
+            terminals: self.entries.values_mut().map(Entry::snapshot).collect(),
             handover: self.handed.clone(),
         }
     }
 
-    pub(super) fn save(&mut self) {
-        self.saver.changed(false);
-    }
-
     pub(crate) fn saved<T>(&mut self, value: T) -> T {
-        self.saver.changed(true);
+        self.log.saver.changed(true);
         value
     }
 
     pub(crate) fn close(&mut self) -> impl Future<Output = ()> + Send + use<> {
-        self.saver.closing = true;
-        self.saver.changed(true);
-        self.saver.flushed()
+        self.log.saver.closing = true;
+        self.log.saver.changed(true);
+        self.log.saver.flushed()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::save::SAVE_EVERY;
     use crate::registry::tests::{dir, saved, sleeper};
     use crate::registry::*;
 
@@ -237,7 +204,7 @@ mod tests {
         ));
         tokio::spawn(keep_saved(Arc::clone(&registry)));
         let term = sleeper(&mut crate::lock(&registry), "busy");
-        let flushed = crate::lock(&registry).saver.flushed();
+        let flushed = crate::lock(&registry).log.saver.flushed();
         flushed.await;
         let stamp = || {
             let meta = fs::metadata(&path).unwrap();

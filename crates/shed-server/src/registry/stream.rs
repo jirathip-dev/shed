@@ -36,7 +36,7 @@ async fn pump(out: &mut OwnedWriteHalf, mut bytes: Vec<u8>, mut rx: Receiver<Arc
 
 impl Registry {
     pub(crate) fn subscribe(&mut self, p: EventsParams, own: bool) -> Stream {
-        let mut events = self.events.subscribe(p);
+        let mut events = self.log.events.subscribe(p);
         events.own = own;
         Stream::Events(events)
     }

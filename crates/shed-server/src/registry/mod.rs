@@ -1,20 +1,14 @@
-use crate::events::Events;
-use crate::flows::Driven;
-use crate::input::Draft;
 use crate::stats::Stats;
 use shed_core::Terminal;
 use shed_proto::flow::FlowReport;
 use shed_proto::flow::terminal::{Action, Terminal as Table};
-use shed_proto::{
-    ErrorCode, EventKind, LsParams, PROTOCOL, Resources, RpcError, SOURCE, TerminalInfo,
-};
-use std::collections::{BTreeMap, BTreeSet};
+use shed_proto::{ErrorCode, LsParams, RpcError, SOURCE, TerminalInfo};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod acp;
-mod emit;
 mod exit;
 mod family;
 mod guard;
@@ -22,53 +16,28 @@ mod handover;
 mod io;
 mod life;
 mod load;
+mod log;
 pub(crate) mod procs;
 mod read;
 pub(crate) mod run;
-mod save;
 mod stream;
 mod warm;
 
 use crate::lane::sessions;
-use guard::Guard;
 use handover::Handed;
 use load::history;
-use save::Saver;
-pub(crate) use save::{answering, keep_saved};
+use log::{Change, Entry, Log};
+pub(crate) use log::{answering, keep_saved};
 pub(crate) use stream::Stream;
 
 pub(crate) const GRACE: Duration = Duration::from_secs(2);
-
-struct Entry {
-    info: TerminalInfo,
-    term: Option<Arc<Terminal>>,
-    draft: Arc<Draft>,
-    flow: Driven<Table>,
-    leader: Option<i32>,
-    killing: bool,
-    resources: Option<Resources>,
-    emitted: Option<Resources>,
-    agent: Option<BTreeSet<i32>>,
-    sampled: (Instant, Duration),
-    notes: Vec<String>,
-    started: Option<Instant>,
-    prompted: Option<Instant>,
-    recipe: Option<String>,
-    was: Option<String>,
-    speaks: Option<u32>,
-    guard: Guard,
-    seen_changes: Option<u64>,
-    tools: Option<shed_proto::Tools>,
-    unstamped: bool,
-}
 
 pub(crate) struct Registry {
     entries: BTreeMap<String, Entry>,
     pub(crate) path: PathBuf,
     pub(crate) providers: PathBuf,
     socket: PathBuf,
-    pub(crate) saver: Saver,
-    pub(crate) events: Events,
+    pub(crate) log: Log,
     pub(crate) stats: Stats,
     handed: Option<Handed>,
     pub(crate) control: Option<Arc<crate::handover::Control>>,
@@ -87,8 +56,7 @@ impl Registry {
             path: path.to_owned(),
             providers: path.with_file_name("providers"),
             socket: socket.to_owned(),
-            saver: Saver::default(),
-            events: Events::default(),
+            log: Log::default(),
             stats: Stats::load(&path.with_file_name("stats.json")),
             handed: None,
             control: None,
@@ -111,31 +79,6 @@ fn internal(e: impl std::fmt::Display) -> RpcError {
 }
 
 impl Entry {
-    fn new(info: TerminalInfo, term: Option<Arc<Terminal>>, flow: Driven<Table>) -> Self {
-        Self {
-            leader: term.as_ref().map(|t| t.pid()),
-            term,
-            draft: Arc::default(),
-            flow,
-            killing: false,
-            resources: None,
-            emitted: None,
-            agent: None,
-            sampled: (shed_core::clock::now(), Duration::ZERO),
-            notes: Vec::new(),
-            started: None,
-            prompted: None,
-            recipe: None,
-            was: None,
-            speaks: info.acp.is_some().then_some(PROTOCOL),
-            guard: Guard::default(),
-            seen_changes: None,
-            tools: None,
-            unstamped: false,
-            info,
-        }
-    }
-
     fn session_id(&self) -> Option<&str> {
         let id = self.info.session.as_ref().map(|s| s.id.as_str());
         id.filter(|id| !id.is_empty())
@@ -247,9 +190,8 @@ impl Registry {
             };
         }
         let entry = self.entries.get_mut(name).ok_or_else(|| not_found(name))?;
-        entry.info.labels = labels;
+        self.log.append(entry, Change::Labels(labels));
         let info = entry.view();
-        self.events.emit(&entry.info, EventKind::Labels);
         self.stamp_session(name, sessions::BRIEF);
         Ok(self.saved(info))
     }
@@ -261,7 +203,8 @@ impl Registry {
         };
         let (info, known) = (&entry.info, entry.session_id());
         let on = (&info.labels, info.source.as_deref());
-        entry.unstamped = known.is_none_or(|id| !sessions::stamp(&self.path, id, on, within));
+        let late = known.is_none_or(|id| !sessions::stamp(&self.path, id, on, within));
+        self.log.append(entry, Change::Unstamped(late));
     }
 
     pub(crate) fn stamp_late(&mut self) {
@@ -270,9 +213,6 @@ impl Registry {
         let due: Vec<String> = due.map(|e| e.info.name.clone()).collect();
         for name in due {
             self.stamp_session(&name, Duration::ZERO);
-            if self.entry(&name).is_ok_and(|e| !e.unstamped) {
-                self.save();
-            }
         }
     }
 }

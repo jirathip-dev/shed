@@ -1,3 +1,5 @@
+use std::io::Read as _;
+
 use serde_json::{Value, json};
 
 use super::{Conn, hello, ours};
@@ -79,6 +81,41 @@ fn events_stream_in_seq_order_filter_by_label_and_replay_since() {
     );
     assert_eq!(next[0][1], "c");
     assert!(next[0][2].as_u64() > Some(ours[3]));
+}
+
+#[test]
+fn a_client_back_after_a_restart_gets_a_reset_then_what_the_new_server_did() {
+    let dir = temp_dir("events-restart");
+    let mut server = Server::start(&dir);
+    let mut c = Conn::open(&dir);
+    c.result("hello", &ours());
+    let mut live = Conn::events(&dir, &json!({}));
+    c.result(
+        "run",
+        &json!({"name": "a", "cwd": dir, "cmd": ["sleep", "100"]}),
+    );
+    let seq = |line: &str| {
+        let e: Value = serde_json::from_str(line).expect("JSON");
+        let at = e["seq"].as_u64().or(e["params"]["seq"].as_u64());
+        (at.expect("a seq"), e)
+    };
+    let (last, _) = seq(&live.next());
+    server.stop();
+    let mut tail = String::new();
+    live.reader.read_to_string(&mut tail).expect("the tail");
+    let last = tail.lines().last().map_or(last, |l| seq(l).0);
+
+    let _server = Server::start(&dir);
+    let mut back = Conn::events(&dir, &json!({"since": last}));
+    let (floor, reset) = seq(&back.next());
+    assert_eq!(reset["method"], "reset", "{reset}");
+    assert!(floor > last, "{floor} is past {last}");
+    let (first, moved) = seq(&back.next());
+    assert_eq!(first, floor + 1);
+    assert_eq!(
+        (&moved["event"], &moved["name"]),
+        (&json!("flow"), &json!("a"))
+    );
 }
 
 #[test]

@@ -67,7 +67,7 @@ pub(crate) async fn connection(
             Err(response) => (Some(*response), 0),
         };
         if changed > 0 {
-            let flushed = lock(&registry).saver.flushed_to(changed);
+            let flushed = lock(&registry).log.saver.flushed_to(changed);
             flushed.await;
         } else {
             tokio::task::coop::consume_budget().await;

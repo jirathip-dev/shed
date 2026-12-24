@@ -1,34 +1,17 @@
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
-use shed_proto::flow::FlowReport;
 use shed_proto::flow::account::{self as table, Action, Fact, State};
 use shed_proto::{Account, Event, EventKind};
 
-use super::{Driven, driven};
+use super::{Fold, placed};
 use crate::links::Links;
 use crate::registry::Registry;
 use crate::{Shared, lock};
 
-struct Accounts {
-    report: Arc<Mutex<FlowReport>>,
-    held: Mutex<BTreeMap<String, Arc<Driven<table::Account>>>>,
-    owed: Mutex<Vec<(String, Action)>>,
-}
-
-impl Default for Accounts {
-    fn default() -> Self {
-        Self {
-            report: driven::<table::Account>(),
-            held: Mutex::default(),
-            owed: Mutex::default(),
-        }
-    }
-}
-
-fn held() -> Arc<Accounts> {
+pub(super) fn held() -> Arc<Fold<table::Account>> {
     shed_core::host::own()
 }
 
@@ -53,46 +36,16 @@ pub(crate) fn read(reg: &Registry, accounts: &mut [Account], now: u64) {
     for a in accounts {
         let id = format!("{}/{}", a.provider, a.name);
         let moved = a.runs == 0 && keys.auto_on(&a.provider, &a.name).is_empty();
-        let driven = Arc::clone(
-            lock(&held().held)
-                .entry(id.clone())
-                .or_insert_with(|| Arc::new(Driven::new(&held().report, now))),
-        );
+        let driven = held().subject(&id, || placed(State::SignedOut, now));
         for fact in facts(a, moved) {
-            if let Some(action) = driven.on(fact, now) {
-                lock(&held().owed).push((id.clone(), action));
-            }
+            held().on(&id, &driven, fact, now);
         }
         a.flow = Some(driven.kept());
     }
 }
 
-pub(crate) fn tick(now: u64) {
-    let all: Vec<_> = (lock(&held().held).iter())
-        .map(|(id, d)| (id.clone(), Arc::clone(d)))
-        .collect();
-    for (id, driven) in all {
-        if let Some(action) = driven.tick(now) {
-            lock(&held().owed).push((id, action));
-        }
-    }
-}
-
-pub(crate) fn resume(kept: &FlowReport) {
-    *lock(&held().report) = kept.clone();
-}
-
-pub(crate) fn report() -> FlowReport {
-    let subjects = u64::try_from(lock(&held().held).len()).unwrap_or(u64::MAX);
-    FlowReport {
-        subjects,
-        ..lock(&held().report).clone()
-    }
-}
-
 pub(crate) async fn act(registry: &Shared, links: &Links) {
-    let owed = std::mem::take(&mut *lock(&held().owed));
-    for (id, action) in owed {
+    for (id, action) in held().owed() {
         match action {
             Action::Switch => switch(registry, links, &id).await,
         }
@@ -118,14 +71,17 @@ async fn switch(registry: &Shared, links: &Links, id: &str) {
             was: Some(name.to_owned()),
             why: "limit".to_owned(),
         };
-        lock(registry).events.push(Event {
-            seq: 0,
-            name: terminal.clone(),
-            labels: BTreeMap::new(),
-            parent: None,
-            kind,
-            replay: false,
-        });
+        lock(registry).log.events.push(
+            Event {
+                seq: 0,
+                name: terminal.clone(),
+                labels: BTreeMap::new(),
+                parent: None,
+                kind,
+                replay: false,
+            },
+            false,
+        );
         crate::proxy::go_on(links, &terminal).await;
     }
 }
@@ -186,7 +142,7 @@ mod tests {
         assert_eq!((flow.state, flow.row.as_str()), (State::AtLimit, "A4"));
         let mut tries = Vec::new();
         for now in 0..=100 {
-            tick(now);
+            held().tick(now, |_, _| {});
             let owed = lock(&held().owed).iter().any(|(id, _)| id == "capped/a");
             if owed {
                 tries.push(now);
@@ -203,7 +159,7 @@ mod tests {
         );
         assert_eq!(limit(&registry, &p, 1).await.flow.unwrap().row, "A7");
         add("b");
-        let mut seen = lock(&registry).events.subscribe(EventsParams {
+        let mut seen = lock(&registry).log.events.subscribe(EventsParams {
             since: Some(0),
             ..EventsParams::default()
         });

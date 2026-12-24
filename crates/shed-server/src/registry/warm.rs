@@ -1,6 +1,6 @@
-use super::{Entry, Registry, not_found};
+use super::{Change, Entry, Registry, not_found};
 use crate::lane::sessions;
-use shed_proto::{EventKind, Parent, RpcError, RunParams, TerminalInfo};
+use shed_proto::{Parent, RpcError, RunParams, TerminalInfo};
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -41,18 +41,18 @@ impl Registry {
                 fs::rename(from, to).ok();
             }
         }
-        (entry.info.name, entry.info.labels, entry.info.parent) = (name.clone(), labels, parent);
-        entry.info.id = id;
-        (entry.recipe, entry.was) = (None, Some(spare.to_owned()));
-        entry.info.source = Some(source.to_owned());
-        if let Some(session) = &mut entry.info.session {
-            session.ready_ms = Some(0);
-        }
+        let taken = Change::Taken {
+            name: name.clone(),
+            id,
+            labels,
+            parent,
+            source: source.to_owned(),
+        };
+        self.log.append(&mut entry, taken);
         if let Some(term) = entry.term.clone() {
             let text = shed_proto::frame(&shed_proto::Input::Name(name.clone()));
             shed_core::host::spawn(move || term.write(text.as_bytes()).ok());
         }
-        self.events.emit(&entry.info, EventKind::Started);
         let info = entry.info.clone();
         self.entries.insert(name.clone(), entry);
         self.stamp_session(&name, sessions::BRIEF);
@@ -86,7 +86,8 @@ impl Registry {
             ..p
         };
         self.run(p, source).ok()?;
-        self.entries.get_mut(&name)?.recipe = Some(recipe);
+        let entry = self.entries.get_mut(&name)?;
+        self.log.append(entry, Change::Spare(recipe));
         Some(name)
     }
 

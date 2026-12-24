@@ -72,25 +72,18 @@ impl Events {
         } else {
             kind
         };
-        self.push(Event {
+        let event = Event {
             seq: 0,
             name: t.name.clone(),
             labels: t.labels.clone(),
             parent: t.parent.as_ref().map(|p| p.name.clone()),
             kind,
             replay,
-        });
+        };
+        self.push(event, false);
     }
 
-    pub(crate) fn push(&mut self, event: Event) {
-        self.log(event, false);
-    }
-
-    pub(crate) fn push_linked(&mut self, event: Event) {
-        self.log(event, true);
-    }
-
-    fn log(&mut self, mut event: Event, linked: bool) {
+    pub(crate) fn push(&mut self, mut event: Event, linked: bool) {
         self.seq += 1;
         event.seq = self.seq;
         let bytes = format::line(&mut self.buf, &mut self.kind_buf, &event);

@@ -117,11 +117,7 @@ proptest! {
             match op {
                 Op::Emit(name, text, linked, n) => for _ in 0..n {
                     let before = events.seq();
-                    if linked {
-                        events.push_linked(event(name, text));
-                    } else {
-                        events.push(event(name, text));
-                    }
+                    events.push(event(name, text), linked);
                     prop_assert_eq!(events.seq(), before + 1);
                     sent.push(Sent { name, text, linked });
                     if !text {
@@ -155,7 +151,7 @@ proptest! {
         events.resume(seq);
         let sub = events.subscribe(EventsParams { since: Some(since), ..EventsParams::default() });
         prop_assert_eq!(sub.missed(), (since < seq).then_some(seq));
-        events.push(event(0, false));
+        events.push(event(0, false), false);
         prop_assert_eq!(events.seq(), seq + 1);
     }
 }

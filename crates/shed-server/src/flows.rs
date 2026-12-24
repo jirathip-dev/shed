@@ -62,7 +62,7 @@ pub(crate) fn report(state: &Path, since: Option<u64>, now: u64) -> Report {
         fresh::<Terminal>(&kept, Mode::Drive),
         fresh::<Link>(&kept, Mode::Drive),
         fresh::<Machine>(&kept, Mode::Drive),
-        account::report(),
+        account::held().report(),
         fresh::<Key>(&kept, Mode::Drive),
     ];
     Report {
@@ -140,10 +140,6 @@ impl<T: Table> Driven<T> {
         lock(&self.tracker).kept()
     }
 
-    pub(crate) fn state(&self) -> T::State {
-        lock(&self.tracker).state()
-    }
-
     pub(crate) fn step(&self, fact: T::Fact, now: u64) -> Step<T> {
         let step = lock(&self.tracker).on(fact, now);
         count(&mut lock(&self.report), &step, &name(fact, '_'));
@@ -176,14 +172,84 @@ pub(crate) fn driven<T: Table>() -> Arc<Mutex<FlowReport>> {
     Arc::new(Mutex::new(fresh::<T>(&[], Mode::Drive)))
 }
 
+pub(crate) fn placed<S>(state: S, since: u64) -> Flow<S> {
+    Flow {
+        state,
+        since,
+        row: String::new(),
+        stuck: None,
+    }
+}
+
+pub(crate) fn tally(report: &Mutex<FlowReport>, subjects: usize) -> FlowReport {
+    FlowReport {
+        subjects: u64::try_from(subjects).unwrap_or(u64::MAX),
+        ..lock(report).clone()
+    }
+}
+
+pub(crate) struct Fold<T: Table> {
+    report: Arc<Mutex<FlowReport>>,
+    held: Mutex<BTreeMap<String, Arc<Driven<T>>>>,
+    owed: Mutex<Vec<(String, T::Action)>>,
+}
+
+impl<T: Table> Default for Fold<T> {
+    fn default() -> Self {
+        Self {
+            report: driven::<T>(),
+            held: Mutex::default(),
+            owed: Mutex::default(),
+        }
+    }
+}
+
+impl<T: Table> Fold<T> {
+    fn subject(&self, id: &str, start: impl FnOnce() -> Flow<T::State>) -> Arc<Driven<T>> {
+        let mut held = lock(&self.held);
+        let new = || Arc::new(Driven::resume(&self.report, &start()));
+        Arc::clone(held.entry(id.to_owned()).or_insert_with(new))
+    }
+
+    fn on(&self, id: &str, driven: &Driven<T>, fact: T::Fact, now: u64) {
+        let owed = driven.on(fact, now).map(|action| (id.to_owned(), action));
+        lock(&self.owed).extend(owed);
+    }
+
+    fn tick(&self, now: u64, gave_up: impl Fn(&str, &Driven<T>)) {
+        let held = lock(&self.held).clone();
+        for (id, driven) in held {
+            let Some(step) = driven.ticked(now) else {
+                continue;
+            };
+            if step.stuck.is_some() {
+                gave_up(&id, &driven);
+            }
+            lock(&self.owed).extend(step.run.map(|action| (id, action)));
+        }
+    }
+
+    fn owed(&self) -> Vec<(String, T::Action)> {
+        std::mem::take(&mut *lock(&self.owed))
+    }
+
+    fn resume(&self, kept: &FlowReport) {
+        *lock(&self.report) = kept.clone();
+    }
+
+    fn report(&self) -> FlowReport {
+        tally(&self.report, lock(&self.held).len())
+    }
+}
+
 fn reports(registry: &Shared, links: &Links) -> Vec<FlowReport> {
     let terminal = lock(registry).flow();
     vec![
         terminal,
         links.flow(),
         links.machines.flow(),
-        account::report(),
-        key::report(),
+        account::held().report(),
+        key::held().report(),
     ]
 }
 
@@ -209,7 +275,7 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
     let kept = counts(&state);
     links.resume(&fresh::<Link>(&kept, Mode::Drive));
     *lock(&lock(&registry).life) = fresh::<Terminal>(&kept, Mode::Drive);
-    account::resume(&fresh::<Account>(&kept, Mode::Drive));
+    account::held().resume(&fresh::<Account>(&kept, Mode::Drive));
     key::resume(&fresh::<Key>(&kept, Mode::Drive), &state);
     for n in 0u64.. {
         shed_core::clock::rest(Duration::from_secs(1)).await;
@@ -219,7 +285,7 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
         machine::tick(&links, &registry, now, n % 60 == 0);
         key::tick(&state, now);
         key::act(&registry, &links).await;
-        account::tick(now);
+        account::held().tick(now, |_, _| {});
         account::act(&registry, &links).await;
         if n % 60 == 0 {
             accounts(&registry).await;
@@ -257,7 +323,7 @@ mod props {
         let (mut fired, mut unexpected, mut stuck) = (0_u64, 0_u64, 0_u64);
         for (fact, gap) in steps {
             now = now.saturating_add(*gap);
-            let from = flow.state();
+            let from = flow.kept().state;
             let step = if let Some(at) = fact {
                 let fact = T::FACTS[at.index(T::FACTS.len())];
                 fed.push(name(fact, '_'));

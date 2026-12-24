@@ -1,10 +1,9 @@
-use super::{Registry, family::note, io::to_reported, life::report_fact, not_found};
-use crate::flows::Driven;
+use super::{Change, Registry, family::note, io::told, life::report_fact, not_found};
 use crate::lane::sessions;
 use shed_core::Terminal;
 use shed_core::runner::ExitStatus;
-use shed_proto::flow::terminal::{Fact, Terminal as Table};
-use shed_proto::{EventKind, Reported, RpcError, TerminalInfo};
+use shed_proto::flow::terminal::Fact;
+use shed_proto::{Reported, RpcError, TerminalInfo};
 use std::fs;
 use std::os::unix::process::ExitStatusExt as _;
 use std::sync::Arc;
@@ -15,8 +14,7 @@ pub(super) fn exit_code(status: ExitStatus) -> Option<i32> {
 
 impl Registry {
     pub(crate) fn refresh(&mut self) -> Result<&mut Self, RpcError> {
-        let (mut changed, mut notes, mut facts, mut exits) =
-            (false, Vec::new(), Vec::new(), Vec::new());
+        let (mut notes, mut facts, mut exits) = (Vec::new(), Vec::new(), Vec::new());
         for (name, entry) in &mut self.entries {
             let Some(term) = &entry.term else { continue };
             let cur = term.changes();
@@ -28,8 +26,7 @@ impl Registry {
             if entry.live() && term.try_wait().map_err(super::internal)?.is_some() {
                 exits.push((name.clone(), Arc::clone(term)));
             }
-            let reported = term.report().map(to_reported);
-            let records: Vec<Reported> = term.records().into_iter().map(to_reported).collect();
+            let (reported, records) = told(term);
             if let Some(r) = reported
                 .as_ref()
                 .filter(|r| entry.info.reported.as_ref() != Some(*r))
@@ -42,25 +39,13 @@ impl Registry {
                     &what.cloned().collect::<Vec<_>>().join(": "),
                 ));
             }
-            let news = records.iter().filter(|r| !entry.info.records.contains(r));
-            let news = reported
-                .iter()
-                .filter(|r| entry.info.reported.as_ref() != Some(*r))
-                .chain(news);
-            for r in news {
-                self.events
-                    .emit(&entry.info, EventKind::State(Box::new(r.clone())));
-            }
             let state = |r: &Option<Reported>| r.as_ref().map(|r| r.state.clone());
             let fact = report_fact(
                 state(&entry.info.reported).as_deref(),
                 state(&reported).as_deref(),
             );
             facts.extend(fact.filter(|_| entry.live()).map(|f| (name.clone(), f)));
-            if (&entry.info.reported, &entry.info.records) != (&reported, &records) {
-                (entry.info.reported, entry.info.records) = (reported, records);
-                changed = true;
-            }
+            self.log.append(entry, Change::Reported(reported, records));
         }
         for (name, fact) in facts {
             self.fact(&name, fact).ok();
@@ -71,9 +56,6 @@ impl Registry {
             }
         }
         self.deliver(notes);
-        if changed {
-            self.save();
-        }
         Ok(self)
     }
 
@@ -109,26 +91,21 @@ impl Registry {
         name: &str,
     ) -> Result<(TerminalInfo, impl FnOnce() + Send + use<>), RpcError> {
         self.fact(name, Fact::Rm)?;
-        let (info, _, clear) = self.clear(name).ok_or_else(|| not_found(name))?;
+        let (info, clear) = self.clear(name).ok_or_else(|| not_found(name))?;
         Ok((self.saved(info), clear))
     }
 
     pub(super) fn clear(
         &mut self,
         name: &str,
-    ) -> Option<(
-        TerminalInfo,
-        Driven<Table>,
-        impl FnOnce() + Send + 'static + use<>,
-    )> {
-        let mut entry = self.entries.remove(name)?;
+    ) -> Option<(TerminalInfo, impl FnOnce() + Send + 'static + use<>)> {
+        let entry = self.entries.remove(name)?;
         let files = self.files(name);
         let session = (entry.info.session.as_ref()).filter(|_| entry.info.acp.is_some());
         let (state, session) = (self.path.clone(), session.map(|s| s.id.clone()));
         let (named, leader) = (name.to_owned(), entry.leader);
-        entry.info.flow = entry.flow.kept();
-        self.save();
-        Some((entry.info, entry.flow, move || {
+        self.log.saver.changed(false);
+        Some((entry.info.clone(), move || {
             crate::flows::terminal::clear(leader);
             crate::sandbox::remove(&state, &named);
             crate::uploads::remove(&state, &named);

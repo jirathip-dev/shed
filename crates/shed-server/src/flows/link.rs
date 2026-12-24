@@ -206,7 +206,7 @@ fn event(held: &Held, line: &str) {
     if matches!(e.kind, EventKind::Flow { .. } | EventKind::State(_)) {
         held.watched.send(e.clone()).ok();
     }
-    lock(&held.registry).events.push_linked(e);
+    lock(&held.registry).log.events.push(e, true);
 }
 
 fn beat(mut writer: &UnixStream) {

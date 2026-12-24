@@ -99,7 +99,7 @@ async fn wait_children(
     how: Children,
     deadline: Option<std::time::Instant>,
 ) -> Result<WaitResult, RpcError> {
-    let mut sub = lock(registry).events.subscribe(EventsParams::default());
+    let mut sub = lock(registry).log.events.subscribe(EventsParams::default());
     let news = |e: &Event| {
         e.parent.as_deref() == Some(name)
             && match &e.kind {

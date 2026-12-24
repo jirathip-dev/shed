@@ -1,4 +1,4 @@
-use super::Registry;
+use super::{Change, Registry};
 use crate::input::Input;
 use shed_accounts::store::DEFAULT;
 use shed_proto::{
@@ -93,7 +93,7 @@ impl Registry {
         let text = shed_proto::frame(&shed_proto::Input::Account(to.to_owned()));
         let mut told = Vec::new();
         for entry in self.entries.values_mut() {
-            let info = &mut entry.info;
+            let info = &entry.info;
             let lane = info.acp.as_deref() == Some(provider.id.as_str());
             let on = info.account.clone().unwrap_or_else(|| DEFAULT.to_owned());
             let why = match &entry.term {
@@ -103,15 +103,14 @@ impl Registry {
                 _ if on != DEFAULT && !info.auto => format!("on named account {on}"),
                 None => continue,
                 Some(term) => {
-                    info.auto = true;
                     let input = Input::Now(Arc::clone(term), text.clone().into_bytes());
                     told.push((info.name.clone(), Ok(input)));
+                    self.log.append(entry, Change::Auto);
                     continue;
                 }
             };
             told.push((info.name.clone(), Err(why)));
         }
-        self.save();
         told
     }
 }

@@ -1,6 +1,6 @@
-use crate::flows::Driven;
 use crate::registry::{Entry, Registry};
-use shed_proto::flow::terminal::{Action, Fact, Terminal as Table};
+use shed_proto::flow::terminal::{Action, Fact};
+use shed_proto::flow::{Flow, Life};
 use shed_proto::{ErrorCode, RpcError, RunParams, TerminalInfo};
 
 pub(super) fn valid_name(name: &str) -> bool {
@@ -31,7 +31,8 @@ impl Registry {
         &mut self,
         name: Option<String>,
         replace: bool,
-    ) -> Result<(String, Option<Driven<Table>>), RpcError> {
+    ) -> Result<(String, Flow<Life>), RpcError> {
+        let free = crate::flows::placed(Life::Free, 0);
         match name {
             Some(name) if !valid_name(&name) => Err(RpcError::new(
                 ErrorCode::InvalidParams,
@@ -42,19 +43,19 @@ impl Registry {
                 if self.fact(&name, fact)? != Some(Action::Restart) {
                     return Err(RpcError::new(ErrorCode::NameTaken, name));
                 }
-                let (_, flow, clear) = self
+                let (info, clear) = self
                     .clear(&name)
                     .ok_or_else(|| RpcError::new(ErrorCode::NameTaken, &name))?;
                 clear();
-                Ok((name, Some(flow)))
+                Ok((name, info.flow))
             }
-            Some(name) => Ok((name, None)),
+            Some(name) => Ok((name, free)),
             None => Ok((
                 (1..=self.entries.len() + 1)
                     .map(|n| format!("t{n}"))
                     .find(|n| !self.entries.contains_key(n))
                     .unwrap_or_default(),
-                None,
+                free,
             )),
         }
     }

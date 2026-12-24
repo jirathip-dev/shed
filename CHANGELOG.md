@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows
 - `code grep`, `wait --output` and a script's `text.matches` take the `regex` crate's syntax: `(?i)`, named groups,
   `[[:alpha:]]` and `\p{L}` work, `\0` is now `\x00`, and a plain `{` is now `\{`. shed's limits on a pattern, and ASCII
   `\d \w \s \b`, stay. With `-i`, `code grep` also finds the non-ASCII case of a letter (#857, #867).
+- A terminal's state now has one owner, the event log: each change is appended once, and `ls`, the terminal flow and
+  the state file are folds of it. The state file (version 2) keeps the log's `seq`, so events count on past it after a
+  restart and a client that reconnects with an old `since` gets a `reset`, not silence. Version 1 files are read once (#858).
 
 ### Fixed
 

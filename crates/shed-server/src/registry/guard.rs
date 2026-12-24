@@ -1,4 +1,4 @@
-use super::{Entry, Registry, family::note};
+use super::{Change, Entry, Registry, family::note};
 use crate::lane::sessions;
 use shed_core::proctree::{self, ProcessInfo};
 use shed_proto::{EventKind, MachineStats, Resources, Sample};
@@ -117,12 +117,13 @@ impl Registry {
                 .is_none_or(|old| moved(old.rss_mb, now.rss_mb) || moved(old.cpu_pct, now.cpu_pct))
             {
                 entry.emitted = Some(now);
-                self.events.emit(&entry.info, EventKind::Resources(now));
+                self.log
+                    .append(entry, Change::Emit(EventKind::Resources(now), false));
             }
             let limit = entry.info.mem_max_mb;
             if let Some((line, kind, end)) = limit.and_then(|mb| entry.guard(procs, &tree, mb)) {
                 notes.extend(note(&entry.info, &line));
-                self.events.emit(&entry.info, kind);
+                self.log.append(entry, Change::Emit(kind, false));
                 ended.extend(end);
             }
         }
@@ -255,7 +256,7 @@ mod tests {
             procs.retain(|p| p.rss_bytes > 0);
             procs
         };
-        let mut sub = registry.events.subscribe(EventsParams {
+        let mut sub = registry.log.events.subscribe(EventsParams {
             labels: BTreeMap::new(),
             since: Some(0),
         });
