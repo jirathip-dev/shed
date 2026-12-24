@@ -67,5 +67,5 @@ codegen-units = 1
 strip = true
 [profile.dev]
 debug = "line-tables-only"
-package."*".debug = false
+package."*" = { debug = false, opt-level = 1 }
 package.shed-script.opt-level = 3

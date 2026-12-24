@@ -27,7 +27,7 @@ enum Step {
     Update(Value),
     Ask(&'static str),
     EndTurn(&'static str),
-    Spawn(tokio::process::ChildStdin),
+    Spawn(shed_core::runner::Input),
     Kill,
     Next,
 }

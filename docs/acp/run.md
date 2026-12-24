@@ -61,8 +61,8 @@ turns carry token counts. A cancelled or failed turn is not counted. `shed ls` s
 shed owns sessions, whatever the agent offers. Each session shed runs has a record `sessions/<id>.json` (a
 `SessionRecord` in [protocol.md](../protocol.md): `id`, `agent`, `cwd`, `title`, the first prompt's first line,
 `updated`, the last turn's end, `turns`, and its terminal's `labels` and `source`, copied at `run` and
-updated by each `label.set`) and a transcript `sessions/<id>.jsonl`, beside the state file (0600
-in a 0700 folder; in a file name each byte of the id outside `[A-Za-z0-9._-]` is written `%XX`). `read` finds a
+updated by each `label.set`; a `--resume` keeps the ones it has) and a transcript `sessions/<id>.jsonl`, beside
+the state file (0600 in a 0700 folder; in a file name each byte of the id outside `[A-Za-z0-9._-]` is written `%XX`). `read` finds a
 terminal's transcript by its `session.id`, and `session.driver` says how the lane talks to its agent (`acp`, or
 `stream`: [The stream driver](stream-driver.md)).
 `shed agents sessions <id>` lists shed's own sessions of that agent, newest first, from the records alone: it

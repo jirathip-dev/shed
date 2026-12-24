@@ -96,6 +96,7 @@ impl Revive {
             notes,
             speaks,
             tools,
+            unstamped,
         } = saved;
         if info.flow.state == Life::Free {
             let state = if state.as_deref() == Some("running") {
@@ -123,6 +124,7 @@ impl Revive {
             was,
             speaks,
             tools,
+            unstamped,
             ..entry
         }
     }

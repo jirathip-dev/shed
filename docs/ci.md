@@ -14,8 +14,9 @@ mirror, each started by drover's `workflow_dispatch` of `.github/workflows/night
 
 `scripts/fake-link.py` stands in for `ssh`: it joins a target to a shed in a temp folder and applies the faults
 its `faults` file names (latency, loss, stall, hang, cut, gone, moved, rekey; the script's docstring has the
-format). shed's machine tests (`crates/shed/tests/machines/`) all run over it, and `faults.rs` gives each fault
-its own test with a time bound. `local/fake-link` runs them on any PR that touches the link, machine, exec/file,
+format). shed's machine tests (`crates/shed/tests/it/machines/`) apply the same faults to the same `ssh` on a thread
+of the test (`ssh.rs`), on the test's own clock; `golden.rs` runs over the script. `faults.rs` gives each fault its own
+test with a time bound. `local/fake-link` runs them on any PR that touches the link, machine, exec/file,
 stats, account or token-proxy code. Each release carries the script as `shed-fake-link.py`, so a caller's tests can
 put it on PATH as `ssh` and set `FAKE_LINK_HOSTS` and `FAKE_LINK_FAULTS`.
 

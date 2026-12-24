@@ -15,7 +15,7 @@ pub struct Args {
 }
 
 pub fn run(_: &Cx<'_>, Args { cmd }: Args) -> anyhow::Result<ExitCode> {
-    let here = std::env::current_dir().context("current directory")?;
+    let here = shed_server::host::cwd().context("current directory")?;
     let _raw = RawMode::enter(1, 0)?;
     let code = lane::bridge(&cmd, &here)?;
     Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))

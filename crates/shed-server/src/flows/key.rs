@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -20,12 +20,20 @@ struct Held {
     owed: Mutex<Vec<String>>,
 }
 
-static KEYS: LazyLock<Held> = LazyLock::new(|| Held {
-    report: driven::<table::Key>(),
-    keys: Mutex::default(),
-    flying: Mutex::default(),
-    owed: Mutex::default(),
-});
+impl Default for Held {
+    fn default() -> Self {
+        Self {
+            report: driven::<table::Key>(),
+            keys: Mutex::default(),
+            flying: Mutex::default(),
+            owed: Mutex::default(),
+        }
+    }
+}
+
+fn held() -> Arc<Held> {
+    shed_core::host::own()
+}
 
 fn is_live(k: &ProxyKey) -> bool {
     k.flow.as_ref().is_some_and(|f| f.state != State::Ended)
@@ -39,15 +47,19 @@ fn tracker(k: &ProxyKey) -> Arc<Driven<table::Key>> {
             row: String::new(),
             stuck: None,
         });
-        Arc::new(Driven::resume(&KEYS.report, &flow))
+        Arc::new(Driven::resume(&held().report, &flow))
     };
-    Arc::clone(lock(&KEYS.keys).entry(k.id.clone()).or_insert_with(resume))
+    Arc::clone(
+        lock(&held().keys)
+            .entry(k.id.clone())
+            .or_insert_with(resume),
+    )
 }
 
 fn step(keys: &Keys, k: &ProxyKey, fact: Fact, terminal: Option<&str>) {
     let driven = tracker(k);
     if let Some(Action::Find) = driven.on(fact, shed_core::clock::unix_now()) {
-        lock(&KEYS.owed).push(k.id.clone());
+        lock(&held().owed).push(k.id.clone());
     }
     save(keys, &k.id, &driven, terminal);
 }
@@ -55,7 +67,7 @@ fn step(keys: &Keys, k: &ProxyKey, fact: Fact, terminal: Option<&str>) {
 fn save(keys: &Keys, id: &str, driven: &Driven<table::Key>, terminal: Option<&str>) {
     let flow = driven.kept();
     if flow.state == State::Ended {
-        lock(&KEYS.keys).remove(id);
+        lock(&held().keys).remove(id);
     }
     keys.flowed(id, &flow, terminal);
 }
@@ -65,7 +77,7 @@ fn on(k: &ProxyKey, machine: &str) -> bool {
         && k.terminal
             .split_once('/')
             .is_some_and(|(m, _)| m == machine)
-        && !lock(&KEYS.flying).contains(&k.id)
+        && !lock(&held().flying).contains(&k.id)
 }
 
 pub(crate) fn issue(
@@ -76,13 +88,13 @@ pub(crate) fn issue(
 ) -> Result<(String, ProxyKey), RpcError> {
     let terminal = format!("{machine}/{name}");
     let (secret, key) = Keys::beside(state).mint((&terminal, run), who, auto)?;
-    lock(&KEYS.flying).insert(key.id.clone());
+    lock(&held().flying).insert(key.id.clone());
     tracker(&key);
     Ok((secret, key))
 }
 
 pub(crate) fn answered(state: &Path, key: &ProxyKey, answer: &Result<Value, RpcError>) {
-    lock(&KEYS.flying).remove(&key.id);
+    lock(&held().flying).remove(&key.id);
     let lost = [ErrorCode::NoLink, ErrorCode::Version].map(ErrorCode::code);
     let (fact, terminal) = match answer {
         Ok(info) => (Fact::Started, info.get("name").and_then(Value::as_str)),
@@ -156,10 +168,10 @@ pub(crate) fn moved(state: &Path, e: &Event) {
 }
 
 pub(crate) fn tick(state: &Path, now: u64) {
-    let held: Vec<_> = (lock(&KEYS.keys).iter())
+    let all: Vec<_> = (lock(&held().keys).iter())
         .map(|(id, d)| (id.clone(), Arc::clone(d)))
         .collect();
-    for (id, driven) in held {
+    for (id, driven) in all {
         let Some(step) = driven.ticked(now) else {
             continue;
         };
@@ -167,13 +179,13 @@ pub(crate) fn tick(state: &Path, now: u64) {
             save(&Keys::beside(state), &id, &driven, None);
         }
         if let Some(Action::Find) = step.run {
-            lock(&KEYS.owed).push(id);
+            lock(&held().owed).push(id);
         }
     }
 }
 
 pub(crate) async fn act(registry: &Shared, links: &Links) {
-    let owed = std::mem::take(&mut *lock(&KEYS.owed));
+    let owed = std::mem::take(&mut *lock(&held().owed));
     if owed.is_empty() {
         return;
     }
@@ -186,7 +198,7 @@ pub(crate) async fn act(registry: &Shared, links: &Links) {
     let up = links.up();
     for machine in machines.into_iter().filter(|m| up.iter().any(|u| u == m)) {
         let ls = links.call(machine, Method::Ls, serde_json::json!({}));
-        let ls = tokio::time::timeout(Duration::from_secs(10), ls).await;
+        let ls = shed_core::clock::timeout(Duration::from_secs(10), ls).await;
         let ls = ls.ok().and_then(Result::ok);
         let mut there = ls
             .and_then(|v| serde_json::from_value::<Vec<TerminalInfo>>(v).ok())
@@ -201,7 +213,7 @@ pub(crate) async fn act(registry: &Shared, links: &Links) {
 }
 
 pub(crate) fn resume(kept: &FlowReport, state: &Path) {
-    *lock(&KEYS.report) = kept.clone();
+    *lock(&held().report) = kept.clone();
     for k in Keys::beside(state).ls() {
         if is_live(&k) {
             tracker(&k);
@@ -210,10 +222,10 @@ pub(crate) fn resume(kept: &FlowReport, state: &Path) {
 }
 
 pub(crate) fn report() -> FlowReport {
-    let subjects = u64::try_from(lock(&KEYS.keys).len()).unwrap_or(u64::MAX);
+    let subjects = u64::try_from(lock(&held().keys).len()).unwrap_or(u64::MAX);
     FlowReport {
         subjects,
-        ..lock(&KEYS.report).clone()
+        ..lock(&held().report).clone()
     }
 }
 

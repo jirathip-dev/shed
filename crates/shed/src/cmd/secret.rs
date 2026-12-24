@@ -46,7 +46,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     match args.action {
         Action::Set { name, scope } => {
             let mut value = String::new();
-            std::io::stdin().read_to_string(&mut value)?;
+            out::stdin().read_to_string(&mut value)?;
             if value.ends_with('\n') {
                 value.pop();
             }

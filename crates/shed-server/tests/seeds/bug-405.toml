@@ -1,6 +1,6 @@
 bug = 405
 kind = "owned"
-owner = "crates/shed/tests/machines/exec.rs"
+owner = "crates/shed/tests/it/machines/exec.rs"
 reply_bytes = 8388608
 beat_secs = 15
 late_ms = 1000

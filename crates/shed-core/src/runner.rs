@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::io;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd as _, OwnedFd};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -12,13 +14,32 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 pub use std::process::{Child, ExitCode, ExitStatus};
 
 pub mod held;
+mod over;
+mod piped;
+pub(crate) mod stand;
+
+pub use over::{Over, over};
+pub use piped::{Input, Output as Outlet, Piped, piped};
+pub use stand::{Child as Started, Killed, Run, Stand, stand_in};
+
+fn vars() -> Option<BTreeMap<OsString, OsString>> {
+    Some(crate::host::given()?.vars().clone())
+}
+
+fn command(program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new(program);
+    if let Some(vars) = vars() {
+        command.env_clear().envs(vars);
+    }
+    command
+}
 
 pub fn output<A: AsRef<OsStr>>(
     program: impl AsRef<OsStr>,
     args: impl IntoIterator<Item = A>,
     envs: &[(&str, &str)],
 ) -> io::Result<Output> {
-    Command::new(program)
+    command(program)
         .args(args)
         .envs(envs.iter().copied())
         .output()
@@ -28,49 +49,12 @@ pub fn detached<A: AsRef<OsStr>>(
     program: &Path,
     args: impl IntoIterator<Item = A>,
 ) -> io::Result<Child> {
-    Command::new(program)
+    command(program)
         .args(args)
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()
-}
-
-pub fn over<A: AsRef<OsStr>>(
-    program: &str,
-    args: impl IntoIterator<Item = A>,
-    fd: OwnedFd,
-    stderr: Option<OwnedFd>,
-) -> io::Result<Child> {
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .stdin(Stdio::from(fd.try_clone()?))
-        .stdout(Stdio::from(fd));
-    if let Some(stderr) = stderr {
-        command.stderr(stderr);
-    }
-    command.spawn()
-}
-
-pub fn piped<A: AsRef<OsStr>>(
-    program: &str,
-    args: impl IntoIterator<Item = A>,
-    cwd: &Path,
-    (unset, set): (&[&str], &BTreeMap<String, String>),
-) -> io::Result<tokio::process::Child> {
-    let mut command = tokio::process::Command::new(program);
-    for name in unset {
-        command.env_remove(name);
-    }
-    command
-        .envs(set)
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()
 }
 
@@ -96,7 +80,7 @@ pub async fn exec(
         status
     };
     let all = async { tokio::join!(feed, capture(out, limit), capture(err, limit), ran) };
-    let done = tokio::time::timeout(timeout, all).await;
+    let done = crate::clock::timeout(timeout, all).await;
     let ((), stdout, stderr, status) = done.map_err(|_| io::ErrorKind::TimedOut)?;
     Ok((status?, stdout?, stderr?))
 }
@@ -117,27 +101,40 @@ pub(crate) fn pty<S, K, V>(
     env: impl IntoIterator<Item = (K, V)>,
     pts: pty_process::blocking::Pts,
     stderr: Option<OwnedFd>,
-) -> pty_process::Result<Child>
+) -> pty_process::Result<u32>
 where
     S: AsRef<OsStr>,
     K: AsRef<OsStr>,
     V: AsRef<OsStr>,
 {
-    let command = pty_process::blocking::Command::new(program)
-        .args(args)
-        .current_dir(cwd)
-        .env("TERM", "xterm-256color")
-        .envs(env);
-    match stderr {
+    let env = env.into_iter();
+    let env = env.map(|(k, v)| (k.as_ref().to_owned(), v.as_ref().to_owned()));
+    let term = ("TERM".into(), "xterm-256color".into());
+    let env: Vec<(OsString, OsString)> = [term].into_iter().chain(env).collect();
+    let mut command = pty_process::blocking::Command::new(program);
+    if let Some(mut vars) = vars() {
+        command = command.env_clear().envs(&vars);
+        vars.extend(env.iter().cloned());
+        let cmd = [program].into_iter().chain(args);
+        let cmd = cmd.map(|a| a.as_ref().to_owned()).collect();
+        if let Some(program) = stand::found(cmd, vars) {
+            let line = UnixStream::from(pts.as_fd().try_clone_to_owned()?);
+            let pid = program.start(cwd.to_owned(), line, stderr.map(File::from), true)?;
+            return Ok(pid.unsigned_abs());
+        }
+    }
+    let command = command.args(args).current_dir(cwd).envs(env);
+    let child = match stderr {
         Some(fd) => command.stderr(fd).spawn(pts),
         None => command.spawn(pts),
-    }
+    };
+    Ok(child?.id())
 }
 
 /// Replaces this process with `program` and `args`, its stdin `stdin`; returns only when it could not.
 #[must_use]
 pub fn replace<A: AsRef<OsStr>>(program: &Path, args: &[A], stdin: OwnedFd) -> io::Error {
-    Command::new(program).args(args).stdin(stdin).exec()
+    command(program).args(args).stdin(stdin).exec()
 }
 
 /// This process's id.
@@ -149,7 +146,7 @@ pub fn pid() -> u32 {
 /// Runs `cmd` as a child on this process's stdin, stdout and stderr; its exit code, or 128 + the signal that ended it.
 pub fn child(cmd: &[String]) -> io::Result<i32> {
     let (program, args) = cmd.split_first().ok_or(io::ErrorKind::InvalidInput)?;
-    let status = Command::new(program).args(args).status()?;
+    let status = command(program).args(args).status()?;
     let signal = status.signal().map(|s| s.saturating_add(128));
     Ok(status.code().or(signal).unwrap_or(1))
 }

@@ -10,12 +10,12 @@ use crate::Error;
 pub fn relay(socket: &Path) -> Result<(), Error> {
     let mut stream = UnixStream::connect(socket)?;
     let mut up = stream.try_clone()?;
-    std::thread::spawn(move || {
+    shed_core::host::spawn(move || {
         io::copy(&mut io::stdin().lock(), &mut up).ok();
         up.shutdown(Shutdown::Write).ok();
     });
     let gone = stream.try_clone()?;
-    std::thread::spawn(move || reader_gone(&gone));
+    shed_core::host::spawn(move || reader_gone(&gone));
     let mut out = io::stdout().lock();
     let mut buf = [0u8; 8192];
     loop {

@@ -212,7 +212,7 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
     account::resume(&fresh::<Account>(&kept, Mode::Drive));
     key::resume(&fresh::<Key>(&kept, Mode::Drive), &state);
     for n in 0u64.. {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        shed_core::clock::rest(Duration::from_secs(1)).await;
         let now = shed_core::clock::unix_now();
         links.tick(now);
         terminal::drive(&registry, now, n % 2 == 0).await;

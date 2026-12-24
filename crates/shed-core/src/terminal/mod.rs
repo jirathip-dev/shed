@@ -16,7 +16,7 @@ use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::Pid;
 use rustix::termios::tcgetwinsize;
 use tokio::sync::{mpsc, watch};
 
@@ -94,9 +94,9 @@ impl Terminal {
         let log = Log::open(history)?;
         let (pty, pts) = pty_process::blocking::open()?;
         pty.resize(pty_process::Size::new(size.rows.max(1), size.cols.max(1)))?;
-        let child = crate::runner::pty(program, args, cwd, env, pts, stderr)?;
-        let pid = i32::try_from(child.id())
-            .map_err(|_| Error::Io(std::io::Error::other("pid out of range")))?;
+        let pid = crate::runner::pty(program, args, cwd, env, pts, stderr)?;
+        let pid =
+            i32::try_from(pid).map_err(|_| Error::Io(std::io::Error::other("pid out of range")))?;
         Self::start(
             OwnedFd::from(pty).into(),
             checked_pid(pid)?,
@@ -157,7 +157,7 @@ impl Terminal {
         let (stop, stopped) = UnixStream::pair()?;
         let stop = Arc::new(Mutex::new(Some(stop)));
         let held = Arc::clone(&stop);
-        let reader = std::thread::spawn(move || {
+        let reader = crate::host::spawn(move || {
             let (screen, outputs) = (Arc::clone(&sink), Arc::clone(&subs));
             let watch = Arc::clone(&watcher);
             let (logs, logger) = match log {
@@ -276,11 +276,8 @@ impl Terminal {
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        if !self.released.load(Ordering::Relaxed)
-            && matches!(self.try_wait(), Ok(None))
-            && let Some(group) = terminal_pid(self.pid)
-        {
-            kill_process_group(group, Signal::KILL).ok();
+        if !self.released.load(Ordering::Relaxed) && matches!(self.try_wait(), Ok(None)) {
+            crate::proctree::kill_group(self.pid);
         }
     }
 }

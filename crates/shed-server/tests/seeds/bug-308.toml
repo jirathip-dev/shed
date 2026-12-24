@@ -1,6 +1,6 @@
 bug = 308
 kind = "owned"
-owner = "crates/shed/tests/machines/faults.rs"
+owner = "crates/shed/tests/it/machines/faults.rs"
 fault = "user@box.example hang"
 call_secs = 13
 silent_secs = 35

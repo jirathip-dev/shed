@@ -51,7 +51,7 @@ pub(crate) async fn kill(registry: &Shared, name: &str) -> Result<TerminalInfo, 
 
 async fn sample(registry: Shared, every: Duration) {
     loop {
-        tokio::time::sleep(every).await;
+        shed_core::clock::rest(every).await;
         for name in lock(&registry).stale_spares() {
             let registry = Arc::clone(&registry);
             tokio::spawn(async move {
@@ -107,19 +107,7 @@ pub fn serve(
         if inherited.is_none() && UnixStream::connect(&paths.socket).is_ok() {
             return Err(Error::AlreadyRunning(paths.socket.clone()));
         }
-        if let Some(dir) = paths.state.parent() {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(dir)?;
-        }
-        let held = fs::File::create(paths.state.with_extension("lock"))?;
-        match handover::hold(&held, inherited.is_some()) {
-            Err(fs::TryLockError::WouldBlock) => {
-                return Err(Error::AlreadyRunning(paths.socket.clone()));
-            }
-            locked => locked.map_err(io::Error::from)?,
-        }
+        let _held = handover::hold(paths, inherited.is_some())?;
         raise_open_files();
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -185,13 +173,19 @@ async fn listen(
     let (registry, mut handovers) = load(paths, masters, again, doctor)?;
     let links = start(&registry, paths, sample_every).await?;
     let listener = open(paths, listener, early, &registry, &links)?;
+    writeln!(
+        io::stdout(),
+        "shed ready {LONG_VERSION} {}",
+        paths.socket.display()
+    )
+    .ok();
     serving(&listener, &registry, &links, stop, &mut handovers).await;
     links.close_all();
     drain(&registry).await;
     Ok(())
 }
 
-fn load(
+pub(crate) fn load(
     paths: &Paths,
     masters: Vec<OwnedFd>,
     again: handover::Restart,
@@ -209,7 +203,7 @@ fn load(
     Ok((registry, handovers))
 }
 
-async fn start(
+pub(crate) async fn start(
     registry: &Shared,
     paths: &Paths,
     sample_every: Duration,
@@ -221,7 +215,7 @@ async fn start(
     tokio::spawn(async move {
         let mut wait = first;
         loop {
-            tokio::time::sleep(wait).await;
+            shed_core::clock::rest(wait).await;
             wait = record_stats(&recorder, &config).await;
         }
     });
@@ -248,7 +242,7 @@ async fn start(
     Ok(links)
 }
 
-fn open(
+pub(crate) fn open(
     paths: &Paths,
     inherited: Option<std::os::unix::net::UnixListener>,
     early: Vec<UnixStream>,
@@ -261,12 +255,6 @@ fn open(
     };
     let early = early.into_iter().map(tokio::net::UnixStream::from_std);
     let early = early.collect::<io::Result<Vec<_>>>()?;
-    writeln!(
-        io::stdout(),
-        "shed ready {LONG_VERSION} {}",
-        paths.socket.display()
-    )
-    .ok();
     for early in early {
         tokio::spawn(connection(
             Arc::clone(registry),
@@ -301,7 +289,7 @@ async fn serving(
     }
 }
 
-async fn drain(registry: &Shared) {
+pub(crate) async fn drain(registry: &Shared) {
     let saved = lock(registry).close();
     saved.await;
     let rest = lock(registry).release_lanes();
@@ -339,7 +327,7 @@ pub(crate) async fn accept(
             }
             Err(e) => {
                 writeln!(io::stderr(), "shed serve: accept: {e}").ok();
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                shed_core::clock::rest(Duration::from_secs(1)).await;
             }
         }
     }

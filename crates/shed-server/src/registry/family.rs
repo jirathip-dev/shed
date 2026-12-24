@@ -36,7 +36,7 @@ impl Registry {
                 notes.into_iter().map(|n| n + "\r").collect()
             };
             let term = Arc::clone(term);
-            std::thread::spawn(move || term.write(text.as_bytes()).ok());
+            shed_core::host::spawn(move || term.write(text.as_bytes()).ok());
         }
     }
 

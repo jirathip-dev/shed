@@ -96,7 +96,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     let server = &cx.server;
     let cwd = match (&server.on, args.cwd) {
         (None, cwd) => {
-            let here = std::env::current_dir().context("current directory")?;
+            let here = shed_server::host::cwd().context("current directory")?;
             cwd.map_or_else(|| here.clone(), |d| here.join(d))
         }
         (Some(_), Some(d)) if d.is_absolute() => d,

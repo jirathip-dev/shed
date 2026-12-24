@@ -21,7 +21,8 @@ use crate::proto::{Account, ErrorCode, Provider, RpcError};
 use crate::registry::Registry;
 use crate::{lock, providers};
 
-static PROBING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+#[derive(Default)]
+struct Probing(Mutex<BTreeSet<String>>);
 
 pub(crate) async fn open(cx: &Call<'_>, provider: &str) -> Result<(Store, Provider), RpcError> {
     let all = records(cx).await?;
@@ -79,17 +80,18 @@ pub(crate) fn listed(reg: &Registry, provider: &Provider, accounts: Vec<Account>
             ..account
         })
         .collect();
-    let now = clock::unix_now();
+    let (now, probing) = (clock::unix_now(), shed_core::host::own::<Probing>());
     choice::rank(&mut shown, now);
     for a in shown.iter().filter(|a| check::stale(provider, a, now)) {
         let key = format!("{}/{}", a.provider, a.name);
-        if !lock(&PROBING).insert(key.clone()) {
+        if !lock(&probing.0).insert(key.clone()) {
             continue;
         }
         let (store, provider, name) = (Store::beside(&reg.path), provider.clone(), a.name.clone());
+        let probing = std::sync::Arc::clone(&probing);
         tokio::spawn(async move {
             check::status(&store, &provider, &name, &home()).await.ok();
-            lock(&PROBING).remove(&key);
+            lock(&probing.0).remove(&key);
         });
     }
     shown

@@ -37,7 +37,7 @@ pub(crate) async fn connection(
         line.clear();
         let read = async {
             if session.beats {
-                tokio::time::timeout(WRITE_TIMEOUT, reader.read_line(&mut line)).await
+                shed_core::clock::timeout(WRITE_TIMEOUT, reader.read_line(&mut line)).await
             } else {
                 Ok(reader.read_line(&mut line).await)
             }

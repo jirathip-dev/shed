@@ -1,8 +1,9 @@
 use std::ffi::OsString;
-use std::fs::{File, TryLockError};
+use std::fs::{DirBuilder, File, TryLockError};
 use std::io::{self, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -26,7 +27,6 @@ pub const FORMAT: u32 = 1;
 const BATCH: usize = 64;
 const DRAIN: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(5);
-const FORKED_CHILD_EXECS: Duration = Duration::from_secs(5);
 const RECENT_SECS: u64 = 24 * 60 * 60;
 
 static DRAINING: AtomicBool = AtomicBool::new(false);
@@ -71,6 +71,23 @@ pub fn preflight(paths: &Paths) -> Result<String, Error> {
     })?)
 }
 
+pub(crate) fn hold(paths: &Paths, inherits: bool) -> Result<File, Error> {
+    if let Some(dir) = paths.state.parent() {
+        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    }
+    let held = File::create(paths.state.with_extension("lock"))?;
+    let within = if inherits { DRAIN } else { Duration::ZERO };
+    let mut locked = Ok(());
+    shed_core::clock::poll(within, || {
+        locked = held.try_lock();
+        !matches!(locked, Err(TryLockError::WouldBlock))
+    });
+    match locked {
+        Err(TryLockError::WouldBlock) => Err(Error::AlreadyRunning(paths.socket.clone())),
+        locked => Ok(locked.map(|()| held).map_err(io::Error::from)?),
+    }
+}
+
 fn refused(why: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::HandoverRefused, why)
 }
@@ -93,7 +110,7 @@ pub(crate) async fn enter(method: &str) -> Option<Busy> {
             return Some(Busy);
         }
         drop(Busy);
-        tokio::time::sleep(POLL).await;
+        shed_core::clock::rest(POLL).await;
     }
 }
 
@@ -104,7 +121,7 @@ async fn drain() -> bool {
         if until.is_none_or(|at| shed_core::clock::now() >= at) {
             return false;
         }
-        tokio::time::sleep(POLL).await;
+        shed_core::clock::rest(POLL).await;
     }
     true
 }
@@ -256,17 +273,6 @@ pub(crate) fn take(stdin: impl AsFd) -> Option<Inherited> {
     })
 }
 
-pub(crate) fn hold(lock: &File, inherited: bool) -> Result<(), TryLockError> {
-    let mut locked = lock.try_lock();
-    if inherited {
-        shed_core::clock::poll(FORKED_CHILD_EXECS, || {
-            locked = lock.try_lock();
-            !matches!(locked, Err(TryLockError::WouldBlock))
-        });
-    }
-    locked
-}
-
 pub(crate) fn hand_over(to: impl AsFd, fds: &[BorrowedFd<'_>], said: &[u8]) -> io::Result<()> {
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(BATCH))];
     let mut ancillary = SendAncillaryBuffer::new(&mut space);
@@ -351,5 +357,20 @@ mod tests {
         let woke = term.wait_until(|t| t.screen().contains("42"), until).await;
         assert_eq!(woke.expect("wait"), shed_core::Wake::Matched);
         assert!(!DRAINING.load(SeqCst), "requests go on");
+    }
+
+    #[test]
+    fn a_handed_over_server_waits_for_the_lock_a_fresh_one_is_refused() {
+        let dir = crate::temp_dir("handover-lock");
+        let paths = Paths::in_dir(&dir);
+        let before = hold(&paths, false).expect("the image before");
+        let fresh = hold(&paths, false);
+        assert!(matches!(fresh, Err(Error::AlreadyRunning(_))), "{fresh:?}");
+        std::thread::scope(|s| {
+            let next = s.spawn(|| hold(&paths, true));
+            assert!(!shed_core::clock::poll(POLL * 5, || next.is_finished()));
+            drop(before);
+            next.join().expect("a thread").expect("the lock once free");
+        });
     }
 }

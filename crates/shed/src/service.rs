@@ -66,7 +66,7 @@ pub fn doctor(paths: &Paths) -> anyhow::Result<Vec<DoctorCheck>> {
 
 fn services(drop_old: bool) -> anyhow::Result<[Service; 2]> {
     let env = crate::manager::env()?;
-    let exe = std::env::current_exe().context("this binary's path")?;
+    let exe = shed_server::host::exe().context("this binary's path")?;
     let h = env.home.display();
     let path =
         format!("{h}/.cargo/bin:{h}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin");

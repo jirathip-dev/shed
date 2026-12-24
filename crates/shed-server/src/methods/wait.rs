@@ -137,7 +137,7 @@ async fn wait_children(
             }
         }
         let changed = match deadline {
-            Some(at) => tokio::time::timeout_at(at.into(), sub.changed()).await,
+            Some(at) => shed_core::clock::timeout_at(at.into(), sub.changed()).await,
             None => Ok(sub.changed().await),
         };
         if !changed.unwrap_or(false) {

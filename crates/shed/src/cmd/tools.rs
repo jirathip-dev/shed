@@ -60,7 +60,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             .with_context(|| format!("{}: not a tools list", path.display()))?,
         None => Tools::default(),
     };
-    let here = std::env::current_dir().context("current directory")?;
+    let here = shed_server::host::cwd().context("current directory")?;
     let cwd = Some(cwd.map_or(here.clone(), |d| here.join(d)));
     let reply = cx.server.connect(None)?.tools_check(&CheckParams {
         agent,

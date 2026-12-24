@@ -40,7 +40,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         machine: server.machine(),
         caller: Some(Caller {
             terminal: config::var("SHED"),
-            cwd: std::env::current_dir().ok(),
+            cwd: shed_server::host::cwd().ok(),
             role: args.role,
         }),
         check: args.check,

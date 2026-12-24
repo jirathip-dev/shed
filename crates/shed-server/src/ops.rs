@@ -211,7 +211,7 @@ async fn bind(port: u16) -> TcpListener {
             }
             Err(_) => {}
         }
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        shed_core::clock::rest(Duration::from_secs(1)).await;
     }
 }
 
@@ -236,7 +236,7 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
     crashed: bool,
 ) {
     let mut head = [0u8; 1024];
-    let read = tokio::time::timeout(
+    let read = shed_core::clock::timeout(
         Duration::from_secs(2),
         read_request_line(&mut stream, &mut head),
     )

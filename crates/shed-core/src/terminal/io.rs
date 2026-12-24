@@ -34,7 +34,7 @@ impl Terminal {
     pub fn write(&self, bytes: &[u8]) -> Result<(), Error> {
         let (done, wrote) = sync_channel(1);
         self.input.send((bytes.to_vec(), done)).ok();
-        match wrote.recv_timeout(WRITE_TIMEOUT) {
+        match crate::clock::recv(&wrote, WRITE_TIMEOUT) {
             Ok(wrote) => Ok(wrote?),
             Err(RecvTimeoutError::Disconnected) => Err(Error::Io(BrokenPipe.into())),
             Err(RecvTimeoutError::Timeout) => {
@@ -99,7 +99,7 @@ pub(super) fn stage<T: Send + 'static, R: Send + 'static>(
     run: impl FnOnce(Receiver<T>) -> R + Send + 'static,
 ) -> (SyncSender<T>, std::thread::JoinHandle<R>) {
     let (tx, rx) = std::sync::mpsc::sync_channel(DEPTH);
-    (tx, std::thread::spawn(move || run(rx)))
+    (tx, crate::host::spawn(move || run(rx)))
 }
 
 pub(super) fn batches(rx: &Receiver<Vec<u8>>) -> impl Iterator<Item = Vec<u8>> + '_ {

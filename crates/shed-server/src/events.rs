@@ -225,7 +225,7 @@ impl Subscriber {
             let batch = self.take();
             if batch.is_empty() {
                 let woke = if beats {
-                    tokio::time::timeout(HEARTBEAT, self.last.changed()).await
+                    shed_core::clock::timeout(HEARTBEAT, self.last.changed()).await
                 } else {
                     Ok(self.last.changed().await)
                 };

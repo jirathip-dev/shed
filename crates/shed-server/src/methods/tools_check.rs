@@ -83,7 +83,7 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
         }
     }
     planned.missing.extend(old);
-    let exe = std::env::current_exe().map_err(crate::call::io_error)?;
+    let exe = shed_core::host::exe().map_err(crate::call::io_error)?;
     let proxied = Proxied {
         exe: &exe.to_string_lossy(),
         socket: &socket.to_string_lossy(),

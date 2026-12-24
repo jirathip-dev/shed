@@ -22,8 +22,6 @@ use crate::proto::{
 };
 use crate::{Shared, accounts, lock, providers};
 
-static RELAY: OnceCell<Relay> = OnceCell::const_new();
-
 pub(crate) fn socket(control: &Path) -> PathBuf {
     control.join("proxy.sock")
 }
@@ -53,7 +51,8 @@ pub(crate) fn start(
 pub(crate) async fn relay(registry: &Shared) -> Result<crate::proto::Relay, RpcError> {
     let state = state(registry);
     let dir = state.parent().unwrap_or(Path::new("/")).to_owned();
-    let relay = RELAY.get_or_try_init(|| Relay::start(&state, &dir)).await;
+    let held = shed_core::host::own::<OnceCell<Relay>>();
+    let relay = held.get_or_try_init(|| Relay::start(&state, &dir)).await;
     let relay = relay.map_err(io_error)?;
     let (port, socket) = (relay.addr().port(), relay.next()?);
     Ok(crate::proto::Relay { port, socket })
@@ -242,11 +241,11 @@ pub(crate) fn forward(
             return;
         };
         lock(&held.link).proxy = Some(r.port);
-        while current() && matches!(ssh.try_wait(), Ok(None)) {
+        while current() && ssh.runs() {
             shed_core::clock::sleep(Duration::from_secs(1));
         }
-        ssh.kill().ok();
-        ssh.wait().ok();
+        ssh.kill();
+        ssh.wait();
         drop(ours);
         if held.dials.load(std::sync::atomic::Ordering::Relaxed) == dial {
             lock(&held.link).proxy = None;

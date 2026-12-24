@@ -275,7 +275,7 @@ impl Links {
         });
         let answer = match bound {
             None => answer.await,
-            Some(bound) => tokio::time::timeout(bound, answer)
+            Some(bound) => shed_core::clock::timeout(bound, answer)
                 .await
                 .unwrap_or_else(|_| {
                     crate::flows::link::late(&late, bound, alone);

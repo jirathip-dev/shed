@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
 
-use super::Terminal;
+use super::{Terminal, lock};
 use crate::Error;
 use crate::runner::ExitStatus;
 use crate::screen::Report;
@@ -120,6 +120,14 @@ impl Terminal {
         bump(&self.watch, |s| s.idle_after = after);
     }
 
+    /// Waits until all its program wrote is on the screen (it may exit before that), for `most` at the longest.
+    pub async fn read_out(&self, most: Duration) {
+        let mut changed = self.watch.subscribe();
+        let open = || lock(&self.outputs).is_some();
+        let read = async { while open() && changed.changed().await.is_ok() {} };
+        crate::clock::timeout(most, read).await.ok();
+    }
+
     pub async fn wait_until(
         &self,
         mut done: impl FnMut(&Self) -> bool,
@@ -142,7 +150,7 @@ impl Terminal {
             let wake = [deadline, idle].into_iter().flatten().min();
             let sleep = async {
                 match wake {
-                    Some(at) => tokio::time::sleep_until(at.into()).await,
+                    Some(at) => crate::clock::rest_until(at.into()).await,
                     None => std::future::pending().await,
                 }
             };

@@ -1,6 +1,6 @@
 bug = 486
 kind = "owned"
-owner = "crates/shed/tests/machines/mutual.rs"
+owner = "crates/shed/tests/it/machines/mutual.rs"
 on_a = ["lane"]
 on_b = ["a/lane"]
 max_events = 20

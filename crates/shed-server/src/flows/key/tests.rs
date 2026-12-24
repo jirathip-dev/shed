@@ -42,7 +42,8 @@ fn at(state: &Path, id: &str) -> (State, String) {
 }
 
 fn owes(id: &str) -> bool {
-    let mut owed = lock(&KEYS.owed);
+    let held = held();
+    let mut owed = lock(&held.owed);
     let found = owed.contains(&id.to_owned());
     owed.retain(|o| o != id);
     found

@@ -39,6 +39,7 @@ Agents over the Agent Client Protocol: install, run, approve, hibernate, resume.
 - [Session picks](acp/session-picks.md)
 - [Session setup](acp/session-setup.md)
 - [The stream driver](acp/stream-driver.md)
+- [The tests' agent and their clock](acp/test-agent.md)
 - [One tools list for every agent](acp/tools.md)
 - [ACP v2](acp/v2.md)
 - [Warm sessions](acp/warm-sessions.md)

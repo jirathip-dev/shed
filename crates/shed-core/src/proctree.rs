@@ -1,7 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io;
+#[cfg(any(not(target_os = "linux"), test))]
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
+use crate::runner::stand;
 use rustix::process::{
     Pid, Signal, kill_process, kill_process_group, test_kill_process, test_kill_process_group,
 };
@@ -28,6 +31,32 @@ pub struct ProcessInfo {
 /// A source of the system's process list.
 pub trait ProcessTable {
     fn list(&self) -> io::Result<Vec<ProcessInfo>>;
+
+    fn under(&self, _root: i32) -> io::Result<Vec<ProcessInfo>> {
+        self.list()
+    }
+}
+
+struct System;
+
+impl ProcessTable for System {
+    fn list(&self) -> io::Result<Vec<ProcessInfo>> {
+        #[cfg(target_os = "linux")]
+        let mut procs = Procfs.list()?;
+        #[cfg(not(target_os = "linux"))]
+        let mut procs = Ps.list()?;
+        stand::join(&mut procs);
+        Ok(procs)
+    }
+
+    fn under(&self, root: i32) -> io::Result<Vec<ProcessInfo>> {
+        if !stand::alone(root) {
+            return self.list();
+        }
+        let mut procs = Vec::new();
+        stand::join(&mut procs);
+        Ok(procs)
+    }
 }
 
 /// Linux: reads `/proc/<pid>/stat`.
@@ -80,25 +109,71 @@ fn parse_stat(stat: &str, page: u64, ticks: u64, up: u64) -> Option<ProcessInfo>
     })
 }
 
-/// macOS and other Unixes: runs `ps`.
+/// macOS and other Unixes: runs `ps`, one for all who ask before it starts.
 #[cfg(not(target_os = "linux"))]
 pub struct Ps;
 
 #[cfg(not(target_os = "linux"))]
+fn ps() -> io::Result<Vec<ProcessInfo>> {
+    let columns = "pid=,ppid=,pgid=,rss=,time=,etime=,stat=";
+    let out = crate::runner::output("ps", ["-A", "-o", columns], &[("LC_ALL", "C")])?;
+    if !out.status.success() {
+        return Err(io::Error::other(format!("ps failed: {}", out.status)));
+    }
+    let said = String::from_utf8_lossy(&out.stdout);
+    Ok(said.lines().filter_map(parse_ps).collect())
+}
+
+#[cfg(not(target_os = "linux"))]
 impl ProcessTable for Ps {
     fn list(&self) -> io::Result<Vec<ProcessInfo>> {
-        let out = crate::runner::output(
-            "ps",
-            ["-A", "-o", "pid=,ppid=,pgid=,rss=,time=,etime=,stat="],
-            &[("LC_ALL", "C")],
-        )?;
-        if !out.status.success() {
-            return Err(io::Error::other(format!("ps failed: {}", out.status)));
+        static SCANS: Shared<Vec<ProcessInfo>> = Shared::new();
+        SCANS.get(|| crate::host::within(None, ps))
+    }
+}
+
+#[cfg(any(not(target_os = "linux"), test))]
+struct Shared<T>(Mutex<Scans<T>>, Condvar);
+
+#[cfg(any(not(target_os = "linux"), test))]
+struct Scans<T> {
+    started: u64,
+    done: u64,
+    last: Option<Result<T, (io::ErrorKind, String)>>,
+}
+
+#[cfg(any(not(target_os = "linux"), test))]
+impl<T: Clone> Shared<T> {
+    const fn new() -> Self {
+        let scans = Scans {
+            started: 0,
+            done: 0,
+            last: None,
+        };
+        Self(Mutex::new(scans), Condvar::new())
+    }
+
+    fn get(&self, scan: impl Fn() -> io::Result<T>) -> io::Result<T> {
+        let lock = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut scans = lock();
+        let mine = scans.started + 1;
+        loop {
+            if let Some(last) = scans.last.as_ref().filter(|_| scans.done >= mine) {
+                return last
+                    .clone()
+                    .map_err(|(kind, why)| io::Error::new(kind, why));
+            }
+            if scans.started > scans.done {
+                scans = self.1.wait(scans).unwrap_or_else(PoisonError::into_inner);
+                continue;
+            }
+            scans.started += 1;
+            drop(scans);
+            let ran = scan().map_err(|e| (e.kind(), e.to_string()));
+            scans = lock();
+            (scans.done, scans.last) = (scans.started, Some(ran));
+            self.1.notify_all();
         }
-        Ok(String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter_map(parse_ps)
-            .collect())
     }
 }
 
@@ -148,6 +223,9 @@ fn parse_cpu_time(s: &str) -> Option<Duration> {
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn command(pid: i32) -> Option<(String, Duration)> {
+    if stand::is(pid) {
+        return stand::command(pid);
+    }
     let args = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let args = String::from_utf8_lossy(&args).replace('\0', " ");
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
@@ -165,6 +243,9 @@ pub fn command(pid: i32) -> Option<(String, Duration)> {
 #[cfg(not(target_os = "linux"))]
 #[must_use]
 pub fn command(pid: i32) -> Option<(String, Duration)> {
+    if stand::is(pid) {
+        return stand::command(pid);
+    }
     let pid = pid.to_string();
     let args = ["-o", "stat=,etime=,args=", "-p", &pid];
     let out = crate::runner::output("ps", args, &[("LC_ALL", "C")]).ok()?;
@@ -181,8 +262,8 @@ pub fn command(pid: i32) -> Option<(String, Duration)> {
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn commands(pids: &[i32]) -> BTreeMap<i32, String> {
-    let mut out = BTreeMap::new();
-    for &p in pids {
+    let (mut out, pids) = stood_in(pids);
+    for p in pids {
         if let Ok(args) = std::fs::read(format!("/proc/{p}/cmdline")) {
             let text = String::from_utf8_lossy(&args).replace('\0', " ");
             let trimmed = text.trim();
@@ -198,8 +279,9 @@ pub fn commands(pids: &[i32]) -> BTreeMap<i32, String> {
 #[cfg(not(target_os = "linux"))]
 #[must_use]
 pub fn commands(pids: &[i32]) -> BTreeMap<i32, String> {
+    let (mut all, pids) = stood_in(pids);
     if pids.is_empty() {
-        return BTreeMap::new();
+        return all;
     }
     let list: Vec<String> = pids.iter().map(i32::to_string).collect();
     let args = ["-o", "pid=,args=", "-p", &list.join(",")];
@@ -210,16 +292,20 @@ pub fn commands(pids: &[i32]) -> BTreeMap<i32, String> {
         let (pid, args) = l.trim().split_once(' ')?;
         Some((pid.parse().ok()?, args.trim().to_owned()))
     };
-    text.lines().filter_map(row).collect()
+    all.extend(text.lines().filter_map(row));
+    all
+}
+
+fn stood_in(pids: &[i32]) -> (BTreeMap<i32, String>, Vec<i32>) {
+    let (threads, pids): (Vec<i32>, _) = pids.iter().partition(|p| stand::is(**p));
+    let named = |p: i32| Some((p, stand::command(p)?.0));
+    (threads.into_iter().filter_map(named).collect(), pids)
 }
 
 /// The platform's process table.
 #[must_use]
 pub fn system() -> impl ProcessTable {
-    #[cfg(target_os = "linux")]
-    return Procfs;
-    #[cfg(not(target_os = "linux"))]
-    return Ps;
+    System
 }
 
 /// A tree's summed resource use.
@@ -278,7 +364,9 @@ pub fn usage(procs: &[ProcessInfo]) -> Usage {
     }
 }
 
-pub(crate) fn terminal_pid(raw: i32) -> Option<Pid> {
+/// `raw` as the leader of a terminal, unless it is none (0, 1, negative).
+#[must_use]
+pub fn terminal_pid(raw: i32) -> Option<Pid> {
     match raw {
         2.. => Pid::from_raw(raw),
         _ => None,
@@ -293,20 +381,51 @@ enum Target {
 
 trait Signals {
     fn alive(&self, target: Target) -> bool;
+    fn gone(&self, _: Target) -> bool {
+        false
+    }
     fn send(&self, target: Target, signal: Signal);
 }
 
 struct SystemSignals;
 
+impl Target {
+    fn thread(self) -> Option<(i32, bool)> {
+        let (pid, group) = match self {
+            Self::Group(pid) => (pid, true),
+            Self::Process(pid) => (pid, false),
+        };
+        let pid = pid.as_raw_nonzero().get();
+        stand::is(pid).then_some((pid, group))
+    }
+}
+
 impl Signals for SystemSignals {
     fn alive(&self, target: Target) -> bool {
+        if let Some((pid, group)) = target.thread() {
+            return stand::lives(pid, group);
+        }
         match target {
             Target::Group(pid) => test_kill_process_group(pid).is_ok(),
             Target::Process(pid) => test_kill_process(pid).is_ok(),
         }
     }
 
+    fn gone(&self, target: Target) -> bool {
+        if let Some((pid, group)) = target.thread() {
+            return !stand::lives(pid, group);
+        }
+        let found = match target {
+            Target::Group(pid) => test_kill_process_group(pid),
+            Target::Process(pid) => test_kill_process(pid),
+        };
+        found == Err(rustix::io::Errno::SRCH)
+    }
+
     fn send(&self, target: Target, signal: Signal) {
+        if let Some((pid, group)) = target.thread() {
+            return stand::signal(pid, group, signal);
+        }
         match target {
             Target::Group(pid) => kill_process_group(pid, signal),
             Target::Process(pid) => kill_process(pid, signal),
@@ -318,6 +437,24 @@ impl Signals for SystemSignals {
 fn members(pids: &BTreeSet<i32>) -> impl Iterator<Item = Target> {
     pids.iter()
         .filter_map(|&raw| terminal_pid(raw).map(Target::Process))
+}
+
+fn none_left(signals: &impl Signals, root: Pid, known: &BTreeSet<i32>) -> bool {
+    let mut all = members(known).chain([Target::Process(root), Target::Group(root)]);
+    all.all(|target| signals.gone(target))
+}
+
+/// Ends the process group `root` leads at once.
+pub fn kill_group(root: i32) {
+    if let Some(root) = terminal_pid(root) {
+        SystemSignals.send(Target::Group(root), Signal::KILL);
+    }
+}
+
+/// Whether nothing of `root`'s tree is left, told without a look at every process; `false`: look.
+#[must_use]
+pub fn gone(root: i32) -> bool {
+    terminal_pid(root).is_some_and(|root| none_left(&SystemSignals, root, &BTreeSet::new()))
 }
 
 fn signal_tree(signals: &impl Signals, root: Pid, pids: &BTreeSet<i32>, sig: Signal) {
@@ -336,7 +473,7 @@ fn live(
     signals: &impl Signals,
 ) -> BTreeSet<i32> {
     let raw = root.as_raw_nonzero().get();
-    match table.list() {
+    match table.under(raw) {
         Ok(procs) => tree(&procs, raw, known).iter().map(|p| p.pid).collect(),
         Err(_) if signals.alive(Target::Group(root)) => BTreeSet::from([raw]),
         Err(_) => BTreeSet::new(),
@@ -358,6 +495,9 @@ fn terminate(
     let Some(root) = terminal_pid(root) else {
         return;
     };
+    if none_left(signals, root, &BTreeSet::new()) {
+        return reap();
+    }
     let mut known = live(table, root, &BTreeSet::new(), signals);
     signal_tree(signals, root, &known, Signal::TERM);
     let started = crate::clock::now();
@@ -372,6 +512,9 @@ fn terminate(
             || now >= deadline
             || now.saturating_duration_since(last_scan) >= Duration::from_millis(100);
         if need_scan {
+            if none_left(signals, root, &known) {
+                return;
+            }
             last_scan = now;
             let current = live(table, root, &known, signals);
             if current.is_empty() {
@@ -402,6 +545,46 @@ mod tests {
             elapsed: Duration::from_secs(1),
             zombie: false,
         }
+    }
+
+    #[test]
+    fn those_who_ask_during_a_scan_share_the_next_one() {
+        let (shared, scans) = (Shared::new(), Mutex::new(0));
+        let (tx, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let scan = || {
+            let n = {
+                let mut scans = scans.lock().unwrap();
+                *scans += 1;
+                *scans
+            };
+            if n == 1 {
+                held.lock().unwrap().recv().unwrap();
+            }
+            if n == 3 {
+                Err(io::ErrorKind::NotFound.into())
+            } else {
+                Ok(n)
+            }
+        };
+        let started =
+            |n| crate::clock::poll(crate::clock::PATIENCE, || *scans.lock().unwrap() == n);
+        std::thread::scope(|s| {
+            let first = s.spawn(|| shared.get(scan));
+            assert!(started(1));
+            let mine = shared.0.lock().unwrap().started + 1;
+            let late: Vec<_> = (0..8).map(|_| s.spawn(|| shared.get(scan))).collect();
+            assert_eq!(mine, 2);
+            crate::clock::sleep(Duration::from_millis(50));
+            tx.send(()).unwrap();
+            assert_eq!(first.join().unwrap().unwrap(), 1);
+            for late in late {
+                assert_eq!(late.join().unwrap().unwrap(), 2, "none gets the older scan");
+            }
+        });
+        let e = shared.get(scan).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::NotFound);
+        assert_eq!(shared.get(scan).unwrap(), 4, "a failed scan is not kept");
     }
 
     #[derive(Default)]
@@ -498,6 +681,55 @@ mod tests {
             ]
         );
         Ok(())
+    }
+
+    struct Dead(Recorder);
+
+    impl Signals for Dead {
+        fn alive(&self, _: Target) -> bool {
+            false
+        }
+
+        fn gone(&self, target: Target) -> bool {
+            self.0.probes.borrow_mut().push(target);
+            self.0.scans.get() > 0
+        }
+
+        fn send(&self, target: Target, signal: Signal) {
+            self.0.send(target, signal);
+        }
+    }
+
+    impl ProcessTable for Dead {
+        fn list(&self) -> io::Result<Vec<ProcessInfo>> {
+            self.0.scans.set(self.0.scans.get() + 1);
+            Ok(vec![p(31, 1, 31), p(32, 31, 32)])
+        }
+    }
+
+    #[test]
+    fn a_tree_whose_every_process_is_gone_is_not_looked_for_again() {
+        let fake = Dead(Recorder::default());
+        let mut reaps = 0;
+        terminate(&fake, 31, Duration::ZERO, || reaps += 1, &fake);
+        assert_eq!((fake.0.scans.get(), reaps), (1, 1));
+        let last = fake.0.probes.borrow();
+        let known = [31, 32, 31].map(|n| Target::Process(terminal_pid(n).unwrap()));
+        assert_eq!(last[1..4], known, "each known one, then the root");
+        assert_eq!(last[4..], [Target::Group(terminal_pid(31).unwrap())]);
+        drop(last);
+        terminate(&fake, 31, Duration::ZERO, || reaps += 1, &fake);
+        assert_eq!((fake.0.scans.get(), reaps), (1, 2), "none at all");
+    }
+
+    #[test]
+    fn only_a_process_and_group_that_do_not_exist_are_gone() {
+        let mut child = crate::runner::detached(std::path::Path::new("sleep"), ["900"]).unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        assert!(!gone(pid) && !gone(1) && !gone(0) && !gone(-1));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(gone(pid));
     }
 
     #[derive(Default)]

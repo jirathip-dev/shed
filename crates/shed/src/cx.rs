@@ -9,7 +9,9 @@ use serde::Serialize;
 use serde_json::json;
 use shed_client::{Calls as _, Conn, Shed};
 use shed_server::Paths;
+use shed_server::handover::Restart;
 use shed_server::machines::{self, Machine};
+use shed_server::proto::DoctorCheck;
 use shed_server::proto::flow::Link;
 
 use crate::{out, service};
@@ -104,7 +106,7 @@ impl Server<'_> {
 
     pub fn resolve(&self, path: PathBuf) -> anyhow::Result<PathBuf> {
         match &self.on {
-            None => Ok(std::env::current_dir()
+            None => Ok(shed_server::host::cwd()
                 .context("current directory")?
                 .join(path)),
             Some(_) if path.is_absolute() => Ok(path),
@@ -158,7 +160,7 @@ impl Server<'_> {
 
 pub fn stdin_bytes() -> anyhow::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    io::stdin().read_to_end(&mut bytes).context("stdin")?;
+    out::stdin().read_to_end(&mut bytes).context("stdin")?;
     Ok(bytes)
 }
 
@@ -214,7 +216,7 @@ fn start_server(paths: &Paths, dir: Option<&Path>) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn serve_args(dir: Option<&Path>, sample: Option<f64>) -> Vec<std::ffi::OsString> {
+fn serve_args(dir: Option<&Path>, sample: Option<f64>) -> Vec<std::ffi::OsString> {
     let mut args = vec!["serve".into()];
     if let Some(dir) = dir {
         args.extend(["--dir".into(), dir.into()]);
@@ -223,6 +225,18 @@ pub fn serve_args(dir: Option<&Path>, sample: Option<f64>) -> Vec<std::ffi::OsSt
         args.extend(["--sample".into(), sample.to_string().into()]);
     }
     args
+}
+
+pub fn restart(exe: PathBuf, dir: Option<&Path>, sample: f64) -> Restart {
+    Restart {
+        exe,
+        inherit: [serve_args(dir, Some(sample)), vec!["--inherit".into()]].concat(),
+        preflight: [serve_args(dir, None), vec!["--preflight".into()]].concat(),
+    }
+}
+
+pub fn doctor(paths: &Paths) -> Result<Vec<DoctorCheck>, String> {
+    service::doctor(paths).map_err(|e| format!("{e:#}"))
 }
 
 pub fn serve_detached(
@@ -234,11 +248,11 @@ pub fn serve_detached(
         bail!("a shed server already runs on {}", paths.socket.display());
     }
     let args = serve_args(dir, sample);
-    let mut child = shed_server::runner::detached(&std::env::current_exe()?, args)
+    let mut child = shed_server::runner::detached(&shed_server::host::exe()?, args)
         .context("starting shed serve")?;
     let stdout = child.stdout.take().context("shed serve stdout")?;
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
+    shed_server::host::spawn(move || {
         let mut line = String::new();
         io::BufReader::new(stdout).read_line(&mut line).ok();
         tx.send(line).ok();

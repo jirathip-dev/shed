@@ -87,7 +87,7 @@ pub(crate) async fn watch(
             if !crate::send(out, &line).await {
                 return;
             }
-            tokio::time::sleep(EVERY).await;
+            shed_core::clock::rest(EVERY).await;
         }
         if exited {
             return;

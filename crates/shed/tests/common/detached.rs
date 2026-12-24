@@ -73,7 +73,9 @@ fn runs(pid: u32, shed: &Path) -> bool {
 #[cfg(not(target_os = "linux"))]
 fn lsof(args: &[&str], path: Option<&Path>) -> String {
     let mut lsof = Command::new("/usr/sbin/lsof");
-    lsof.args(args).stderr(Stdio::null());
+    lsof.args(["-a", "-c", "shed"])
+        .args(args)
+        .stderr(Stdio::null());
     if let Some(path) = path {
         lsof.arg("--").arg(path);
     }
@@ -108,14 +110,11 @@ fn holders(lock: &Path, socket: &Path) -> Vec<u32> {
 
 #[cfg(not(target_os = "linux"))]
 fn runs(pid: u32, shed: &Path) -> bool {
-    lsof(
-        &["-a", "-p", &pid.to_string(), "-d", "txt", "-F", "n"],
-        None,
-    )
-    .lines()
-    .find_map(|line| line.strip_prefix('n'))
-    .and_then(|exe| Path::new(exe).canonicalize().ok())
-    .is_some_and(|exe| exe == shed)
+    lsof(&["-p", &pid.to_string(), "-d", "txt", "-F", "n"], None)
+        .lines()
+        .find_map(|line| line.strip_prefix('n'))
+        .and_then(|exe| Path::new(exe).canonicalize().ok())
+        .is_some_and(|exe| exe == shed)
 }
 
 fn signal(pid: u32, flag: &str) -> bool {

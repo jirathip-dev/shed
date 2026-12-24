@@ -111,7 +111,7 @@ pub(crate) fn run(
     };
     let events = connect()?.stream(Method::Events, &params)?;
     let to = tx.clone();
-    std::thread::spawn(move || {
+    shed_server::host::spawn(move || {
         for item in events {
             if let Streamed::Item(event) = item
                 && to.send(Msg::Event(Box::new(event))).is_err()
@@ -186,7 +186,7 @@ fn watch_screen(
     };
     let _: Value = client.call(Method::ScreenWatch, &params)?;
     let (reader, writer) = client.split();
-    std::thread::spawn(move || {
+    shed_server::host::spawn(move || {
         for line in reader.lines().map_while(Result::ok) {
             if let Ok(update) = serde_json::from_str(&line)
                 && tx.send(Msg::Screen(n, update)).is_err()

@@ -56,7 +56,7 @@ impl Held {
             }
         };
         let wait = Duration::from_secs(slot.wait_s);
-        let admitted = tokio::time::timeout(wait, admitted).await.is_ok();
+        let admitted = shed_core::clock::timeout(wait, admitted).await.is_ok();
         let waited = (clock::tokio_now() - start).as_secs();
         (admitted.then_some(lease), waited)
     }

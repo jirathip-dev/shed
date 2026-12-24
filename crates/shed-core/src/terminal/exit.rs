@@ -23,7 +23,7 @@ impl Terminal {
     }
 
     pub fn usage(&self) -> Result<Usage, Error> {
-        let procs = proctree::system().list()?;
+        let procs = proctree::system().under(self.pid)?;
         Ok(proctree::usage(&proctree::tree(
             &procs,
             self.pid,
@@ -73,22 +73,33 @@ fn wait_pid(pid: Pid, options: WaitOptions) -> std::io::Result<Option<ExitStatus
     Ok(status.map(|(_, s)| ExitStatus::from_raw(s.as_raw())))
 }
 
+async fn thread(mut exit: watch::Receiver<Option<ExitStatus>>) -> Option<ExitStatus> {
+    *exit.wait_for(Option::is_some).await.ok()?
+}
+
 pub(super) async fn reap(pid: Pid, watch: Arc<watch::Sender<Status>>) {
-    let mut exits = signal(SignalKind::child()).ok();
-    let mut exit = wait_pid(pid, WaitOptions::NOHANG);
-    while let (Ok(None), Some(signals)) = (&exit, &mut exits) {
-        exits = signals.recv().await.and(exits.take());
-        exit = wait_pid(pid, WaitOptions::NOHANG);
-    }
-    let exit = match exit {
-        Ok(None) => tokio::task::spawn_blocking(move || wait_pid(pid, WaitOptions::empty()))
-            .await
-            .unwrap_or_else(|e| Err(e.into())),
-        done => done,
+    let exit = match crate::runner::stand::exit(pid.as_raw_nonzero().get()) {
+        Some(exit) => Ok(thread(exit).await),
+        None => process(pid).await,
     };
     let exit = exit.and_then(|s| s.ok_or(BrokenPipe.into()));
     bump(&watch, |s| {
         s.exit = Some(exit.map_err(|e| e.kind()));
         s.end(true);
     });
+}
+
+async fn process(pid: Pid) -> std::io::Result<Option<ExitStatus>> {
+    let mut exits = signal(SignalKind::child()).ok();
+    let mut exit = wait_pid(pid, WaitOptions::NOHANG);
+    while let (Ok(None), Some(signals)) = (&exit, &mut exits) {
+        exits = signals.recv().await.and(exits.take());
+        exit = wait_pid(pid, WaitOptions::NOHANG);
+    }
+    match exit {
+        Ok(None) => tokio::task::spawn_blocking(move || wait_pid(pid, WaitOptions::empty()))
+            .await
+            .unwrap_or_else(|e| Err(e.into())),
+        done => done,
+    }
 }

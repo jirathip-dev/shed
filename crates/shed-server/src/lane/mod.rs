@@ -12,7 +12,7 @@ mod stats;
 pub mod transcript;
 pub(crate) mod writer;
 
-pub use bridge::bridge;
+pub use bridge::{bridge, stand};
 pub(crate) use bridge::{echo, stop};
 pub(crate) use driver::{Ask, Driver, Heard, Opened, Start, Stop, Tool};
 
@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use shed_core::clock::{rest_until, tokio_now};
 use shed_core::proctree::{self, ProcessInfo, ProcessTable as _};
 pub use shed_proto::Policy;
 use shed_proto::{
@@ -112,7 +113,7 @@ impl Lane {
             reply: String::new(),
             auth_checked: 0,
             rules,
-            heard: shed_core::clock::tokio_now(),
+            heard: tokio_now(),
             stirred: Arc::default(),
             idle,
             last: ("idle".to_owned(), None),
@@ -159,7 +160,7 @@ impl Lane {
 
     pub(super) fn heard_now(&mut self) {
         self.stirred.store(false, Ordering::Relaxed);
-        self.heard = shed_core::clock::tokio_now();
+        self.heard = tokio_now();
     }
 
     fn state(&mut self, state: &str, note: Option<String>) {
@@ -227,7 +228,7 @@ impl Lane {
 
     fn tree(&mut self) -> Option<(i32, Vec<ProcessInfo>)> {
         let pid = self.pid?;
-        let procs = proctree::system().list().ok()?;
+        let procs = proctree::system().under(pid).ok()?;
         let tree = proctree::tree(&procs, pid, &BTreeSet::new());
         self.seen = tree.iter().map(|p| p.pid).collect();
         Some((pid, tree))
@@ -239,7 +240,7 @@ impl Lane {
                 return None;
             }
             let after = self.sleep_after.unwrap_or(Duration::MAX);
-            if let Ok(input) = tokio::time::timeout(after, input::next_wake(inputs)).await {
+            if let Ok(input) = shed_core::clock::timeout(after, input::next_wake(inputs)).await {
                 return input;
             }
         }
@@ -291,8 +292,8 @@ impl Lane {
         let set = self.hibernate_set.clone();
         self.sleep_after =
             hibernate_after(set, self.shown.cache_lifetime).filter(|_| opened.resumable);
-        let (mut typing, mut polled) = (true, shed_core::clock::tokio_now());
-        let (gone, timer) = (driver.gone(), tokio::time::sleep(Duration::from_hours(1)));
+        let (mut typing, mut polled) = (true, tokio_now());
+        let (gone, timer) = (driver.gone(), rest_until(polled));
         let mut armed: Option<Instant> = None;
         tokio::pin!(gone, timer);
         loop {
@@ -302,7 +303,7 @@ impl Lane {
             }
             match self.next_wake(polled, typing, start.resumed) {
                 Some(t) if armed.is_none_or(|a| t < a) => {
-                    timer.as_mut().reset(t);
+                    timer.set(rest_until(t));
                     armed = Some(t);
                 }
                 None => armed = None,
@@ -313,7 +314,7 @@ impl Lane {
                 heard = driver.heard() => match heard {
                     Some(heard) => {
                         if self.stirred.swap(false, Ordering::Relaxed) {
-                            self.heard = shed_core::clock::tokio_now();
+                            self.heard = tokio_now();
                         }
                         self.hear(heard, driver).await?;
                     }
@@ -327,13 +328,13 @@ impl Lane {
                 () = &mut timer, if armed.is_some() => {
                     armed = None;
                     if self.stirred.swap(false, Ordering::Relaxed) {
-                        self.heard = shed_core::clock::tokio_now();
+                        self.heard = tokio_now();
                     }
-                    if self.ended.is_some() && polled.elapsed() >= Duration::from_secs(5) {
-                        (self.child, polled) = (self.spawned(), shed_core::clock::tokio_now());
+                    if self.ended.is_some() && tokio_now() - polled >= Duration::from_secs(5) {
+                        (self.child, polled) = (self.spawned(), tokio_now());
                         self.settle();
                     }
-                    let quiet = self.heard.elapsed();
+                    let quiet = tokio_now() - self.heard;
                     if self.asks.is_empty() && self.turns > 0 && self.open.is_empty() && quiet >= self.idle {
                         self.fail("no response".to_owned(), driver)?;
                     } else if self.asks.is_empty() && self.turns == 0 && typing

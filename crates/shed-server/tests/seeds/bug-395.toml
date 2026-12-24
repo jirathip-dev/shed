@@ -1,4 +1,4 @@
 bug = 395
 kind = "owned"
-owner = "crates/shed/tests/update.rs"
+owner = "crates/shed/tests/it/update.rs"
 link = "link/shed"

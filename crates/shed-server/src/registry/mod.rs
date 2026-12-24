@@ -29,6 +29,7 @@ mod save;
 mod stream;
 mod warm;
 
+use crate::lane::sessions;
 use guard::Guard;
 use handover::Handed;
 use load::history;
@@ -58,6 +59,7 @@ struct Entry {
     guard: Guard,
     seen_changes: Option<u64>,
     tools: Option<shed_proto::Tools>,
+    unstamped: bool,
 }
 
 pub(crate) struct Registry {
@@ -129,8 +131,14 @@ impl Entry {
             guard: Guard::default(),
             seen_changes: None,
             tools: None,
+            unstamped: false,
             info,
         }
+    }
+
+    fn session_id(&self) -> Option<&str> {
+        let id = self.info.session.as_ref().map(|s| s.id.as_str());
+        id.filter(|id| !id.is_empty())
     }
 
     fn view(&self) -> TerminalInfo {
@@ -242,14 +250,29 @@ impl Registry {
         entry.info.labels = labels;
         let info = entry.view();
         self.events.emit(&entry.info, EventKind::Labels);
-        self.stamp_session(&info);
+        self.stamp_session(name, sessions::BRIEF);
         Ok(self.saved(info))
     }
 
-    fn stamp_session(&self, info: &TerminalInfo) {
-        if let Some(session) = info.session.as_ref().filter(|_| info.acp.is_some()) {
-            let source = info.source.as_deref();
-            crate::lane::sessions::stamp(&self.path, &session.id, &info.labels, source);
+    fn stamp_session(&mut self, name: &str, within: Duration) {
+        let entry = self.entries.get_mut(name);
+        let Some(entry) = entry.filter(|e| e.info.acp.is_some()) else {
+            return;
+        };
+        let (info, known) = (&entry.info, entry.session_id());
+        let on = (&info.labels, info.source.as_deref());
+        entry.unstamped = known.is_none_or(|id| !sessions::stamp(&self.path, id, on, within));
+    }
+
+    pub(crate) fn stamp_late(&mut self) {
+        let due = |e: &&Entry| e.unstamped && e.session_id().is_some();
+        let due = self.entries.values().filter(due);
+        let due: Vec<String> = due.map(|e| e.info.name.clone()).collect();
+        for name in due {
+            self.stamp_session(&name, Duration::ZERO);
+            if self.entry(&name).is_ok_and(|e| !e.unstamped) {
+                self.save();
+            }
         }
     }
 }

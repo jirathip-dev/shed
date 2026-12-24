@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
@@ -18,11 +18,19 @@ struct Accounts {
     owed: Mutex<Vec<(String, Action)>>,
 }
 
-static ACCOUNTS: LazyLock<Accounts> = LazyLock::new(|| Accounts {
-    report: driven::<table::Account>(),
-    held: Mutex::default(),
-    owed: Mutex::default(),
-});
+impl Default for Accounts {
+    fn default() -> Self {
+        Self {
+            report: driven::<table::Account>(),
+            held: Mutex::default(),
+            owed: Mutex::default(),
+        }
+    }
+}
+
+fn held() -> Arc<Accounts> {
+    shed_core::host::own()
+}
 
 fn facts(a: &Account, moved: bool) -> Vec<Fact> {
     let signed_in = a.flow.as_ref().is_some_and(|f| f.state != State::SignedOut);
@@ -46,13 +54,13 @@ pub(crate) fn read(reg: &Registry, accounts: &mut [Account], now: u64) {
         let id = format!("{}/{}", a.provider, a.name);
         let moved = a.runs == 0 && keys.auto_on(&a.provider, &a.name).is_empty();
         let driven = Arc::clone(
-            lock(&ACCOUNTS.held)
+            lock(&held().held)
                 .entry(id.clone())
-                .or_insert_with(|| Arc::new(Driven::new(&ACCOUNTS.report, now))),
+                .or_insert_with(|| Arc::new(Driven::new(&held().report, now))),
         );
         for fact in facts(a, moved) {
             if let Some(action) = driven.on(fact, now) {
-                lock(&ACCOUNTS.owed).push((id.clone(), action));
+                lock(&held().owed).push((id.clone(), action));
             }
         }
         a.flow = Some(driven.kept());
@@ -60,30 +68,30 @@ pub(crate) fn read(reg: &Registry, accounts: &mut [Account], now: u64) {
 }
 
 pub(crate) fn tick(now: u64) {
-    let held: Vec<_> = (lock(&ACCOUNTS.held).iter())
+    let all: Vec<_> = (lock(&held().held).iter())
         .map(|(id, d)| (id.clone(), Arc::clone(d)))
         .collect();
-    for (id, driven) in held {
+    for (id, driven) in all {
         if let Some(action) = driven.tick(now) {
-            lock(&ACCOUNTS.owed).push((id, action));
+            lock(&held().owed).push((id, action));
         }
     }
 }
 
 pub(crate) fn resume(kept: &FlowReport) {
-    *lock(&ACCOUNTS.report) = kept.clone();
+    *lock(&held().report) = kept.clone();
 }
 
 pub(crate) fn report() -> FlowReport {
-    let subjects = u64::try_from(lock(&ACCOUNTS.held).len()).unwrap_or(u64::MAX);
+    let subjects = u64::try_from(lock(&held().held).len()).unwrap_or(u64::MAX);
     FlowReport {
         subjects,
-        ..lock(&ACCOUNTS.report).clone()
+        ..lock(&held().report).clone()
     }
 }
 
 pub(crate) async fn act(registry: &Shared, links: &Links) {
-    let owed = std::mem::take(&mut *lock(&ACCOUNTS.owed));
+    let owed = std::mem::take(&mut *lock(&held().owed));
     for (id, action) in owed {
         match action {
             Action::Switch => switch(registry, links, &id).await,
@@ -179,7 +187,7 @@ mod tests {
         let mut tries = Vec::new();
         for now in 0..=100 {
             tick(now);
-            let owed = lock(&ACCOUNTS.owed).iter().any(|(id, _)| id == "capped/a");
+            let owed = lock(&held().owed).iter().any(|(id, _)| id == "capped/a");
             if owed {
                 tries.push(now);
             }

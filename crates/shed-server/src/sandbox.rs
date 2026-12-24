@@ -82,7 +82,7 @@ pub(crate) fn prepare(
     };
     let state = own.state.parent().unwrap_or(own.state);
     let configs = own.providers.parent().unwrap_or(own.providers);
-    let exe = std::env::current_exe().map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
+    let exe = shed_core::host::exe().map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
     let installed = [srt.as_deref(), Some(&exe)].map(|p| Some(real(p?).parent()?.to_path_buf()));
     for w in sandbox.write.iter().chain(sandbox.tmp.iter()) {
         let w = real(w);

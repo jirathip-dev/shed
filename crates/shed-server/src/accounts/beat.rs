@@ -46,7 +46,7 @@ pub(crate) async fn noted(registry: &Shared, changes: &Changes) {
 
 pub(crate) async fn beat(registry: Shared, changes: Arc<Changes>) {
     loop {
-        tokio::time::sleep(BEAT).await;
+        shed_core::clock::rest(BEAT).await;
         let (dir, path) = {
             let reg = lock(&registry);
             (reg.providers.clone(), reg.path.clone())

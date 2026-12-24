@@ -1,10 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use shed_core::clock;
 use shed_proto::{SessionRecord, SessionsLsParams};
+
+pub(crate) const BRIEF: Duration = Duration::from_millis(100);
 
 fn file(state: &Path, id: &str, ext: &str) -> PathBuf {
     let name: String = (id.bytes())
@@ -45,6 +49,11 @@ pub(crate) fn create(path: &Path, append: bool) -> io::Result<File> {
     } else {
         open.write(true).truncate(true).open(path)
     }
+}
+
+pub(super) fn alone(state: &Path, id: &str) -> Option<File> {
+    let own = File::open(transcript(state, id)).ok()?;
+    own.lock().ok().map(|()| own)
 }
 
 pub(crate) fn read(state: &Path, id: &str) -> Option<SessionRecord> {
@@ -102,13 +111,20 @@ pub fn find(state: &Path, p: &SessionsLsParams) -> io::Result<Vec<SessionRecord>
 pub(crate) fn stamp(
     state: &Path,
     id: &str,
-    labels: &BTreeMap<String, String>,
-    source: Option<&str>,
-) {
-    if let Some(mut record) = read(state, id) {
+    (labels, source): (&BTreeMap<String, String>, Option<&str>),
+    within: Duration,
+) -> bool {
+    let own = File::open(transcript(state, id)).ok();
+    let held = |f: &File| matches!(f.try_lock(), Err(TryLockError::WouldBlock));
+    if !clock::poll(within, || !own.as_ref().is_some_and(held)) {
+        return false;
+    }
+    let differs = |r: &SessionRecord| (&r.labels, r.source.as_deref()) != (labels, source);
+    if let Some(mut record) = read(state, id).filter(differs) {
         (record.labels, record.source) = (labels.clone(), source.map(str::to_owned));
         write(state, &record).ok();
     }
+    true
 }
 
 pub(crate) fn remove(state: &Path, id: &str) {

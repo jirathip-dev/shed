@@ -1300,6 +1300,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "shed-client",
  "shed-core",
  "shed-server",

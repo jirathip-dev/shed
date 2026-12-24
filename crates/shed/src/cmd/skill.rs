@@ -33,9 +33,9 @@ enum Action {
 
 fn folder(from: Option<PathBuf>) -> anyhow::Result<Folder> {
     match from {
-        Some(path) => Ok(Folder::at(path, Limit::CrossAgent)),
+        Some(path) => Ok(Folder::at(shed_server::host::at(path), Limit::CrossAgent)),
         None => Ok(Folder::of_repo(
-            &std::env::current_dir().context("current directory")?,
+            &shed_server::host::cwd().context("current directory")?,
         )?),
     }
 }

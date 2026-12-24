@@ -7,27 +7,22 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = true
-autotests = false
 
 [[bin]]
 name = "shed"
 path = "src/main.rs"
 
 [[test]]
-name = "it"
-path = "tests/it.rs"
-
-[[test]]
 name = "acp_bench"
-path = "tests/acp_bench.rs"
+test = false
 
 [[test]]
 name = "drain_bench"
-path = "tests/drain_bench.rs"
+test = false
 
 [[test]]
 name = "idle_bench"
-path = "tests/idle_bench.rs"
+test = false
 
 [dependencies]
 anyhow.workspace = true
@@ -41,11 +36,12 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 
 [dev-dependencies]
+sha2.workspace = true
 shed-core.workspace = true
 toml.workspace = true
 
 [package.metadata.gate]
-test_secs = 180
+test_secs = 90
 
 [lints]
 workspace = true

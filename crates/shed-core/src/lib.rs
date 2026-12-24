@@ -2,6 +2,7 @@
 
 pub mod clock;
 pub mod history;
+pub mod host;
 pub mod keys;
 pub mod proctree;
 pub mod redact;

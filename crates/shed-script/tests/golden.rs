@@ -1,9 +1,3 @@
-#![cfg(test)]
-
-#[path = "common/answers.rs"]
-mod answers;
-mod common;
-
 use std::path::Path;
 
 use serde_json::{Map, Value as Json, json};
@@ -29,9 +23,9 @@ fn reply(name: &str) -> String {
         .join("tests/golden")
         .join(name);
     let program = Program::parse(&std::fs::read_to_string(&script).unwrap()).unwrap();
-    let host = answers::fixture(&script);
+    let host = crate::common::answers::fixture(&script);
     let mut run = Run::new(&program, Limits::default(), &host);
-    let outcome = common::drive(&mut run, &host);
+    let outcome = crate::common::drive(&mut run, &host);
     let state = host.state.lock().unwrap();
     let acting: Vec<Json> = state
         .calls

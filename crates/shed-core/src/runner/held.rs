@@ -27,7 +27,7 @@ pub fn held(
     capture: bool,
 ) -> io::Result<Held> {
     let (program, args) = cmd.split_first().ok_or(io::ErrorKind::InvalidInput)?;
-    let child = tokio::process::Command::new(program)
+    let child = tokio::process::Command::from(super::command(program))
         .args(args)
         .current_dir(cwd)
         .envs(env)

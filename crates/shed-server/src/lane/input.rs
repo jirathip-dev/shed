@@ -21,7 +21,9 @@ impl Lane {
         }
         match input {
             Input::Prompt(text) => {
-                self.reply.clear();
+                if self.turns == 0 {
+                    self.reply.clear();
+                }
                 (self.ended, self.child) = (None, None);
                 self.open.clear();
                 self.own.clone_from(&self.seen);

@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Map, Value};
+use shed_core::runner::{Outlet, Piped};
 use shed_proto::{Capabilities, DriverKind, Provider, Stream};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
-use tokio::process::{Child, ChildStdout};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::Error;
@@ -126,9 +126,9 @@ impl Launch {
 pub(crate) struct Agent {
     launch: Launch,
     wire: Box<dyn Wire>,
-    child: Option<Child>,
+    child: Option<Piped>,
     input: Option<UnboundedSender<String>>,
-    lines: Option<Lines<BufReader<ChildStdout>>>,
+    lines: Option<Lines<BufReader<Outlet>>>,
     stirred: Arc<AtomicBool>,
     said: bool,
     sent: Vec<String>,
@@ -334,7 +334,7 @@ impl Driver for Agent {
 pub(crate) async fn run<T>(
     launch: &mut Launch,
     main: impl AsyncFnOnce(&mut Agent) -> Result<T, String>,
-) -> Result<(Child, T), Error> {
+) -> Result<(Piped, T), Error> {
     let name = (launch.record.stream.as_ref()).map_or("", |s| s.wire.as_str());
     let wire =
         crate::providers::wire(name).ok_or_else(|| Error::Acp(format!("no wire {name:?}")))?;

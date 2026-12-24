@@ -66,7 +66,7 @@ impl Upstream {
             Source::Stdio { command, args, env } => {
                 let cmd: Vec<String> = [vec![command.clone()], args.clone()].concat();
                 let env: BTreeMap<String, String> = plain(env).into_iter().collect();
-                let here = std::env::current_dir().map_err(|e| e.to_string())?;
+                let here = shed_core::host::cwd().map_err(|e| e.to_string())?;
                 let mut held = runner::held::held(&cmd, &here, &env, false)
                     .map_err(|e| format!("{command}: {e}"))?;
                 let (stdin, stdout) = (held.child.stdin.take(), held.child.stdout.take());

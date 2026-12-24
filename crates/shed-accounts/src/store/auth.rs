@@ -183,4 +183,20 @@ mod tests {
         assert!(!mark.cleared(&Reading::default(), Some(&tok_same)));
         assert!(mark.cleared(&Reading::default(), Some(&tok_after)));
     }
+
+    #[test]
+    fn a_check_that_began_before_a_preference_or_a_refusal_undoes_neither() {
+        let dir = temp("store-late-check");
+        let store = Store::beside(&dir.path().join("state.json"));
+        let p = provider();
+        store.add(&p, &add("a", None)).expect("added");
+        fs::write(store.token_file(&p, "a"), "t").expect("token");
+        store.prefer(&p, Some("a")).expect("a");
+        let began = store.reading(&p, "a");
+        store.prefer(&p, None).expect("cleared");
+        assert!(store.reject(&p, "a").expect("refused"));
+        store.keep(&p, "a", began).expect("the check ends");
+        assert!(!store.reading(&p, "a").preferred);
+        assert!(!store.reject(&p, "a").expect("known"), "it was forgotten");
+    }
 }

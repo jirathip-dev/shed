@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -36,6 +37,15 @@ pub fn temp_dir(name: &str) -> PathBuf {
     dir.canonicalize().expect("canonical temp dir")
 }
 
+/// `PATH` with `dirs` first, then one whose `launchctl` and `systemctl` refuse: no test may reach this host's jobs.
+pub fn path_from(dirs: &[&Path]) -> OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let refusing = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/no-ctl");
+    let first = dirs.iter().map(|d| (*d).to_owned());
+    let all = first.chain([refusing]).chain(std::env::split_paths(&path));
+    std::env::join_paths(all).expect("a folder PATH can name")
+}
+
 pub fn eventually(what: &str, check: impl FnMut() -> bool) {
     assert!(
         clock::poll(clock::PATIENCE, check),
@@ -62,6 +72,7 @@ impl Server {
         let child = Command::new(exe)
             .args(["serve", "--sample", secs, "--dir"])
             .arg(dir)
+            .env("PATH", path_from(&[]))
             .env("SHELL", "/bin/sh")
             .env("PS1", "$ ")
             .env_remove("ENV")

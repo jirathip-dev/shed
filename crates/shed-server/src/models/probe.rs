@@ -22,7 +22,7 @@ const FAILED: [&str; 2] = ["error", "rate-limited"];
 pub(crate) async fn daily(registry: Shared, config: PathBuf) {
     loop {
         pass(&registry, &config).await;
-        tokio::time::sleep(DAY).await;
+        shed_core::clock::rest(DAY).await;
     }
 }
 
@@ -108,7 +108,7 @@ async fn seen(registry: &Shared, name: &str) -> Result<(), String> {
             let why = info.reported.and_then(|r| r.note);
             return Err(why.unwrap_or_else(|| "it ended before it reported models".to_owned()));
         }
-        tokio::time::sleep(LOOK).await;
+        shed_core::clock::rest(LOOK).await;
     }
     Err("it reported no models in 120 s".to_owned())
 }

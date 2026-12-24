@@ -33,7 +33,7 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> RpcError + '_ {
 
 pub fn own(caller: Option<&Tool>, tool: Option<&str>, dest: Option<&Path>) -> Result<(), RpcError> {
     let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
-    let shed = std::env::current_exe().ok().map(|exe| ("shed", exe));
+    let shed = shed_core::host::exe().ok().map(|exe| ("shed", exe));
     let caller = caller.map(|t| (t.name.as_str(), t.exe.clone()));
     let mut ours = shed.into_iter().chain(caller);
     if ours.any(|(name, exe)| {

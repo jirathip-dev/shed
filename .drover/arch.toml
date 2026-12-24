@@ -26,7 +26,7 @@ shared = [
     "crates/shed-core/Cargo.toml",
     "crates/shed-core/src/lib.rs",
     "crates/shed-core/src/runner.rs",
-    "crates/shed-core/tests/terminal.rs",
+    "crates/shed-core/tests/it/terminal.rs",
     "crates/shed-proto/tests/protocol_doc/acp.rs",
     "crates/shed-proto/tests/protocol_doc/terminal.rs",
     "crates/shed-server/Cargo.toml",
@@ -34,7 +34,7 @@ shared = [
     "crates/shed-server/src/providers.rs",
     "crates/shed-server/src/providers/claude.rs",
     "crates/shed/tests/acp_bench.rs",
-    "crates/shed/tests/*/main.rs",
+    "crates/shed/tests/it/*/mod.rs",
     "crates/shed/tests/fake_acp.py",
     "crates/shed-core/src/terminal/mod.rs",
     "crates/shed-proto/src/lib.rs",
@@ -70,7 +70,7 @@ shared = [
     "crates/shed-server/src/registry/io.rs",
     "crates/shed-server/src/registry/load.rs",
     "crates/shed-server/src/serve.rs",
-    "crates/shed/tests/machines/faults.rs",
+    "crates/shed/tests/it/machines/faults.rs",
     "crates/shed-client/src/lib.rs",
     "README.md",
     "crates/shed-proto/src/acp/mod.rs",
@@ -432,7 +432,7 @@ dir = ".gatekeeper/gates"
 glob = "*.toml"
 
 [[collect]]
-dir = "crates/shed-core/tests"
+dir = "crates/shed-core/tests/it"
 glob = "*.rs"
 
 [[collect]]
@@ -464,7 +464,7 @@ paths = ["justfile"]
 max_file_lines = 135
 
 [[size]]
-paths = ["crates/shed-core/tests/terminal.rs"]
+paths = ["crates/shed-core/tests/it/terminal.rs"]
 max_file_lines = 170
 
 [[size]]
@@ -488,19 +488,15 @@ paths = [".drover/arch.toml"]
 max_file_lines = 820
 
 [[collect]]
-dir = "crates/shed/tests"
-glob = "*/*.rs"
-
-[[collect]]
-dir = "crates/shed/tests/fake_acp"
-glob = "*.py"
+dir = "crates/shed/tests/it"
+glob = "**/*.rs"
 
 [[size]]
 paths = ["crates/shed/tests/fake_acp.py"]
 max_file_lines = 260
 
 [[size]]
-paths = ["crates/shed/tests/*/main.rs"]
+paths = ["crates/shed/tests/it/*/mod.rs"]
 max_file_lines = 300
 
 [[collect]]
@@ -770,7 +766,7 @@ paths = ["crates/shed-server/src/registry/io.rs"]
 max_file_lines = 220
 
 [[size]]
-paths = ["crates/shed/tests/machines/faults.rs"]
+paths = ["crates/shed/tests/it/machines/faults.rs"]
 max_file_lines = 340
 
 [[size]]

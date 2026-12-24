@@ -1,4 +1,4 @@
 bug = 830
 kind = "owned"
-owner = "crates/shed/tests/acp/turn.rs"
+owner = "crates/shed/tests/it/acp/turn.rs"
 prompts = ["line 1\nline 2", "one\rtwo\r\nthree\n", "\nafter a blank line", "no newline"]

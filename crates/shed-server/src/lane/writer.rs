@@ -2,8 +2,9 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Write as _};
 use std::os::fd::{AsFd as _, OwnedFd};
 use std::os::unix::fs::PermissionsExt as _;
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -26,21 +27,36 @@ pub(crate) enum Out {
     Name(String),
 }
 
+pub(super) struct Lent(PathBuf, Arc<AtomicBool>);
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        self.1.store(true, Ordering::SeqCst);
+        UnixStream::connect(&self.0).ok();
+        fs::remove_file(&self.0).ok();
+    }
+}
+
 pub(super) fn lend(
     master: OwnedFd,
     at: &Path,
     reported: Arc<Mutex<Option<Reported>>>,
-) -> io::Result<()> {
+) -> io::Result<Lent> {
     fs::remove_file(at).ok();
     let listener = UnixListener::bind(at)?;
     fs::set_permissions(at, fs::Permissions::from_mode(0o600))?;
-    std::thread::spawn(move || {
+    let over = Arc::<AtomicBool>::default();
+    let lent = Lent(at.to_owned(), Arc::clone(&over));
+    shed_core::host::spawn(move || {
         for server in listener.incoming().flatten() {
+            if over.load(Ordering::SeqCst) {
+                return;
+            }
             let said = serde_json::to_vec(&*crate::lock(&reported)).unwrap_or_default();
             crate::handover::hand_over(&server, &[master.as_fd()], &said).ok();
         }
     });
-    Ok(())
+    Ok(lent)
 }
 
 struct Tty {
@@ -120,7 +136,7 @@ impl Tty {
                 }
             }
         };
-        tokio::time::timeout(DRAIN_TIMEOUT, flush).await.ok();
+        shed_core::clock::timeout(DRAIN_TIMEOUT, flush).await.ok();
     }
 }
 
@@ -168,7 +184,7 @@ impl Writer {
         let mut batch = Vec::new();
         let mut calls = Vec::new();
         let mut scratch = Vec::new();
-        let mut beat = tokio::time::interval(crate::HEARTBEAT);
+        let mut beat = std::pin::pin!(shed_core::clock::rest(Duration::ZERO));
         let heartbeat = shed_client::notification(Method::Heartbeat, &serde_json::json!({}));
         loop {
             tokio::select! {
@@ -178,7 +194,8 @@ impl Writer {
                     }
                     return;
                 },
-                _ = beat.tick() => {
+                () = &mut beat => {
+                    beat.set(shed_core::clock::rest(crate::HEARTBEAT));
                     self.send(heartbeat.as_deref().unwrap_or_default()).await;
                     continue;
                 }
@@ -248,9 +265,8 @@ impl Writer {
                 }
             }
             EventKind::Reply { .. } => {
-                if let Some(stamped) = sessions::read(&self.state, &self.record.id) {
-                    (self.record.labels, self.record.source) = (stamped.labels, stamped.source);
-                }
+                let _alone = sessions::alone(&self.state, &self.record.id);
+                self.restamp();
                 (self.record.turns, self.record.updated) =
                     (self.record.turns + 1, shed_core::clock::unix_now());
                 sessions::write(&self.state, &self.record).ok();
@@ -268,7 +284,14 @@ impl Writer {
         Preview::wants(&kind) && self.preview.push(kind)
     }
 
+    fn restamp(&mut self) {
+        if let Some(stamped) = sessions::read(&self.state, &self.record.id) {
+            (self.record.labels, self.record.source) = (stamped.labels, stamped.source);
+        }
+    }
+
     fn open(&mut self, id: &str, resumed: bool, calls: &mut Vec<u8>) {
+        self.restamp();
         let path = sessions::transcript(&self.state, id);
         let had = (fs::read_to_string(&path).ok()).filter(|_| resumed);
         let known = sessions::read(&self.state, id).filter(|_| resumed);
@@ -320,7 +343,8 @@ impl Writer {
             let Some(server) = &mut self.server else {
                 return;
             };
-            let wrote = tokio::time::timeout(crate::WRITE_TIMEOUT, server.write_all(calls)).await;
+            let wrote =
+                shed_core::clock::timeout(crate::WRITE_TIMEOUT, server.write_all(calls)).await;
             if matches!(wrote, Ok(Ok(()))) {
                 return;
             }
@@ -329,8 +353,10 @@ impl Writer {
     }
 }
 
-pub(super) async fn read_input(inputs: UnboundedSender<Input>) {
-    let mut stdin = tokio::io::stdin();
+pub(super) async fn read_input(
+    mut stdin: shed_core::runner::Outlet,
+    inputs: UnboundedSender<Input>,
+) {
     let mut line = Vec::new();
     let mut buf = [0u8; 4096];
     while let Ok(n @ 1..) = stdin.read(&mut buf).await {
@@ -387,6 +413,33 @@ mod tests {
         (reader, file)
     }
 
+    fn writer(state: PathBuf, tty: Option<File>) -> Writer {
+        Writer {
+            transcript: None,
+            state,
+            record: SessionRecord::default(),
+            tty,
+            reported: Arc::default(),
+            server: None,
+            socket: PathBuf::from("/nonexistent/shed-test.sock"),
+            name: "t".to_owned(),
+            preview: Preview::default(),
+        }
+    }
+
+    #[test]
+    fn a_fresh_session_in_the_same_lane_takes_the_labels_set_on_the_one_before() {
+        let state = crate::temp_dir("writer-labels").join("state.json");
+        let mut writer = writer(state.clone(), None);
+        writer.open("one", false, &mut Vec::new());
+        let labels = [("title".to_owned(), "mine".to_owned())].into();
+        let on = (&labels, Some("desktop"));
+        assert!(sessions::stamp(&state, "one", on, Duration::ZERO));
+        writer.open("two", false, &mut Vec::new());
+        let two = sessions::read(&state, "two").unwrap();
+        assert_eq!((&two.labels, two.source.as_deref()), on);
+    }
+
     fn spawn_writer(
         tty_file: File,
     ) -> (
@@ -394,19 +447,9 @@ mod tests {
         Arc<Mutex<Option<Reported>>>,
         tokio::task::JoinHandle<()>,
     ) {
-        let reported = Arc::new(Mutex::new(None));
         let (tx, rx) = unbounded_channel();
-        let writer = Writer {
-            transcript: None,
-            state: PathBuf::new(),
-            record: SessionRecord::default(),
-            tty: Some(tty_file),
-            reported: Arc::clone(&reported),
-            server: None,
-            socket: PathBuf::from("/nonexistent/shed-test.sock"),
-            name: "t".to_owned(),
-            preview: Preview::default(),
-        };
+        let writer = writer(PathBuf::new(), Some(tty_file));
+        let reported = Arc::clone(&writer.reported);
         let task = tokio::spawn(writer.run(rx));
         (tx, reported, task)
     }
@@ -500,7 +543,9 @@ mod tests {
             reader.read_to_end(&mut out).unwrap();
             out
         });
-        tty.drain(&preview).await;
+        while tty.pending() {
+            tty.drain(&preview).await;
+        }
         drop(tty);
         let out = read_task.await.unwrap();
         assert_eq!(out.get(..chunk.len()), Some(chunk.as_slice()));

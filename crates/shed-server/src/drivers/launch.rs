@@ -68,7 +68,7 @@ pub(crate) fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<
         let named = record.env.get(var).map_or("shed", String::as_str);
         p.env.entry(var.clone()).or_insert_with(|| named.to_owned());
     }
-    let exe = std::env::current_exe().map_err(|e| internal(e.to_string()))?;
+    let exe = shed_core::host::exe().map_err(|e| internal(e.to_string()))?;
     let bridge = [
         exe.to_string_lossy().into_owned(),
         "acp-bridge".to_owned(),
@@ -90,7 +90,7 @@ pub(crate) fn agent<A: AsRef<std::ffi::OsStr>>(
     cwd: &Path,
     account: &shed_accounts::env::Injected,
     wrap: &[String],
-) -> std::io::Result<tokio::process::Child> {
+) -> std::io::Result<shed_core::runner::Piped> {
     let unset = account.unset.iter().map(String::as_str);
     let unset: Vec<_> = [crate::config::HIBERNATE_VAR]
         .into_iter()

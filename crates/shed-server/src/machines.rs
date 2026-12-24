@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, BufRead as _};
+use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::net::UnixStream;
@@ -16,7 +17,8 @@ use serde_json::Value;
 use crate::Error;
 use crate::proto::{BUILD, ErrorCode, ExecParams, ExecResult, Method, RpcError};
 use shed_client::Conn;
-use shed_core::runner::Child;
+use shed_core::clock;
+use shed_core::runner::Over;
 
 const CONNECT_TIMEOUT: u32 = 10;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
@@ -193,7 +195,7 @@ impl Said {
     fn listen(stderr: io::PipeReader) -> (Self, mpsc::Receiver<()>) {
         let (said, (done, ended)) = (Self::default(), mpsc::channel());
         let last = said.clone();
-        std::thread::spawn(move || {
+        shed_core::host::spawn(move || {
             for line in io::BufReader::new(stderr).lines().map_while(Result::ok) {
                 let line = line.trim();
                 if !line.is_empty() {
@@ -210,12 +212,12 @@ impl Said {
     }
 }
 
-struct Ssh(Option<Child>, Said);
+struct Ssh(Option<Over>, Said);
 
 impl Ssh {
     fn keep(mut self) -> Said {
         if let Some(mut child) = self.0.take() {
-            std::thread::spawn(move || child.wait());
+            shed_core::host::spawn(move || child.wait());
         }
         self.1.clone()
     }
@@ -224,8 +226,8 @@ impl Ssh {
 impl Drop for Ssh {
     fn drop(&mut self) {
         if let Some(mut child) = self.0.take() {
-            child.kill().ok();
-            std::thread::spawn(move || child.wait());
+            child.kill();
+            shed_core::host::spawn(move || child.wait());
         }
     }
 }
@@ -271,7 +273,8 @@ fn dial(
 ) -> Result<(Conn, Ssh, UnixStream), Error> {
     let (ours, theirs) = UnixStream::pair()?;
     let line = ours.try_clone()?;
-    line.set_read_timeout(Some(HELLO_TIMEOUT))?;
+    let late = line.try_clone()?;
+    let hello = clock::alarm(HELLO_TIMEOUT, move || drop(late.shutdown(Shutdown::Both)));
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -319,7 +322,7 @@ fn dial(
         }
         Err(shed_client::Error::Bad(_) | shed_client::Error::Io { .. }) => {
             drop(ssh);
-            ended.recv_timeout(SAID_WAIT).ok();
+            clock::recv(&ended, SAID_WAIT).ok();
             Err(Error::Unreachable {
                 machine: machine.name.clone(),
                 target: machine.target.clone(),
@@ -328,7 +331,7 @@ fn dial(
         }
         conn => {
             let conn = conn?;
-            line.set_read_timeout(None)?;
+            drop(hello);
             Ok((conn, ssh, line))
         }
     }

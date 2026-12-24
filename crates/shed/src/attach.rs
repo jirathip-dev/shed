@@ -42,9 +42,9 @@ pub(crate) fn attach(client: Conn, name: &str) -> anyhow::Result<()> {
     let raw = RawMode::enter(1, 0)?;
     let (resizes, input) = (writer.try_clone()?, writer);
     let owned = name.to_owned();
-    std::thread::spawn(move || forward_resizes(&resizes, &owned));
+    shed_server::host::spawn(move || forward_resizes(&resizes, &owned));
     let owned = name.to_owned();
-    std::thread::spawn(move || forward_input(&input, &owned));
+    shed_server::host::spawn(move || forward_input(&input, &owned));
     let mut out = io::stdout().lock();
     let mut buf = [0u8; 8192];
     loop {

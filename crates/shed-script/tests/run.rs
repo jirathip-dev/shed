@@ -1,12 +1,8 @@
-#![cfg(test)]
-
-mod common;
-
 use serde_json::{Value as Json, json};
 use shed_script::vm::{Limit, Limits, Run, Step};
 use shed_script::{HostError, Program, ScriptError};
 
-use common::{Answer, Fixture, drive};
+use crate::common::{Answer, Fixture, drive};
 
 fn run_on(
     code: &str,

@@ -16,6 +16,10 @@ All notable changes to this project are documented here. The format follows
 
 - A self-update no longer ends the server when a process shed had just started still held the server's lock.
 - Shed ignores invalid and reserved process IDs during terminal cleanup so a bad ID cannot stop unrelated sessions or services.
+- An ACP turn keeps its reply when the next prompt is sent just before it ends; the reply was empty.
+- `shed account login --token` saves the token when the login ends before its last output is read; it was lost.
+- A label set while an ACP session starts is kept in the saved session's record.
+- `shed account use <provider> --clear`, or a move to another account, holds when a status or limit check of the account is still running; the check put the old preference back.
 - `shed self-update` reads a GitHub repo's releases (`https://github.com/<owner>/<repo>/releases`), and shed's own
   GitHub releases are the default source: the old default, the GitLab feed, stops at v0.2.5. A rate-limited or missing
   feed is `unreachable` with its reason. A `source` set in the config file is kept.

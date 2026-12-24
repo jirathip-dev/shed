@@ -83,7 +83,7 @@ impl Registry {
         let Some(planned) = planned else {
             return Ok(());
         };
-        let exe = std::env::current_exe().map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
+        let exe = shed_core::host::exe().map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
         let proxied = Proxied {
             exe: &exe.to_string_lossy(),
             socket: &self.socket.to_string_lossy(),

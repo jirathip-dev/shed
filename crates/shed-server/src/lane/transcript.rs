@@ -230,8 +230,13 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
 
 #[must_use]
 pub fn stdout_style() -> (usize, usize, bool) {
-    let tty = rustix::termios::isatty(io::stdout());
-    let size = (rustix::termios::tcgetwinsize(io::stdout()).ok()).filter(|_| tty);
+    let size = match shed_core::host::given() {
+        Some(host) => host.tty().map(rustix::termios::tcgetwinsize),
+        None => rustix::termios::isatty(io::stdout())
+            .then(|| rustix::termios::tcgetwinsize(io::stdout())),
+    };
+    let tty = size.is_some();
+    let size = size.and_then(Result::ok);
     let size = size.map_or((80, 24), |s| (s.ws_col.max(20), s.ws_row.max(2)));
     (
         size.0.into(),

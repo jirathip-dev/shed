@@ -75,7 +75,9 @@ fn severed(grid: &Grid) -> bool {
     let wide = |c: char| c.width() == Some(2);
     rows.any(|row| {
         let after = row.iter().skip(1).map(Some).chain([None]);
-        (row.iter().zip(after)).any(|(c, next)| wide(c.0[0]) != next.is_some_and(|n| n.0 == TAIL))
+        row.first().is_some_and(|c| c.0 == TAIL)
+            || (row.iter().zip(after))
+                .any(|(c, next)| wide(c.0[0]) != next.is_some_and(|n| n.0 == TAIL))
     })
 }
 
@@ -169,6 +171,11 @@ fn prop_gaps_the_filed_counterexamples_still_stand() {
     let mut cut = fed(2, 6, &["a世".as_bytes()]);
     cut.resize(Size { rows: 2, cols: 2 });
     assert_eq!(fed(2, 2, &[cut.repaint().as_bytes()]).text(), "a\n世");
+    // TODO(#864): expect the half left in the first cell not to count as whole
+    let half = fed(1, 7, &["世\x1b[H\x1b[P".as_bytes()]);
+    assert!(severed(&half.grid));
+    let again = fed(1, 7, &[half.repaint().as_bytes()]);
+    assert_ne!(again.snapshot().rows, half.snapshot().rows);
     // TODO(#865): expect "ab"
     assert_eq!(fed(1, 9, &[b"a\xc2", b"\x80b"]).text(), "a\u{80}b");
     // TODO(#868): expect "é é"

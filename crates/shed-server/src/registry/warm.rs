@@ -1,4 +1,5 @@
 use super::{Entry, Registry, not_found};
+use crate::lane::sessions;
 use shed_proto::{EventKind, Parent, RpcError, RunParams, TerminalInfo};
 use std::collections::BTreeMap;
 use std::fs;
@@ -49,12 +50,12 @@ impl Registry {
         }
         if let Some(term) = entry.term.clone() {
             let text = shed_proto::frame(&shed_proto::Input::Name(name.clone()));
-            std::thread::spawn(move || term.write(text.as_bytes()).ok());
+            shed_core::host::spawn(move || term.write(text.as_bytes()).ok());
         }
         self.events.emit(&entry.info, EventKind::Started);
-        self.stamp_session(&entry.info);
         let info = entry.info.clone();
-        self.entries.insert(name, entry);
+        self.entries.insert(name.clone(), entry);
+        self.stamp_session(&name, sessions::BRIEF);
         Ok(self.saved(info))
     }
 

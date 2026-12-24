@@ -18,13 +18,13 @@ pub(crate) fn hibernate_after() -> Option<String> {
 /// The variable `key`, when set to UTF-8.
 #[must_use]
 pub fn var(key: &str) -> Option<String> {
-    std::env::var(key).ok()
+    var_os(key)?.into_string().ok()
 }
 
 /// The variable `key`, when set.
 #[must_use]
 pub fn var_os(key: &str) -> Option<OsString> {
-    std::env::var_os(key)
+    shed_core::host::var_os(key).unwrap_or_else(|| std::env::var_os(key))
 }
 
 /// The loopback port `GET /status` answers on: `SHED_STATUS_PORT` (`0`: none), else 7870 for the user's own server.

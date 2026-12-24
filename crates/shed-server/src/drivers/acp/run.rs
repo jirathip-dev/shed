@@ -9,6 +9,7 @@ use agent_client_protocol::v1::schema::{
 };
 use agent_client_protocol::{Agent, ErrorCode, JsonRpcMessage as _, Lines, UntypedMessage};
 use futures::{sink, stream};
+use shed_core::runner::{Input, Outlet, Piped};
 use shed_proto::{DriverKind, Provider, TerminalInfo};
 use std::collections::{BTreeSet, VecDeque};
 use std::io;
@@ -17,7 +18,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
-use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 pub(super) fn acp_error(why: impl Into<String>) -> agent_client_protocol::Error {
@@ -93,7 +93,7 @@ pub(crate) async fn run<T>(
     cwd: &Path,
     launch: &mut Launch,
     main: impl AsyncFnOnce(&mut Acp) -> Result<T, String>,
-) -> Result<(Child, T), Error> {
+) -> Result<(Piped, T), Error> {
     let (child, stdin, stdout, stderr) = start(cmd, cwd, (&launch.account, &launch.wrap))?;
     let pid = child.id().and_then(|p| i32::try_from(p).ok());
     let done = Box::pin(talk(stdin, stdout, stderr, pid, launch, main)).await?;
@@ -158,7 +158,7 @@ pub(super) fn start(
     cmd: &[String],
     cwd: &Path,
     (account, wrap): (&shed_accounts::env::Injected, &[String]),
-) -> Result<(Child, ChildStdin, ChildStdout, ChildStderr), Error> {
+) -> Result<(Piped, Input, Outlet, Outlet), Error> {
     let (program, args) = cmd
         .split_first()
         .ok_or_else(|| Error::Acp("empty agent command".to_owned()))?;
@@ -187,7 +187,7 @@ pub(super) fn oneshot<T>(
             let can = handshake(&cx).await?;
             act(cx, can).await
         });
-        let done = tokio::time::timeout(Duration::from_secs(30), talk).await;
+        let done = shed_core::clock::timeout(Duration::from_secs(30), talk).await;
         crate::lane::stop(child);
         done.map_err(|_| Error::Acp("the agent did not answer within 30 s".to_owned()))?
     })

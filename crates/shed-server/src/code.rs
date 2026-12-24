@@ -23,7 +23,7 @@ pub(crate) async fn find(p: FindParams) -> Result<Value, RpcError> {
 
 fn deadline() -> impl Fn() -> bool + Send + 'static {
     let started = clock::now();
-    move || started.elapsed() > search::LIMITS.deadline
+    move || clock::now() - started > search::LIMITS.deadline
 }
 
 fn refusal(e: search::Error) -> RpcError {

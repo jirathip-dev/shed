@@ -43,7 +43,7 @@ impl Ends {
             if ready.map_or(true, Ready::is_write_closed) && self.now() {
                 return;
             }
-            tokio::time::sleep(LOOK).await;
+            shed_core::clock::rest(LOOK).await;
         }
     }
 }

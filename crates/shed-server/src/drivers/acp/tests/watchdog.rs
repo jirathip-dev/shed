@@ -110,9 +110,9 @@ fn seed_781() -> Seed781 {
 fn sh_agent(
     script: &str,
 ) -> (
-    tokio::process::Child,
+    shed_core::runner::Piped,
     Option<i32>,
-    tokio::process::ChildStdin,
+    shed_core::runner::Input,
 ) {
     let mut agent = shed_core::runner::piped(
         "sh",
@@ -130,29 +130,36 @@ fn sh_agent(
 async fn a_child_left_running_after_the_turn_keeps_the_lane_running_until_it_exits() {
     let seed = seed_781();
     let (mut agent, pid, stdin) = sh_agent(&seed.job);
+    let mut rules = fake("fake-acp");
+    rules.cache = Some(shed_proto::Cache {
+        plan: 60,
+        api: 60,
+        api_vars: Vec::new(),
+    });
     let steps = vec![
         Step::Spawn(stdin),
         Step::EndTurn("started it"),
-        Step::Wait(700),
+        Step::Wait(70),
         Step::Kill,
     ];
-    let (states, slept) = lane(steps, pid, fake("fake-acp")).await;
+    let (states, slept) = lane(steps, pid, rules).await;
     agent.wait().await.unwrap();
-    let [working, running, done] = states.as_slice() else {
+    let [working, running @ .., done] = states.as_slice() else {
         panic!("states {states:?}");
     };
     assert_eq!(
         (working, done),
         (&st("working", None), &st("done", Some("end_turn")))
     );
-    assert_eq!(running.0, "running");
-    let note = running.1.as_deref().unwrap_or("");
-    assert!(note.starts_with(&seed.job_note), "note {note:?}");
-    let slept = slept.expect("it hibernates once the child is gone");
+    let of_the_job = |(state, note): &(String, Option<String>)| {
+        state == "running" && note.as_ref().is_some_and(|n| n.starts_with(&seed.job_note))
+    };
     assert!(
-        slept >= Duration::from_secs(700 + 600),
-        "slept at {slept:?}"
+        !running.is_empty() && running.iter().all(of_the_job),
+        "states {states:?}"
     );
+    let slept = slept.expect("it hibernates once the child is gone");
+    assert!(slept >= Duration::from_secs(70 + 60), "slept at {slept:?}");
 }
 
 #[tokio::test(start_paused = true)]

@@ -1,4 +1,5 @@
 use super::{Entry, Registry, not_found};
+use crate::lane::sessions;
 use shed_accounts::store::DEFAULT;
 use shed_proto::flow::terminal::Fact;
 use shed_proto::{AcpSession, AcpUsage, EmitParams, ErrorCode, EventKind, Phase, RpcError, Usage};
@@ -14,6 +15,7 @@ impl Registry {
             .entries
             .get_mut(&p.name)
             .ok_or_else(|| not_found(&p.name))?;
+        let named = entry.unstamped && matches!(p.kind, EventKind::Session(_));
         let noted = note(entry, &mut p, shed_core::clock::now());
         let ready = !p.replay
             && matches!(
@@ -26,6 +28,9 @@ impl Registry {
         self.events.emit_as(&entry.info, p.kind, p.replay);
         if ready {
             self.fact(&p.name, Fact::Ready)?;
+        }
+        if named {
+            self.stamp_session(&p.name, sessions::BRIEF);
         }
         if noted.save {
             self.save();
@@ -262,7 +267,7 @@ mod tests {
         AccountAdd, AcpSession, AcpUsage, EmitParams, EventKind, ModelsParams, Tokens,
     };
 
-    use super::Registry;
+    use super::{Registry, sessions};
     use crate::registry::tests::{dir, sleeper};
 
     const PRICED: &str = "id = \"key\"\nagent = \"key\"\ntoken_var = \"KEY_API_KEY\"\n[price]\n\
@@ -391,6 +396,75 @@ mod tests {
             replay,
         };
         reg.emit(p).unwrap();
+    }
+
+    #[tokio::test]
+    async fn labels_set_before_the_session_is_known_reach_its_record() {
+        let (mut reg, store) = registry("labels-early", PRICED);
+        let lane = account(&mut reg, &store, "a");
+        let record = shed_proto::SessionRecord {
+            id: "s".into(),
+            ..shed_proto::SessionRecord::default()
+        };
+        sessions::write(&reg.path, &record).unwrap();
+        reg.set_labels("lane-a", &["title=early".to_owned()])
+            .unwrap();
+        reported(&mut reg, "lane-a", ("acp", &[]), false);
+        let kept = sessions::read(&reg.path, "s").unwrap();
+        assert_eq!(kept.labels.get("title").map(String::as_str), Some("early"));
+        assert_eq!(kept.source, reg.get("lane-a").unwrap().source);
+        lane.kill(Duration::ZERO).unwrap();
+        fs::remove_dir_all(reg.path.parent().unwrap()).ok();
+    }
+
+    fn labelled(reg: &Registry) -> shed_proto::SessionRecord {
+        let record = shed_proto::SessionRecord {
+            id: "s".into(),
+            labels: [("title".to_owned(), "mine".to_owned())].into(),
+            source: Some("desktop".into()),
+            ..shed_proto::SessionRecord::default()
+        };
+        sessions::write(&reg.path, &record).unwrap();
+        record
+    }
+
+    #[tokio::test]
+    async fn a_resumed_session_keeps_its_record_s_labels_and_source() {
+        let (mut reg, store) = registry("labels-resumed", PRICED);
+        let lane = account(&mut reg, &store, "a");
+        let record = labelled(&reg);
+        for replay in [true, false] {
+            reported(&mut reg, "lane-a", ("acp", &[]), replay);
+            assert_eq!(sessions::read(&reg.path, "s").as_ref(), Some(&record));
+        }
+        lane.kill(Duration::ZERO).unwrap();
+        fs::remove_dir_all(reg.path.parent().unwrap()).ok();
+    }
+
+    #[tokio::test]
+    async fn a_label_waits_for_a_record_its_bridge_holds_and_outlives_the_server() {
+        let (mut reg, store) = registry("labels-held", PRICED);
+        let lane = account(&mut reg, &store, "a");
+        let record = labelled(&reg);
+        let own = sessions::create(&sessions::transcript(&reg.path, "s"), true).unwrap();
+        own.lock().unwrap();
+        reg.set_labels("lane-a", &["title=early".to_owned()])
+            .unwrap();
+        reported(&mut reg, "lane-a", ("acp", &[]), false);
+        reg.stamp_late();
+        assert_eq!(sessions::read(&reg.path, "s"), Some(record));
+        let path = reg.path.clone();
+        crate::registry::save::write_state(&path, &reg.state_file()).unwrap();
+        drop(reg);
+        let reg = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
+        let reg = Arc::new(std::sync::Mutex::new(reg));
+        own.unlock().unwrap();
+        crate::flows::terminal::drive(&reg, 0, false).await;
+        let kept = sessions::read(&path, "s").unwrap();
+        assert_eq!(kept.labels.get("title").map(String::as_str), Some("early"));
+        assert!(!crate::lock(&reg).entries.get("lane-a").unwrap().unstamped);
+        lane.kill(Duration::ZERO).unwrap();
+        fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
     #[tokio::test]

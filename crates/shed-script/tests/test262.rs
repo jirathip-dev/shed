@@ -1,13 +1,9 @@
-#![cfg(test)]
-
-mod common;
-
 use std::path::{Path, PathBuf};
 
 use shed_script::vm::{Limits, Run};
 use shed_script::{Program, ScriptError};
 
-use common::{Fixture, drive};
+use crate::common::{Fixture, drive};
 
 fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/test262")

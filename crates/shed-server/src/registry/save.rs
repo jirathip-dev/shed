@@ -40,6 +40,8 @@ pub(super) struct Saved {
     pub(super) speaks: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) tools: Option<shed_proto::Tools>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) unstamped: bool,
 }
 
 #[derive(Default)]
@@ -117,7 +119,7 @@ pub(crate) async fn keep_saved(registry: Arc<Mutex<Registry>>) {
             return;
         }
         tokio::select! {
-            () = tokio::time::sleep(SAVE_EVERY) => {}
+            () = shed_core::clock::rest(SAVE_EVERY) => {}
             () = urgent.notified() => {}
         }
     }
@@ -182,6 +184,7 @@ impl Entry {
             notes: self.notes.clone(),
             speaks: self.speaks,
             tools: self.tools.clone(),
+            unstamped: self.unstamped,
         }
     }
 }

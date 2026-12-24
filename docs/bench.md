@@ -15,7 +15,7 @@ every 10 ms with `ps` for the peak, and its CPU time is read before and after. T
 - **colour**: the same with an SGR colour, a reset and `EL` on every line;
 - **redraw**: full-screen frames, each row positioned with `CUP` and coloured, ended with `EL`.
 
-The raw-read ceiling (`crates/shed-core/tests/drain_raw.rs`) is the same `cat` into a bare PTY, read in
+The raw-read ceiling (`crates/shed-core/tests/it/drain_raw.rs`) is the same `cat` into a bare PTY, read in
 64 KiB reads and dropped. CI runs the script on every PR (`bench-drain`) and fails if the head is more
 than 10% slower than the base on any stream. Set `SHED_DRAIN_MB` for another size.
 

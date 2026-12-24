@@ -77,7 +77,7 @@ fn remote_login(
     if let Some(ask) = ask {
         out::line(format_args!("{ask}"));
         let mut answer = String::new();
-        std::io::stdin().read_line(&mut answer)?;
+        out::stdin().read_line(&mut answer)?;
         let answer = AccountAnswer {
             provider: params.provider.clone(),
             name: params.name.clone(),
@@ -97,8 +97,8 @@ fn remote_login(
 fn login(cx: &Cx<'_>, terminal: &str) -> anyhow::Result<()> {
     let typing = cx.server.connect(None)?;
     let name = terminal.to_owned();
-    std::thread::spawn(move || {
-        for text in std::io::stdin().lock().lines().map_while(Result::ok) {
+    shed_server::host::spawn(move || {
+        for text in out::stdin().lines().map_while(Result::ok) {
             let name = name.clone();
             let send = SendParams {
                 name,

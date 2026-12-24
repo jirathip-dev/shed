@@ -22,7 +22,10 @@ pub(crate) fn left(leader: Option<i32>) -> bool {
     let Some(leader) = leader else {
         return false;
     };
-    let procs = proctree::system().list();
+    if proctree::gone(leader) {
+        return false;
+    }
+    let procs = proctree::system().under(leader);
     procs.map_or(true, |p| {
         !proctree::tree(&p, leader, &BTreeSet::new()).is_empty()
     })
@@ -56,6 +59,7 @@ pub(crate) async fn drive(registry: &Shared, now: u64, look: bool) {
     let (cleared, acts, exited) = {
         let mut reg = lock(registry);
         let cleared = reg.tick(now);
+        reg.stamp_late();
         (cleared, reg.acts(), look.then(|| reg.exited()))
     };
     for clear in cleared {
@@ -67,9 +71,13 @@ pub(crate) async fn drive(registry: &Shared, now: u64, look: bool) {
     let Some(exited) = exited.filter(|e| !e.is_empty()) else {
         return;
     };
-    let Ok(Ok(procs)) = blocking(|| proctree::system().list()).await else {
+    let unsure = |leader: i32| !proctree::gone(leader);
+    let look = exited.iter().any(|(_, _, l)| l.is_some_and(unsure));
+    let procs = blocking(move || look.then(|| proctree::system().list()).transpose());
+    let Ok(Ok(procs)) = procs.await else {
         return;
     };
+    let procs = procs.unwrap_or_default();
     let mut reg = lock(registry);
     for (name, id) in observe(&exited, &procs) {
         reg.empty(name, id);

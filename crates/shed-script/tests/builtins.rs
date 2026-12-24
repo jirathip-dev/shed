@@ -1,12 +1,8 @@
-#![cfg(test)]
-
-mod common;
-
 use serde_json::{Value as Json, json};
 use shed_script::vm::{Limits, Run, Step};
 use shed_script::{Program, ScriptError};
 
-use common::{Fixture, drive};
+use crate::common::{Fixture, drive};
 
 fn run_with(code: &str, limits: Limits) -> (Result<Json, ScriptError>, Run<'static, Fixture>) {
     let program = Program::parse(code).unwrap();

@@ -333,6 +333,23 @@ async fn cancel_timeout_bounds_a_stalled_tool_and_retains_partial_text() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_prompt_sent_as_a_turn_ends_leaves_that_turn_its_reply() {
+    let first = vec![text("one"), Step::Type(Input::Prompt("next".into()))];
+    let second = vec![end(1), text("two"), end(1)];
+    let (mut lane, mut driver, mut inputs, mut outs) =
+        harness("go", vec![first, second], Provider::default(), false);
+    let drove = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+    assert_eq!(drove.await, Ok(false));
+    let replies: Vec<_> = std::iter::from_fn(|| outs.try_recv().ok())
+        .filter_map(|out| match out {
+            Out::Emit(EventKind::Reply { text, .. }) => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(replies, ["one", "two"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn resumable_cancel_timeout_recovers_on_the_next_prompt_and_ignores_extra_cancel() {
     let stalled = vec![
         text("before"),

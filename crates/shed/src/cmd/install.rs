@@ -23,7 +23,7 @@ enum Action {
 
 pub fn run(cx: &Cx<'_>, Args { force, action }: Args) -> anyhow::Result<ExitCode> {
     if let Some(Action::Ls) = action {
-        let exe = std::env::current_exe().context("this binary's path")?;
+        let exe = shed_server::host::exe().context("this binary's path")?;
         let i = install::ls(&exe);
         let row = |name: &str, v: &Option<String>| format!("{name:<7} {}\n", v.as_deref().unwrap_or("-"));
         let text = || [("live", &i.live), ("staged", &i.staged), ("prev", &i.prev)].map(|(n, v)| row(n, v)).concat();

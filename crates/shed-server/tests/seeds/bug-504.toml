@@ -1,6 +1,6 @@
 bug = 504
 kind = "owned"
-owner = "crates/shed/tests/machines/mutual.rs"
+owner = "crates/shed/tests/it/machines/mutual.rs"
 latency_ms = 1000
 answer_secs = 5
 up_secs = 45

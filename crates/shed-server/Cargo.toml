@@ -40,7 +40,7 @@ tokio = { workspace = true, features = [
 ] }
 
 [package.metadata.gate]
-test_secs = 45
+test_secs = 20
 
 [lints]
 workspace = true

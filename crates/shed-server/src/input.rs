@@ -40,7 +40,7 @@ impl Draft {
             }
             tokio::select! {
                 _ = last_key.changed() => {}
-                () = tokio::time::sleep_until(until) => {}
+                () = shed_core::clock::rest_until(until) => {}
             }
         }
     }

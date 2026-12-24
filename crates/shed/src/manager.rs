@@ -4,13 +4,18 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use farrier_service::{Env, Runner, Service};
-use shed_server::{config, runner};
+use shed_server::{config, host, runner};
 
 const TOOLS: &str = "SHED_SERVICE_TOOLS";
 
 pub fn env() -> anyhow::Result<Env> {
     let mut env = Env::host().context("this host's job manager")?;
     env.runner = Some(Runner(Arc::new(|name, args, _| run(name, args))));
+    if host::given().is_some() {
+        let folder = |key| config::var_os(key).map(PathBuf::from);
+        env.home = folder("HOME").context("$HOME")?;
+        env.config_home = folder("XDG_CONFIG_HOME").unwrap_or_else(|| env.home.join(".config"));
+    }
     Ok(env)
 }
 
