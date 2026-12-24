@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
-use shed_server::proto::{AccountMoves, AccountUse, Method};
-use shed_server::runner::ExitCode;
+use shed_host::proto::{AccountMoves, AccountUse, Method};
+use shed_host::runner::ExitCode;
 
 use crate::cx::Cx;
 

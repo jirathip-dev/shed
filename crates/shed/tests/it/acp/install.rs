@@ -3,8 +3,8 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::{ErrorCode, Method};
+use shed_host::Paths;
+use shed_host::proto::{ErrorCode, Method};
 
 use super::{ok, registry, shed};
 use crate::common::{Server, eventually, temp_dir};

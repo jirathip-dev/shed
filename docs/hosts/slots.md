@@ -52,8 +52,8 @@ shed slot ls --on box                              # max 3  kinds build=1, then 
 
 | part | file |
 |---|---|
-| the wire types | `crates/shed-proto/src/slot.rs`; each method's record in `crates/shed-proto/methods/slot_*.md` |
-| the line and its admission, no I/O | `crates/shed-server/src/slots.rs` |
-| the shared line, the lease, `slots.json` | `crates/shed-server/src/slots/held.rs` |
+| the wire types | `crates/shed-proto-machine/src/slot.rs`; each method's record in `crates/shed-proto/methods/slot_*.md` |
+| the line and its admission, no I/O | `crates/shed-host/src/slots.rs` |
+| the shared line, the lease, `slots.json` | `crates/shed-host/src/slots/held.rs` |
 | the handlers | `crates/shed-server/src/methods/slot_*.rs`; `exec`'s `slot` in `methods/exec.rs` |
 | `shed slot run` and `ls` | `crates/shed/src/cmd/slot.rs` |

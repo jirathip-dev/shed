@@ -10,7 +10,7 @@ use std::process::{Command, Output, Stdio};
 use crate::common::{eventually, ok};
 use serde_json::{Value, json};
 use shed_client::{Conn, Error};
-use shed_server::Paths;
+use shed_host::Paths;
 
 use crate::SHED;
 
@@ -62,7 +62,7 @@ fn connect(dir: &Path) -> Conn {
 
 fn spawn(client: &mut Conn, dir: &Path, name: &str, cmd: &[&str]) -> Result<Value, Error> {
     client.call(
-        shed_server::proto::Method::Run,
+        shed_host::proto::Method::Run,
         &json!({"name": name, "cwd": dir, "cmd": cmd}),
     )
 }

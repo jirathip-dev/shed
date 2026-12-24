@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use anyhow::{Context as _, bail};
 use serde_json::{Map, Value};
 use shed_client::Calls as _;
-use shed_server::lane::Policy;
-use shed_server::proto::{Parent, RunParams, Sandbox};
-use shed_server::runner::ExitCode;
+use shed_host::lane::Policy;
+use shed_host::proto::{Parent, RunParams, Sandbox};
+use shed_host::runner::ExitCode;
 
 use crate::args::{label, mem, policy, sandbox, size};
 use crate::cx::{Cx, On};
@@ -96,7 +96,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     let server = &cx.server;
     let cwd = match (&server.on, args.cwd) {
         (None, cwd) => {
-            let here = shed_server::host::cwd().context("current directory")?;
+            let here = shed_host::host::cwd().context("current directory")?;
             cwd.map_or_else(|| here.clone(), |d| here.join(d))
         }
         (Some(_), Some(d)) if d.is_absolute() => d,
@@ -144,7 +144,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         warm: args.warm,
         parent: match (args.parent.no_parent, &server.on) {
             (true, _) => None,
-            (false, None) => (args.parent.parent).or_else(|| shed_server::config::var("SHED")),
+            (false, None) => (args.parent.parent).or_else(|| shed_host::config::var("SHED")),
             (false, Some(_)) => args.parent.parent,
         }
         .map(|name| Parent {

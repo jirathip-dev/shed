@@ -8,7 +8,7 @@ use rustix::termios::{
 };
 use serde_json::json;
 use shed_client::{Conn, notification};
-use shed_server::proto::{Method, ResizeParams};
+use shed_host::proto::{Method, ResizeParams};
 
 const DETACH: u8 = 0x1c;
 const RESIZE_POLL: Duration = Duration::from_millis(100);
@@ -42,9 +42,9 @@ pub(crate) fn attach(client: Conn, name: &str) -> anyhow::Result<()> {
     let raw = RawMode::enter(1, 0)?;
     let (resizes, input) = (writer.try_clone()?, writer);
     let owned = name.to_owned();
-    shed_server::host::spawn(move || forward_resizes(&resizes, &owned));
+    shed_host::host::spawn(move || forward_resizes(&resizes, &owned));
     let owned = name.to_owned();
-    shed_server::host::spawn(move || forward_input(&input, &owned));
+    shed_host::host::spawn(move || forward_input(&input, &owned));
     let mut out = io::stdout().lock();
     let mut buf = [0u8; 8192];
     loop {
@@ -100,6 +100,6 @@ fn forward_resizes(mut conn: &UnixStream, name: &str) {
                 return;
             }
         }
-        shed_server::clock::sleep(RESIZE_POLL);
+        shed_host::clock::sleep(RESIZE_POLL);
     }
 }

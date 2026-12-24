@@ -2,15 +2,12 @@ use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, MutexGuard};
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+pub(crate) use shed_host::call::{Reply, blocking, empty, io_error, json, params};
 
-use crate::proto::{ErrorCode, Method, Request, RpcError};
+use crate::proto::{Method, Request, RpcError};
 use crate::registry::{Registry, Stream};
 use crate::{Shared, handover, links, lock};
-
-pub(crate) type Reply = Result<Value, RpcError>;
 
 pub(crate) struct Call<'a> {
     pub(crate) method: Method,
@@ -46,29 +43,4 @@ pub(crate) struct Session {
     pub(crate) link: bool,
     pub(crate) slot: Option<crate::slots::Lease>,
     pub(crate) in_line: Arc<AtomicBool>,
-}
-
-pub(crate) async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, RpcError> {
-    let joined = tokio::task::spawn_blocking(f).await;
-    joined.map_err(|e| RpcError::new(ErrorCode::Internal, e))
-}
-
-pub(crate) fn params<T: DeserializeOwned>(request: &Request) -> Result<T, RpcError> {
-    let empty = Value::Object(serde_json::Map::new());
-    let p = Some(&request.params).filter(|p| !p.is_null());
-    T::deserialize(p.unwrap_or(&empty)).map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))
-}
-
-pub(crate) fn json<T: Serialize>(value: &T) -> Result<Value, RpcError> {
-    serde_json::to_value(value).map_err(|e| RpcError::new(ErrorCode::Internal, e))
-}
-
-pub(crate) fn io_error(e: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Io, e)
-}
-
-pub(crate) fn empty() -> Value {
-    Value::Object(serde_json::Map::new())
 }

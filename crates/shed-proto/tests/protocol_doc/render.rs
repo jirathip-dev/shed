@@ -140,7 +140,7 @@ fn record_keys() -> String {
     let doc = openrpc();
     let mut md = String::from(
         "# Record keys\n\n\
-         <!-- Generated from crates/shed-proto/record/ by `just generate`; do not edit. -->\n\n\
+         <!-- Generated from crates/shed-proto-agents/record/ by `just generate`; do not edit. -->\n\n\
          Every key of a [provider record](provider-records.md), in name order; a table key is written `[key]`. Every key is\n\
          optional. The accounts' design is [docs/architecture/accounts/](../architecture/accounts/README.md).\n\n\
          | key | what it says |\n|---|---|\n",

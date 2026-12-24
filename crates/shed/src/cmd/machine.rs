@@ -4,10 +4,10 @@ use clap::Subcommand;
 use serde::Serialize;
 use serde_json::json;
 use shed_client::Calls as _;
-use shed_server::clock;
-use shed_server::proto::flow::Machine;
-use shed_server::proto::{MachineInfo, MachineStats, StatsParams};
-use shed_server::runner::ExitCode;
+use shed_host::clock;
+use shed_host::proto::flow::Machine;
+use shed_host::proto::{MachineInfo, MachineStats, StatsParams};
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 

@@ -9,8 +9,8 @@ use crate::SHED;
 use crate::common::{Process, ok, shed, temp_dir};
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::{EventsParams, Handover, Method, Target, TerminalInfo};
+use shed_host::Paths;
+use shed_host::proto::{EventsParams, Handover, Method, Target, TerminalInfo};
 
 fn client(dir: &Path) -> Conn {
     Conn::connect(&Paths::in_dir(dir).socket).expect("connect")
@@ -36,7 +36,7 @@ fn attach(dir: &Path, name: &str) -> std::io::BufReader<UnixStream> {
     let (reader, _writer) = attached.split();
     reader
         .get_ref()
-        .set_read_timeout(Some(shed_server::clock::PATIENCE))
+        .set_read_timeout(Some(shed_host::clock::PATIENCE))
         .expect("timeout");
     reader
 }
@@ -159,11 +159,11 @@ fn a_lock_still_held_by_a_forked_child_does_not_end_the_new_image() {
         .spawn();
     let mut server = Process(new.expect("the new image starts"), paths.socket);
     queue
-        .set_read_timeout(Some(shed_server::clock::PATIENCE))
+        .set_read_timeout(Some(shed_host::clock::PATIENCE))
         .expect("timeout");
     let read = queue.read(&mut [0]).expect("the new image takes the queue");
     assert_eq!(read, 0, "it closes the queue, then tries the lock");
-    shed_server::clock::sleep(Duration::from_millis(500));
+    shed_host::clock::sleep(Duration::from_millis(500));
     assert_eq!(server.0.try_wait().expect("serve"), None, "it waits");
     lock.unlock().expect("the child has exec'd");
     drop(client(&dir));

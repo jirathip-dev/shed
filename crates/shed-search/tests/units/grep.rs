@@ -4,7 +4,7 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use serde_json::Value;
-use shed_proto::{FindParams, GrepParams, GrepResult};
+use shed_proto_machine::{FindParams, GrepParams, GrepResult};
 use shed_search::{Error, LIMITS, Limit, Limits, Over, find, grep, text};
 
 use crate::support::{Temp, params};
@@ -434,7 +434,7 @@ fn fixed_word_fast_path_checks_all_occurrences_on_a_line() {
 fn lang_extensions_are_case_insensitive_and_outlines_scale() {
     use std::fmt::Write as _;
 
-    use shed_proto::Lang;
+    use shed_proto_machine::Lang;
     use shed_search::lang;
 
     assert_eq!(lang::of("LIB.RS"), Lang::Rust);

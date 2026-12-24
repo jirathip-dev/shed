@@ -12,6 +12,7 @@ use shed_catalog::Catalog;
 use shed_core::proctree::{ProcessInfo, tree};
 use shed_core::redact::redact;
 use shed_core::screen::{Screen, Size};
+use shed_host::stale_lock;
 use shed_proto::flow::{
     Table, Tracker, account as account_flow, drain, key, link, machine, terminal,
 };
@@ -19,7 +20,6 @@ use shed_proto::{
     Account, AccountAdd, Cost, CredentialsRecord, Drift, EventKind, Hello, Money, OLDEST_PROTOCOL,
     PROTOCOL, Provider, Tokens, Usage, Window,
 };
-use shed_server::stale_lock;
 
 struct Temp(PathBuf);
 
@@ -30,7 +30,7 @@ impl Drop for Temp {
 }
 
 fn temp(name: &str) -> Temp {
-    let pid = shed_server::runner::pid();
+    let pid = shed_host::runner::pid();
     let dir = std::env::temp_dir().join(format!("shed-bug-seeds-{name}-{pid}"));
     fs::remove_dir_all(&dir).ok();
     fs::create_dir_all(&dir).expect("temp dir");

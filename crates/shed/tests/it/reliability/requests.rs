@@ -3,7 +3,7 @@ use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
-use shed_server::Paths;
+use shed_host::Paths;
 
 use super::{SHED, ok, run_sh, shed_in};
 use crate::common::{Server, eventually, temp_dir};
@@ -25,11 +25,11 @@ fn a_terminal_replaced_under_the_same_name_gets_the_messages() {
     let socket = Paths::in_dir(&dir).socket;
     let mut events = UnixStream::connect(&socket).expect("connect");
     let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "hello",
-        "params": shed_server::proto::Hello::ours()});
+        "params": shed_host::proto::Hello::ours()});
     let sub = json!({"jsonrpc": "2.0", "id": 2, "method": "events", "params": {"since": 0}});
     writeln!(events, "{hello}\n{sub}").expect("write");
     events
-        .set_read_timeout(Some(shed_server::clock::PATIENCE))
+        .set_read_timeout(Some(shed_host::clock::PATIENCE))
         .expect("timeout");
     let kinds: Vec<String> = BufReader::new(events)
         .lines()

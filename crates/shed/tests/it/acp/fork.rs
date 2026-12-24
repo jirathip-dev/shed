@@ -2,8 +2,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::{ErrorCode, Method, RunParams};
+use shed_host::Paths;
+use shed_host::proto::{ErrorCode, Method, RunParams};
 
 use super::{asleep, ok, ready, reported, sleepy_server, until};
 use crate::common::{Server, temp_dir};

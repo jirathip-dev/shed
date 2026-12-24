@@ -6,7 +6,7 @@ use std::process::Output;
 
 use crate::common::{Server, shed, temp_dir};
 use serde_json::{Value, json};
-use shed_server::proto::{ErrorCode, Hello, Method};
+use shed_host::proto::{ErrorCode, Hello, Method};
 
 use crate::SHED;
 

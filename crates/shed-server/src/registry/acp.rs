@@ -69,7 +69,7 @@ impl Registry {
                 policy: session.policy,
             };
             let stream = session.driver == "stream";
-            crate::drivers::setting::relaunch(&info.cmd, &record, stream, (&was, &p.to))
+            crate::lane::setting::relaunch(&info.cmd, &record, stream, (&was, &p.to))
                 .map_err(bad)?;
             if !p.confirm {
                 return Ok((Applied::RestartNeeded, None));

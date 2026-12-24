@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::Method;
+use shed_host::Paths;
+use shed_host::proto::Method;
 
 use super::linked;
 use crate::common::temp_dir;

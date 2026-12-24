@@ -1,4 +1,4 @@
 bug = 301
 kind = "owned"
-owner = "crates/shed-server/src/events.rs"
+owner = "crates/shed-host/src/events.rs"
 floods = [1, 256, 257, 1000, 4095]

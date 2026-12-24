@@ -8,11 +8,11 @@ use anyhow::{Context as _, bail};
 use serde::Serialize;
 use serde_json::json;
 use shed_client::{Calls as _, Conn, Shed};
-use shed_server::Paths;
+use shed_host::Paths;
+use shed_host::machines::{self, Machine};
+use shed_host::proto::flow::Link;
+use shed_server::Hooks;
 use shed_server::handover::Restart;
-use shed_server::machines::{self, Machine};
-use shed_server::proto::DoctorCheck;
-use shed_server::proto::flow::Link;
 
 use crate::{out, service};
 
@@ -106,7 +106,7 @@ impl Server<'_> {
 
     pub fn resolve(&self, path: PathBuf) -> anyhow::Result<PathBuf> {
         match &self.on {
-            None => Ok(shed_server::host::cwd()
+            None => Ok(shed_host::host::cwd()
                 .context("current directory")?
                 .join(path)),
             Some(_) if path.is_absolute() => Ok(path),
@@ -148,7 +148,7 @@ impl Server<'_> {
         for _ in 0..100 {
             match call(&client) {
                 Err(shed_client::Error::Bad(_) | shed_client::Error::Io { .. }) => {
-                    shed_server::clock::sleep(Duration::from_millis(100));
+                    shed_host::clock::sleep(Duration::from_millis(100));
                     client = self.connect(None).unwrap_or(client);
                 }
                 done => return Ok(done?),
@@ -190,7 +190,7 @@ pub fn connect(
                     {
                         return Ok(client);
                     }
-                    shed_server::clock::sleep(Duration::from_millis(100));
+                    shed_host::clock::sleep(Duration::from_millis(100));
                 }
                 started?;
                 return Ok(Conn::over(dial()?)?);
@@ -235,9 +235,11 @@ pub fn restart(exe: PathBuf, dir: Option<&Path>, sample: f64) -> Restart {
     }
 }
 
-pub fn doctor(paths: &Paths) -> Result<Vec<DoctorCheck>, String> {
-    service::doctor(paths).map_err(|e| format!("{e:#}"))
-}
+pub const HOOKS: Hooks = Hooks {
+    doctor: |paths| service::doctor(paths).map_err(|e| format!("{e:#}")),
+    close: shed_lane::close,
+    config: shed_lane::config,
+};
 
 pub fn serve_detached(
     paths: &Paths,
@@ -248,11 +250,11 @@ pub fn serve_detached(
         bail!("a shed server already runs on {}", paths.socket.display());
     }
     let args = serve_args(dir, sample);
-    let mut child = shed_server::runner::detached(&shed_server::host::exe()?, args)
+    let mut child = shed_host::runner::detached(&shed_host::host::exe()?, args)
         .context("starting shed serve")?;
     let stdout = child.stdout.take().context("shed serve stdout")?;
     let (tx, rx) = mpsc::channel();
-    shed_server::host::spawn(move || {
+    shed_host::host::spawn(move || {
         let mut line = String::new();
         io::BufReader::new(stdout).read_line(&mut line).ok();
         tx.send(line).ok();

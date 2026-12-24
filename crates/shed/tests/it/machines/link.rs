@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use shed_server::proto::{BUILD, EventsParams, Method};
+use shed_host::proto::{BUILD, EventsParams, Method};
 
 use super::{
     OLD, VERSION, box_ssh, eventually, fault, joins_script, link, linked, local_events, ok, server,
@@ -63,12 +63,12 @@ fn over_a_held_link_remote_terminals_are_listed_and_controlled_and_another_versi
         (&json!("box/t1"), &json!("running"))
     );
 
-    let socket = shed_server::Paths::in_dir(&root.join("local")).socket;
+    let socket = shed_host::Paths::in_dir(&root.join("local")).socket;
     let mut client = shed_client::Conn::connect(&socket).expect("connect");
     let read = json!({"name": "box/t1"});
     let mut took: Vec<Duration> = (0..50)
         .map(|_| {
-            let started = shed_server::clock::now();
+            let started = shed_host::clock::now();
             let _: Value = client.call(Method::Read, &read).expect("read");
             started.elapsed()
         })
@@ -161,7 +161,7 @@ fn a_dropped_link_reconnects_and_the_merged_stream_loses_no_events() {
     };
     let merged: Vec<_> = seen.iter().filter_map(ours).collect();
     let there: Vec<_> = {
-        let socket = shed_server::Paths::in_dir(&remote).socket;
+        let socket = shed_host::Paths::in_dir(&remote).socket;
         let mut client = shed_client::Conn::connect(&socket).expect("connect");
         let params = EventsParams {
             since: Some(0),

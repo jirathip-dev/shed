@@ -50,7 +50,7 @@ pub(super) fn checked(p: &RunParams) -> Result<(), RpcError> {
     if p.labels.keys().any(|k| k.is_empty() || k.contains('=')) {
         return Err(bad("label keys must be non-empty and have no '='"));
     }
-    crate::drivers::acp::mcp_servers(&p.mcp_servers).map_err(|e| bad(&e))?;
+    crate::mcp::mcp_servers(&p.mcp_servers).map_err(|e| bad(&e))?;
     Ok(())
 }
 

@@ -12,8 +12,8 @@ use std::path::Path;
 
 use crate::common::eventually;
 use serde_json::{Value, json};
-use shed_server::Paths;
-use shed_server::proto::Hello;
+use shed_host::Paths;
+use shed_host::proto::Hello;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -55,7 +55,7 @@ impl Conn {
     fn next(&mut self) -> String {
         self.reader
             .get_ref()
-            .set_read_timeout(Some(shed_server::clock::PATIENCE))
+            .set_read_timeout(Some(shed_host::clock::PATIENCE))
             .expect("timeout");
         let mut line = String::new();
         self.reader.read_line(&mut line).expect("an event line");

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use shed_core::proctree::{self, ProcessTable as _};
-use shed_server::clock::Hands;
+use shed_host::clock::Hands;
 
 use super::{
     asleep, events_until, first_turn, ok, reported, row, shed, sleepy_server, start_fake,
@@ -43,9 +43,9 @@ fn past_the_delay(clock: &Hands) {
 
 fn settles_at(dir: &Path, name: &str, count: usize) {
     let settled = || processes(dir, name) == count;
-    let within = shed_server::clock::PATIENCE;
+    let within = shed_host::clock::PATIENCE;
     assert!(
-        shed_server::clock::poll(within, settled),
+        shed_host::clock::poll(within, settled),
         "{name}: never {count} processes"
     );
 }

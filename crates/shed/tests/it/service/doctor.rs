@@ -1,7 +1,7 @@
 use std::io::{BufRead as _, BufReader, Write as _};
 
 use serde_json::json;
-use shed_server::proto::{BUILD, LONG_VERSION, PROTOCOL};
+use shed_host::proto::{BUILD, LONG_VERSION, PROTOCOL};
 
 use super::install::old_files;
 use super::{job_file, shed, shed_with, text};
@@ -160,10 +160,10 @@ fn the_doctor_method_gives_the_checks_shed_doctor_prints() {
     assert_eq!(cli.status.code(), Some(1), "{cli:?}");
     let cli: serde_json::Value = serde_json::from_slice(&cli.stdout).expect("JSON");
 
-    let socket = shed_server::Paths::in_dir(&home).socket;
+    let socket = shed_host::Paths::in_dir(&home).socket;
     let mut client = shed_client::Conn::connect(&socket).expect("connect");
     let rpc: serde_json::Value = client
-        .call(shed_server::proto::Method::Doctor, &json!({}))
+        .call(shed_host::proto::Method::Doctor, &json!({}))
         .expect("doctor");
     assert_eq!(rpc, cli);
     let status = |check: &str| {

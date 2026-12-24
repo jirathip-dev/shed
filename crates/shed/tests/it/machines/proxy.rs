@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use shed_server::Paths;
+use shed_host::Paths;
 
 use super::{eventually, fake_hosts, fault, joins, link, net, ok, server, shed_on};
 use crate::agent::FAKE;

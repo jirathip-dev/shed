@@ -5,8 +5,8 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use shed_server::Paths;
-use shed_server::proto::{Hello, Method, Request};
+use shed_host::Paths;
+use shed_host::proto::{Hello, Method, Request};
 
 use super::{SHED, box_ssh, linked, shed_on};
 use crate::common::{self, temp_dir};
@@ -54,7 +54,7 @@ fn ended(dir: &Path) {
             .status();
         !alive.unwrap().success()
     });
-    shed_server::clock::sleep(Duration::from_millis(300));
+    shed_host::clock::sleep(Duration::from_millis(300));
     assert!(!dir.join("marker").exists());
 }
 

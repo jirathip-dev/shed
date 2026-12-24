@@ -1,7 +1,7 @@
 use shed_client::Calls as _;
-use shed_server::proto::EventKind;
-use shed_server::providers::{Catalog, config_folder};
-use shed_server::stale_lock;
+use shed_host::proto::EventKind;
+use shed_host::providers::{Catalog, config_folder};
+use shed_host::stale_lock;
 
 use crate::service::{Checks, Row};
 
@@ -10,7 +10,7 @@ pub(super) fn rows(cx: &Checks<'_>) -> Vec<Row> {
     let row = |e| Row::of("provider", Err(format!("{e}; skipped")));
     let mut rows: Vec<_> = bad.iter().map(row).collect();
     let accounts = (cx.server.as_ref().ok()).and_then(|s| s.accounts(None).ok());
-    let now = shed_server::clock::unix_now();
+    let now = shed_host::clock::unix_now();
     for record in catalog.iter().map(|e| &e.provider) {
         let named = (accounts.iter().flatten())
             .filter(|a| a.provider == record.id)

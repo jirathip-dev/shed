@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use sha2::Digest as _;
-use shed_server::{clock, runner};
+use shed_host::{clock, runner};
 
 use super::{Agent, Go};
 
@@ -179,7 +179,7 @@ fn env(agent: &mut Agent, text: &str) -> Go<Value> {
 
 fn talk(server: &Value) -> String {
     let str = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-    let host = shed_server::host::given().expect("a host");
+    let host = shed_host::host::given().expect("a host");
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let env = list(&server["env"]).into_iter();
     let mut child = Command::new(str(&server["command"]))

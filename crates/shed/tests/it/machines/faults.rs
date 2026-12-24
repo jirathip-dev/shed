@@ -293,7 +293,7 @@ fn a_finished_terminal_is_not_ambiguous_its_name_runs_again() {
 fn the_machine_list_is_reconciled_with_the_config_file() {
     let root = temp_dir("symptom-machines");
     let _servers = two(&root);
-    let config = shed_server::Paths::in_dir(&root.join("local")).config;
+    let config = shed_host::Paths::in_dir(&root.join("local")).config;
     let text = std::fs::read_to_string(&config).expect("the config");
     std::fs::write(
         &config,

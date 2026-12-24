@@ -1,7 +1,7 @@
 use std::io::{BufRead as _, BufReader};
 use std::process::{Command, Stdio};
 
-use shed_server::proto::LONG_VERSION;
+use shed_host::proto::LONG_VERSION;
 
 use super::{SHED, shed_in, stdout};
 use crate::common::{eventually, temp_dir};

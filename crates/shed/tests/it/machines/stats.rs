@@ -51,7 +51,7 @@ fn machine_stats_here_and_over_the_held_link_and_a_link_not_up_answers_no_link_a
     assert_eq!(there["terminals"], json!({}));
     fault(&root, "* cut\n");
     eventually(&root, "box's link down", || !super::up(&root, "box"));
-    let started = shed_server::clock::now();
+    let started = shed_host::clock::now();
     let out = shed_on(&root, &["--on", "box", "machine", "stats"])
         .output()
         .expect("shed runs");
@@ -62,10 +62,7 @@ fn machine_stats_here_and_over_the_held_link_and_a_link_not_up_answers_no_link_a
         stderr.contains("NO_LINK: box: link reconnecting since"),
         "{stderr}"
     );
-    assert!(
-        took < shed_server::clock::PATIENCE,
-        "answered after {took:?}"
-    );
+    assert!(took < shed_host::clock::PATIENCE, "answered after {took:?}");
     assert!(
         !root.join("local/seen").exists(),
         "no second up-or-down record"

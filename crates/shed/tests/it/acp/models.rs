@@ -2,7 +2,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use shed_server::Paths;
+use shed_host::Paths;
 
 use super::ok;
 use crate::agent::FAKE;
@@ -115,7 +115,7 @@ fn the_daily_probe_keeps_a_ready_account_s_models_from_a_scratch_folder_without_
         {"id": "fake", "version": "1", "distribution": "binary", "cmd": ["false"]},
         {"id": "fine", "version": "1", "distribution": "binary", "cmd": ["sh", "-c", fine]},
     ]});
-    let installed = shed_server::agents::file(&state);
+    let installed = shed_host::agents::file(&state);
     std::fs::write(installed, agents.to_string()).expect("install");
     drop(server);
     let _server = Server::start(&dir);

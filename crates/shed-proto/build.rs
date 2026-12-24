@@ -1,13 +1,11 @@
 #[path = "build/collect.rs"]
 mod collect;
-#[path = "build/flows.rs"]
-mod flows;
 
 use std::collections::BTreeSet;
 use std::env;
 use std::process::Command;
 
-use collect::Record;
+use collect::{Record, arms, list, variants};
 
 const METHOD_KEYS: [&str; 9] = [
     "wire", "params", "result", "stream", "schema", "on", "input", "hello", "script",
@@ -67,40 +65,6 @@ fn shed_version() -> Option<String> {
             .trim_matches('"')
             .to_owned(),
     )
-}
-
-fn arms(records: &[Record], arm: impl Fn(&Record) -> Option<String>) -> String {
-    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-    for r in records {
-        let Some(body) = arm(r) else { continue };
-        let variant = format!("Self::{}", r.variant);
-        match groups.iter_mut().find(|(b, _)| *b == body) {
-            Some((_, variants)) => variants.push(variant),
-            None => groups.push((body, vec![variant])),
-        }
-    }
-    groups
-        .into_iter()
-        .map(|(body, variants)| format!("{} => {body},\n", variants.join(" | ")))
-        .collect::<Vec<_>>()
-        .concat()
-}
-
-fn variants(records: &[Record], doc: impl Fn(&Record) -> String) -> String {
-    records
-        .iter()
-        .map(|r| format!("#[doc = {:?}]\n{},\n", doc(r), r.variant))
-        .collect::<Vec<_>>()
-        .concat()
-}
-
-fn list(records: &[Record], keep: impl Fn(&Record) -> bool) -> String {
-    let names: Vec<String> = records
-        .iter()
-        .filter(|r| keep(r))
-        .map(|r| format!("Self::{}", r.variant))
-        .collect();
-    names.join(" | ")
 }
 
 fn one_of(r: &Record, key: &str, values: &[&str]) -> Result<(), String> {
@@ -283,136 +247,9 @@ fn examples(records: &[Record]) -> String {
     )
 }
 
-fn errors() -> Result<String, String> {
-    let records = collect::records("errors", &["name", "code"], &["name", "code"])?;
-    let mut coded = Vec::new();
-    for r in records {
-        let code = r.get("code").unwrap_or_default();
-        let code: i64 = code
-            .parse()
-            .map_err(|e| format!("{}: `code: {code}`: {e}", r.file))?;
-        coded.push((code, r));
-    }
-    coded.sort_by_key(|(code, _)| std::cmp::Reverse(*code));
-    let records: Vec<Record> = coded.into_iter().map(|(_, r)| r).collect();
-    Ok(format!(
-        "/// The error codes: shed's own from -32000 down, then JSON-RPC's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ErrorCode {{
-{variants}}}
-
-impl ErrorCode {{
-    /// Every code, in code order from -32000 down.
-    pub const ALL: [Self; {n}] = [{all}];
-
-    /// The numeric JSON-RPC code.
-    #[must_use]
-    pub fn code(self) -> i64 {{
-        match self {{
-{codes}        }}
-    }}
-
-    /// The name that starts the error message.
-    #[must_use]
-    pub fn name(self) -> &'static str {{
-        match self {{
-{names}        }}
-    }}
-}}
-",
-        variants = variants(&records, |r| r.prose.join(" ")),
-        n = records.len(),
-        all = list(&records, |_| true).replace(" |", ","),
-        codes = arms(&records, |r| r.get("code").map(str::to_owned)),
-        names = arms(&records, |r| r.get("name").map(|n| format!("{n:?}"))),
-    ))
-}
-
-fn provider() -> Result<String, String> {
-    let mut fields = Vec::new();
-    for r in collect::records("record", &["type", "serde"], &[])? {
-        let ty = r
-            .get("type")
-            .ok_or_else(|| format!("{}: no `type`", r.file))?;
-        if r.prose.is_empty() {
-            return Err(format!("{}: no prose after the keys", r.file));
-        }
-        let key = r.file.trim_start_matches("record/").trim_end_matches(".md");
-        let serde = r.get("serde").map(|s| format!("#[serde({s})]\n"));
-        let (doc, serde) = (r.prose.join(" "), serde.unwrap_or_default());
-        fields.push(format!("#[doc = {doc:?}]\n{serde}pub {key}: {ty},\n"));
-    }
-    Ok(format!(
-        "/// What shed knows about one agent, as data: a built-in file, overridden key by key, or added, by a file of
-/// the same name in `<config>/providers/` (`docs/acp/provider-records.md`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = \"schema\", derive(JsonSchema))]
-#[serde(default, deny_unknown_fields)]
-pub struct Provider {{
-{}}}
-",
-        fields.concat()
-    ))
-}
-
-fn kinds(dir: &str) -> Result<(String, Vec<String>), String> {
-    let rows = collect::rows(dir, "rs").map_err(|e| format!("{dir}: {e}"))?;
-    let (mut body, mut names) = (String::new(), Vec::new());
-    for row in rows {
-        let file = format!("{dir}/{}.rs", row.stem);
-        let text = std::fs::read_to_string(&row.path).map_err(|e| format!("{file}: {e}"))?;
-        let inner = text
-            .strip_prefix("enum Kind {\n")
-            .and_then(|t| t.trim_end().strip_suffix('}'))
-            .ok_or_else(|| format!("{file}: not `enum Kind {{ … }}`"))?;
-        let name = row.variant();
-        let found = inner.lines().any(|l| {
-            l.strip_prefix("    ")
-                .and_then(|l| l.strip_prefix(name.as_str()))
-                .is_some_and(|rest| [",", " {", "("].iter().any(|p| rest.starts_with(p)))
-        });
-        if !found {
-            return Err(format!("{file}: no variant `{name}`"));
-        }
-        body.push_str(inner);
-        names.push(format!("Self::{name} {{ .. }}"));
-    }
-    Ok((body, names))
-}
-
-fn events() -> Result<String, String> {
-    let (server, _) = kinds("src/events/server")?;
-    let (acp, names) = kinds("src/events/acp")?;
-    Ok(format!(
-        "/// What an [`Event`] reports; the `event` field names it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = \"schema\", derive(JsonSchema))]
-#[serde(tag = \"event\", rename_all = \"snake_case\")]
-pub enum EventKind {{
-{server}{acp}}}
-
-impl EventKind {{
-    /// One of the ACP events `emit` takes.
-    #[must_use]
-    pub fn is_acp(&self) -> bool {{
-        matches!(self, {names})
-    }}
-}}
-",
-        names = names.join(" | "),
-    ))
-}
-
 fn main() -> Result<(), String> {
     stamp();
-    collect::write("record.rs", &provider()?).map_err(|e| e.to_string())?;
-    collect::write("event_kinds.rs", &events()?).map_err(|e| e.to_string())?;
     let methods = methods()?;
     collect::write("methods.rs", &method_enum(&methods)).map_err(|e| e.to_string())?;
-    collect::write("examples.rs", &examples(&methods)).map_err(|e| e.to_string())?;
-    collect::write("errors.rs", &errors()?).map_err(|e| e.to_string())?;
-    collect::rows("flows", "md").map_err(|e| format!("flows: {e}"))?;
-    let tables = flows::load(std::path::Path::new("flows"))?;
-    let modules: Vec<String> = tables.iter().map(flows::module).collect();
-    collect::write("flows.rs", &modules.concat()).map_err(|e| e.to_string())
+    collect::write("examples.rs", &examples(&methods)).map_err(|e| e.to_string())
 }

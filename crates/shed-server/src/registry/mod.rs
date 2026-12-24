@@ -41,7 +41,7 @@ pub(crate) struct Registry {
     pub(crate) stats: Stats,
     handed: Option<Handed>,
     pub(crate) control: Option<Arc<crate::handover::Control>>,
-    pub(crate) doctor: Option<(crate::serve::Doctor, crate::Paths)>,
+    pub(crate) hooks: Option<(crate::Hooks, crate::Paths)>,
     pub(crate) life: Arc<Mutex<FlowReport>>,
     acts: Vec<(String, Option<i32>, Action)>,
     runs: u64,
@@ -60,7 +60,7 @@ impl Registry {
             stats: Stats::load(&path.with_file_name("stats.json")),
             handed: None,
             control: None,
-            doctor: None,
+            hooks: None,
             life: crate::flows::driven::<Table>(),
             acts: Vec::new(),
             runs: 0,
@@ -110,6 +110,10 @@ impl Entry {
 }
 
 impl Registry {
+    pub(crate) fn hooks(&self) -> Option<crate::Hooks> {
+        self.hooks.as_ref().map(|(hooks, _)| *hooks)
+    }
+
     pub(crate) fn socket(&self) -> &Path {
         &self.socket
     }

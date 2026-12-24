@@ -5,9 +5,9 @@ use anyhow::bail;
 use clap::Subcommand;
 use serde_json::json;
 use shed_client::Calls as _;
-use shed_server::proto::tools::Source;
-use shed_server::proto::{McpServerEntry, McpServerInfo, Ref};
-use shed_server::runner::ExitCode;
+use shed_host::proto::tools::Source;
+use shed_host::proto::{McpServerEntry, McpServerInfo, Ref};
+use shed_host::runner::ExitCode;
 
 use crate::args::label;
 use crate::cx::{Cx, On};
@@ -193,7 +193,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
                 .server
                 .connect(Some(false))?
                 .tools_proxy(&terminal, &server)?;
-            shed_server::tools::proxy::run(server).map_err(anyhow::Error::msg)?;
+            shed_host::tools::proxy::run(server).map_err(anyhow::Error::msg)?;
         }
         Action::Ls => {
             let list = cx.server.connect(None)?.mcp_list()?;

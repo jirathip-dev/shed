@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use shed_client::Calls as _;
-use shed_server::proto::{LsParams, Proc};
-use shed_server::runner::ExitCode;
+use shed_host::proto::{LsParams, Proc};
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 use crate::table::{columns, table, totals};

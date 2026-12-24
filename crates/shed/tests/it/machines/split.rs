@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command;
 
 use shed_client::{Calls as _, Shed};
-use shed_server::proto::{
+use shed_host::proto::{
     ErrorCode, ExecParams, FileParams, PROTOCOL, Proc, StatsParams,
     flow::{Link, Machine},
 };
@@ -18,7 +18,7 @@ fn machine_add_links_file_mode_exec_env_procs_and_top_then_machine_rm() {
     fake_hosts(&root);
     let _remote = server(&root, "remote");
     let _local = server(&root, "local");
-    let shed = Shed::at(shed_server::Paths::in_dir(&root.join("local")).socket);
+    let shed = Shed::at(shed_host::Paths::in_dir(&root.join("local")).socket);
 
     shed.machine_add("box", "user@box.example").expect("add");
     shed.machine_add("box", "user@box.example")

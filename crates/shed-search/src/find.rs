@@ -1,6 +1,6 @@
 use memchr::{memchr, memchr_iter};
 use shed_pattern::Finder;
-use shed_proto::{Found, Symbol};
+use shed_proto_machine::{Found, Symbol};
 
 use crate::{Error, lang};
 

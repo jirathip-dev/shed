@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::{ErrorCode, Input, Method, SendParams, Upload, UploadParams, frame};
+use shed_host::Paths;
+use shed_host::proto::{ErrorCode, Input, Method, SendParams, Upload, UploadParams, frame};
 
 use super::{ok, sha256, until};
 use crate::agent::FAKE;

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::Value;
-use shed_server::proto::{EventsParams, Method};
+use shed_host::proto::{EventsParams, Method};
 
 use super::{eventually, fault, joins, net, server, shed_at};
 use crate::common::{self, Server, temp_dir};
@@ -31,7 +31,7 @@ fn names(list: &Value) -> Vec<String> {
 }
 
 fn logged(root: &Path, dir: &str) -> Vec<String> {
-    let socket = shed_server::Paths::in_dir(&root.join(dir)).socket;
+    let socket = shed_host::Paths::in_dir(&root.join(dir)).socket;
     let mut client = shed_client::Conn::connect(&socket).expect("connect");
     let params = EventsParams {
         since: Some(0),
@@ -81,7 +81,7 @@ fn bug_504_links_that_come_up_together_never_lock_both_servers() {
     fault(&root, &format!("* latency {}\n", number("latency_ms")));
     let within = Duration::from_secs(number("answer_secs"));
     let mut answering = true;
-    let up = shed_server::clock::poll(Duration::from_secs(number("up_secs")), || {
+    let up = shed_host::clock::poll(Duration::from_secs(number("up_secs")), || {
         let both = ["a", "b"].map(|dir| answers(&root, dir, within));
         answering = both.iter().all(Option::is_some);
         let up = |list: &Value| {
@@ -129,7 +129,7 @@ fn bug_486_mutual_links_go_one_hop_and_neither_side_loops() {
     });
     for _ in 0..3 {
         for (dir, want) in [("a", &want_a), ("b", &want_b)] {
-            let started = shed_server::clock::now();
+            let started = shed_host::clock::now();
             let listed = names(&shed(&root, dir, &["ls"]));
             let took = started.elapsed();
             assert_eq!(&listed, want, "{dir}'s ls");

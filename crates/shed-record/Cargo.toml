@@ -1,0 +1,22 @@
+[package]
+name = "shed-record"
+description = "The one codec behind shed's plain wire records: each record is a table of its fields."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+
+[dependencies]
+shed-record-derive.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[package.metadata.gate]
+test_secs = 5
+
+[lints]
+workspace = true

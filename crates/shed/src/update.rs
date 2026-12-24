@@ -6,10 +6,10 @@ use std::time::UNIX_EPOCH;
 use anyhow::{Context as _, bail};
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::install::{self, asset};
-use shed_server::proto::{BUILD, Handover, Method, Source, Stage, Swap, VERSION};
-use shed_server::runner;
-use shed_server::{Paths, config};
+use shed_host::install::{self, asset};
+use shed_host::proto::{BUILD, Handover, Method, Source, Stage, Swap, VERSION};
+use shed_host::runner;
+use shed_host::{Paths, config};
 
 const SIGNERS: &str = include_str!("../release/allowed_signers");
 

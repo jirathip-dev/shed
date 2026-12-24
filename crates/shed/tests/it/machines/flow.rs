@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use serde_json::{Value, json};
-use shed_server::Paths;
+use shed_host::Paths;
 
 use super::{eventually, fake_hosts, ok, server};
 use crate::common::temp_dir;
@@ -49,7 +49,7 @@ fn keys_and_links_read_over_the_fake_link_drive_their_flows_in_the_report() {
     let _remote = server(&root, "remote");
     let lane = there(&remote, &["run", "--name", "lane", "--", "sleep", "100"]);
     let done = there(&remote, &["run", "--name", "done", "--", "true"]);
-    let gone = shed_server::clock::poll(shed_server::clock::PATIENCE, || {
+    let gone = shed_host::clock::poll(shed_host::clock::PATIENCE, || {
         there(&remote, &["get", "done"])["flow"]["state"] == "gone"
     });
     assert!(gone, "done never went gone on box");

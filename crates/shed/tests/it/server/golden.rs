@@ -2,8 +2,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use shed_server::Paths;
-use shed_server::proto::BUILD;
+use shed_host::Paths;
+use shed_host::proto::BUILD;
 
 use super::{Conn, VERSION, ours};
 use crate::common::{Server, eventually, temp_dir};

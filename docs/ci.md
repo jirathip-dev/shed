@@ -32,7 +32,7 @@ seed is read by the test beside the code it guards. A `flow_schedule` seed steps
 fact and tick by tick, with times written as `at` or as `back` from `u64::MAX`. A test linked to a bug is named
 `bug_<n>_<what>`.
 
-`crates/shed-proto/tests/units/flow_sim.rs` walks every flow table on seeded random schedules (facts, clock ticks at and
+`crates/shed-proto-flow/tests/units/flow_sim.rs` walks every flow table on seeded random schedules (facts, clock ticks at and
 around each deadline, resumes from the kept record, starts near `u64::MAX`) beside a plain interpreter of
 `flows/*.md`, and fails on any difference or on a row no walk fires.
 

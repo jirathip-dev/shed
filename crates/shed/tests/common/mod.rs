@@ -7,8 +7,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 
 use shed_client::Conn;
-use shed_server::proto::{LsParams, Method, TerminalInfo};
-use shed_server::{Paths, clock};
+use shed_host::proto::{LsParams, Method, TerminalInfo};
+use shed_host::{Paths, clock};
 
 struct Made(RefCell<Vec<PathBuf>>);
 

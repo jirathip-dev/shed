@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use shed_server::clock;
-use shed_server::runner::{Killed, Run};
+use shed_host::clock;
+use shed_host::runner::{Killed, Run};
 
 const CLOSED: &str = "Connection to host closed by remote host.";
 const REKEYED: &str = "Host key verification failed.";
@@ -177,7 +177,7 @@ impl Ssh {
     fn far(&self, reached: &str, command: &str, stderr: Option<&File>) -> Option<UnixStream> {
         let far = self.state().far.get(reached).cloned()?;
         if let Far::Shed(dir) = &far {
-            return UnixStream::connect(shed_server::Paths::in_dir(dir).socket).ok();
+            return UnixStream::connect(shed_host::Paths::in_dir(dir).socket).ok();
         }
         let (ours, theirs) = UnixStream::pair().expect("a pair");
         let stdio = |s: &UnixStream| OwnedFd::from(s.try_clone().expect("clone"));
@@ -207,8 +207,8 @@ impl Ssh {
 
     fn join(&self, near: &UnixStream, far: &UnixStream, link: &Open) {
         std::thread::scope(|s| {
-            let clock = shed_server::host::given();
-            s.spawn(|| shed_server::host::within(clock, || self.pump(near, far, link, true)));
+            let clock = shed_host::host::given();
+            s.spawn(|| shed_host::host::within(clock, || self.pump(near, far, link, true)));
             self.pump(far, near, link, false);
             link.end();
         });
@@ -276,7 +276,7 @@ impl Ssh {
     ) {
         let listener = UnixListener::bind(remote).expect("the forward's socket");
         let over = AtomicBool::new(false);
-        let clock = shed_server::host::given();
+        let clock = shed_host::host::given();
         std::thread::scope(|s| {
             s.spawn(|| {
                 for conn in listener.incoming().map_while(Result::ok) {
@@ -288,7 +288,7 @@ impl Ssh {
                     };
                     let (link, clock) = (open(&[&conn, &up]), clock.clone());
                     s.spawn(move || {
-                        shed_server::host::within(clock, || self.join(&up, &conn, &link));
+                        shed_host::host::within(clock, || self.join(&up, &conn, &link));
                     });
                 }
             });

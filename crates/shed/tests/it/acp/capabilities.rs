@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use shed_server::Paths;
+use shed_host::Paths;
 
 use super::ok;
 use crate::agent::FAKE;

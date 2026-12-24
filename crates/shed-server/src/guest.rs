@@ -6,7 +6,7 @@ use std::time::Duration;
 use shed_core::host::{self, Host};
 use tokio::sync::oneshot;
 
-use crate::serve::{Doctor, accept, drain, load, open, start};
+use crate::serve::{Hooks, accept, drain, load, open, start};
 use crate::{Error, Paths, Shared, handover, lock};
 
 const REAPED: Duration = Duration::from_secs(5);
@@ -29,7 +29,7 @@ impl Guest {
         paths: Paths,
         sample_every: Duration,
         again: handover::Restart,
-        doctor: Doctor,
+        hooks: Hooks,
     ) -> Result<Self, Error> {
         let (stop, stopped) = oneshot::channel();
         let (ready, listens) = std::sync::mpsc::channel();
@@ -40,7 +40,7 @@ impl Guest {
                 .worker_threads(2)
                 .enable_all()
                 .build()?;
-            let served = serve(&paths, sample_every, again, doctor, (ready, stopped));
+            let served = serve(&paths, sample_every, again, hooks, (ready, stopped));
             let served = runtime.block_on(served);
             runtime.shutdown_background();
             held.unlock()?;
@@ -83,10 +83,10 @@ async fn serve(
     paths: &Paths,
     sample_every: Duration,
     again: handover::Restart,
-    doctor: Doctor,
+    hooks: Hooks,
     (ready, stopped): (Sender<()>, oneshot::Receiver<Stop>),
 ) -> Result<(), Error> {
-    let (registry, _handovers) = load(paths, Vec::new(), again, doctor)?;
+    let (registry, _handovers) = load(paths, Vec::new(), again, hooks)?;
     let links = start(&registry, paths, sample_every).await?;
     let listener = open(paths, None, Vec::new(), &registry, &links)?;
     ready.send(()).ok();

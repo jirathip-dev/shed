@@ -1,6 +1,6 @@
 # Record keys
 
-<!-- Generated from crates/shed-proto/record/ by `just generate`; do not edit. -->
+<!-- Generated from crates/shed-proto-agents/record/ by `just generate`; do not edit. -->
 
 Every key of a [provider record](provider-records.md), in name order; a table key is written `[key]`. Every key is
 optional. The accounts' design is [docs/architecture/accounts/](../architecture/accounts/README.md).

@@ -1,0 +1,320 @@
+use std::collections::{BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use agent_client_protocol::Agent;
+use agent_client_protocol::v1::schema::{
+    CancelNotification, ContentBlock, ForkSessionRequest, LoadSessionRequest, McpServer,
+    NewSessionRequest, PromptCapabilities, PromptRequest, RequestPermissionResponse,
+    SessionConfigOption, SessionConfigOptionCategory as Category, SessionConfigOptionValue,
+    SessionId, SetSessionConfigOptionRequest, SetSessionModeRequest, TextContent,
+};
+use agent_client_protocol::v1::{ConnectionTo, Responder};
+use shed_proto::Capabilities;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+mod attach;
+mod run;
+#[cfg(test)]
+mod tests;
+mod wire;
+
+pub use run::close;
+pub(crate) use run::{Launch, run};
+use shed_host::mcp::redacted;
+
+use attach::attachment;
+use wire::{FromAgent, answer, handshake};
+
+use crate::{Driver, Heard, Opened, Start, Stop};
+
+type AcpResult<T> = Result<T, agent_client_protocol::Error>;
+type Asked = Responder<RequestPermissionResponse>;
+
+pub(crate) struct Acp {
+    cx: ConnectionTo<Agent>,
+    back: UnboundedSender<FromAgent>,
+    from: UnboundedReceiver<FromAgent>,
+    stirred: Arc<AtomicBool>,
+    pid: Option<i32>,
+    id: SessionId,
+    launch: Launch,
+    can: PromptCapabilities,
+    prompts: BTreeSet<u64>,
+    next: u64,
+    asks: VecDeque<(String, Asked)>,
+    notes: VecDeque<Heard>,
+}
+
+impl Acp {
+    fn check_servers(&self, http: bool, sse: bool) -> Result<(), String> {
+        for server in &self.launch.mcp {
+            let (kind, name) = match server {
+                McpServer::Http(h) if !http => ("http", &h.name),
+                McpServer::Sse(h) if !sse => ("sse", &h.name),
+                _ => continue,
+            };
+            return Err(format!(
+                "MCP server {name}: the agent takes no {kind} servers (mcpCapabilities)"
+            ));
+        }
+        Ok(())
+    }
+
+    fn discard_history(&mut self) {
+        while let Ok(m) = self.from.try_recv() {
+            let held = self.hear(m);
+            let history =
+                |h: &Heard| matches!(h, Heard::Text { .. } | Heard::Tool(_) | Heard::Plan { .. });
+            self.notes.extend(held.filter(|h| !history(h)));
+        }
+    }
+
+    async fn picked(
+        &mut self,
+        mut options: Vec<SessionConfigOption>,
+    ) -> Result<Vec<SessionConfigOption>, String> {
+        let picks = [
+            ("model", Category::Model, self.launch.session_model.clone()),
+            (
+                "effort",
+                Category::ThoughtLevel,
+                self.launch.session_effort.clone(),
+            ),
+        ];
+        for (what, of, value) in picks {
+            let Some(value) = value else { continue };
+            let Some((option, select)) = wire::select(&options, &of) else {
+                return Err(format!(
+                    "the agent offers no {what} option to set {value} in"
+                ));
+            };
+            let listed: Vec<String> = (wire::choices(select).iter())
+                .map(|c| c.value.to_string())
+                .collect();
+            if !listed.contains(&value) {
+                let listed = listed.join(", ");
+                return Err(format!(
+                    "the agent lists no {what} {value}; it lists {listed}"
+                ));
+            }
+            if select.current_value.to_string() == value {
+                continue;
+            }
+            let value = SessionConfigOptionValue::value_id(value);
+            let set = SetSessionConfigOptionRequest::new(self.id.clone(), option.id.clone(), value);
+            let set = self.cx.send_request(set).block_task().await;
+            options = set
+                .map_err(|e| format!("agent refused {what}: {e}"))?
+                .config_options;
+        }
+        Ok(options)
+    }
+
+    fn config(&mut self, option: String, value: &str) -> Result<(), String> {
+        let value = SessionConfigOptionValue::value_id(value.to_owned());
+        let set = SetSessionConfigOptionRequest::new(self.id.clone(), option, value);
+        let back = self.back.clone();
+        self.cx
+            .send_request(set)
+            .on_receiving_result(async move |r| {
+                back.send(FromAgent::Config(r.map(|r| r.config_options)))
+                    .ok();
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+}
+
+impl Driver for Acp {
+    const NAME: &'static str = "acp";
+
+    async fn open(&mut self, cwd: &Path, start: &Start) -> Result<Opened, String> {
+        let cx = self.cx.clone();
+        let refused = |e| {
+            if cx.is_incoming_closed() {
+                "the agent closed its stdout".to_owned()
+            } else {
+                format!("agent refused: {e}")
+            }
+        };
+        let agent = handshake(&cx).await.map_err(refused)?;
+        self.can = agent.prompt_capabilities.clone();
+        let can = &agent.mcp_capabilities;
+        if let Some(file) = &self.launch.seen {
+            crate::tools::seen(file, can.http, can.sse);
+        }
+        self.check_servers(can.http, can.sse)?;
+        let (mcp, meta) = (self.launch.mcp.clone(), self.launch.meta.clone());
+        let fork = agent.session_capabilities.fork.is_some();
+        let options = match (start, self.launch.fork.take()) {
+            (Start { resumed: true, .. }, _) if !agent.load_session => {
+                return Err(
+                    "the agent cannot resume a session (capability resume: no loadSession)"
+                        .to_owned(),
+                );
+            }
+            (
+                Start {
+                    resumed: true,
+                    session,
+                    ..
+                },
+                _,
+            ) => {
+                self.id = SessionId::new(session.clone());
+                let load = LoadSessionRequest::new(self.id.clone(), cwd)
+                    .mcp_servers(mcp)
+                    .meta(meta);
+                let loaded = cx.send_request(load).block_task().await.map_err(refused)?;
+                self.discard_history();
+                (loaded.config_options, loaded.modes)
+            }
+            (_, Some(source)) => {
+                if !fork {
+                    return Err("the agent does not advertise session/fork".to_owned());
+                }
+                let parent = SessionId::new(source);
+                let request = ForkSessionRequest::new(parent.clone(), cwd)
+                    .mcp_servers(mcp)
+                    .meta(meta);
+                let child = cx
+                    .send_request(request)
+                    .block_task()
+                    .await
+                    .map_err(refused)?;
+                if child.session_id == parent || child.session_id.to_string().trim().is_empty() {
+                    return Err("session/fork did not return a distinct child".to_owned());
+                }
+                self.id = child.session_id;
+                self.discard_history();
+                let options = self
+                    .picked(child.config_options.unwrap_or_default())
+                    .await?;
+                (Some(options), child.modes)
+            }
+            (_, None) => {
+                let new = NewSessionRequest::new(cwd).mcp_servers(mcp).meta(meta);
+                let new = cx.send_request(new).block_task().await.map_err(refused)?;
+                self.id = new.session_id;
+                let options = self.picked(new.config_options.unwrap_or_default()).await?;
+                (Some(options), new.modes)
+            }
+        };
+        let (options, modes) = options;
+        let session = self.models(&options.unwrap_or_default());
+        self.notes.extend(modes.as_ref().map(wire::modes));
+        let prompts = &agent.prompt_capabilities;
+        let capabilities = Capabilities {
+            images: Some(prompts.image),
+            audio: Some(prompts.audio),
+            embedded_context: Some(prompts.embedded_context),
+            resume: Some(agent.load_session),
+            fork: Some(fork),
+            close: Some(agent.session_capabilities.close.is_some()),
+            mode: Some(modes.is_some()),
+            model: Some(self.launch.model.is_some()),
+            effort: self.launch.effort.is_some().then_some(true),
+            mcp_http: Some(agent.mcp_capabilities.http),
+            mcp_sse: Some(agent.mcp_capabilities.sse),
+            ..Capabilities::default()
+        };
+        Ok(Opened {
+            id: self.id.to_string(),
+            resumable: agent.load_session,
+            mcp: redacted(&self.launch.mcp),
+            session,
+            capabilities,
+            pid: self.pid,
+            stirred: Arc::clone(&self.stirred),
+        })
+    }
+
+    async fn heard(&mut self) -> Option<Heard> {
+        loop {
+            if let Some(held) = self.notes.pop_front() {
+                return Some(held);
+            }
+            let m = self.from.recv().await?;
+            if let Some(heard) = self.hear(m) {
+                return Some(heard);
+            }
+        }
+    }
+
+    fn gone(&self) -> impl Future<Output = ()> + 'static {
+        let cx = self.cx.clone();
+        async move { cx.incoming_closed().await }
+    }
+
+    fn prompt(&mut self, text: &str, files: &[PathBuf]) -> Result<(), String> {
+        let mut blocks = vec![ContentBlock::Text(TextContent::new(text))];
+        blocks.extend(files.iter().map(|f| attachment(f, &self.can)));
+        let (n, back) = (self.next, self.back.clone());
+        self.next += 1;
+        self.cx
+            .send_request(PromptRequest::new(self.id.clone(), blocks))
+            .on_receiving_result(async move |r| {
+                back.send(FromAgent::Prompt(n, r)).ok();
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
+        self.prompts.insert(n);
+        self.notes.push_back(Heard::Prompted);
+        Ok(())
+    }
+
+    fn cancel(&mut self) -> Result<Stop, String> {
+        if !self.prompts.is_empty() {
+            let cancel = CancelNotification::new(self.id.clone());
+            self.cx
+                .send_notification(cancel)
+                .map_err(|e| e.to_string())?;
+        }
+        while let Some((_, asked)) = self.asks.pop_front() {
+            answer(asked, None)?;
+        }
+        Ok(Stop::No)
+    }
+
+    fn model(&mut self, model: &str) -> Result<Stop, String> {
+        let Some(option) = self.launch.model.clone() else {
+            let none = "shed: the agent offers no models (capability model)".to_owned();
+            self.notes.push_back(Heard::Note(none));
+            return Ok(Stop::No);
+        };
+        self.config(option, model).map(|()| Stop::No)
+    }
+
+    fn mode(&mut self, mode: &str) -> Result<(), String> {
+        let set = SetSessionModeRequest::new(self.id.clone(), mode.to_owned());
+        let (back, mode) = (self.back.clone(), mode.to_owned());
+        self.cx
+            .send_request(set)
+            .on_receiving_result(async move |r| {
+                back.send(FromAgent::Mode(r.map(|_| mode))).ok();
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    fn effort(&mut self, effort: &str) -> Result<(), String> {
+        match self.launch.effort.clone() {
+            Some(option) => self.config(option, effort),
+            None => Ok(()),
+        }
+    }
+
+    fn approve(&mut self, request: &str, option: Option<&str>) -> Result<(), String> {
+        let at = self.asks.iter().position(|a| a.0 == request);
+        match at.and_then(|at| self.asks.remove(at)) {
+            Some((_, asked)) => answer(asked, option),
+            None => Ok(()),
+        }
+    }
+
+    fn forget(&mut self) {
+        self.prompts.clear();
+    }
+}

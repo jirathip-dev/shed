@@ -1,6 +1,6 @@
 use std::fs;
 
-use shed_proto::{Kind, Lang, OutlineParams};
+use shed_proto_machine::{Kind, Lang, OutlineParams};
 use shed_search::{Error, Limit, Limits, Over, outline};
 
 use crate::support::Temp;

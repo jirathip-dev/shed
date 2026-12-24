@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use anyhow::bail;
 use serde_json::Value;
-use shed_server::proto::{FileParams, Method, Span};
-use shed_server::runner::ExitCode;
+use shed_host::proto::{FileParams, Method, Span};
+use shed_host::runner::ExitCode;
 
 use crate::args::span;
 use crate::cx::{Cx, On, stdin_bytes};

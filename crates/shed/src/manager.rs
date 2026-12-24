@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use farrier_service::{Env, Runner, Service};
-use shed_server::{config, host, runner};
+use shed_host::{config, host, runner};
 
 const TOOLS: &str = "SHED_SERVICE_TOOLS";
 

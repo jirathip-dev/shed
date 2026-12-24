@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use clap::Subcommand;
 use shed_client::Calls as _;
-use shed_server::proto::{CheckParams, CheckReply, Tools, Via};
-use shed_server::runner::ExitCode;
+use shed_host::proto::{CheckParams, CheckReply, Tools, Via};
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 
@@ -60,7 +60,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             .with_context(|| format!("{}: not a tools list", path.display()))?,
         None => Tools::default(),
     };
-    let here = shed_server::host::cwd().context("current directory")?;
+    let here = shed_host::host::cwd().context("current directory")?;
     let cwd = Some(cwd.map_or(here.clone(), |d| here.join(d)));
     let reply = cx.server.connect(None)?.tools_check(&CheckParams {
         agent,

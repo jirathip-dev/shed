@@ -4,7 +4,7 @@ use std::process::Output;
 
 use crate::agent::FAKE;
 use crate::common::{Server, ok, shed, temp_dir};
-use shed_server::Paths;
+use shed_host::Paths;
 
 const KEY: &str = "sk-fake-deepseek-0123456789";
 const MODEL: &str = "deepseek/deepseek-chat";

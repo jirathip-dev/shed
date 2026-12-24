@@ -2,8 +2,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::{Applied, Method, Policy, SetParams, Setting};
+use shed_host::Paths;
+use shed_host::proto::{Applied, Method, Policy, SetParams, Setting};
 
 use super::{first_turn, ok, until};
 use crate::agent::FAKE;

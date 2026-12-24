@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use shed_server::Paths;
+use shed_host::Paths;
 
 use super::{alive, code, error_code, guard, hook, lines, script, start, touch};
 use crate::common::{Server, eventually, temp_dir};

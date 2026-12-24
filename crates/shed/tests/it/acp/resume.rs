@@ -218,10 +218,10 @@ fn rm_closes_the_session_once_and_only_when_the_agent_can() {
 
 fn as_desktop(dir: &Path, method: &str, params: &Value) -> Value {
     use std::io::{BufRead as _, BufReader, Write as _};
-    let socket = shed_server::Paths::in_dir(dir).socket;
+    let socket = shed_host::Paths::in_dir(dir).socket;
     let mut writer = std::os::unix::net::UnixStream::connect(socket).expect("connect");
     let mut reader = BufReader::new(writer.try_clone().expect("clone"));
-    let mut hello = serde_json::to_value(shed_server::proto::Hello::ours()).expect("hello");
+    let mut hello = serde_json::to_value(shed_host::proto::Hello::ours()).expect("hello");
     hello["client"] = json!("desktop");
     let mut answer = |method: &str, params: &Value| {
         let request = json!({"jsonrpc": "2.0", "id": 0, "method": method, "params": params});
@@ -399,7 +399,7 @@ for line in sys.stdin:
         serde_json::from_str(&ok(&dir, &["get", "dst"])).expect("portable agent fixture");
     assert_eq!(info["labels"]["lineage.parent"], "sess-1");
     let path =
-        shed_server::lane::sessions::transcript(&shed_server::Paths::in_dir(&dir).state, "fresh");
+        shed_host::lane::sessions::transcript(&shed_host::Paths::in_dir(&dir).state, "fresh");
     let stored = std::fs::read_to_string(path).expect("portable agent fixture");
     assert!(stored.contains("continue"));
     assert!(!stored.contains("you said: hi"));

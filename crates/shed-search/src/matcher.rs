@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use memchr::{memchr, memchr_iter, memrchr};
 use shed_pattern::{Finder, Flags, Pattern};
-use shed_proto::GrepParams;
+use shed_proto_machine::GrepParams;
 
 use crate::Error;
 

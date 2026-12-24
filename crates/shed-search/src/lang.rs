@@ -3,7 +3,7 @@ mod python;
 mod rust;
 mod script;
 
-use shed_proto::{Kind, Lang, Symbol};
+use shed_proto_machine::{Kind, Lang, Symbol};
 
 /// The language of a path, by its extension.
 #[must_use]

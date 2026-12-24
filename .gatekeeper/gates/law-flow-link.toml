@@ -1,15 +1,15 @@
 about = "Kani proof: the link statechart leaves Down only on Dialed, dials on every Reconnecting or Down retry, cuts silent links, and closes every cell"
-fix = "fix crates/shed-proto/flows/link.md or crates/shed-proto/src/flow.rs to satisfy the counterexample Kani printed"
-run = "{tool:kani} kani -p shed-proto --lib --exact --harness flow::laws::link_flow_recovery_and_dialing"
+fix = "fix crates/shed-proto-flow/flows/link.md or crates/shed-proto-flow/src/flow.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-proto-flow --lib --exact --harness flow::laws::link_flow_recovery_and_dialing"
 setup = ["rust"]
 paths = [
-    "crates/shed-proto/flows/link.md",
-    "crates/shed-proto/build/flows.rs",
-    "crates/shed-proto/src/flow.rs",
+    "crates/shed-proto-flow/flows/link.md",
+    "crates/shed-proto-flow/build/flows.rs",
+    "crates/shed-proto-flow/src/flow.rs",
     "Cargo.toml",
     "Cargo.lock",
 ]
 budget_secs = 300
 
 [law]
-holds = ["crates/shed-proto/flows/link.md", "crates/shed-proto/src/flow.rs"]
+holds = ["crates/shed-proto-flow/flows/link.md", "crates/shed-proto-flow/src/flow.rs"]

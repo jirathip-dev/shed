@@ -6,8 +6,8 @@ use std::sync::OnceLock;
 
 use crate::common::{Process, Server, Shed, eventually, temp_dir};
 use shed_client::{Calls as _, Conn};
-use shed_server::Paths;
-use shed_server::proto::{
+use shed_host::Paths;
+use shed_host::proto::{
     BUILD, Dest, ErrorCode, Install, LsParams, Method, PROTOCOL, Source, Stage, Swap, TerminalInfo,
     Tool, VERSION,
 };

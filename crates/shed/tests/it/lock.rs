@@ -5,9 +5,9 @@ use std::time::Duration;
 use crate::common::{Process, eventually, temp_dir};
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::clock;
-use shed_server::proto::Method;
+use shed_host::Paths;
+use shed_host::clock;
+use shed_host::proto::Method;
 
 fn client(dir: &Path) -> Conn {
     Conn::connect(&Paths::in_dir(dir).socket).expect("connect")

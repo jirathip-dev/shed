@@ -259,11 +259,11 @@ fn antigravity_acp_session_records_daily_account_usage_rollup_with_unknown_cost(
         &home,
         &["run", "--acp", P, "--account", "work", "--name", "lane"],
     );
-    let socket = shed_server::Paths::in_dir(&home).socket;
+    let socket = shed_host::Paths::in_dir(&home).socket;
     crate::common::eventually("acp ready", || {
         let mut c = shed_client::Conn::connect(&socket).expect("connect");
-        let info: shed_server::proto::TerminalInfo = c
-            .call(shed_server::proto::Method::Get, &json!({"name": "lane"}))
+        let info: shed_host::proto::TerminalInfo = c
+            .call(shed_host::proto::Method::Get, &json!({"name": "lane"}))
             .expect("get");
         info.session.is_some()
     });
@@ -273,7 +273,7 @@ fn antigravity_acp_session_records_daily_account_usage_rollup_with_unknown_cost(
         let mut c = shed_client::Conn::connect(&socket).expect("connect");
         rows = c
             .call(
-                shed_server::proto::Method::AccountUsage,
+                shed_host::proto::Method::AccountUsage,
                 &json!({"from": "2000-01-01", "to": "2099-12-31", "agent": P}),
             )
             .expect("account.usage");

@@ -2,13 +2,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use shed_proto::{AgentConfig, CheckParams, CheckReply, Cli, Missing, RpcError, Version, Why};
+use shed_proto::{AgentConfig, CheckParams, CheckReply, Cli, ErrorCode, Missing, RpcError, Version, Why};
 use shed_proto::tools::Kind;
 
 use crate::call::{Call, Reply, blocking, json};
 use crate::lock;
 use crate::registry::run::tools::{record, secrets};
-use crate::tools::{Host, Proxied, acp, can, config, plan, resolve};
+use crate::tools::{Host, Proxied, acp, can, plan, resolve};
 
 const PROBE: Duration = Duration::from_secs(5);
 
@@ -43,9 +43,9 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
         no_default_mcp,
         trust_project,
     } = cx.params()?;
-    let (state, providers, socket) = {
+    let (state, providers, socket, hooks) = {
         let reg = lock(cx.registry);
-        (reg.path.clone(), reg.providers.clone(), reg.socket().to_owned())
+        (reg.path.clone(), reg.providers.clone(), reg.socket().to_owned(), reg.hooks())
     };
     let explicit = (!tools.servers.is_empty()
         || !tools.clis.is_empty()
@@ -89,7 +89,8 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
         socket: &socket.to_string_lossy(),
         terminal: "{terminal}",
     };
-    let text = config(&record, &acp(&planned.servers, &proxied));
+    let none = || RpcError::new(ErrorCode::Internal, "no agent bridge in this server");
+    let text = (hooks.ok_or_else(none)?.config)(&record, &acp(&planned.servers, &proxied));
     json(&CheckReply {
         servers: planned.loaded(),
         config: planned.missing.is_empty().then_some(AgentConfig { text }),

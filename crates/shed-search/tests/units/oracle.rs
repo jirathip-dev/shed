@@ -1,4 +1,4 @@
-use shed_proto::{GrepParams, GrepResult};
+use shed_proto_machine::{GrepParams, GrepResult};
 use shed_search::{Error, LIMITS, Limit, Limits, Over, grep};
 
 use crate::support::{Temp, params};

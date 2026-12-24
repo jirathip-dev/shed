@@ -1,4 +1,4 @@
-//! The methods and error codes, collected from `methods/*.md` and `errors/*.md`, and the `OpenRPC` document.
+//! The methods, collected from `methods/*.md`, and the `OpenRPC` document.
 
 #[cfg(feature = "schema")]
 use schemars::generate::SchemaSettings;
@@ -8,10 +8,9 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde_json::{Value, json};
 
 #[cfg(feature = "schema")]
-use crate::{OLDEST_PROTOCOL, PROTOCOL, SessionRecord, VERSION};
+use crate::{ErrorCode, OLDEST_PROTOCOL, PROTOCOL, SessionRecord, VERSION};
 
 include!(concat!(env!("OUT_DIR"), "/methods.rs"));
-include!(concat!(env!("OUT_DIR"), "/errors.rs"));
 
 /// The field that names the machine a held link carries a request to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

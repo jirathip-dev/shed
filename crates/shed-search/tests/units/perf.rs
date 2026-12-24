@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use shed_proto::{FindParams, GrepParams};
+use shed_proto_machine::{FindParams, GrepParams};
 use shed_search::{Error, LIMITS, Limit, Limits, find, grep, text};
 
 const QUERIES: &[(&str, &[&str])] = &[

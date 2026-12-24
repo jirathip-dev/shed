@@ -3,9 +3,9 @@ use std::fs;
 use anyhow::Context as _;
 use serde_json::json;
 use shed_client::Conn;
-use shed_server::clock;
-use shed_server::proto::BUILD;
-use shed_server::runner::ExitCode;
+use shed_host::clock;
+use shed_host::proto::BUILD;
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 use crate::update::{Unreachable, last, pass};
@@ -59,7 +59,7 @@ pub fn run(
         crate::out::line("another self-update pass runs");
         return Ok(ExitCode::SUCCESS);
     }
-    let exe = shed_server::host::exe().and_then(fs::canonicalize);
+    let exe = shed_host::host::exe().and_then(fs::canonicalize);
     let exe = exe.context("this binary's path")?;
     let dry = dry_run;
     if dry {

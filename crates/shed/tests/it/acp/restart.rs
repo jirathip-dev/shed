@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use shed_client::Conn;
 use shed_core::proctree;
-use shed_server::Paths;
-use shed_server::proto::{Handover, Method};
+use shed_host::Paths;
+use shed_host::proto::{Handover, Method};
 
 use super::{first_turn, ok, start_fake, stop, until};
 use crate::agent::FAKE;

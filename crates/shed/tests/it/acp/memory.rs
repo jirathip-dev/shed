@@ -80,7 +80,7 @@ fn top_splits_the_memory_of_a_child_the_agent_started_into_work_and_lists_it_by_
 #[test]
 fn a_child_over_the_memory_limit_is_ended_and_the_agent_carries_on() {
     let dir = temp_dir("acp-mem-max");
-    let scoped = shed_server::limit::scoped();
+    let scoped = shed_host::limit::scoped();
     let _server = Process::sampling(&dir, if scoped { "4" } else { "0.2" });
     let agent = crate::python_agent();
     let agent = agent.to_str().expect("utf-8");
@@ -131,7 +131,7 @@ fn a_child_over_the_memory_limit_is_ended_and_the_agent_carries_on() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_limited_terminal_runs_in_its_own_scope_its_children_ranked_first_and_none_outlives_it() {
-    if !shed_server::limit::scoped() {
+    if !shed_host::limit::scoped() {
         eprintln!("skipped: no user systemd with the memory controller here");
         return;
     }

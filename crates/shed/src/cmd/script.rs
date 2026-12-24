@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use anyhow::Context as _;
 use serde_json::Value;
-use shed_server::config;
-use shed_server::proto::{Caller, Method, ScriptParams, ScriptResult};
-use shed_server::runner::ExitCode;
+use shed_host::config;
+use shed_host::proto::{Caller, Method, ScriptParams, ScriptResult};
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On, stdin_bytes};
 use crate::out;
@@ -40,7 +40,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         machine: server.machine(),
         caller: Some(Caller {
             terminal: config::var("SHED"),
-            cwd: shed_server::host::cwd().ok(),
+            cwd: shed_host::host::cwd().ok(),
             role: args.role,
         }),
         check: args.check,

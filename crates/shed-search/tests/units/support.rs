@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use shed_proto::GrepParams;
+use shed_proto_machine::GrepParams;
 
 pub struct Temp(pub PathBuf);
 

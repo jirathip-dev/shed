@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use shed_client::Calls as _;
-use shed_server::proto::ExecParams;
-use shed_server::runner::ExitCode;
+use shed_host::proto::ExecParams;
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On, stdin_bytes};
 use crate::out;
@@ -18,7 +18,7 @@ pub struct Args {
     #[arg(short = 'i')]
     stdin: bool,
     #[arg(long, value_name = "JSON", value_parser = crate::args::sandbox)]
-    sandbox: Option<shed_server::proto::Sandbox>,
+    sandbox: Option<shed_host::proto::Sandbox>,
     #[arg(last = true, required = true)]
     cmd: Vec<String>,
 }

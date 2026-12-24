@@ -4,7 +4,7 @@ use std::net::{TcpListener, TcpStream};
 use std::process::Command;
 
 use serde_json::Value;
-use shed_server::proto::VERSION;
+use shed_host::proto::VERSION;
 
 use crate::common::{Process, Server, eventually, temp_dir};
 

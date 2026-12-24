@@ -12,7 +12,7 @@ publish = true
 ignore = "0.4.34"
 memchr = "2.8.3"
 shed-pattern.workspace = true
-shed-proto.workspace = true
+shed-proto-machine.workspace = true
 
 [package.metadata.gate]
 test_secs = 5

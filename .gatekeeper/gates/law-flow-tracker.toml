@@ -1,16 +1,16 @@
 about = "Kani proof: for every statechart, the Tracker engine arms a row's clock at now + secs, never fires early, retries an Owner::Shed act clock twice, re-arms Within::Every monotonically, gives up with the row's stuck reason, and keeps or clears stuck on a self or real move"
-fix = "fix Tracker::on, tick or arm in crates/shed-proto/src/flow.rs (or the row in crates/shed-proto/flows/) to satisfy the counterexample Kani printed"
-run = "{tool:kani} kani -p shed-proto --lib --exact --harness flow_laws::terminal::clock --harness flow_laws::terminal::stuck --harness flow_laws::link::clock --harness flow_laws::link::stuck --harness flow_laws::machine::clock --harness flow_laws::machine::stuck --harness flow_laws::drain::clock --harness flow_laws::drain::stuck --harness flow_laws::account::clock --harness flow_laws::account::stuck --harness flow_laws::key::clock --harness flow_laws::key::stuck -j 2 --output-format terse"
+fix = "fix Tracker::on, tick or arm in crates/shed-proto-flow/src/flow.rs (or the row in crates/shed-proto-flow/flows/) to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-proto-flow --lib --exact --harness flow_laws::terminal::clock --harness flow_laws::terminal::stuck --harness flow_laws::link::clock --harness flow_laws::link::stuck --harness flow_laws::machine::clock --harness flow_laws::machine::stuck --harness flow_laws::drain::clock --harness flow_laws::drain::stuck --harness flow_laws::account::clock --harness flow_laws::account::stuck --harness flow_laws::key::clock --harness flow_laws::key::stuck -j 2 --output-format terse"
 setup = ["rust"]
 paths = [
-    "crates/shed-proto/flows/*.md",
-    "crates/shed-proto/build/flows.rs",
-    "crates/shed-proto/src/flow.rs",
-    "crates/shed-proto/src/flow_laws.rs",
+    "crates/shed-proto-flow/flows/*.md",
+    "crates/shed-proto-flow/build/flows.rs",
+    "crates/shed-proto-flow/src/flow.rs",
+    "crates/shed-proto-flow/src/flow_laws.rs",
     "Cargo.toml",
     "Cargo.lock",
 ]
 budget_secs = 600
 
 [law]
-holds = ["crates/shed-proto/src/flow.rs", "crates/shed-proto/src/flow_laws.rs"]
+holds = ["crates/shed-proto-flow/src/flow.rs", "crates/shed-proto-flow/src/flow_laws.rs"]

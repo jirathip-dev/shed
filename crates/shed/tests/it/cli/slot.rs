@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
-use shed_server::proto::{Hello, Method};
+use shed_host::proto::{Hello, Method};
 
 use super::{SHED, shed_in};
 use crate::common::{Server, eventually, temp_dir};

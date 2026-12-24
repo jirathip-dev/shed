@@ -11,10 +11,10 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use shed_server::clock::Hands;
+use shed_host::clock::Hands;
+use shed_host::host::{self, Host};
+use shed_host::runner::{Stand, stand_in};
 use shed_server::guest::Guest;
-use shed_server::host::{self, Host};
-use shed_server::runner::{Stand, stand_in};
 
 pub use spawned::{Server as Process, eventually, path_from, temp_dir};
 
@@ -42,7 +42,7 @@ fn host(vars: Vars, at: (PathBuf, PathBuf), lab: Option<&Lab>) -> Arc<Host> {
     let host = Host::new(vars, at, lab.map(|l| l.hands.clone()));
     host::within(Some(Arc::clone(&host)), || {
         let bridge = format!("{} acp-bridge", host.exe().display());
-        stand_in(&bridge, Arc::new(shed_server::lane::stand));
+        stand_in(&bridge, Arc::new(shed_lane::stand));
         stand_in(crate::agent::FAKE, Arc::new(crate::agent::stand));
         for (program, stand) in lab.iter().flat_map(|l| &l.programs) {
             stand_in(program, Arc::clone(stand));

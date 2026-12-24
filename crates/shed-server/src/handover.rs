@@ -1,8 +1,7 @@
 use std::ffi::OsString;
 use std::fs::{DirBuilder, File, TryLockError};
-use std::io::{self, IoSlice, IoSliceMut};
-use std::mem::MaybeUninit;
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::io;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -10,12 +9,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
-use rustix::io::{FdFlags, fcntl_setfd};
-use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer};
-use rustix::net::{SendAncillaryMessage, SendFlags, recv, recvmsg, sendmsg};
+use rustix::net::{RecvFlags, recv};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use shed_core::{Detached, Terminal, runner};
+pub(crate) use shed_host::fds::{BATCH, hand_over, take_over};
 use shed_proto::{BUILD, ErrorCode, Handover, HandoverCheckParams, HandoverParams, Method};
 use shed_proto::{OLDEST_PROTOCOL, Request, RpcError};
 use tokio::sync::mpsc::UnboundedSender;
@@ -24,7 +22,6 @@ use crate::{Error, Paths, Shared, lock};
 
 /// The format of the fd queue and the state file's `handover` section.
 pub const FORMAT: u32 = 1;
-const BATCH: usize = 64;
 const DRAIN: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(5);
 const RECENT_SECS: u64 = 24 * 60 * 60;
@@ -271,47 +268,6 @@ pub(crate) fn take(stdin: impl AsFd) -> Option<Inherited> {
         masters,
         early,
     })
-}
-
-pub(crate) fn hand_over(to: impl AsFd, fds: &[BorrowedFd<'_>], said: &[u8]) -> io::Result<()> {
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(BATCH))];
-    let mut ancillary = SendAncillaryBuffer::new(&mut space);
-    if !fds.is_empty() {
-        ancillary.push(SendAncillaryMessage::ScmRights(fds));
-    }
-    let mut sent = sendmsg(
-        &to,
-        &[IoSlice::new(said)],
-        &mut ancillary,
-        SendFlags::empty(),
-    )?;
-    while let Some(rest) = said.get(sent..).filter(|r| !r.is_empty()) {
-        sent += rustix::net::send(&to, rest, SendFlags::empty())?;
-    }
-    Ok(())
-}
-
-pub(crate) fn take_over(from: impl AsFd, max: usize) -> io::Result<(Vec<OwnedFd>, Vec<u8>)> {
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(BATCH))];
-    let mut ancillary = RecvAncillaryBuffer::new(&mut space);
-    let mut said = vec![0; max];
-    let got = recvmsg(
-        from,
-        &mut [IoSliceMut::new(&mut said)],
-        &mut ancillary,
-        RecvFlags::empty(),
-    )?;
-    said.truncate(got.bytes);
-    let mut fds = Vec::new();
-    for message in ancillary.drain() {
-        if let RecvAncillaryMessage::ScmRights(more) = message {
-            fds.extend(more);
-        }
-    }
-    for fd in &fds {
-        fcntl_setfd(fd, FdFlags::CLOEXEC)?;
-    }
-    Ok((fds, said))
 }
 
 #[cfg(test)]

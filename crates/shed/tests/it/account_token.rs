@@ -1,7 +1,7 @@
 use std::os::unix::fs::PermissionsExt as _;
 
 use crate::common::{Server, ok, temp_dir};
-use shed_server::Paths;
+use shed_host::Paths;
 
 const TOKEN: &str = "sk-fake-oat01-Zq7xK2mP9vL4nR8tW3yB6cD1fG5hJ0kA";
 

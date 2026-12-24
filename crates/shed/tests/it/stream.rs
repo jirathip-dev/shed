@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::common::{Server, eventually, ok, temp_dir};
 use serde_json::{Value, json};
 use shed_core::proctree::{self, ProcessTable as _};
-use shed_server::Paths;
+use shed_host::Paths;
 
 fn tests_file(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -391,12 +391,12 @@ fn a_session_sends_its_start_phases_in_order_and_each_turn_its_own() {
     lab.turn("p", "hi");
     lab.turn("p", "tool");
     let mut client = shed_client::Conn::connect(&Paths::in_dir(&lab.dir).socket).expect("connect");
-    let since = shed_server::proto::EventsParams {
+    let since = shed_host::proto::EventsParams {
         since: Some(0),
         ..Default::default()
     };
     let _: Value = client
-        .call(shed_server::proto::Method::Events, &since)
+        .call(shed_host::proto::Method::Events, &since)
         .expect("events");
     let (reader, _writer) = client.split();
     let mut phases = Vec::new();

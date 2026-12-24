@@ -2,9 +2,9 @@ use std::fmt::Write as _;
 
 use clap::Subcommand;
 use shed_client::Calls as _;
-use shed_server::proto::ProxyKey;
-use shed_server::proto::flow::key::State;
-use shed_server::runner::ExitCode;
+use shed_host::proto::ProxyKey;
+use shed_host::proto::flow::key::State;
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 use crate::out;

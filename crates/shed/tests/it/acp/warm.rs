@@ -3,8 +3,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::{EventsParams, Method};
+use shed_host::Paths;
+use shed_host::proto::{EventsParams, Method};
 
 use super::{asleep, events_until, first_turn, ok, ready, until};
 use crate::agent::FAKE;
@@ -96,7 +96,7 @@ fn a_warm_spare_is_taken_renamed_and_replaced_within_its_limits_and_hibernates_a
     };
     let _: Value = client.call(Method::Events, &all).expect("events");
     let (reader, _writer) = client.split();
-    let timeout = Some(shed_server::clock::PATIENCE);
+    let timeout = Some(shed_host::clock::PATIENCE);
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     let killed = std::thread::scope(|s| {
         s.spawn(|| clock.advance(std::time::Duration::from_mins(1)));

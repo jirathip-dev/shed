@@ -3,8 +3,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use shed_server::lane::transcript::Preview;
-use shed_server::proto::{EventKind, Logged, ReadResult};
+use shed_host::lane::transcript::Preview;
+use shed_host::proto::{EventKind, Logged, ReadResult};
 
 use super::{events_until, is_state, ok, registry};
 use crate::agent::FAKE;

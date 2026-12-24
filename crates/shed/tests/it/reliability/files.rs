@@ -4,7 +4,7 @@ use std::process::{Child, Command, Stdio};
 
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
+use shed_host::Paths;
 
 use super::{connect, spawn};
 use crate::common::{eventually, temp_dir};
@@ -37,7 +37,7 @@ impl Drop for Limited {
 
 fn list(client: &mut Conn) -> Vec<Value> {
     client
-        .call(shed_server::proto::Method::Ls, &json!({}))
+        .call(shed_host::proto::Method::Ls, &json!({}))
         .expect("ls")
 }
 
@@ -92,7 +92,7 @@ fn emfile_fails_the_spawn_and_the_daemon_and_other_sessions_live_on() {
     for i in 0..4 {
         let target = json!({"name": format!("s{i}")});
         let _: Value = c
-            .call(shed_server::proto::Method::Kill, &target)
+            .call(shed_host::proto::Method::Kill, &target)
             .expect("kill");
     }
     eventually("the killed sessions exited", || {

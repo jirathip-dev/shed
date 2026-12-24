@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use crate::common::{Server, temp_dir};
-use shed_server::Paths;
+use shed_host::Paths;
 
 use crate::SHED;
 const STATE: &str = "Zq7xK2mP9vL4nR8tW3yB6cD1fG5hJ0kA";

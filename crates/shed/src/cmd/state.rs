@@ -2,9 +2,9 @@ use std::io;
 
 use anyhow::Context as _;
 use shed_client::Calls as _;
-use shed_server::config;
-use shed_server::proto::Reported;
-use shed_server::runner::ExitCode;
+use shed_host::config;
+use shed_host::proto::Reported;
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 

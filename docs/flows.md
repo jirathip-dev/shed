@@ -1,6 +1,6 @@
 # Flows
 
-<!-- Generated from crates/shed-proto/flows/ by `just generate`; do not edit. -->
+<!-- Generated from crates/shed-proto-flow/flows/ by `just generate`; do not edit. -->
 
 Every shed flow's table, then its statechart: the rows that move. How to read a row: [docs/architecture/state-table/tables.md](architecture/state-table/tables.md).
 

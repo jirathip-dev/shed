@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::{EventsParams, Method, RpcError};
+use shed_host::Paths;
+use shed_host::proto::{EventsParams, Method, RpcError};
 
 use super::{linked, shed_on};
 use crate::common::{self, Server, temp_dir};

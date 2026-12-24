@@ -29,9 +29,9 @@ use crate::agent::FAKE;
 use crate::common::{Server, eventually, ok, shed};
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::clock::Hands;
-use shed_server::proto::{EventsParams, Method};
+use shed_host::Paths;
+use shed_host::clock::Hands;
+use shed_host::proto::{EventsParams, Method};
 
 fn sha256(path: &Path) -> String {
     let out = Command::new("shasum")
@@ -131,13 +131,13 @@ fn events_until(dir: &Path, run: &str, last: impl Fn(&Value) -> bool) -> Vec<Str
     let (reader, _writer) = client.split();
     reader
         .get_ref()
-        .set_read_timeout(Some(shed_server::clock::PATIENCE))
+        .set_read_timeout(Some(shed_host::clock::PATIENCE))
         .expect("timeout");
-    let deadline = shed_server::clock::now() + Duration::from_mins(2);
+    let deadline = shed_host::clock::now() + Duration::from_mins(2);
     let mut lines = Vec::new();
     for line in reader.lines() {
         assert!(
-            shed_server::clock::now() < deadline,
+            shed_host::clock::now() < deadline,
             "no awaited event in 120 s: {lines:?}"
         );
         let line = line.expect("an event line");

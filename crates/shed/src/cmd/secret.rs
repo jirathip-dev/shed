@@ -3,8 +3,8 @@ use std::io::Read as _;
 
 use clap::Subcommand;
 use shed_client::Calls as _;
-use shed_server::proto::SavedSecret;
-use shed_server::runner::ExitCode;
+use shed_host::proto::SavedSecret;
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 use crate::out;

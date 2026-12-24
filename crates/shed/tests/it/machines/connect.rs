@@ -4,7 +4,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use shed_server::proto::BUILD;
+use shed_host::proto::BUILD;
 
 use super::{SHED, VERSION, fault, server, shed_on};
 use crate::common::{Server, temp_dir};
@@ -63,7 +63,7 @@ fn on_a_machine_ssh_cannot_reach_fails_fast_with_the_hint() {
             .expect("shed runs")
             .success()
     );
-    let out = shed_on(&root, &["--on", "down", "ls"]).within(shed_server::clock::PATIENCE);
+    let out = shed_on(&root, &["--on", "down", "ls"]).within(shed_host::clock::PATIENCE);
     let out = out.expect("shed --on ends after ssh exited");
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);

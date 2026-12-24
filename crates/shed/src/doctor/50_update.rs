@@ -9,7 +9,7 @@ pub(super) fn rows(cx: &Checks<'_>) -> Vec<Row> {
         let fix = format!("{}: an old-named updater; fix: shed install", old.join(", "));
         return vec![Row::of("update", Err(fix))];
     }
-    let config = shed_server::config::update(&cx.paths.config);
+    let config = shed_host::config::update(&cx.paths.config);
     let source = match config {
         Ok(u) if !u.enabled => return vec![Row::of("update", Ok("off: [update] enabled = false".to_owned()))],
         Ok(u) => u.source,

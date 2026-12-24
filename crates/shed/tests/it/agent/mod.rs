@@ -8,7 +8,7 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
 
 use serde_json::{Value, json};
-use shed_server::runner::Run;
+use shed_host::runner::Run;
 
 /// The program the tests run it as.
 pub const FAKE: &str = "fake-acp";
@@ -30,9 +30,9 @@ struct Agent {
     kept: Vec<Value>,
 }
 
-/// Runs it, as a [`shed_server::runner::Stand`].
+/// Runs it, as a [`shed_host::runner::Stand`].
 pub fn stand(run: Run) -> i32 {
-    let host = shed_server::host::given().expect("a stand-in has a host");
+    let host = shed_host::host::given().expect("a stand-in has a host");
     let pid = host.pid().expect("a stand-in has a pid");
     let unique = run.args.iter().any(|a| a == "--unique");
     let mut agent = Agent {

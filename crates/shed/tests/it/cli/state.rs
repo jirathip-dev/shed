@@ -1,6 +1,6 @@
 use super::{shed_in, stdout};
 use crate::common::{Server, eventually, temp_dir};
-use shed_server::clock;
+use shed_host::clock;
 
 #[derive(serde::Deserialize)]
 struct Seed195 {

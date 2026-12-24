@@ -112,7 +112,7 @@ const BANNER: &str = concat!(
 );
 
 pub fn banner() {
-    let no_color = shed_server::config::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
+    let no_color = shed_host::config::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
     if is_terminal() && !no_color {
         text(BANNER);
     }

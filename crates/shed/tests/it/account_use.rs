@@ -6,8 +6,8 @@ use crate::agent::FAKE;
 use crate::common::{Server, ok, shed, temp_dir};
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::{EventsParams, Method};
+use shed_host::Paths;
+use shed_host::proto::{EventsParams, Method};
 
 fn json_of(dir: &Path, args: &[&str]) -> Value {
     serde_json::from_str(&ok(dir, args)).expect("JSON")
@@ -139,7 +139,7 @@ fn account_use_moves_the_auto_and_default_lanes_and_leaves_a_named_one() {
     };
     let _: Value = client.call(Method::Events, &params).expect("events");
     let (reader, _writer) = client.split();
-    let timeout = Some(shed_server::clock::PATIENCE);
+    let timeout = Some(shed_host::clock::PATIENCE);
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     let mut watch = Watch {
         events: Box::new(reader.lines()),

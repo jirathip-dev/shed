@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use serde_json::{Value, json};
-use shed_server::Paths;
+use shed_host::Paths;
 
 use super::{events_until, ok, start_fake, until};
 use crate::common::{self, Server, temp_dir};

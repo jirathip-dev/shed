@@ -1,6 +1,6 @@
 use shed_client::Calls as _;
-use shed_server::proto::AccountSet;
-use shed_server::runner::ExitCode;
+use shed_host::proto::AccountSet;
+use shed_host::runner::ExitCode;
 
 use crate::cx::Cx;
 

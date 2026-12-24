@@ -24,9 +24,9 @@ use std::time::Duration;
 
 use crate::common::{Lab, Server, Shed};
 use serde_json::Value;
-use shed_server::clock::{self, Hands};
-use shed_server::proto::{EventsParams, Hello, Method, PROTOCOL, Response, RpcError};
-use shed_server::runner::Stand;
+use shed_host::clock::{self, Hands};
+use shed_host::proto::{EventsParams, Hello, Method, PROTOCOL, Response, RpcError};
+use shed_host::runner::Stand;
 
 use self::ssh::{Far, Ssh};
 use crate::SHED;
@@ -180,7 +180,7 @@ fn box_ssh(root: &Path) -> usize {
 }
 
 fn local_events(root: &Path, since: u64) -> impl Iterator<Item = Value> {
-    let socket = shed_server::Paths::in_dir(&root.join("local")).socket;
+    let socket = shed_host::Paths::in_dir(&root.join("local")).socket;
     let mut client = shed_client::Conn::connect(&socket).expect("connect");
     let params = EventsParams {
         since: Some(since),

@@ -6,8 +6,8 @@ use crate::agent::FAKE;
 use crate::common::{Server, ok, shed, temp_dir};
 use serde_json::Value;
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::{EventsParams, Method};
+use shed_host::Paths;
+use shed_host::proto::{EventsParams, Method};
 
 const SECRET: &str = "s3cret-env-value";
 
@@ -102,7 +102,7 @@ fn env_is_not_in_events() {
     };
     let _: Value = client.call(Method::Events, &params).expect("events");
     let (reader, _writer) = client.split();
-    let timeout = Some(shed_server::clock::PATIENCE);
+    let timeout = Some(shed_host::clock::PATIENCE);
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     let mut seen = String::new();
     for line in reader.lines() {

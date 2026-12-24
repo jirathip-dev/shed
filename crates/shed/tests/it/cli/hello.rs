@@ -4,11 +4,11 @@ use std::process::Command;
 
 use serde_json::json;
 use shed_client::MIN_PROTOCOL;
-use shed_server::proto::{BUILD, LONG_VERSION, PROTOCOL};
+use shed_host::proto::{BUILD, LONG_VERSION, PROTOCOL};
 
 use super::{shed, shed_in, stdout};
 use crate::common::{Server, temp_dir};
-use shed_server::clock;
+use shed_host::clock;
 
 #[test]
 fn hello_prints_the_version() {

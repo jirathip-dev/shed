@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use shed_proto::OutlineResult;
+use shed_proto_machine::OutlineResult;
 use shed_search::{lang, text};
 
 #[test]

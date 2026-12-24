@@ -11,8 +11,8 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::{Hello, Method, Request};
+use shed_host::Paths;
+use shed_host::proto::{Hello, Method, Request};
 
 use crate::SHED;
 

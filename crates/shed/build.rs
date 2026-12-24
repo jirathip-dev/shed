@@ -34,7 +34,7 @@ fn commands() -> std::io::Result<String> {
     Ok(format!(
         "{mods}\n#[derive(clap::Subcommand)]\npub enum Command {{\n{variants}}}\n\n\
          pub fn on(command: &Command) -> crate::cx::On {{\nmatch command {{\n{on}}}\n}}\n\n\
-         pub fn run(cx: &crate::cx::Cx<'_>, command: Command) -> anyhow::Result<shed_server::runner::ExitCode> {{\n\
+         pub fn run(cx: &crate::cx::Cx<'_>, command: Command) -> anyhow::Result<shed_host::runner::ExitCode> {{\n\
          match command {{\n{run}}}\n}}\n"
     ))
 }

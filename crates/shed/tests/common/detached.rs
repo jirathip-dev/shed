@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use shed_server::clock;
+use shed_host::clock;
 
 pub struct Detached(PathBuf);
 

@@ -1,8 +1,8 @@
 use std::io::BufRead as _;
 
 use serde_json::Value;
-use shed_server::proto::{Event, EventsParams, Method};
-use shed_server::runner::ExitCode;
+use shed_host::proto::{Event, EventsParams, Method};
+use shed_host::runner::ExitCode;
 
 use crate::args::label;
 use crate::cx::{Cx, On};

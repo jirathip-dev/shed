@@ -1,6 +1,6 @@
 bug = 90
 kind = "owned"
-owner = "crates/shed-server/src/lane/tests.rs"
+owner = "crates/shed-lane/src/tests.rs"
 idle = 1800
 
 [[turn]]

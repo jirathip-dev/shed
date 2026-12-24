@@ -4,8 +4,8 @@ use std::process::Command;
 use crate::common::{Process, temp_dir};
 use serde_json::{Value, json};
 use shed_client::{Conn, notification};
-use shed_server::Paths;
-use shed_server::proto::{Event, EventKind, EventsParams, Method};
+use shed_host::Paths;
+use shed_host::proto::{Event, EventKind, EventsParams, Method};
 
 fn serve(name: &str) -> (Process, std::path::PathBuf) {
     let dir = temp_dir(name);
@@ -43,7 +43,7 @@ fn a_subscriber_that_never_reads_100k_events_is_dropped_and_serve_stays_under_10
         .expect("events");
     let (mut never_read, _writer) = subscriber.split();
     let before = rss_kb(server.0.id());
-    let tool = json!({"event": "tool_call", "id": "call-1", "title": "Read crates/shed-server/src/events.rs", "status": "in_progress"});
+    let tool = json!({"event": "tool_call", "id": "call-1", "title": "Read crates/shed-host/src/events.rs", "status": "in_progress"});
     let line = emit("t", &tool);
     let (mut emitter, _) = Conn::connect(&socket).expect("connect").split();
     for _ in 0..100 {
@@ -58,7 +58,7 @@ fn a_subscriber_that_never_reads_100k_events_is_dropped_and_serve_stays_under_10
     let after = rss_kb(server.0.id());
     never_read
         .get_ref()
-        .set_read_timeout(Some(shed_server::clock::PATIENCE))
+        .set_read_timeout(Some(shed_host::clock::PATIENCE))
         .ok();
     let mut buffered = Vec::new();
     never_read
@@ -99,7 +99,7 @@ fn a_reconnect_with_since_after_5000_text_chunks_from_other_lanes_gets_every_sta
     };
     let _: Value = events.call(Method::Events, &params).expect("events");
     let reader = events.split().0;
-    let wait = Some(shed_server::clock::PATIENCE);
+    let wait = Some(shed_host::clock::PATIENCE);
     reader.get_ref().set_read_timeout(wait).expect("timeout");
     let mut got = Vec::new();
     for line in reader.lines().map_while(Result::ok) {

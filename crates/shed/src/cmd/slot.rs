@@ -2,8 +2,8 @@ use std::fmt::Write as _;
 
 use clap::{Subcommand, ValueEnum};
 use shed_client::Calls as _;
-use shed_server::proto::{Slot, Slots};
-use shed_server::runner::{self, ExitCode};
+use shed_host::proto::{Slot, Slots};
+use shed_host::runner::{self, ExitCode};
 
 use crate::cx::{Cx, On};
 use crate::out;

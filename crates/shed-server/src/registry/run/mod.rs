@@ -8,7 +8,7 @@ mod spawn;
 pub(crate) mod tools;
 
 use super::{Change, Entry, Registry, log::Held, warm::recipe};
-use crate::drivers::launch;
+use crate::lane::launch;
 use shed_proto::{RpcError, RunParams, SOURCE, TerminalInfo};
 pub(super) use spawn::{size, spawn};
 

@@ -1,9 +1,9 @@
 about = "Kani proof: from any line of up to two tickets, a join, a leave and new limits never admit past the global or per-kind cap, never stop a running ticket, admit first-come within a kind and leave a ticket waiting only at a full cap"
-fix = "fix Line::join, leave, limit or admit in crates/shed-server/src/slots.rs to satisfy the counterexample Kani printed"
-run = "{tool:kani} kani -p shed-server --lib --exact --harness slots::laws::a_join_keeps_order_and_the_global_cap --harness slots::laws::a_leave_frees_only_its_own_slot --harness slots::laws::new_limits_stop_no_running_ticket -j 2 --output-format terse"
+fix = "fix Line::join, leave, limit or admit in crates/shed-host/src/slots.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-host --lib --exact --harness slots::laws::a_join_keeps_order_and_the_global_cap --harness slots::laws::a_leave_frees_only_its_own_slot --harness slots::laws::new_limits_stop_no_running_ticket -j 2 --output-format terse"
 setup = ["rust"]
-paths = ["crates/shed-server/src/slots.rs", "Cargo.toml", "Cargo.lock"]
+paths = ["crates/shed-host/src/slots.rs", "Cargo.toml", "Cargo.lock"]
 budget_secs = 600
 
 [law]
-holds = ["crates/shed-server/src/slots.rs"]
+holds = ["crates/shed-host/src/slots.rs"]

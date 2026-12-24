@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use shed_proto::{GrepLine, Group, Symbol};
+use shed_proto_machine::{GrepLine, Group, Symbol};
 
 use crate::matcher::{Hit, text};
 

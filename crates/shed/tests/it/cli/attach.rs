@@ -31,9 +31,9 @@ fn attach_types_resizes_and_detaches_in_a_pty() {
             cols: 100,
         })
         .expect("resize");
-    let forwarded = shed_server::clock::poll(shed_server::clock::PATIENCE, || {
+    let forwarded = shed_host::clock::poll(shed_host::clock::PATIENCE, || {
         outer.write(b"stty size\r").expect("type");
-        shed_server::clock::sleep(Duration::from_millis(300));
+        shed_host::clock::sleep(Duration::from_millis(300));
         outer.screen().contains("30 100")
     });
     assert!(forwarded, "resize not forwarded: {}", outer.screen());

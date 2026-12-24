@@ -6,7 +6,7 @@ use tokio::io::AsyncBufReadExt as _;
 
 use crate::call::{Call, Reply, Session};
 use crate::proto::{self, ErrorCode, Method, Request, Response, RpcError};
-use crate::{Shared, WRITE_TIMEOUT, events, handover, links, lock, registry, send};
+use crate::{Shared, WRITE_TIMEOUT, fast_text, handover, links, lock, registry, send};
 
 mod gone;
 
@@ -48,7 +48,7 @@ pub(crate) async fn connection(
         };
         let Ok(Ok(1..)) = next else { return };
         let trimmed = line.trim();
-        if trimmed.is_empty() || events::try_fast_text(&registry, &mut session, trimmed).await {
+        if trimmed.is_empty() || fast_text::try_fast_text(&registry, &mut session, trimmed).await {
             continue;
         }
         let (response, changed) = match parse_request(trimmed) {
@@ -459,5 +459,6 @@ setup_files = ["settings.json"]
         assert!(!beating.is_finished() && !quiet.is_finished());
     }
 
+    mod older;
     mod slots;
 }

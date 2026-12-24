@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::clock;
-use shed_server::proto::Method;
+use shed_host::Paths;
+use shed_host::clock;
+use shed_host::proto::Method;
 
 use super::{alive, error_code, guard, lines, raw, script, start};
 use crate::common::{Server, eventually, temp_dir};

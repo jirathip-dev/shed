@@ -6,8 +6,8 @@ use farrier_service::{
     Commands, Files, Job, Launchd, ProcessType, Restart, Schedule, Service, Status, Systemd,
 };
 use shed_client::{Conn, Error};
-use shed_server::Paths;
-use shed_server::proto::{CheckStatus, DoctorCheck};
+use shed_host::Paths;
+use shed_host::proto::{CheckStatus, DoctorCheck};
 
 include!(concat!(env!("OUT_DIR"), "/doctor.rs"));
 
@@ -66,7 +66,7 @@ pub fn doctor(paths: &Paths) -> anyhow::Result<Vec<DoctorCheck>> {
 
 fn services(drop_old: bool) -> anyhow::Result<[Service; 2]> {
     let env = crate::manager::env()?;
-    let exe = shed_server::host::exe().context("this binary's path")?;
+    let exe = shed_host::host::exe().context("this binary's path")?;
     let h = env.home.display();
     let path =
         format!("{h}/.cargo/bin:{h}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin");

@@ -9,22 +9,18 @@ repository.workspace = true
 publish = true
 
 [dependencies]
-agent-client-protocol.workspace = true
+shed-host.workspace = true
 futures.workspace = true
 shed-accounts.workspace = true
 shed-core.workspace = true
 shed-pattern.workspace = true
-shed-catalog.workspace = true
 shed-client.workspace = true
-shed-search.workspace = true
 shed-script.workspace = true
 shed-secrets.workspace = true
 shed-proto = { workspace = true, features = ["schema"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
-sha2.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "net", "stdio", "termios"] }
-thiserror.workspace = true
 toml.workspace = true
 tokio = { workspace = true, features = [
     "io-std",
@@ -46,5 +42,6 @@ test_secs = 20
 workspace = true
 
 [dev-dependencies]
+shed-catalog.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

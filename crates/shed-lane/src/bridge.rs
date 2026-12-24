@@ -1,0 +1,319 @@
+use super::judge::Judge;
+use super::writer::{Out, Writer};
+use super::{Lane, Start, turn_idle_timeout, writer};
+use crate::Error;
+use crate::drivers::{acp, stream};
+use shed_accounts::env::Injected;
+use shed_client::Conn;
+use shed_core::proctree;
+use shed_core::runner::{Killed, Outlet, Piped, Run};
+use shed_host::lane::order::Order;
+use shed_host::lane::transcript::Preview;
+use shed_host::lane::{order, pty_socket};
+use shed_proto::{Input, Method, Provider, Reported, StateParams};
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io;
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
+use tokio::net::unix::pipe;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+impl Lane {
+    pub(super) fn bridged(
+        out: UnboundedSender<Out>,
+        order: &Order,
+        rules: Provider,
+        (name, cwd): (&str, &Path),
+    ) -> Self {
+        let policy = order.run.policy.unwrap_or_default();
+        let mut lane = Self::new(out, policy, rules, turn_idle_timeout());
+        lane.portable = order.run.portable_from.clone().zip(order.history.clone());
+        lane.hibernate_set = if order.run.no_hibernate {
+            Some("0".to_owned())
+        } else {
+            shed_host::config::hibernate_after()
+        };
+        lane.judge = Judge::of(&order.run, name, cwd);
+        (lane.shown.effort, lane.shown.policy) = (order.run.effort.clone(), Some(policy));
+        let account = order.run.account.clone().unwrap_or_default();
+        lane.auto = order.auto.then(|| (account, order.socket.clone()));
+        lane
+    }
+}
+
+pub(super) fn hibernate_after(
+    set: Option<String>,
+    cache_lifetime: Option<u64>,
+) -> Option<Duration> {
+    let fits = cache_lifetime.map_or(600, |c| c.min(600));
+    let secs = set.map_or(fits, |s| s.parse().unwrap_or(600));
+    (secs > 0).then(|| Duration::from_secs(secs))
+}
+
+pub fn bridge(cmd: &[String], cwd: &Path) -> Result<i32, Error> {
+    let taken = Order::take(io::stderr());
+    rustix::stdio::dup2_stderr(io::stdin()).map_err(io::Error::from)?;
+    let typed = || -> io::Result<Outlet> { Ok(Box::new(tokio::io::stdin())) };
+    bridged(cmd, cwd, taken?, (open_tty(), typed, Killed::default()))
+}
+
+/// [`bridge`] as a [`shed_core::runner::Stand`]: `acp-bridge -- CMD...` on a thread of this process.
+#[must_use]
+pub fn stand(run: Run) -> i32 {
+    let none = || io::Error::from(io::ErrorKind::NotFound);
+    let ran = || -> Result<i32, Error> {
+        let taken = Order::take(run.stderr.ok_or_else(none)?)?;
+        let here = shed_core::host::cwd()?;
+        let tty = open(&run.line, true).ok_or_else(none)?;
+        let typed = || -> io::Result<Outlet> {
+            Ok(Box::new(pipe::Receiver::from_owned_fd_unchecked(
+                tty.into(),
+            )?))
+        };
+        let cmd: Vec<_> = run
+            .args
+            .into_iter()
+            .skip_while(|a| a != "--")
+            .skip(1)
+            .collect();
+        let writes = open(&run.line, false);
+        drop(run.line);
+        bridged(&cmd, &here, taken, (writes, typed, run.killed))
+    };
+    ran().map_or(1, |code| code & 0xff)
+}
+
+type Io<F> = (Option<File>, F, Killed);
+
+fn bridged(
+    cmd: &[String],
+    cwd: &Path,
+    (pty, order): (OwnedFd, Order),
+    io: Io<impl FnOnce() -> io::Result<Outlet>>,
+) -> Result<i32, Error> {
+    let name =
+        shed_host::config::var("SHED").ok_or_else(|| Error::Acp("$SHED is unset".to_owned()))?;
+    let agent = order.run.acp.as_deref().unwrap_or_default();
+    let catalog = shed_host::providers::Catalog::load(&order.providers).0;
+    let rules = catalog.by_id(agent).cloned().unwrap_or_default();
+    let launch = match &order.driver {
+        order::Driver::Stream => {
+            Launch::Stream(Box::new(stream::Launch::new(cmd, rules.clone(), &order)?))
+        }
+        order::Driver::Acp { .. } => Launch::Acp(Box::new(acp::Launch::new(&order, &rules)?)),
+    };
+    let result = run(cmd, cwd, (pty, &order), (&name, launch, rules), io);
+    if let (Err(e), Ok(mut server)) = (&result, Conn::connect(&order.socket)) {
+        let report = Reported {
+            state: "error".to_owned(),
+            note: Some(e.to_string()),
+            ..Reported::default()
+        };
+        let _: Option<serde_json::Value> = server
+            .call(Method::State, &StateParams { name, report })
+            .ok();
+    }
+    result
+}
+
+pub(crate) fn stop(mut child: Piped) {
+    if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) {
+        let table = proctree::system();
+        let reap = || drop(child.try_wait());
+        proctree::kill_tree(&table, pid, Duration::from_secs(2), reap);
+    }
+}
+
+pub(crate) fn echo(stderr: impl AsyncRead + Send + Unpin + 'static, stirred: Arc<AtomicBool>) {
+    tokio::spawn(async move {
+        let tty = shed_core::host::given().and_then(|h| open(h.tty()?, false));
+        let tty = tty.and_then(|t| pipe::Sender::from_owned_fd_unchecked(t.into()).ok());
+        let mut to: Box<dyn AsyncWrite + Send + Unpin> = match tty {
+            Some(tty) => Box::new(tty),
+            None => Box::new(tokio::io::stderr()),
+        };
+        let (mut from, mut line) = (BufReader::new(stderr), Vec::new());
+        while from.read_until(b'\n', &mut line).await.is_ok_and(|n| n > 0) {
+            stirred.store(true, Ordering::Relaxed);
+            to.write_all(&line).await.ok();
+            line.clear();
+        }
+    });
+}
+
+pub(super) enum Launch {
+    Acp(Box<acp::Launch>),
+    Stream(Box<stream::Launch>),
+}
+
+impl Launch {
+    pub(super) fn cmd<'a>(&'a mut self, acp: &'a mut Vec<String>) -> &'a mut Vec<String> {
+        match self {
+            Self::Acp(_) => acp,
+            Self::Stream(launch) => &mut launch.cmd,
+        }
+    }
+
+    pub(super) fn set_account(&mut self, account: Injected) {
+        match self {
+            Self::Acp(launch) => launch.account = account,
+            Self::Stream(launch) => launch.account = account,
+        }
+    }
+}
+
+fn session_record(order: &Order, cwd: &Path) -> shed_proto::SessionRecord {
+    shed_proto::SessionRecord {
+        agent: order.run.acp.clone().unwrap_or_default(),
+        cwd: cwd.to_owned(),
+        labels: order.run.labels.clone(),
+        source: order.source.clone(),
+        tools: order.run.tools.clone(),
+        no_default_mcp: order.run.no_default_mcp,
+        ..shed_proto::SessionRecord::default()
+    }
+}
+
+fn open(line: impl AsFd, read: bool) -> Option<File> {
+    let path = rustix::termios::ttyname(line, Vec::new()).ok()?;
+    let mut how = File::options();
+    let tty = how.read(read).write(!read);
+    let tty = tty.open(OsStr::from_bytes(path.as_bytes())).ok()?;
+    rustix::io::ioctl_fionbio(&tty, true).ok()?;
+    Some(tty)
+}
+
+fn open_tty() -> Option<File> {
+    let path = rustix::termios::ttyname(io::stdout(), Vec::new())
+        .or_else(|_| rustix::termios::ttyname(io::stdin(), Vec::new()))
+        .ok();
+    let tty = path
+        .and_then(|p| {
+            File::options()
+                .write(true)
+                .open(OsStr::from_bytes(p.as_bytes()))
+                .ok()
+        })
+        .or_else(|| File::options().write(true).open("/dev/tty").ok())?;
+    rustix::io::ioctl_fionbio(&tty, true).ok()?;
+    Some(tty)
+}
+
+fn runtime() -> io::Result<tokio::runtime::Runtime> {
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    shed_core::host::share(&mut runtime)
+        .worker_threads(1)
+        .enable_all()
+        .build()
+}
+
+pub(super) fn run(
+    cmd: &[String],
+    cwd: &Path,
+    (master, order): (OwnedFd, &Order),
+    (name, mut launch, rules): (&str, Launch, Provider),
+    (tty, typing, killed): Io<impl FnOnce() -> io::Result<Outlet>>,
+) -> Result<i32, Error> {
+    let (socket, state) = (order.socket.as_path(), order.state.as_path());
+    let reported = Arc::default();
+    let lent = pty_socket(socket, name);
+    let _lent = writer::lend(master, &lent, Arc::clone(&reported))?;
+    let (out, outs) = unbounded_channel();
+    let writer = Writer {
+        transcript: None,
+        state: state.to_owned(),
+        record: session_record(order, cwd),
+        tty,
+        reported,
+        server: None,
+        socket: socket.to_owned(),
+        name: name.to_owned(),
+        preview: Preview::default(),
+    };
+    let (typed, mut inputs) = unbounded_channel();
+    let resume = order.run.resume.clone();
+    let runtime = runtime()?;
+    let writer = runtime.spawn(writer.run(outs));
+    let input = {
+        let _on = runtime.enter();
+        typing()?
+    };
+    runtime.spawn(writer::read_input(input, typed));
+    let mut lane = Lane::bridged(out, order, rules, (name, cwd));
+    if let order::Driver::Acp { why: Some(why) } = &order.driver {
+        lane.say(format!("shed: on ACP: {why}")).ok();
+    }
+    let mut cmd = cmd.to_vec();
+    let work = async move {
+        let mut start = Start {
+            resumed: resume.is_some(),
+            session: resume.unwrap_or_default(),
+            deliver: None,
+        };
+        loop {
+            let (mut child, slept) = match &mut launch {
+                Launch::Acp(launch) => {
+                    let drive =
+                        async |d: &mut acp::Acp| lane.drive(d, &mut inputs, cwd, start).await;
+                    acp::run(&cmd, cwd, launch, drive).await?
+                }
+                Launch::Stream(launch) => {
+                    let drive =
+                        async |d: &mut stream::Agent| lane.drive(d, &mut inputs, cwd, start).await;
+                    stream::run(launch, drive).await?
+                }
+            };
+            if !slept {
+                return Ok(child.wait().await?.code().unwrap_or(1));
+            }
+            stop(child);
+            let mut deliver = None;
+            if let Some(to) = lane.relaunch.take() {
+                lane.restart = false;
+                lane.relaunched(to, launch.cmd(&mut cmd));
+            } else if lane.switch.is_none() {
+                match lane.asleep(&mut inputs).await {
+                    Some(Input::Account(to)) => lane.moving(to),
+                    Some(input) => deliver = Some(input),
+                    None => return Ok(0),
+                }
+            }
+            if let Some(sw) = lane.switch.take() {
+                deliver = match lane.switched(&sw, (socket, state)) {
+                    Ok(account) => {
+                        launch.set_account(account);
+                        sw.deliver
+                    }
+                    Err(why) => {
+                        let was = lane.last.0.clone();
+                        lane.state(&was, Some(why));
+                        None
+                    }
+                };
+            }
+            let session = lane.shown.id.clone();
+            start = Start {
+                session,
+                resumed: true,
+                deliver,
+            };
+        }
+    };
+    let result = runtime.block_on(async {
+        tokio::select! {
+            result = work => {
+                writer.await.ok();
+                result
+            }
+            () = killed.told() => Err(Error::Acp("killed".to_owned())),
+        }
+    });
+    runtime.shutdown_background();
+    result
+}

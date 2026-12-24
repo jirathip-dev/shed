@@ -10,7 +10,7 @@ mod walk;
 use std::fmt;
 use std::time::Duration;
 
-use shed_proto::{
+use shed_proto_machine::{
     FileMatches, FindParams, FindResult, GrepParams, GrepResult, OutlineParams, OutlineResult,
 };
 

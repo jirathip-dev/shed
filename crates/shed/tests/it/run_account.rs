@@ -8,8 +8,8 @@ use crate::agent::FAKE;
 use crate::common::{Server, ok, shed, temp_dir};
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::{EventsParams, Method, RunParams};
+use shed_host::Paths;
+use shed_host::proto::{EventsParams, Method, RunParams};
 
 const TOKEN: &str = "sk-fake-oat01-0123456789abcdef";
 const API_KEY: &str = "sk-fake-api-key";
@@ -160,7 +160,7 @@ fn the_account_event_says_start_and_no_event_holds_the_token() {
     );
     on_the_account(&dir, "e");
     let (reader, _writer) = client.split();
-    let timeout = Some(shed_server::clock::PATIENCE);
+    let timeout = Some(shed_host::clock::PATIENCE);
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     let mut account = None;
     for line in reader.lines() {

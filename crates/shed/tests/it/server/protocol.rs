@@ -3,8 +3,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use shed_client::Conn as Client;
-use shed_server::Paths;
-use shed_server::proto::{
+use shed_host::Paths;
+use shed_host::proto::{
     BUILD, Method, OLDEST_PROTOCOL, PROTOCOL, ReadParams, ReadResult, SendParams, TerminalInfo,
     flow::Life,
 };

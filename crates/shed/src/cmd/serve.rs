@@ -1,10 +1,10 @@
 use std::time::Duration;
 
 use anyhow::Context as _;
+use shed_host::runner::ExitCode;
 use shed_server::handover;
-use shed_server::runner::ExitCode;
 
-use crate::cx::{Cx, On, doctor, restart, serve_detached};
+use crate::cx::{Cx, HOOKS, On, restart, serve_detached};
 use crate::out;
 
 pub const ON: On = On::No;
@@ -35,11 +35,11 @@ pub fn run(cx: &Cx<'_>, Args { detach, sample, inherit, preflight }: Args) -> an
         .ok()
         .filter(|d| !d.is_zero())
         .context("--sample must be a positive number of seconds")?;
-    let again = restart(shed_server::host::exe()?, dir, sample);
+    let again = restart(shed_host::host::exe()?, dir, sample);
     if !inherit {
         out::banner();
     }
-    let status = shed_server::config::status_port(dir.is_none());
-    shed_server::serve(paths, every, inherit, again, doctor, status).context("shed serve")?;
+    let status = shed_host::config::status_port(dir.is_none());
+    shed_server::serve(paths, every, inherit, again, HOOKS, status).context("shed serve")?;
     Ok(ExitCode::SUCCESS)
 }

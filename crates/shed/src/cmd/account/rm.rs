@@ -1,5 +1,5 @@
-use shed_server::proto::{AccountName, Method};
-use shed_server::runner::ExitCode;
+use shed_host::proto::{AccountName, Method};
+use shed_host::runner::ExitCode;
 
 use crate::cx::Cx;
 use crate::out;

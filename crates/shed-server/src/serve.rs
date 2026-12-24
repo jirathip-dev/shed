@@ -8,13 +8,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rustix::process::{Resource, Rlimit, Signal, getrlimit, setrlimit};
+use serde_json::Value;
 use shed_core::proctree::ProcessTable as _;
 use shed_core::{Terminal, Wake};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::call::blocking;
 use crate::dispatch::connection;
-use crate::proto::{DoctorCheck, ErrorCode, LONG_VERSION, RpcError, TerminalInfo};
+use crate::proto::{DoctorCheck, ErrorCode, LONG_VERSION, Provider, RpcError, TerminalInfo};
 use crate::registry::{self, Registry};
 use crate::{Error, Paths, Shared, handover, links, lock, proctree, runner, stats};
 
@@ -94,12 +95,23 @@ async fn record_stats(registry: &Mutex<Registry>, config: &Path) -> Duration {
 /// The checks `shed doctor` prints, for the `doctor` method: the CLI's own code.
 pub type Doctor = fn(&Paths) -> Result<Vec<DoctorCheck>, String>;
 
+/// The code `shed serve` hands the server, so the server builds without the CLI and the agent bridge.
+#[derive(Debug, Clone, Copy)]
+pub struct Hooks {
+    /// The checks `shed doctor` prints.
+    pub doctor: Doctor,
+    /// Closes a gone terminal's ACP session.
+    pub close: fn(&TerminalInfo) -> Result<(), Error>,
+    /// The MCP servers in the form an agent's record reads.
+    pub config: fn(&Provider, &[Value]) -> String,
+}
+
 pub fn serve(
     paths: &Paths,
     sample_every: Duration,
     inherit: bool,
     again: handover::Restart,
-    doctor: Doctor,
+    hooks: Hooks,
     status: Option<u16>,
 ) -> Result<(), Error> {
     let served = (|| {
@@ -114,14 +126,7 @@ pub fn serve(
             .worker_threads(workers)
             .enable_all()
             .build()?;
-        let served = runtime.block_on(listen(
-            paths,
-            sample_every,
-            inherited,
-            again,
-            doctor,
-            status,
-        ));
+        let served = runtime.block_on(listen(paths, sample_every, inherited, again, hooks, status));
         runtime.shutdown_background();
         served
     })();
@@ -159,7 +164,7 @@ async fn listen(
     sample_every: Duration,
     inherited: Option<handover::Inherited>,
     again: handover::Restart,
-    doctor: Doctor,
+    hooks: Hooks,
     status: Option<u16>,
 ) -> Result<(), Error> {
     let stop = stop_signals()?;
@@ -170,7 +175,7 @@ async fn listen(
         Some(i) => (Some(i.listener), i.masters, i.early),
         None => (None, Vec::new(), Vec::new()),
     };
-    let (registry, mut handovers) = load(paths, masters, again, doctor)?;
+    let (registry, mut handovers) = load(paths, masters, again, hooks)?;
     let links = start(&registry, paths, sample_every).await?;
     let listener = open(paths, listener, early, &registry, &links)?;
     writeln!(
@@ -189,11 +194,11 @@ pub(crate) fn load(
     paths: &Paths,
     masters: Vec<OwnedFd>,
     again: handover::Restart,
-    doctor: Doctor,
+    hooks: Hooks,
 ) -> io::Result<(Shared, UnboundedReceiver<()>)> {
     let mut loaded = Registry::load(&paths.state, &paths.socket, masters)?;
     loaded.providers = paths.providers();
-    loaded.doctor = Some((doctor, paths.clone()));
+    loaded.hooks = Some((hooks, paths.clone()));
     let (asked, handovers) = tokio::sync::mpsc::unbounded_channel();
     loaded.control = Some(Arc::new(handover::Control { again, asked }));
     let registry = Arc::new(Mutex::new(loaded));
@@ -229,7 +234,7 @@ pub(crate) async fn start(
     let changes = Arc::clone(&links.changes);
     crate::accounts::noted(registry, &changes).await;
     tokio::spawn(crate::accounts::beat(Arc::clone(registry), changes));
-    tokio::spawn(crate::models::daily(
+    tokio::spawn(crate::probe::daily(
         Arc::clone(registry),
         paths.config.clone(),
     ));

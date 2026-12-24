@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use shed_client::Calls as _;
-use shed_server::proto::AccountAdd;
-use shed_server::runner::ExitCode;
+use shed_host::proto::AccountAdd;
+use shed_host::runner::ExitCode;
 
 use crate::cx::Cx;
 

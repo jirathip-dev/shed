@@ -5,8 +5,8 @@ use std::time::{Duration, UNIX_EPOCH};
 use crate::common::{Server, temp_dir};
 use serde_json::Value;
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::{EventsParams, Method};
+use shed_host::Paths;
+use shed_host::proto::{EventsParams, Method};
 
 fn run(dir: &Path, name: &str) {
     let args = ["run", "--name", name, "--acp", "fake", "--", "true"];
@@ -36,7 +36,7 @@ fn a_stale_empty_lock_is_removed_before_a_start_and_logged() {
     run(&dir, "none");
     let lock = home.join(".refresh.lock");
     let file = std::fs::File::create(&lock).expect("make the lock");
-    let at = UNIX_EPOCH + Duration::from_secs(shed_server::clock::unix_now() - 120);
+    let at = UNIX_EPOCH + Duration::from_secs(shed_host::clock::unix_now() - 120);
     file.set_modified(at).expect("date the lock");
     run(&dir, "stale");
     assert!(!lock.exists(), "the stale lock is gone");
@@ -47,7 +47,7 @@ fn a_stale_empty_lock_is_removed_before_a_start_and_logged() {
     };
     let _: Value = client.call(Method::Events, &params).expect("events");
     let (reader, _writer) = client.split();
-    let timeout = Some(shed_server::clock::PATIENCE);
+    let timeout = Some(shed_host::clock::PATIENCE);
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     let event = (reader.lines())
         .map(|l| serde_json::from_str::<Value>(&l.expect("an event line")).expect("JSON"))

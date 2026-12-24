@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::{SHED, shed_in, stdout};
 use crate::common::{Server, eventually, temp_dir};
-use shed_server::clock;
+use shed_host::clock;
 
 #[test]
 fn a_child_allocating_50_mb_fires_a_resources_event_and_tops_the_list() {

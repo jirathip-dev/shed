@@ -3,8 +3,8 @@ use std::fmt::Write as _;
 use anyhow::Context as _;
 use clap::Subcommand;
 use shed_client::Calls as _;
-use shed_server::proto::{Report, ReportParams, when};
-use shed_server::runner::ExitCode;
+use shed_host::proto::{Report, ReportParams, when};
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 
@@ -40,7 +40,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     let Action::Report { since } = args.action;
     let span = when(&format!("in {since}"), 0).context("--since takes a span: 7d, 12h, 30m")?;
     let params = ReportParams {
-        since: Some(shed_server::clock::unix_now().saturating_sub(span)),
+        since: Some(shed_host::clock::unix_now().saturating_sub(span)),
         machine: cx.server.machine(),
     };
     let report = cx.server.connect(None)?.flow_report(&params)?;

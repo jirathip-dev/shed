@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use shed_server::proto::TerminalInfo;
+use shed_host::proto::TerminalInfo;
 
 pub fn totals(list: &[TerminalInfo]) -> String {
     let (mut awake, mut asleep, mut agent, mut work) = (0, 0, 0, 0);

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use shed_server::Paths;
+use shed_host::Paths;
 
 use super::golden::golden;
 use super::ok;

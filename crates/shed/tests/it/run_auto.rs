@@ -5,8 +5,8 @@ use crate::agent::FAKE;
 use crate::common::{Server, ok, shed, temp_dir};
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::{EventsParams, Method};
+use shed_host::Paths;
+use shed_host::proto::{EventsParams, Method};
 
 const RECORD: &str = "id = \"fake\"\nagent = \"fake\"\nconfig_dir_var = \"FAKE_HOME\"\n\
                       status = \"echo in\"\nlimit = [\"hit your limit\"]\n\
@@ -59,7 +59,7 @@ fn a_lane_on_auto_moves_to_the_next_account_on_a_limit_and_goes_on() {
     assert_eq!(json_of(&dir, &["get", "l"])["account"], json!("a"));
     ok(&dir, &["send", "l", "account limit"]);
     let (reader, _writer) = client.split();
-    let timeout = Some(shed_server::clock::PATIENCE);
+    let timeout = Some(shed_host::clock::PATIENCE);
     reader.get_ref().set_read_timeout(timeout).expect("timeout");
     let (mut switched, mut prompts) = (None, Vec::new());
     for line in reader.lines() {

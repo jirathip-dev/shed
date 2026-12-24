@@ -1,6 +1,6 @@
 use serde_json::Value;
-use shed_server::lane::Policy;
-use shed_server::proto::{Children, Span};
+use shed_host::lane::Policy;
+use shed_host::proto::{Children, Span};
 
 pub fn policy(s: &str) -> Result<Policy, String> {
     serde_json::from_value(Value::String(s.to_owned()))
@@ -12,14 +12,14 @@ pub fn children(s: &str) -> Result<Children, String> {
 }
 
 pub fn size(s: &str) -> Result<(u16, u16), String> {
-    shed_server::config::size(s).ok_or_else(|| format!("{s:?} is not RxC, e.g. 50x200"))
+    shed_host::config::size(s).ok_or_else(|| format!("{s:?} is not RxC, e.g. 50x200"))
 }
 
 pub fn mem(s: &str) -> Result<u64, String> {
-    shed_server::config::mem_mb(s).ok_or_else(|| format!("{s:?} is not a size, e.g. 200M or 4G"))
+    shed_host::config::mem_mb(s).ok_or_else(|| format!("{s:?} is not a size, e.g. 200M or 4G"))
 }
 
-pub fn sandbox(s: &str) -> Result<shed_server::proto::Sandbox, String> {
+pub fn sandbox(s: &str) -> Result<shed_host::proto::Sandbox, String> {
     serde_json::from_str(s).map_err(|e| format!("not a sandbox: {e}"))
 }
 

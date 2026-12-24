@@ -27,7 +27,7 @@ fn gone(pid_file: &Path) {
 
 #[test]
 fn bug_405_a_heartbeat_is_not_held_behind_a_large_exec_reply() {
-    use shed_server::proto::{EventsParams, ExecParams, ExecResult, Method};
+    use shed_host::proto::{EventsParams, ExecParams, ExecResult, Method};
     use std::io::BufRead as _;
     use std::time::Duration;
 
@@ -44,7 +44,7 @@ fn bug_405_a_heartbeat_is_not_held_behind_a_large_exec_reply() {
     let dir = root.join("remote");
     let server = common::Server::start(&dir);
     let hands = server.1.clone();
-    let socket = shed_server::Paths::in_dir(&dir).socket;
+    let socket = shed_host::Paths::in_dir(&dir).socket;
     let mut events = shed_client::Conn::connect(&socket).expect("connect");
     let _: Value = events
         .call(Method::Heartbeat, &json!({}))
@@ -116,13 +116,13 @@ fn exec_and_files(root: &Path, on: &[&str]) {
 
     let returned = dir.join(format!("returned{}", on.len()));
     let script = format!("sleep 600 & echo $! > '{}'", returned.display());
-    let started = shed_server::clock::now();
+    let started = shed_host::clock::now();
     assert!(
         shed(&["exec", "--", "sh", "-c", &script], b"")
             .status
             .success()
     );
-    assert!(started.elapsed() < shed_server::clock::PATIENCE);
+    assert!(started.elapsed() < shed_host::clock::PATIENCE);
     gone(&returned);
     let timed_out = dir.join(format!("timed-out{}", on.len()));
     let script = format!("sleep 600 & echo $! > '{}'; wait", timed_out.display());

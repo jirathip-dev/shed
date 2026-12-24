@@ -1,0 +1,28 @@
+[package]
+name = "shed-proto-events"
+description = "shed's event streams: the events, the server-wide changes and an ACP transcript."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+
+[dependencies]
+schemars = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+shed-proto-accounts.workspace = true
+shed-proto-acp.workspace = true
+shed-proto-flow.workspace = true
+shed-proto-terminal.workspace = true
+shed-record.workspace = true
+
+[features]
+schema = ["dep:schemars", "shed-proto-flow/schema", "shed-proto-acp/schema", "shed-proto-accounts/schema", "shed-proto-terminal/schema"]
+
+[package.metadata.gate]
+test_secs = 5
+
+[lints]
+workspace = true

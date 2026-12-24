@@ -1,11 +1,11 @@
 use std::io::BufRead as _;
 
 use shed_client::{Calls as _, Conn};
-use shed_server::proto::{
+use shed_host::proto::{
     Account, AccountAnswer, AccountLogin, AccountName, Drift, Login, LoginAnswer, Method,
     SendParams,
 };
-use shed_server::runner::ExitCode;
+use shed_host::runner::ExitCode;
 
 use crate::cx::Cx;
 use crate::out;
@@ -97,7 +97,7 @@ fn remote_login(
 fn login(cx: &Cx<'_>, terminal: &str) -> anyhow::Result<()> {
     let typing = cx.server.connect(None)?;
     let name = terminal.to_owned();
-    shed_server::host::spawn(move || {
+    shed_host::host::spawn(move || {
         for text in out::stdin().lines().map_while(Result::ok) {
             let name = name.clone();
             let send = SendParams {

@@ -132,7 +132,7 @@ fn record_reported(
     let resets = note.as_deref().and_then(|n| crate::proto::when(n, now));
     Some(tokio::spawn(async move {
         let Ok(provider) = blocking(move || {
-            super::cli::discover(&provider.agent, &mut provider.env);
+            shed_host::accounts::cli::discover(&provider.agent, &mut provider.env);
             provider
         })
         .await

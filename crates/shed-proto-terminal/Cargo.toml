@@ -1,0 +1,27 @@
+[package]
+name = "shed-proto-terminal"
+description = "The terminal methods' params and results, and a terminal as it is listed."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+
+[dependencies]
+schemars = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+shed-proto-acp.workspace = true
+shed-proto-flow.workspace = true
+shed-record.workspace = true
+shed-tools.workspace = true
+
+[features]
+schema = ["dep:schemars", "shed-proto-flow/schema", "shed-proto-acp/schema", "shed-tools/schema"]
+
+[package.metadata.gate]
+test_secs = 5
+
+[lints]
+workspace = true

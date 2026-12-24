@@ -2,12 +2,12 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 
-use shed_server::Paths;
+use shed_host::Paths;
 
 use super::{SHED, alive, ok};
 use crate::common::{Process, eventually, temp_dir};
 use crate::detached::Detached;
-use shed_server::clock;
+use shed_host::clock;
 
 #[test]
 fn bug_116_a_second_server_is_refused_and_a_dead_ones_lock_is_taken_over() {

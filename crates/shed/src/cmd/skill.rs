@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use shed_server::runner::ExitCode;
+use shed_host::runner::ExitCode;
 use shed_skills::{Folder, Limit, Name};
 
 use crate::cx::{Cx, On};
@@ -33,9 +33,9 @@ enum Action {
 
 fn folder(from: Option<PathBuf>) -> anyhow::Result<Folder> {
     match from {
-        Some(path) => Ok(Folder::at(shed_server::host::at(path), Limit::CrossAgent)),
+        Some(path) => Ok(Folder::at(shed_host::host::at(path), Limit::CrossAgent)),
         None => Ok(Folder::of_repo(
-            &shed_server::host::cwd().context("current directory")?,
+            &shed_host::host::cwd().context("current directory")?,
         )?),
     }
 }

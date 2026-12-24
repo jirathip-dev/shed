@@ -1,6 +1,6 @@
 use serde_json::Value;
-use shed_server::proto::{KeysParams, Method};
-use shed_server::runner::ExitCode;
+use shed_host::proto::{KeysParams, Method};
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 

@@ -3,11 +3,11 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use shed_server::Paths;
+use shed_host::Paths;
 
 use super::{SHED, alive, ok, pids, run_sh};
 use crate::common::{eventually, temp_dir};
-use shed_server::clock;
+use shed_host::clock;
 
 struct Serve(Child);
 
