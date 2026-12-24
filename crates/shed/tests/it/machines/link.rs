@@ -125,11 +125,12 @@ fn a_dropped_link_reconnects_and_the_merged_stream_loses_no_events() {
     let before = until("box/r1", "started", &mut seen)["seq"].clone();
 
     fault(&root, "* cut\n");
+    let mut down = Value::Null;
     eventually(&root, "reconnecting", || {
-        link(&root, "box")["flow"]["state"] == "reconnecting"
+        down = link(&root, "box");
+        down["flow"]["state"] == "reconnecting"
     });
     fault(&root, "");
-    let down = link(&root, "box");
     assert!(down["last_up"].is_u64(), "{down}");
     assert_eq!(
         down["last_up"], down["flow"]["since"],

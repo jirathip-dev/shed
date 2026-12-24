@@ -42,7 +42,7 @@ impl Guest {
                 .build()?;
             let served = serve(&paths, sample_every, again, hooks, (ready, stopped));
             let served = runtime.block_on(served);
-            runtime.shutdown_background();
+            runtime.shutdown_timeout(REAPED);
             held.unlock()?;
             served
         };

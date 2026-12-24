@@ -49,6 +49,7 @@ fn a_turn_with_an_approval_matches_the_golden_event_log() {
         "--timeout",
         "60",
     ]);
+    events_until(&dir, "golden", |e| e["event"] == "session");
     step(&["send", "a", "tool"]);
     step(&[
         "wait",

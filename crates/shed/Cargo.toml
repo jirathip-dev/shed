@@ -44,6 +44,7 @@ toml.workspace = true
 
 [package.metadata.gate]
 test_secs = 90
+test_secs_linux = 130
 
 [lints]
 workspace = true

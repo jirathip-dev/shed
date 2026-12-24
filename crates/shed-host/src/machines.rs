@@ -175,6 +175,11 @@ pub fn find(path: &Path, name: &str) -> Result<Machine, Error> {
 }
 
 pub fn connect(machine: &Machine, control_dir: &Path, autostart: bool) -> Result<Conn, Error> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(control_dir)
+        .ok();
     let (conn, ssh, _) = dial(machine, control_dir, autostart, false)?;
     ssh.keep();
     Ok(conn)
@@ -273,11 +278,6 @@ fn dial(
     let line = ours.try_clone()?;
     let late = line.try_clone()?;
     let hello = clock::alarm(HELLO_TIMEOUT, move || drop(late.shutdown(Shutdown::Both)));
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(control_dir)
-        .ok();
     let mut args = vec![];
     for option in [
         "BatchMode=yes".to_owned(),

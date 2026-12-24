@@ -101,7 +101,8 @@ pub fn piped<A: AsRef<OsStr>>(
             return thread(program, cwd);
         }
     }
-    let mut command = tokio::process::Command::from(super::command(program));
+    let path = set.get("PATH").map(OsStr::new);
+    let mut command = tokio::process::Command::from(super::command(program, path));
     for name in unset {
         command.env_remove(name);
     }

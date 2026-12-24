@@ -1,7 +1,6 @@
 use super::Registry;
 use crate::call::Session;
 use crate::events::Subscriber;
-use shed_core::Terminal;
 use shed_proto::{ErrorCode, EventsParams, RpcError, TerminalInfo};
 use std::sync::Arc;
 use tokio::net::unix::OwnedWriteHalf;
@@ -11,7 +10,7 @@ pub(crate) enum Stream {
     Output(Vec<u8>, Receiver<Arc<[u8]>>),
     Events(Subscriber),
     Changes(tokio::sync::broadcast::Receiver<crate::events::Line>),
-    Screen(Arc<Terminal>, Option<u64>, bool),
+    Screen(crate::screen::Watch),
 }
 
 impl Stream {
@@ -20,9 +19,7 @@ impl Stream {
             Self::Output(first, rx) => pump(&mut out, first, rx).await,
             Self::Events(sub) => sub.stream(&mut out, beats).await,
             Self::Changes(changes) => crate::changes::stream(changes, &mut out, beats).await,
-            Self::Screen(term, since, redacted) => {
-                crate::screen::watch(&term, since, redacted, &mut out).await;
-            }
+            Self::Screen(watch) => watch.run(&mut out).await,
         }
     }
 }

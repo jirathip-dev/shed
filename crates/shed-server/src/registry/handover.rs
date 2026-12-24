@@ -1,4 +1,4 @@
-use super::log::{Held, StateFile, write_state};
+use super::log::{Held, StateFile};
 use super::{Registry, io::to_children, load::adopt, load::history};
 use crate::handover::Control;
 use serde::{Deserialize, Serialize};
@@ -103,8 +103,7 @@ impl Registry {
             seq: self.log.events.seq(),
             screens: (frozen.iter().map(|(n, d)| (n.clone(), d.repaint.clone()))).collect(),
         });
-        let file = self.state_file();
-        let saved = write_state(&self.path, &file);
+        let saved = self.save_now();
         (frozen, saved, self.control.clone())
     }
 

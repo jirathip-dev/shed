@@ -67,7 +67,7 @@ pub fn over<A: AsRef<OsStr>>(
         let exit = stand::exit(pid).ok_or(io::ErrorKind::NotFound)?;
         return Ok(Over::Thread(pid, exit));
     }
-    let mut command = super::command(program);
+    let mut command = super::command(program, None);
     command
         .args(args)
         .stdin(Stdio::from(fd.try_clone()?))

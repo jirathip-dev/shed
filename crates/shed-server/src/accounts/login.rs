@@ -229,39 +229,16 @@ async fn checked(
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, File};
-    use std::io::Write as _;
-    use std::os::fd::OwnedFd;
-    use std::sync::{Mutex, mpsc};
+    use std::fs;
+    use std::sync::Mutex;
 
-    use shed_core::host::{self, Host};
+    use shed_core::host;
     use shed_core::{Size, Terminal};
 
     use super::*;
     use crate::registry::Registry;
 
     const RECORD: &str = "id = \"key\"\nagent = \"key\"\nconfig_dir_var = \"KEY_HOME\"\n";
-
-    fn ends_before_its_words(words: &'static str) -> (Terminal, mpsc::Sender<()>) {
-        let (say, said) = mpsc::channel();
-        let said = Arc::new(Mutex::new(Some(said)));
-        let login = move |run: runner::Run| {
-            let said = said.lock().unwrap().take().unwrap();
-            let mut tty = File::from(OwnedFd::from(run.line));
-            host::spawn(move || {
-                said.recv().unwrap();
-                tty.write_all(words.as_bytes()).unwrap();
-            });
-            0
-        };
-        let host = Host::new([].into(), ("".into(), "/".into()), None);
-        let term = host::within(Some(host), || {
-            runner::stand_in("login", Arc::new(login));
-            let (env, size): ([(&str, &str); 0], _) = ([], Size { rows: 24, cols: 80 });
-            Terminal::spawn(&["login"], Path::new("/"), env, size).unwrap()
-        });
-        (term, say)
-    }
 
     #[tokio::test]
     async fn a_login_that_ends_before_its_last_output_is_read_has_its_token_saved() {
@@ -278,7 +255,11 @@ mod tests {
             ..shed_proto::AccountAdd::default()
         };
         store.add(&provider, &add).unwrap();
-        let (term, say) = ends_before_its_words("sk-test-last-words");
+        let (host, say) = crate::late::ends_before_its_words("login", "sk-test-last-words");
+        let term = host::within(Some(host), || {
+            let (env, size): ([(&str, &str); 0], _) = ([], Size { rows: 24, cols: 80 });
+            Terminal::spawn(&["login"], Path::new("/"), env, size).unwrap()
+        });
         let term = Arc::new(term);
         let patience = Some(clock::now() + clock::PATIENCE);
         let ended = term.wait_until(|_| false, patience).await;

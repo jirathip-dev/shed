@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use std::mem::take;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -56,6 +56,7 @@ pub(crate) struct Saver {
     wanted: u64,
     closing: bool,
     written: tokio::sync::watch::Sender<u64>,
+    file: Arc<Mutex<u64>>,
 }
 
 impl Saver {
@@ -100,16 +101,17 @@ pub(crate) async fn keep_saved(registry: Arc<Mutex<Registry>>) {
     };
     loop {
         dirty.notified().await;
-        let (path, file, generation, closing) = {
+        let (path, file, generation, closing, turn) = {
             let mut reg = crate::lock(&registry);
             let saver = &reg.log.saver;
             let (changes, closing) = (saver.changes, saver.closing);
+            let turn = Arc::clone(&saver.file);
             if changes == *saver.written.borrow() && !closing {
                 continue;
             }
-            (reg.path.clone(), reg.state_file(), changes, closing)
+            (reg.path.clone(), reg.state_file(), changes, closing, turn)
         };
-        let write = move || write_state(&path, &file).ok();
+        let write = move || write_newer(&turn, generation, &path, &file).ok();
         tokio::task::spawn_blocking(write).await.ok();
         crate::lock(&registry)
             .log
@@ -124,6 +126,20 @@ pub(crate) async fn keep_saved(registry: Arc<Mutex<Registry>>) {
             () = urgent.notified() => {}
         }
     }
+}
+
+fn write_newer(
+    last: &Mutex<u64>,
+    generation: u64,
+    path: &Path,
+    file: &StateFile,
+) -> io::Result<()> {
+    let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+    if generation >= *last {
+        write_state(path, file)?;
+        *last = generation;
+    }
+    Ok(())
 }
 
 pub(in crate::registry) fn write_state(path: &Path, file: &StateFile) -> io::Result<()> {
@@ -177,6 +193,13 @@ impl Registry {
         value
     }
 
+    pub(in crate::registry) fn save_now(&mut self) -> io::Result<()> {
+        self.log.saver.changes += 1;
+        let file = self.state_file();
+        let saver = &self.log.saver;
+        write_newer(&saver.file, saver.changes, &self.path, &file)
+    }
+
     pub(crate) fn close(&mut self) -> impl Future<Output = ()> + Send + use<> {
         self.log.saver.closing = true;
         self.log.saver.changed(true);
@@ -197,6 +220,28 @@ mod tests {
     use std::path::Path;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn a_save_begun_before_a_handover_never_replaces_the_state_it_leaves() {
+        let path = dir("handover-save").join("state.json");
+        let mut reg = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
+        let term = sleeper(&mut reg, "sh");
+        let (begun, older) = (reg.log.saver.changes, reg.state_file());
+        let (frozen, left, _) = reg.freeze();
+        left.unwrap();
+        let handed = saved(&path);
+        assert!(handed["handover"].is_object(), "{handed}");
+        let last = Arc::clone(&reg.log.saver.file);
+        write_newer(&last, begun, &path, &older).unwrap();
+        assert_eq!(saved(&path), handed, "the older state is dropped");
+        reg.thaw(frozen);
+        let (now, newer) = (reg.log.saver.changes, reg.state_file());
+        write_newer(&last, now, &path, &newer).unwrap();
+        assert!(saved(&path)["handover"].is_null(), "a later one is kept");
+        drop(term);
+        let term = Arc::clone(reg.live("sh").unwrap());
+        term.kill(GRACE).unwrap();
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_thousand_changes_in_a_second_write_at_most_three_times_and_end_on_disk() {

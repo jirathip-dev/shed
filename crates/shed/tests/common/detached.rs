@@ -4,6 +4,10 @@ use std::time::Duration;
 
 use shed_host::clock;
 
+/// `/proc/locks` comes a page at a time: a lock let go between two pages can hide one still held.
+#[cfg(target_os = "linux")]
+pub const PAGED_READS: usize = 5;
+
 pub struct Detached(PathBuf);
 
 impl Detached {
@@ -39,6 +43,12 @@ impl Detached {
 
 #[cfg(target_os = "linux")]
 fn holders(lock: &Path, _socket: &Path) -> Vec<u32> {
+    let mut reads = (0..PAGED_READS).map(|_| listed(lock));
+    reads.find(|pids| !pids.is_empty()).unwrap_or_default()
+}
+
+#[cfg(target_os = "linux")]
+fn listed(lock: &Path) -> Vec<u32> {
     use std::os::unix::fs::MetadataExt;
     let (Ok(meta), Ok(locks)) = (
         std::fs::metadata(lock),

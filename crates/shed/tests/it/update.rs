@@ -46,7 +46,8 @@ impl Host {
 
     fn real(name: &str) -> Self {
         let host = Self::bare(name, true);
-        std::fs::copy(SHED, &host.exe).expect("the live binary");
+        let copied = run("cp", &[SHED, host.exe.to_str().expect("utf-8")]);
+        assert!(copied.status.success(), "{copied:?}");
         host
     }
 

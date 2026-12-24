@@ -11,6 +11,8 @@ pub mod guest;
 pub mod handover;
 mod input;
 mod inside;
+#[cfg(test)]
+mod late;
 mod links;
 mod probe;
 mod proxy;

@@ -35,6 +35,9 @@ All notable changes to this project are documented here. The format follows
 - A debug or test build never runs the host's own `launchctl` or `systemctl`: it uses the one in `$SHED_SERVICE_TOOLS`, or fails before it writes a job file.
 - `shed doctor` reports a job that launchd runs from another binary than its plist names, with the lines that repair it.
 - An ACP lane that is `running` after its turn lists every process the agent left running in `reported.children`, each with its pid, parent pid, age and whole command, and its note counts the others (`+1 more`).
+- `shed wait --output` matches a line the program printed just before it ended; it could answer `exited` with that line still unread.
+- A handover or restart keeps the state it hands over: a save begun just before it could replace the state file with the older one.
+- `screen.watch` with `since` sends only the changed rows when the screen changes just after the call; it could send the whole screen again.
 
 ## [0.3.4] - 2026-12-23
 

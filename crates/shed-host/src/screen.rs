@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use shed_core::{Color, Snapshot, Terminal, Wake};
@@ -65,41 +66,88 @@ fn redacted(mut snap: Snapshot, shown: &str) -> Snapshot {
     snap
 }
 
-pub async fn watch(term: &Terminal, since: Option<u64>, redact: bool, out: &mut OwnedWriteHalf) {
-    let snapshot = || {
-        if !redact {
-            return term.snapshot();
+pub struct Watch {
+    term: Arc<Terminal>,
+    redact: bool,
+    since: Option<u64>,
+    first: (u64, Snapshot),
+}
+
+impl Watch {
+    /// A watch of `term` from its screen as it is now, so a change before [`Watch::run`] comes as a diff.
+    #[must_use]
+    pub fn new(term: Arc<Terminal>, since: Option<u64>, redact: bool) -> Self {
+        let first = snapshot(&term, redact);
+        Self {
+            term,
+            redact,
+            since,
+            first,
         }
-        term.with_screen(|s| (term.changes(), redacted(s.snapshot(), &s.redacted_text())))
-    };
-    let (mut seq, mut now) = snapshot();
-    let mut last = (since == Some(seq)).then(|| now.clone());
-    let mut exited = false;
-    loop {
-        if let Some(update) = diff(last.as_ref(), &now, seq) {
-            let mut line = serde_json::to_vec(&update).unwrap_or_default();
-            line.push(b'\n');
-            if !crate::send(out, &line).await {
+    }
+
+    pub async fn run(self, out: &mut OwnedWriteHalf) {
+        let (mut seq, mut now) = self.first;
+        let mut last = (self.since == Some(seq)).then(|| now.clone());
+        let mut exited = false;
+        loop {
+            if let Some(update) = diff(last.as_ref(), &now, seq) {
+                let mut line = serde_json::to_vec(&update).unwrap_or_default();
+                line.push(b'\n');
+                if !crate::send(out, &line).await {
+                    return;
+                }
+                shed_core::clock::rest(EVERY).await;
+            }
+            if exited {
                 return;
             }
-            shed_core::clock::rest(EVERY).await;
+            let changed = self.term.wait_until(|t| t.changes() != seq, None).await;
+            exited = !matches!(changed, Ok(Wake::Matched));
+            last = Some(now);
+            (seq, now) = snapshot(&self.term, self.redact);
         }
-        if exited {
-            return;
-        }
-        exited = !matches!(
-            term.wait_until(|t| t.changes() != seq, None).await,
-            Ok(Wake::Matched)
-        );
-        last = Some(now);
-        (seq, now) = snapshot();
     }
+}
+
+fn snapshot(term: &Terminal, redact: bool) -> (u64, Snapshot) {
+    if !redact {
+        return term.snapshot();
+    }
+    term.with_screen(|s| (term.changes(), redacted(s.snapshot(), &s.redacted_text())))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::redacted;
-    use shed_core::{Screen, Size};
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use super::{Watch, redacted};
+    use shed_core::{Screen, Size, Terminal, clock};
+    use tokio::io::{AsyncBufReadExt as _, BufReader};
+
+    #[tokio::test]
+    async fn a_change_right_after_a_watch_begins_comes_as_a_diff() {
+        let (env, size): ([(&str, &str); 0], _) = ([], Size { rows: 4, cols: 20 });
+        let term = Arc::new(Terminal::spawn(&["cat"], Path::new("/"), env, size).unwrap());
+        let since = term.changes();
+        let watch = Watch::new(Arc::clone(&term), Some(since), false);
+        term.write(b"x").unwrap();
+        let patience = Some(clock::now() + clock::PATIENCE);
+        let echoed = |t: &Terminal| t.changes() != since;
+        term.wait_until(echoed, patience).await.unwrap();
+        let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        let mut out = ours.into_split().1;
+        let watching = tokio::spawn(async move { watch.run(&mut out).await });
+        let mut line = String::new();
+        let mut updates = BufReader::new(theirs);
+        updates.read_line(&mut line).await.unwrap();
+        let update: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(update["full"], false, "{update}");
+        assert_eq!(update["lines"][0]["runs"][0]["text"], "x", "{update}");
+        watching.abort();
+        term.kill(std::time::Duration::ZERO).unwrap();
+    }
 
     #[test]
     fn bug_838_a_watched_screen_hides_a_secret_tail_wrapped_from_scrollback() {

@@ -6,7 +6,7 @@ use std::os::fd::{AsFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
@@ -17,39 +17,39 @@ pub mod held;
 mod over;
 mod piped;
 pub(crate) mod stand;
+mod start;
 
 pub use over::{Over, over};
 pub use piped::{Input, Output as Outlet, Piped, piped};
 pub use stand::{Child as Started, Killed, Run, Stand, stand_in};
+use start::{command, vars};
 
-fn vars() -> Option<BTreeMap<OsString, OsString>> {
-    Some(crate::host::given()?.vars().clone())
-}
-
-fn command(program: impl AsRef<OsStr>) -> Command {
-    let mut command = Command::new(program);
-    if let Some(vars) = vars() {
-        command.env_clear().envs(vars);
-    }
-    command
-}
+const BUSY: Duration = Duration::from_secs(2);
 
 pub fn output<A: AsRef<OsStr>>(
     program: impl AsRef<OsStr>,
     args: impl IntoIterator<Item = A>,
     envs: &[(&str, &str)],
 ) -> io::Result<Output> {
-    command(program)
-        .args(args)
-        .envs(envs.iter().copied())
-        .output()
+    let path = envs.iter().rfind(|(k, _)| *k == "PATH");
+    let mut command = command(program, path.map(|(_, v)| OsStr::new(v)));
+    command.args(args).envs(envs.iter().copied());
+    let mut ran = command.output();
+    crate::clock::poll(BUSY, || {
+        let busy = matches!(&ran, Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy);
+        if busy {
+            ran = command.output();
+        }
+        !busy
+    });
+    ran
 }
 
 pub fn detached<A: AsRef<OsStr>>(
     program: &Path,
     args: impl IntoIterator<Item = A>,
 ) -> io::Result<Child> {
-    command(program)
+    command(program, None)
         .args(args)
         .process_group(0)
         .stdin(Stdio::null())
@@ -134,7 +134,7 @@ where
 /// Replaces this process with `program` and `args`, its stdin `stdin`; returns only when it could not.
 #[must_use]
 pub fn replace<A: AsRef<OsStr>>(program: &Path, args: &[A], stdin: OwnedFd) -> io::Error {
-    command(program).args(args).stdin(stdin).exec()
+    command(program, None).args(args).stdin(stdin).exec()
 }
 
 /// This process's id.
@@ -146,7 +146,7 @@ pub fn pid() -> u32 {
 /// Runs `cmd` as a child on this process's stdin, stdout and stderr; its exit code, or 128 + the signal that ended it.
 pub fn child(cmd: &[String]) -> io::Result<i32> {
     let (program, args) = cmd.split_first().ok_or(io::ErrorKind::InvalidInput)?;
-    let status = command(program).args(args).status()?;
+    let status = command(program, None).args(args).status()?;
     let signal = status.signal().map(|s| s.saturating_add(128));
     Ok(status.code().or(signal).unwrap_or(1))
 }

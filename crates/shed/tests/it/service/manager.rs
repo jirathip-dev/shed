@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::{SHED, command, ctl_log, job_file, shed, shed_with, text};
+use super::{command, ctl_log, job_file, shed, shed_with, text};
 use crate::common::{Server, temp_dir};
 use crate::ctl::{self, TOOLS, before_path};
 
@@ -96,6 +96,8 @@ fn a_test_build_told_of_no_fake_manager_fails_and_writes_no_job() {
 #[cfg(target_os = "macos")]
 #[test]
 fn doctor_names_a_registered_binary_that_is_not_the_plist_s_and_the_repair() {
+    use super::SHED;
+
     let home = temp_dir("strayed");
     assert!(shed(&home, &["install"]).status.success());
     let doctor = |program: &str| {

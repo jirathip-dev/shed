@@ -172,6 +172,9 @@ fn notify_puts_one_note_in_an_idle_parent_and_none_while_it_works() {
     shed_ok(&dir, &["state", "quiet", "blocked"]);
     shed_ok(&dir, &["state", "a", "blocked", "--note", "needs review"]);
     shed_ok(&dir, &["state", "a", "blocked", "--note", "needs review"]);
+    eventually("a's note", || {
+        count(&screen(), "[shed] a blocked: needs review") == 1
+    });
     shed_ok(&dir, &["send", "lead", "mark1\n"]);
     let before = upto("mark1");
     assert_eq!(

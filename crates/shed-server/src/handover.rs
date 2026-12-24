@@ -215,7 +215,7 @@ pub(crate) async fn run(
             }
             None => "not a server".to_owned(),
         },
-        Err(e) => format!("queue: {e}"),
+        Err(e) => format!("the state or its queue: {e}"),
     };
     let back = lock(registry).thaw(frozen);
     DRAINING.store(false, SeqCst);

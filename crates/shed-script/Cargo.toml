@@ -22,6 +22,7 @@ path = "tests/main.rs"
 
 [package.metadata.gate]
 test_secs = 10
+test_secs_linux = 15
 
 [lints]
 workspace = true

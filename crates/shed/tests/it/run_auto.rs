@@ -83,22 +83,21 @@ fn a_lane_on_auto_moves_to_the_next_account_on_a_limit_and_goes_on() {
     let read = ok(&dir, &["read", "l"]);
     assert!(read.contains("on b, session file: yes"), "{read}");
     assert_eq!(json_of(&dir, &["get", "l"])["account"], json!("b"));
-    let listed = json_of(&dir, &["account", "ls", "fake", "--json"]);
-    let shown: Vec<_> = (listed.as_array().expect("a list").iter())
-        .map(|a| {
-            (
-                a["name"].clone(),
-                a["flow"]["state"].clone(),
-                a["runs"].clone(),
-            )
-        })
-        .collect();
     let want = [
         (json!("default"), json!("signed_out"), json!(0)),
         (json!("b"), json!("signed_in"), json!(1)),
         (json!("a"), json!("switched"), json!(0)),
     ];
-    assert_eq!(shown, want);
+    let mut listed = Value::Null;
+    crate::common::eventually(
+        "the limit on a, which serve records beside the move",
+        || {
+            listed = json_of(&dir, &["account", "ls", "fake", "--json"]);
+            let all = listed.as_array().expect("a list").iter();
+            let shown = all.map(|a| (&a["name"], &a["flow"]["state"], &a["runs"]));
+            shown.eq(want.iter().map(|(name, state, runs)| (name, state, runs)))
+        },
+    );
     assert!(listed[2]["limited_until"].is_u64(), "{listed}");
     ok(&dir, &["send", "l", "account limit"]);
     ok(
