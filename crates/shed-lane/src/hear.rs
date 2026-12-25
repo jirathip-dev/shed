@@ -63,6 +63,7 @@ impl Lane {
                 models,
                 commands,
             } => return self.session(model, models, commands),
+            Heard::Answered(model) => self.answered(model),
             Heard::Usage(usage) => {
                 self.shown.usage = usage;
                 self.show_usage();
@@ -179,6 +180,15 @@ impl Lane {
         }
         let shown = EventKind::Session(Box::new(self.shown.clone()));
         self.send(Out::Emit(shown))
+    }
+
+    fn answered(&mut self, model: String) {
+        let record = self.rules.model_used.as_ref();
+        let counts = record.map_or(!model.is_empty(), |r| r.is_model(&model));
+        if counts && self.shown.model_used.as_ref() != Some(&model) {
+            self.shown.model_used = Some(model);
+            self.emit(EventKind::Session(Box::new(self.shown.clone())));
+        }
     }
 
     pub(super) async fn ask(&mut self, ask: Ask, driver: &mut impl Driver) -> Result<(), String> {

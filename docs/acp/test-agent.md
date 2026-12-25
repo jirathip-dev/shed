@@ -20,6 +20,7 @@ A prompt's first word picks what it does; any other prompt gets the reply `you s
 | `auth`, `unauth` | The expired-login reply of an adapter, or its `Authentication required` error. |
 | `blocks` | One line per block after the text: its type and sha256, text or link. |
 | `busy` | A tool call with a progress update every 0.3 s for 2.4 s. |
+| `by MODEL`, `by MODEL subagent`, `by MODEL child` | A reply whose `_meta` names the model that wrote it, as the agent's, a subagent's or a child session's. |
 | `commands` | The slash commands `/plan` twice, then `/plan` and `/review`. |
 | `effort`, `effort ID` | Replies with the effort it runs at, after switching itself to `ID` with a `config_option_update`. |
 | `mcp` | Starts each stdio MCP server of the session, lists its tools and calls `read` and `drop`. |

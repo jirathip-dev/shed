@@ -28,6 +28,8 @@ What a client sees differently, from the ADR's map (everything else is as on ACP
 
 - `session.model` is empty until the first turn (Claude's `init` line names it), and `session.models` is the
   record's list; `shed model` passes any name on, and a wrong one fails the next turn.
+- `session.model_used` is the model each `assistant` line of the main thread names; see
+  [The model that answered](model-used.md).
 - `session.commands` are names only (no description or hint), from the first turn.
 - `session.ready_ms` is the process start only; the agent's own start is in `first_token_ms`.
 - `tool_call`: `pending` when the call starts streaming, `in_progress` with its `raw_input`, `completed` or

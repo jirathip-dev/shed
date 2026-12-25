@@ -1,4 +1,4 @@
-use super::wire::{FromAgent, current, handshake, update};
+use super::wire::{FromAgent, answered, current, handshake, update};
 use super::{Acp, AcpResult};
 use crate::Error;
 use agent_client_protocol::v1::ConnectionTo;
@@ -12,7 +12,7 @@ use futures::{sink, stream};
 use shed_core::runner::{Input, Outlet, Piped};
 use shed_host::lane::order::Order;
 use shed_host::mcp::mcp_servers;
-use shed_proto::{DriverKind, Provider, TerminalInfo};
+use shed_proto::{DriverKind, ModelUsed, Provider, TerminalInfo};
 use std::collections::{BTreeSet, VecDeque};
 use std::io;
 use std::path::Path;
@@ -36,6 +36,7 @@ pub(crate) struct Launch {
     pub(super) session_model: Option<String>,
     pub(super) session_effort: Option<String>,
     pub(super) effort_in_args: bool,
+    pub(super) model_used: Option<ModelUsed>,
     pub(crate) picks: Vec<(String, String)>,
     pub(super) wrap: Vec<String>,
     pub(super) seen: Option<std::path::PathBuf>,
@@ -55,6 +56,7 @@ impl Launch {
             session_model: picked.session_model,
             session_effort: picked.session_effort,
             effort_in_args: !rules.effort_args.is_empty(),
+            model_used: rules.model_used.clone(),
             picks: picked.env,
             mcp: mcp_servers(&order.run.mcp_servers).map_err(Error::Acp)?,
             meta: order.run.meta.clone(),
@@ -116,25 +118,32 @@ pub(super) async fn talk<T>(
     launch: &mut Launch,
     main: impl AsyncFnOnce(&mut Acp) -> Result<T, String>,
 ) -> Result<T, Error> {
-    connect(stdin, stdout, stderr, async |cx, back, from, stirred| {
-        let mut acp = Acp {
-            cx,
-            back,
-            from,
-            stirred,
-            pid,
-            id: SessionId::new(""),
-            launch: std::mem::take(launch),
-            can: PromptCapabilities::default(),
-            prompts: BTreeSet::new(),
-            next: 0,
-            asks: VecDeque::new(),
-            notes: VecDeque::new(),
-        };
-        let done = main(&mut acp).await;
-        *launch = acp.launch;
-        done.map_err(acp_error)
-    })
+    let used = launch.model_used.clone();
+    connect(
+        stdin,
+        stdout,
+        stderr,
+        used,
+        async |cx, back, from, stirred| {
+            let mut acp = Acp {
+                cx,
+                back,
+                from,
+                stirred,
+                pid,
+                id: SessionId::new(""),
+                launch: std::mem::take(launch),
+                can: PromptCapabilities::default(),
+                prompts: BTreeSet::new(),
+                next: 0,
+                asks: VecDeque::new(),
+                notes: VecDeque::new(),
+            };
+            let done = main(&mut acp).await;
+            *launch = acp.launch;
+            done.map_err(acp_error)
+        },
+    )
     .await
 }
 
@@ -155,6 +164,7 @@ pub(super) async fn connect<T>(
     stdin: impl AsyncWrite + Send + Unpin + 'static,
     stdout: impl AsyncRead + Send + Unpin + 'static,
     stderr: impl AsyncRead + Send + Unpin + 'static,
+    used: Option<ModelUsed>,
     main: impl AsyncFnOnce(
         ConnectionTo<Agent>,
         UnboundedSender<FromAgent>,
@@ -184,6 +194,10 @@ pub(super) async fn connect<T>(
         .on_receive_notification(
             async move |n: UntypedMessage, _| {
                 if SessionNotification::matches_method(n.method()) {
+                    let model = used.as_ref().and_then(|r| answered(r, n.params()));
+                    if let Some(model) = model {
+                        updates.send(model).ok();
+                    }
                     updates.send(FromAgent::Update(update(n.params()))).ok();
                 }
                 Ok(())
@@ -234,7 +248,7 @@ pub(super) fn oneshot<T>(
     runtime.block_on(async {
         let none = shed_accounts::env::Injected::default();
         let (child, stdin, stdout, stderr) = start(cmd, cwd, (&none, &[]))?;
-        let talk = connect(stdin, stdout, stderr, async |cx, _, _, _| {
+        let talk = connect(stdin, stdout, stderr, None, async |cx, _, _, _| {
             let can = handshake(&cx, None).await?;
             act(cx, can).await
         });

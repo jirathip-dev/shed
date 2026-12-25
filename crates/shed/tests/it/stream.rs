@@ -45,6 +45,7 @@ impl Lab {
              model = [\"--model\", \"{{model}}\"]\nmcp = [\"--mcp-config\", \"{{file}}\"]\n\
              [stream.policy]\nallow = [\"--allow\"]\ndeny = [\"--deny\"]\n\
              [stream.meta]\n\"opts.strict\" = \"--strict\"\n\
+             [model_used]\nignore = [\"fake-itself\"]\n\
              [capabilities]\nimages = false\nresume = true\nsteer = false\ncompact = true\n"
         );
         std::fs::write(providers.join("fake.toml"), record).expect("write the record");
@@ -418,4 +419,21 @@ fn a_session_sends_its_start_phases_in_order_and_each_turn_its_own() {
     let at: Vec<u64> = phases.iter().filter_map(|e| e["at_ms"].as_u64()).collect();
     assert_eq!(at.len(), phases.len());
     assert!(at.is_sorted(), "{at:?}");
+}
+
+#[test]
+fn the_model_that_answered_is_shown_and_the_agent_s_own_lines_name_none() {
+    let lab = Lab::new("stream-model-used", &[]);
+    lab.run("s", &["--policy", "allow", "--model", "smart"]);
+    let used = || get(&lab.dir, "s")["session"].get("model_used").cloned();
+    lab.turn("s", "hi");
+    assert_eq!(used(), None, "never the picked model");
+    for (prompt, model) in [
+        ("by alpha-1", "alpha-1"),
+        ("by beta-2", "beta-2"),
+        ("by fake-itself", "beta-2"),
+    ] {
+        lab.turn("s", prompt);
+        assert_eq!(used(), Some(json!(model)), "{prompt}");
+    }
 }

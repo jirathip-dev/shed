@@ -10,6 +10,7 @@ mod mcp;
 mod memory;
 mod mode;
 mod model;
+mod model_used;
 mod models;
 mod replay;
 mod restart;

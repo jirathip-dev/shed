@@ -13,6 +13,7 @@ pub(crate) enum Heard {
         models: Option<Vec<[String; 2]>>,
         commands: Option<Vec<[String; 3]>>,
     },
+    Answered(String),
     Ready,
     Prompted,
     Text {

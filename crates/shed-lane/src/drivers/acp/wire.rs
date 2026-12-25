@@ -14,7 +14,7 @@ use agent_client_protocol::v1::schema::{
 use agent_client_protocol::{Agent, JsonRpcMessage as _};
 use serde::Serialize;
 use serde_json::Value;
-use shed_proto::{ApprovalOption, Tokens};
+use shed_proto::{ApprovalOption, ModelUsed, Tokens};
 
 pub(super) fn select<'o>(
     options: &'o [SessionConfigOption],
@@ -39,6 +39,7 @@ pub(super) fn choices(select: &SessionConfigSelect) -> Vec<&SessionConfigSelectO
 }
 
 pub(super) enum FromAgent {
+    Answered(String, String),
     Update(Result<Box<SessionUpdate>, String>),
     Permission(Box<RequestPermissionRequest>, Asked),
     Prompt(u64, AcpResult<PromptResponse>),
@@ -71,6 +72,12 @@ pub(super) fn update(params: &Value) -> Result<Box<SessionUpdate>, String> {
     }
     let n = SessionNotification::parse_message("session/update", params);
     n.map(|n| Box::new(n.update)).map_err(|e| e.to_string())
+}
+
+pub(super) fn answered(record: &ModelUsed, params: &Value) -> Option<FromAgent> {
+    let model = record.read(params.get("update")?)?.to_owned();
+    let session = params.get("sessionId")?.as_str()?.to_owned();
+    Some(FromAgent::Answered(session, model))
 }
 
 pub(super) fn wire<T: Serialize>(value: &T) -> String {
@@ -133,6 +140,7 @@ fn turn_tokens(usage: &PromptUsage) -> Option<Tokens> {
 impl Acp {
     pub(super) fn hear(&mut self, m: FromAgent) -> Option<Heard> {
         Some(match m {
+            FromAgent::Answered(session, model) if session == *self.id.0 => Heard::Answered(model),
             FromAgent::Update(Ok(u)) => return self.update(*u),
             FromAgent::Update(Err(why)) => Heard::Skipped(why),
             FromAgent::Permission(request, asked) => self.permission(*request, asked),
@@ -150,7 +158,7 @@ impl Acp {
                     meta: r.meta,
                 },
             },
-            FromAgent::Prompt(..) => return None,
+            FromAgent::Prompt(..) | FromAgent::Answered(..) => return None,
             FromAgent::Config(set, Ok(options)) => {
                 self.launch.confirmed(&set, &options);
                 self.models(&options)

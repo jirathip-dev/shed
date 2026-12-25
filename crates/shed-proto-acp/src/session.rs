@@ -20,6 +20,9 @@ pub struct AcpSession {
     /// The models `acp.model` switches to: id and name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<[String; 2]>,
+    /// The exact model id of the agent's latest reply, as the provider writes it; absent when not known, never the picked `model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_used: Option<String>,
     /// The current mode, when the agent offers modes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,

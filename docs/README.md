@@ -29,6 +29,7 @@ Agents over the Agent Client Protocol: install, run, approve, hibernate, resume.
 - [Install an agent](acp/install.md)
 - [Lane states](acp/lane-states.md)
 - [MCP servers and slash commands](acp/mcp.md)
+- [The model that answered](acp/model-used.md)
 - [A persona's own config folder](acp/persona-folders.md)
 - [Prompt cache](acp/prompt-cache.md)
 - [Provider records](acp/provider-records.md)

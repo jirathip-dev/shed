@@ -19,6 +19,7 @@ pub(super) fn show(heard: &Heard, provider: &Provider) -> String {
             models.as_ref().map_or(0, Vec::len),
             commands.as_ref().and_then(|c| c.iter().find(|c| c[0] == "compact"))
         ),
+        Heard::Answered(model) => format!("answered {model}"),
         Heard::Ready => "ready".to_owned(),
         Heard::Prompted => "prompted".to_owned(),
         Heard::Text { .. } => "text".to_owned(),
@@ -61,22 +62,29 @@ fn a_recorded_session_reads_as_shed_hears_it() {
         }
     }
     let p = "/home/user/project/missing.txt";
+    let by = || "answered claude-haiku-5-5".to_owned();
     let want = [
         "ready".to_owned(),
         "session Some(\"claude-haiku-5-5\") 4 None".to_owned(),
         "session None 0 Some([\"compact\", \"\", \"\"])".to_owned(),
         "mode bypassPermissions".to_owned(),
         "prompted".to_owned(),
+        by(),
         "tool toolu_011S7X43YDhFun28C7kdu5EV Some(\"Bash\") Some(\"execute\") Some(\"pending\") [] false None".to_owned(),
+        by(),
         "tool toolu_011S7X43YDhFun28C7kdu5EV Some(\"echo hi\") Some(\"execute\") Some(\"in_progress\") [] true None".to_owned(),
         "tool toolu_01VYNFgj92R5N4E6eHmMYytH Some(\"Read\") Some(\"read\") Some(\"pending\") [] false None".to_owned(),
         "tool toolu_011S7X43YDhFun28C7kdu5EV None None Some(\"completed\") [] false Some(0)".to_owned(),
+        by(),
         format!("tool toolu_01VYNFgj92R5N4E6eHmMYytH Some({p:?}) Some(\"read\") Some(\"in_progress\") [{p:?}] true None"),
         "tool toolu_01LeE8tGhGih4S9HBqXyVqPi Some(\"ToolSearch\") None Some(\"pending\") [] false None".to_owned(),
         "tool toolu_01VYNFgj92R5N4E6eHmMYytH None None Some(\"failed\") [] false None".to_owned(),
+        by(),
         "tool toolu_01LeE8tGhGih4S9HBqXyVqPi Some(\"ToolSearch\") None Some(\"in_progress\") [] true None".to_owned(),
         "tool toolu_01LeE8tGhGih4S9HBqXyVqPi None None Some(\"completed\") [] false None".to_owned(),
         "quota [Window { id: \"7d\", used_pct: 30, resets_at: Some(1795150800) }] Some(false)".to_owned(),
+        by(),
+        by(),
         "usage {\"used\":19165,\"size\":1000000,\"cost\":{\"amount\":0.00217633,\"currency\":\"USD\"}}".to_owned(),
         format!("end end_turn None {:?}", Some(Tokens { input: 4, cache_read: 29983, cache_write: 7768, output: 645 })),
     ];

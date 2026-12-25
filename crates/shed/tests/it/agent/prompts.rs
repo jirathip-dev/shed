@@ -19,6 +19,7 @@ pub(super) fn run(agent: &mut Agent, text: &str) -> Go<Value> {
         "auth" => auth,
         "blocks" => blocks,
         "busy" => busy,
+        "by" => by,
         "commands" => commands,
         "effort" => effort,
         "env" => env,
@@ -142,6 +143,22 @@ fn busy(agent: &mut Agent, _: &str) -> Go<Value> {
     }
     agent.update(call("completed"))?;
     agent.say("busy done")?;
+    Ok("end_turn".into())
+}
+
+fn by(agent: &mut Agent, text: &str) -> Go<Value> {
+    let mut words = text.split(' ').skip(1);
+    let (model, from) = (words.next().unwrap_or_default(), words.next());
+    let parent = (from == Some("subagent")).then_some("call-1");
+    let update = json!({"sessionUpdate": "agent_message_chunk",
+        "_meta": {"fake": {"wrote": {"model": model}, "parent": parent}},
+        "content": {"type": "text", "text": format!("by {model}")}});
+    if from == Some("child") {
+        let params = json!({"sessionId": "sess-child", "update": update});
+        agent.send(json!({"method": "session/update", "params": params}))?;
+    } else {
+        agent.update(update)?;
+    }
     Ok("end_turn".into())
 }
 

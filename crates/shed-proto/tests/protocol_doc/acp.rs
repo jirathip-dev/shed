@@ -17,6 +17,7 @@ fn session() -> AcpSession {
             ["opus".into(), "Opus".into()],
             ["haiku".into(), "Haiku".into()],
         ],
+        model_used: Some("claude-opus-5-6".into()),
         mode: Some("default".into()),
         modes: vec![
             [

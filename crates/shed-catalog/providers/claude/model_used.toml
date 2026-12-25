@@ -1,0 +1,6 @@
+# Where the adapter names the model of a reply (docs/acp/model-used.md): on each `usage_update` of the main thread.
+[model_used]
+update = "usage_update"
+path = ["_claude/model"]
+subagent = ["claudeCode", "parentToolUseId"]
+ignore = ["<synthetic>"]

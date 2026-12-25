@@ -610,3 +610,30 @@ fn a_lane_that_ends_by_itself_names_a_kept_ref_only_when_its_commits_did_not_lan
     let refused = "cloud: kept at refs/shed-cloud/def";
     assert_eq!(Some(failed(Some(refused), false)), both("it died", refused));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_model_that_answered_is_told_once_until_another_one_answers() {
+    let by = |model: &str| Step::Hear(Heard::Answered(model.to_owned()));
+    let turn = ["", "a-1", "a-1", "b-2", "itself", "b-2", "a-1"].map(by);
+    let rules = Provider {
+        model_used: Some(shed_proto::ModelUsed {
+            ignore: vec!["itself".into()],
+            ..shed_proto::ModelUsed::default()
+        }),
+        ..Provider::default()
+    };
+    let (mut lane, mut driver, mut inputs, mut outs) =
+        harness("one", vec![turn.into()], rules, false);
+    let ended = lane
+        .drive(&mut driver, &mut inputs, Path::new("/"), Start::default())
+        .await;
+    assert_eq!(ended, Ok(false));
+    let mut told = Vec::new();
+    while let Ok(out) = outs.try_recv() {
+        if let Out::Emit(EventKind::Session(s)) = out {
+            assert_eq!(s.model, None);
+            told.extend(s.model_used);
+        }
+    }
+    assert_eq!(told, ["a-1", "b-2", "a-1"]);
+}

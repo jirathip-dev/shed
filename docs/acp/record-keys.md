@@ -32,6 +32,7 @@ optional. The accounts' design is [docs/architecture/accounts/](../architecture/
 | `logout` | the agent's own command to sign out |
 | `model_args` | the adapter's arguments that set the model, `{model}` standing for the pick |
 | `model_env` | the variable that sets the model, where the adapter takes one |
+| `[model_used]` | where the agent names the model that wrote a reply: the `update` kind (`sessionUpdate`) and the `path` of keys from its `_meta` down to the id, the `subagent` path only a subagent's update has, and the ids to `ignore`, which sign what the agent program writes itself. Without it, a session has no `model_used`; see [The model that answered](model-used.md) |
 | `models` | the models a start may name, `[id, name]` pairs |
 | `name` | the name a client shows for the agent, over the registry's |
 | `[price]` | the price per million tokens (`currency`, `input`, `cache_read`, `cache_write`, `output`), for an API-key account's cost when the agent reports none; see [Spend](../accounts/spend.md) |

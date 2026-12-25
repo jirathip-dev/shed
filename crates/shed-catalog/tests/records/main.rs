@@ -10,6 +10,7 @@ mod host_file;
 mod limit;
 mod login;
 mod login_share;
+mod model_used;
 mod pick;
 mod probe;
 mod proxy;

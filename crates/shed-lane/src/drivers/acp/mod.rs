@@ -67,8 +67,10 @@ impl Acp {
             let effort = self.launch.session_effort.clone();
             let held = self.hear(m);
             self.launch.session_effort = effort;
-            let history =
-                |h: &Heard| matches!(h, Heard::Text { .. } | Heard::Tool(_) | Heard::Plan { .. });
+            let history = |h: &Heard| {
+                use Heard::{Answered, Plan, Text, Tool};
+                matches!(h, Text { .. } | Tool(_) | Plan { .. } | Answered(_))
+            };
             self.notes.extend(held.filter(|h| !history(h)));
         }
     }

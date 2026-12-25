@@ -99,7 +99,8 @@ impl Claude {
         if main {
             self.used = tokens.iter().filter_map(|k| usage[k].as_u64()).sum();
         }
-        let mut heard = Vec::new();
+        let model = message["model"].as_str().filter(|_| main);
+        let mut heard: Vec<_> = model.map(|m| Heard::Answered(m.to_owned())).into_iter().collect();
         let calls = message["content"].as_array().into_iter().flatten();
         for call in calls.filter(|c| c["type"] == "tool_use") {
             let (name, input) = (call["name"].as_str().unwrap_or("tool"), &call["input"]);

@@ -127,6 +127,44 @@ pub struct Quota {
     pub output: String,
 }
 
+/// Where an agent says which model wrote a reply.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelUsed {
+    /// The `sessionUpdate` kind that carries the model.
+    pub update: String,
+    /// The keys from that update's `_meta` down to the model's id.
+    pub path: Vec<String>,
+    /// The keys from that update's `_meta` down to a value only a subagent's update has, which then does not count.
+    pub subagent: Vec<String>,
+    /// Ids that are no model: they sign what the agent program writes itself, such as an error message.
+    pub ignore: Vec<String>,
+}
+
+impl ModelUsed {
+    /// The model `update`, a `session/update`'s, says wrote the agent's reply, or `None` when it says none.
+    #[must_use]
+    pub fn read<'v>(&self, update: &'v Value) -> Option<&'v str> {
+        let kind = update.get("sessionUpdate").and_then(Value::as_str);
+        let meta = update.get("_meta").filter(|_| kind == Some(&self.update))?;
+        let at = |path: &[String]| {
+            let (first, rest) = path.split_first()?;
+            rest.iter().try_fold(meta.get(first)?, |v, k| v.get(k))
+        };
+        if at(&self.subagent).is_some_and(|v| !v.is_null()) {
+            return None;
+        }
+        at(&self.path)?.as_str()
+    }
+
+    /// Whether `id` names a model, not the agent program itself.
+    #[must_use]
+    pub fn is_model(&self, id: &str) -> bool {
+        !id.is_empty() && !self.ignore.iter().any(|i| i == id)
+    }
+}
+
 /// What one start adds for a model and an effort: variables for the program and words after its command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Picked {
