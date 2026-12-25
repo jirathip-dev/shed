@@ -58,18 +58,30 @@ pub(crate) enum Input {
     Typed(Arc<Terminal>, Vec<u8>, Arc<Draft>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Turn {
+    None,
+    New,
+    Join,
+}
+
 pub(crate) struct Sent {
     pub(crate) name: String,
     pub(crate) term: Arc<Terminal>,
     pub(crate) bytes: Vec<u8>,
     pub(crate) draft: Arc<Draft>,
     pub(crate) wait: u64,
-    pub(crate) turn: bool,
+    pub(crate) turn: Turn,
     pub(crate) admitted: Option<OwnedMutexGuard<()>>,
 }
 
-fn working(term: &Terminal) {
-    if term.report().is_none_or(|r| r.state != "working") {
+fn working(term: &Terminal, turn: Turn) {
+    let in_turn: &[&str] = match turn {
+        Turn::None => return,
+        Turn::New => &["working"],
+        Turn::Join => &["working", "running", "waiting-approval"],
+    };
+    if (term.report()).is_none_or(|r| !in_turn.contains(&r.state.as_str())) {
         term.set_report(Report {
             state: "working".to_owned(),
             ..Report::default()
@@ -120,9 +132,7 @@ impl Sent {
         if self.admitted.is_none() {
             self.admit(registry).await?;
         }
-        if self.turn {
-            working(&self.term);
-        }
+        working(&self.term, self.turn);
         write(self.term, self.bytes).await
     }
 }

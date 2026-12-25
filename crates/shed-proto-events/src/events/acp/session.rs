@@ -7,8 +7,8 @@ enum Kind {
     /// from the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block
     /// (`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the
     /// session (`loadSession`); `fork`: the session can be forked (`sessionCapabilities.fork`); `close`: `rm` closes the session
-    /// at the agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the
-    /// record); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:
+    /// at the agent (`sessionCapabilities.close`); `steer`: a message `send` with `steer` joins the running turn
+    /// (`_meta.steering.supported`, else the record); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:
     /// `acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:
     /// `acp.model` switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash
     /// commands once the agent sends them, else the record). A method refused for a missing capability names its

@@ -430,7 +430,9 @@ fn check_protocol_takes_only_the_clients_range() {
 
 mod transcript {
     use serde_json::{Value, json};
-    use shed_client::proto::{EventKind, Logged, Method, SessionRecord, SessionsLsParams};
+    use shed_client::proto::{
+        EventKind, Logged, Method, SessionRecord, SessionsLsParams, SteerOutcome,
+    };
     use shed_client::transcript::{BlankQuery, search};
     use shed_client::{Calls, Error};
 
@@ -479,6 +481,40 @@ mod transcript {
                 parent_call: None,
             },
         }
+    }
+
+    #[test]
+    fn finds_a_message_that_joined_a_turn_between_its_prompt_and_its_reply() {
+        let steer = |seq, outcome| Logged {
+            seq,
+            kind: EventKind::Steer {
+                prompt: "Rename it".into(),
+                id: None,
+                outcome,
+                reason: None,
+            },
+        };
+        let events = [
+            prompt(1, "rename"),
+            steer(2, SteerOutcome::Joined),
+            steer(3, SteerOutcome::Failed),
+            steer(4, SteerOutcome::Joined),
+            chunk(5, "renamed"),
+        ];
+        assert_eq!(search(&events, "rename", 10), Ok(vec![5, 4, 2, 1]));
+        assert_eq!(search(&events, "rename", 2), Ok(vec![5, 4]));
+
+        let running = [
+            prompt(1, "rename"),
+            chunk(2, "renaming"),
+            steer(3, SteerOutcome::Joined),
+            chunk(4, " it"),
+        ];
+        assert_eq!(search(&running, "rename", 10), Ok(vec![3, 1]));
+        assert_eq!(search(&running, "renam", 10), Ok(vec![3, 2, 1]));
+        assert_eq!(search(&running, "renam", 2), Ok(vec![3, 2]));
+        assert_eq!(search(&running, "renam", 1), Ok(vec![3]));
+        assert_eq!(search(&running, "renam", 0), Ok(vec![]));
     }
 
     #[test]

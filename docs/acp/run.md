@@ -9,6 +9,7 @@ shed approve t1 allow-once --request 7   # the approval_request with id 7 (defau
 shed read t1                      # > prompt, [tool] title (status), the final reply
 shed read t1 --events             # the same events drawn: › prompt, ✓ kind title, the reply styled
 shed read t1 --events --json      # each event with its seq; page with --before <seq> --lines <n>
+shed send --steer t1 "Keep the old name"   # into the running turn (steer.md)
 shed cancel t1                    # or: shed keys t1 esc
 shed model t1 opus                # one of `shed get t1`'s session.models
 shed mode t1 plan                 # one of `shed get t1`'s session.modes
@@ -35,7 +36,7 @@ for minutes on a healthy turn, and the watchdog is off while a tool call is `pen
 backstop for an agent that really hangs. `shed events`
 streams `turn`, `text` (reply chunks), `tool_call` (each status change, with ACP's `locations` paths and its
 `raw_input` up to 4 KiB; a command's `completed` or `failed` update adds its `exit_code` and the end of its [`output`](command-output.md) when the agent reports them), `plan`, `mode` (the mode changed: `shed mode`'s switch or the agent's own, also kept as `session.mode`), `approval_request` (its `id`, the `tool`, the `options` and ACP's
-`toolCall` as `call`, without `content`), `approved`, `reply` (the whole reply and its `stop_reason`), `session` (its id, the current `model` and the
+`toolCall` as `call`, without `content`), `approved`, `steer` (what became of a [message into the running turn](steer.md)), `reply` (the whole reply and its `stop_reason`), `session` (its id, the current `model` and the
 `models`, [`model_used`](model-used.md), the model that wrote the latest reply, the current `mode` and the `modes` (`[id, name, description]` in the agent's order), also kept as the terminal's `session`) and `usage` (the agent's `usage_update`: tokens `used` of the
 context window's `size` and the session's `cost`, also kept as `session.usage`; `shed top` shows it as
 `TOKENS`, e.g. `53k/200k`) next to the usual `started`, `state` and `exited`; see [protocol.md](../protocol.md).

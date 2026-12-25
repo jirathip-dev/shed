@@ -3,6 +3,7 @@ use crate::bridge::still_kept;
 use serde_json::json;
 use shed_host::cloud::{Closed, with_kept};
 use shed_proto::{AcpStats, Capabilities, Quota};
+use std::ops::ControlFlow;
 use tokio::sync::mpsc::unbounded_channel;
 
 enum Step {
@@ -36,7 +37,10 @@ impl Driver for Scripted {
             resumable: self.resumable,
             mcp: Vec::new(),
             session: Heard::Prompted,
-            capabilities: Capabilities::default(),
+            capabilities: Capabilities {
+                steer: Some(true),
+                ..Capabilities::default()
+            },
             pid: None,
             stirred: Arc::clone(&self.stirred),
         })
@@ -73,6 +77,10 @@ impl Driver for Scripted {
 
     fn prompt(&mut self, _: &str, _: &[PathBuf]) -> Result<(), String> {
         self.steps = self.turns.pop_front().expect("a scripted turn").into();
+        Ok(())
+    }
+
+    fn steer(&mut self, _: u64, _: &str, _: &[PathBuf]) -> Result<(), String> {
         Ok(())
     }
 
@@ -327,7 +335,7 @@ async fn cancel_timeout_bounds_a_stalled_tool_and_retains_partial_text() {
         Ok(true)
     );
     assert_eq!(before.elapsed(), Duration::from_secs(5));
-    assert!(lane.asleep(&mut inputs).await.is_none());
+    assert!(lane.asleep(&mut inputs).await.is_break());
     assert!(matches!(inputs.try_recv(), Ok(Input::Prompt(next)) if next == "next"));
     assert_eq!(lane.turns, 0);
     assert!(lane.open.is_empty());
@@ -382,7 +390,9 @@ async fn resumable_cancel_timeout_recovers_on_the_next_prompt_and_ignores_extra_
         Ok(true)
     );
     assert_eq!(before.elapsed(), Duration::from_secs(5));
-    let deliver = lane.asleep(&mut inputs).await;
+    let ControlFlow::Continue(deliver) = lane.asleep(&mut inputs).await else {
+        panic!("the lane goes on");
+    };
     assert!(matches!(&deliver, Some(Input::Prompt(text)) if text == "second"));
     driver.steps.clear();
     driver.at = None;
@@ -654,4 +664,247 @@ async fn a_model_that_answered_is_told_once_until_another_one_answers() {
         }
     }
     assert_eq!(told, ["a-1", "b-2", "a-1"]);
+}
+
+fn steer(text: &str) -> Step {
+    Step::Type(Input::Steer {
+        text: text.into(),
+        id: None,
+    })
+}
+
+fn answer(n: u64, answer: steer::Steered) -> Step {
+    Step::Hear(Box::new(Heard::Steered(n, answer)))
+}
+
+fn shown(outs: &mut UnboundedReceiver<Out>) -> Vec<String> {
+    std::iter::from_fn(|| outs.try_recv().ok())
+        .filter_map(|out| match out {
+            Out::Emit(EventKind::Turn { prompt, .. }) => Some(format!("turn {prompt}")),
+            Out::Emit(EventKind::Reply { text, stop_reason }) => {
+                Some(format!("reply {text} ({stop_reason})"))
+            }
+            Out::Emit(EventKind::Steer {
+                prompt,
+                outcome,
+                reason,
+                ..
+            }) => {
+                let why = reason.map(|r| format!(": {r}")).unwrap_or_default();
+                Some(format!("{outcome:?} {prompt}{why}"))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_turns_end_waits_for_the_answer_about_a_message_sent_into_it() {
+    use steer::Steered::{Failed, Idle, Joined};
+    let unsaid = "the turn ended and the agent did not say whether it took the message";
+    let cases = [
+        (
+            vec![answer(0, Joined)],
+            vec!["Joined m", "reply one (end_turn)"],
+        ),
+        (
+            vec![answer(0, Idle)],
+            vec![
+                "reply one (end_turn)",
+                "NewTurn m",
+                "turn m",
+                "reply two (end_turn)",
+            ],
+        ),
+        (
+            vec![answer(0, Failed("busy".into()))],
+            vec!["Failed m: busy", "reply one (end_turn)"],
+        ),
+        (
+            vec![Step::Wait(31), answer(0, Idle)],
+            vec!["Failed m: LATE", "reply one (end_turn)"],
+        ),
+    ];
+    for (answers, want) in cases {
+        let more = want.contains(&"turn m");
+        let mut first = vec![text("one"), steer("m"), Step::Wait(1), end(1)];
+        first.extend(answers);
+        let mut turns = vec![first];
+        turns.extend(more.then(|| vec![text("two"), end(1)]));
+        let (mut lane, mut driver, mut inputs, mut outs) =
+            harness("go", turns, Provider::default(), false);
+        let drove = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+        assert_eq!(drove.await, Ok(false));
+        let want = want.iter().map(|w| w.replace("LATE", unsaid));
+        let want: Vec<_> = std::iter::once("turn go".to_owned()).chain(want).collect();
+        assert_eq!(shown(&mut outs), want);
+        assert_eq!(lane.turns, 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_steered_message_is_left_without_an_outcome_when_the_agent_stops() {
+    let stopped = "the agent stopped before it said whether it took the message";
+    let gone = vec![text("one"), steer("m"), Step::Wait(1)];
+    let (mut lane, mut driver, mut inputs, mut outs) =
+        harness("go", vec![gone], Provider::default(), false);
+    let drove = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+    assert_eq!(drove.await, Ok(false));
+    let failed = format!("Failed m: {stopped}");
+    assert_eq!(shown(&mut outs), ["turn go".to_owned(), failed.clone()]);
+
+    let stalled = vec![
+        text("one"),
+        steer("m"),
+        Step::Type(Input::Cancel),
+        Step::Wait(60),
+    ];
+    let (mut lane, mut driver, mut inputs, mut outs) =
+        harness("go", vec![stalled], Provider::default(), true);
+    let drove = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+    assert_eq!(drove.await, Ok(true));
+    let cancelled = "reply one (cancelled)".to_owned();
+    assert_eq!(shown(&mut outs), ["turn go".to_owned(), cancelled, failed]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_sent_into_a_turn_the_watchdog_ends_fails_there_and_not_in_the_next_turn() {
+    let silent = vec![
+        text("one"),
+        steer("m"),
+        Step::Wait(3601),
+        Step::Type(Input::Prompt("next".into())),
+    ];
+    let next = vec![
+        answer(0, steer::Steered::Joined),
+        text("two"),
+        end(1),
+        Step::Wait(1),
+    ];
+    let (mut lane, mut driver, mut inputs, mut outs) =
+        harness("go", vec![silent, next], Provider::default(), false);
+    let drove = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+    assert_eq!(drove.await, Ok(false));
+    let mut told = Vec::new();
+    let mut said = Vec::new();
+    while let Ok(out) = outs.try_recv() {
+        match out {
+            Out::State(r) => told.push(r.state),
+            Out::Emit(EventKind::Steer {
+                outcome, reason, ..
+            }) => {
+                told.push(format!("{outcome:?}"));
+                said.extend(reason);
+            }
+            Out::Emit(EventKind::Turn { prompt, .. }) => told.push(format!("turn {prompt}")),
+            _ => {}
+        }
+    }
+    let want = [
+        "turn go",
+        "working",
+        "Failed",
+        "error",
+        "turn next",
+        "working",
+        "done",
+    ];
+    assert_eq!(told, want);
+    let why = "the turn failed before the agent said whether it took the message";
+    assert_eq!(said, [why]);
+}
+
+async fn resumed(lane: &mut Lane, driver: &mut Scripted, inputs: &mut UnboundedReceiver<Input>) {
+    (driver.steps, driver.at) = (VecDeque::new(), None);
+    let resume = Start {
+        session: "s".into(),
+        resumed: true,
+        deliver: None,
+    };
+    let drove = lane.drive(driver, inputs, Path::new("/"), resume);
+    assert_eq!(drove.await, Ok(false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn messages_no_turn_could_take_wait_out_a_cancel_and_the_agents_restart_in_order() {
+    use steer::Steered::Idle;
+    let stalled = vec![
+        text("one"),
+        steer("a"),
+        steer("b"),
+        steer("c"),
+        Step::Type(Input::Cancel),
+        Step::Wait(1),
+        answer(0, Idle),
+        answer(2, Idle),
+        answer(1, Idle),
+        Step::Wait(60),
+    ];
+    let again = vec![text("two"), end(1), text("three"), end(1), end(1)];
+    let turns = vec![stalled, Vec::new(), Vec::new(), again];
+    let (mut lane, mut driver, mut inputs, mut outs) =
+        harness("go", turns, Provider::default(), true);
+    let drove = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+    assert_eq!(drove.await, Ok(true));
+    let woken = lane.asleep(&mut inputs).await;
+    assert!(matches!(woken, ControlFlow::Continue(None)));
+    resumed(&mut lane, &mut driver, &mut inputs).await;
+    let want = [
+        "turn go",
+        "reply one (cancelled)",
+        "NewTurn a",
+        "turn a",
+        "NewTurn b",
+        "turn b",
+        "NewTurn c",
+        "turn c",
+        "reply two (end_turn)",
+        "reply three (end_turn)",
+        "reply  (end_turn)",
+    ];
+    assert_eq!(shown(&mut outs), want);
+
+    let (mut lane, mut driver, _inputs, mut outs) =
+        harness("go", Vec::new(), Provider::default(), true);
+    lane.steer("m".into(), None, &mut driver);
+    drop(lane);
+    let unsent = "Failed m: the agent ended before the message was sent";
+    assert_eq!(shown(&mut outs), [unsent]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_the_agent_hands_back_goes_before_one_that_waited_for_the_restart() {
+    let restart = Input::Set {
+        to: Setting::default(),
+        restart: true,
+    };
+    let first = vec![
+        text("one"),
+        steer("a"),
+        Step::Type(restart),
+        steer("b"),
+        Step::Wait(1),
+        answer(0, steer::Steered::Idle),
+        end(1),
+    ];
+    let again = vec![text("two"), end(1), text("three"), end(1)];
+    let turns = vec![first, Vec::new(), again];
+    let (mut lane, mut driver, mut inputs, mut outs) =
+        harness("go", turns, Provider::default(), true);
+    let drove = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+    assert_eq!(drove.await, Ok(true));
+    assert!(lane.relaunch.take().is_some());
+    lane.restart = false;
+    resumed(&mut lane, &mut driver, &mut inputs).await;
+    let want = [
+        "turn go",
+        "reply one (end_turn)",
+        "NewTurn a",
+        "turn a",
+        "NewTurn b",
+        "turn b",
+        "reply two (end_turn)",
+        "reply three (end_turn)",
+    ];
+    assert_eq!(shown(&mut outs), want);
 }

@@ -16,6 +16,7 @@ use shed_proto::{Input, Method, Provider, Reported, StateParams};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
+use std::ops::ControlFlow;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
@@ -352,9 +353,9 @@ async fn turns(
             }
         } else if lane.switch.is_none() {
             match lane.asleep(inputs).await {
-                Some(Input::Account(to)) => lane.moving(to),
-                Some(input) => deliver = Some(input),
-                None => return Ok(0),
+                ControlFlow::Continue(Some(Input::Account(to))) => lane.moving(to),
+                ControlFlow::Continue(input) => deliver = input,
+                ControlFlow::Break(()) => return Ok(0),
             }
         }
         if let Some(sw) = lane.switch.take() {

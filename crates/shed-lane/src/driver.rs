@@ -1,4 +1,5 @@
 use crate::output::Tail;
+use crate::steer::Steered;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use shed_proto::{AcpUsage, ApprovalOption, Capabilities, Input, Tokens, Usage};
@@ -45,6 +46,7 @@ pub(crate) enum Heard {
         tokens: Option<Tokens>,
         meta: Option<Map<String, Value>>,
     },
+    Steered(u64, Steered),
     Skipped(String),
     Note(String),
 }
@@ -132,6 +134,12 @@ pub(crate) trait Driver {
     async fn heard(&mut self) -> Option<Heard>;
     fn gone(&self) -> impl Future<Output = ()> + 'static;
     fn prompt(&mut self, text: &str, files: &[PathBuf]) -> Result<(), String>;
+    fn steer(&mut self, _: u64, _: &str, _: &[PathBuf]) -> Result<(), String> {
+        Err(format!(
+            "the {} driver takes no message into a running turn",
+            Self::NAME
+        ))
+    }
     fn cancel(&mut self) -> Result<Stop, String>;
     fn model(&mut self, model: &str) -> Result<Stop, String>;
     fn mode(&mut self, mode: &str) -> Result<(), String>;

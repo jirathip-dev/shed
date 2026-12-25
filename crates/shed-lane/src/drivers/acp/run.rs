@@ -249,7 +249,7 @@ pub(super) fn oneshot<T>(
         let none = shed_accounts::env::Injected::default();
         let (child, stdin, stdout, stderr) = start(cmd, cwd, (&none, &[]))?;
         let talk = connect(stdin, stdout, stderr, None, async |cx, _, _, _| {
-            let can = handshake(&cx, None).await?;
+            let (can, _) = handshake(&cx, None).await?;
             act(cx, can).await
         });
         let done = shed_core::clock::timeout(Duration::from_secs(30), talk).await;

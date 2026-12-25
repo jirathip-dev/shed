@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use shed_proto::EventKind;
+use shed_proto::{EventKind, SteerOutcome};
 
 #[must_use]
 pub fn clean(text: &str) -> String {
@@ -24,6 +24,12 @@ pub fn render(transcript: &str) -> String {
     {
         match kind {
             EventKind::Turn { prompt, .. } => lines.push(format!("> {prompt}")),
+            EventKind::Steer {
+                prompt,
+                outcome,
+                reason,
+                ..
+            } => lines.extend(steered(&prompt, outcome, reason.as_deref())),
             EventKind::ToolCall {
                 id, title, status, ..
             } => {
@@ -42,6 +48,15 @@ pub fn render(transcript: &str) -> String {
     clean(&lines.join("\n"))
 }
 
+fn steered(prompt: &str, outcome: SteerOutcome, reason: Option<&str>) -> Option<String> {
+    let why = reason.unwrap_or_default();
+    match outcome {
+        SteerOutcome::Joined => Some(format!(">> {prompt}")),
+        SteerOutcome::NewTurn => None,
+        SteerOutcome::Failed => Some(format!(">> {prompt} (not delivered: {why})")),
+    }
+}
+
 #[derive(Default)]
 pub struct Preview {
     blocks: Vec<Result<EventKind, String>>,
@@ -53,6 +68,7 @@ impl Preview {
     pub fn wants(kind: &EventKind) -> bool {
         match kind {
             EventKind::Reply { text, .. } => !text.is_empty(),
+            EventKind::Steer { outcome, .. } => *outcome != SteerOutcome::NewTurn,
             EventKind::ToolCall { .. }
             | EventKind::Turn { .. }
             | EventKind::Plan { .. }
@@ -78,7 +94,12 @@ impl Preview {
             }
             EventKind::ToolCall { id, .. } => _ = self.tools.insert(id.clone(), self.blocks.len()),
             EventKind::Reply { text, .. } if text.is_empty() => return false,
+            EventKind::Steer {
+                outcome: SteerOutcome::NewTurn,
+                ..
+            } => return false,
             EventKind::Turn { .. }
+            | EventKind::Steer { .. }
             | EventKind::Reply { .. }
             | EventKind::Plan { .. }
             | EventKind::ApprovalRequest { .. }
@@ -113,6 +134,18 @@ impl Preview {
             match block {
                 Err(line) => put("", "", "", line),
                 Ok(EventKind::Turn { prompt, .. }) => put("1", "› ", "  ", prompt),
+                Ok(EventKind::Steer {
+                    prompt,
+                    outcome,
+                    reason,
+                    ..
+                }) => {
+                    put("1", "» ", "  ", prompt);
+                    if *outcome == SteerOutcome::Failed {
+                        let why = reason.as_deref().unwrap_or_default();
+                        put("33", "  ", "  ", &format!("not delivered: {why}"));
+                    }
+                }
                 Ok(EventKind::Reply { text, .. }) => markdown(text, &mut put),
                 Ok(EventKind::ToolCall {
                     title,
@@ -291,13 +324,16 @@ mod tests {
             json!({"event": "text", "text": "Look"}),
             json!({"event": "tool_call", "id": "a", "title": "Edit", "status": "pending"}),
             json!({"event": "tool_call", "id": "b", "title": "Run", "status": "pending"}),
+            json!({"event": "steer", "prompt": "and test", "outcome": "joined"}),
+            json!({"event": "steer", "prompt": "lost", "outcome": "failed", "reason": "busy"}),
+            json!({"event": "steer", "prompt": "later", "outcome": "new_turn"}),
             json!({"event": "tool_call", "id": "a", "title": "Edit", "status": "completed"}),
             json!({"event": "reply", "text": "Done\u{1b}[2J", "stop_reason": "end_turn"}),
         ];
         let jsonl: Vec<String> = lines.iter().map(Value::to_string).collect();
         assert_eq!(
             render(&jsonl.join("\n")),
-            "> fix it\n[tool] Edit (completed)\n[tool] Run (pending)\nDone?[2J"
+            "> fix it\n[tool] Edit (completed)\n[tool] Run (pending)\n>> and test\n>> lost (not delivered: busy)\nDone?[2J"
         );
     }
 }

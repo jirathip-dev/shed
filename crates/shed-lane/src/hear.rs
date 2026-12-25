@@ -12,6 +12,9 @@ impl Lane {
         heard: Heard,
         driver: &mut impl Driver,
     ) -> Result<(), String> {
+        let Some(heard) = self.steers.hold(heard) else {
+            return Ok(());
+        };
         self.clock(false);
         if matches!(
             heard,
@@ -88,6 +91,7 @@ impl Lane {
                     None => self.turn_end(stop, tokens, meta.as_ref()),
                 }
             }
+            Heard::Steered(n, answer) => return self.steered((n, answer), driver).await,
             Heard::Skipped(why) => {
                 return self.say(clean(&format!("shed: skipped a session/update: {why}")));
             }
@@ -248,7 +252,7 @@ impl Lane {
         typing: bool,
         resumed: bool,
     ) -> Option<tokio::time::Instant> {
-        let mut at = self.cancel_by;
+        let mut at = self.cancel_by.into_iter().chain(self.steers.by).min();
         let mut soon = |t: tokio::time::Instant| at = Some(at.map_or(t, |cur| cur.min(t)));
         if self.ended.is_some() && self.pid.is_some() {
             soon(polled + std::time::Duration::from_secs(5));

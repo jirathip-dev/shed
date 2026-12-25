@@ -23,6 +23,7 @@ A prompt's first word picks what it does; any other prompt gets the reply `you s
 | `by MODEL`, `by MODEL subagent`, `by MODEL child` | A reply whose `_meta` names the model that wrote it, as the agent's, a subagent's or a child session's. |
 | `commands` | The slash commands `/plan` twice, then `/plan` and `/review`. |
 | `effort`, `effort ID` | Replies with the effort it runs at, after switching itself to `ID` with a `config_option_update`. |
+| `join` | One chunk, then waits for a message to join the turn: `fail` is not delivered, `refuse` gets an error, `late` ends the turn and is told no turn runs, `blocks` replies as that prompt does, and any other joins and is the rest of the reply. |
 | `mcp` | Starts each stdio MCP server of the session, lists its tools and calls `read` and `drop`. |
 | `mode ID` | Switches itself to a mode. |
 | `pair` | Two tool calls, each with a permission request, both in flight. |
@@ -43,4 +44,5 @@ A prompt's first word picks what it does; any other prompt gets the reply `you s
 - `--prompt-caps image,audio,embeddedContext`, `--modes` and `--effort-option` advertise those.
   `--effort-from ID` also offers an effort option, with `default`, `low`, `medium` and `high`, that every start of it reads as `ID`.
   Like the real adapters it does not read an `--effort` in its arguments.
+- `--steer` advertises `_session/steering`.
 - `--meta FILE` is the `_meta` a session must get. `--v2` answers with protocol version 2.

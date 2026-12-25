@@ -88,6 +88,7 @@ impl Lane {
                 }
                 self.asks.clear();
             }
+            Input::Steer { text, id } => self.steer(text, id, driver),
             Input::Attach(files) => self.attached = files,
             Input::Name(name) => return self.send(Out::Name(name)),
             Input::Account(to) => self.moving(to),
@@ -114,6 +115,7 @@ impl Lane {
             && self.open.is_empty()
         {
             self.cancel_by = None;
+            self.steers.drop_held();
             (self.turns, self.auth_checked) = (0, 0);
             let text = std::mem::take(&mut self.reply);
             self.emit(EventKind::Reply {
@@ -125,6 +127,7 @@ impl Lane {
 
     fn finish_cancel(&mut self) {
         self.cancel_by = None;
+        self.steers.drop_held();
         self.restart = true;
         self.auth_checked = 0;
         self.asks.clear();

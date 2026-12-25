@@ -1,5 +1,6 @@
 use super::output::exit_code;
 use super::{Acp, AcpResult, Asked};
+use crate::steer::Steered;
 use crate::{Ask, Failed, Heard, Tool};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
@@ -9,11 +10,12 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
     SessionConfigKind as Kind, SessionConfigOption, SessionConfigOptionCategory as Category,
     SessionConfigSelect, SessionConfigSelectOption, SessionConfigSelectOptions as Choices,
-    SessionMode, SessionModeState, SessionNotification, SessionUpdate, Usage as PromptUsage,
+    SessionId, SessionMode, SessionModeState, SessionNotification, SessionUpdate,
+    Usage as PromptUsage,
 };
-use agent_client_protocol::{Agent, Error, JsonRpcMessage as _};
+use agent_client_protocol::{Agent, Error, JsonRpcMessage as _, UntypedMessage};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use shed_proto::{ApprovalOption, ModelUsed, Tokens};
 
 pub(super) fn select<'o>(
@@ -68,6 +70,7 @@ pub(super) enum FromAgent {
     Prompt(u64, AcpResult<PromptResponse>),
     Config(Category, AcpResult<Vec<SessionConfigOption>>),
     Mode(AcpResult<String>),
+    Steered(u64, AcpResult<Value>),
 }
 
 pub(super) fn modes(state: &SessionModeState) -> Heard {
@@ -113,10 +116,12 @@ pub(super) fn wire<T: Serialize>(value: &T) -> String {
 pub(super) async fn handshake(
     cx: &ConnectionTo<Agent>,
     auth: Option<&(String, Option<Meta>)>,
-) -> AcpResult<AgentCapabilities> {
+) -> AcpResult<(AgentCapabilities, Option<bool>)> {
     let init = InitializeRequest::new(ProtocolVersion::V1)
         .client_info(Implementation::new("shed", shed_proto::VERSION));
-    let caps = cx.send_request(init).block_task().await?.agent_capabilities;
+    let agent = cx.send_request(init).block_task().await?;
+    let steering = agent.meta.as_ref().and_then(|m| m.get("steering"));
+    let steer = steering.and_then(|s| s.get("supported")?.as_bool());
     if let Some((method_id, meta)) = auth {
         let mut req = AuthenticateRequest::new(method_id.clone());
         if let Some(meta) = meta {
@@ -124,7 +129,36 @@ pub(super) async fn handshake(
         }
         cx.send_request(req).block_task().await?;
     }
-    Ok(caps)
+    Ok((agent.agent_capabilities, steer))
+}
+
+pub(super) fn steering(id: &SessionId, prompt: &[ContentBlock]) -> AcpResult<UntypedMessage> {
+    let params = json!({"sessionId": id, "prompt": prompt,
+        "_meta": {"steering": {"idleBehavior": "promptRequired"}}});
+    UntypedMessage::new("_session/steering", params)
+}
+
+fn steered(answer: AcpResult<Value>) -> Steered {
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(e) => {
+            let Failed { why, said, .. } = failed(&e, e.message.clone());
+            let said = Some(said).filter(|s| !s.is_empty() && !why.contains(s.as_str()));
+            return Steered::Failed(said.map_or(why.clone(), |s| format!("{why}: {s}")));
+        }
+    };
+    match answer.get("outcome").and_then(Value::as_str) {
+        Some("injected") => Steered::Joined,
+        Some("promptRequired") => Steered::Idle,
+        Some("startedNewTurn") => Steered::Failed(
+            "the agent started a turn of its own with it, which shed did not ask for and does not follow"
+                .to_owned(),
+        ),
+        Some("failed") => Steered::Failed("the agent did not take the message".to_owned()),
+        _ => Steered::Failed(format!(
+            "the agent gave an answer shed does not know: {answer}"
+        )),
+    }
 }
 
 pub(super) fn answer(asked: Asked, id: Option<&str>) -> Result<(), String> {
@@ -175,6 +209,7 @@ impl Acp {
                 self.models(&options)
             }
             FromAgent::Config(_, Err(e)) => Heard::Note(format!("shed: config: {e}")),
+            FromAgent::Steered(n, answer) => Heard::Steered(n, steered(answer)),
             FromAgent::Mode(Ok(mode)) => Heard::Mode(mode),
             FromAgent::Mode(Err(e)) => Heard::Note(format!("shed: set_mode: {e}")),
         })
@@ -299,7 +334,23 @@ impl Acp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+
+    #[test]
+    fn only_a_message_handed_back_or_joined_is_not_failed() {
+        let said = |outcome: &str| steered(Ok(json!({"outcome": outcome})));
+        assert_eq!(said("injected"), Steered::Joined);
+        assert_eq!(said("promptRequired"), Steered::Idle);
+        for (outcome, why) in [
+            ("startedNewTurn", "a turn of its own"),
+            ("failed", "did not take"),
+            ("brandNew", "does not know: {\"outcome\":\"brandNew\"}"),
+        ] {
+            let Steered::Failed(told) = said(outcome) else {
+                panic!("{outcome} is failed");
+            };
+            assert!(told.contains(why), "{told}");
+        }
+    }
 
     #[test]
     fn a_text_chunk_skips_the_sdk_parse_and_matches_it() {

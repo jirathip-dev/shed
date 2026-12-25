@@ -13,6 +13,7 @@ mod output;
 mod providers;
 mod setting;
 mod stats;
+mod steer;
 mod tools;
 mod writer;
 
@@ -85,6 +86,7 @@ pub(crate) struct Lane {
     auto: Option<(String, PathBuf)>,
     switch: Option<Switch>,
     attached: Vec<PathBuf>,
+    steers: steer::Steers,
 }
 
 impl Lane {
@@ -131,6 +133,7 @@ impl Lane {
             auto: None,
             switch: None,
             attached: Vec::new(),
+            steers: steer::Steers::default(),
         }
     }
 
@@ -201,6 +204,8 @@ impl Lane {
     fn fail(&mut self, failed: Failed, driver: &mut impl Driver) -> Result<(), String> {
         self.cancel_by = None;
         self.turns = 0;
+        self.steers.drop_held();
+        self.undelivered("the turn failed before the agent said whether it took the message");
         let cancelled = self.input(Input::Cancel, driver);
         driver.forget();
         if let Some((_, resets)) = self.rules.limit_hit(&failed.why) {
@@ -226,21 +231,7 @@ impl Lane {
         cancelled
     }
 
-    async fn asleep(&mut self, inputs: &mut UnboundedReceiver<Input>) -> Option<Input> {
-        if std::mem::take(&mut self.restart) {
-            if !self.resumable && self.ended.as_deref() == Some("cancelled") {
-                return None;
-            }
-            let after = self.sleep_after.unwrap_or(Duration::MAX);
-            if let Ok(input) = shed_core::clock::timeout(after, input::next_wake(inputs)).await {
-                return input;
-            }
-        }
-        self.state("hibernated", None);
-        input::next_wake(inputs).await
-    }
-
-    pub(crate) async fn drive<D: Driver>(
+    async fn converse<D: Driver>(
         &mut self,
         driver: &mut D,
         inputs: &mut UnboundedReceiver<Input>,
@@ -290,6 +281,8 @@ impl Lane {
         tokio::pin!(gone, timer);
         loop {
             self.check_cancel();
+            self.overdue(driver).await?;
+            self.start_later(driver)?;
             if (self.restart || self.switch.is_some()) && self.turns == 0 {
                 return Ok(true);
             }

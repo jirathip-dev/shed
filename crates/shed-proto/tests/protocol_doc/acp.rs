@@ -173,6 +173,12 @@ pub(crate) fn events() -> Vec<Event> {
                 decision: Some("allow".into()),
                 reason: Some("an edit inside the worktree".into()),
             },
+            EventKind::Steer {
+                prompt: "Keep the old name".into(),
+                id: Some("m-7".into()),
+                outcome: shed_proto::SteerOutcome::Joined,
+                reason: None,
+            },
             EventKind::Reply {
                 text: "Fixed; all 12 tests pass.".into(),
                 stop_reason: "end_turn".into(),

@@ -23,6 +23,7 @@ pub(super) fn run(agent: &mut Agent, text: &str) -> Go<Value> {
         "commands" => commands,
         "effort" => effort,
         "env" => env,
+        "join" => join,
         "mcp" => mcp,
         "mode" => mode,
         "pair" => pair,
@@ -257,6 +258,39 @@ fn talk(server: &Value) -> String {
         "{name}: tools {}; read {read}; drop {drop}",
         tools.join(",")
     )
+}
+
+fn join(agent: &mut Agent, _: &str) -> Go<Value> {
+    agent.say("thinking; ")?;
+    loop {
+        let msg = agent.read()?;
+        match msg["method"].as_str().unwrap_or_default() {
+            "session/cancel" => return Ok("cancelled".into()),
+            "_session/steering" => {}
+            method => agent.check(false, || format!("join: {method}"))?,
+        }
+        let (id, text) = (&msg["id"], agent.steered(&msg["params"])?);
+        match text.as_str() {
+            "fail" => agent.answer(id, &json!({"outcome": "failed"}))?,
+            "refuse" => {
+                let error = json!({"code": -32603, "message": "Internal error",
+                    "data": {"details": "the session has ended"}});
+                agent.send(json!({"id": id, "error": error}))?;
+            }
+            "late" => {
+                agent.late = Some(id.clone());
+                return Ok("end_turn".into());
+            }
+            _ => {
+                agent.answer(id, &json!({"outcome": "injected"}))?;
+                if text == "blocks" {
+                    return blocks(agent, &text);
+                }
+                agent.say(&format!("joined: {text}"))?;
+                return Ok("end_turn".into());
+            }
+        }
+    }
 }
 
 fn mcp(agent: &mut Agent, _: &str) -> Go<Value> {

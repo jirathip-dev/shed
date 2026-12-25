@@ -23,6 +23,11 @@ All notable changes to this project are documented here. The format follows
   the server's event log in memory has it for a client that reconnects with `since`, a transcript never does. A provider
   record's `[command_output]` table says how an agent gives it. A failed Claude command on ACP now has its `exit_code`
   too, and Codex's pieces of a running command's output are no longer empty `tool_call` events (#942).
+- `shed send --steer` puts a message into the turn an ACP agent is running, so Codex, like Claude, reads it while it
+  works; without the flag, `send` is as before. A client sets `steer` on `send` and gets a `steer` event that says what
+  became of the message: `joined` the turn, `new_turn` when none could take it, or `failed` with the reason. shed never
+  sends it twice. A session's `capabilities.steer` is now `true` for each agent that announces it (`_session/steering`);
+  for any other the send is refused. Update the server with the client (#944).
 
 ### Fixed
 

@@ -65,6 +65,13 @@ impl Acp {
         Ok(())
     }
 
+    fn blocks(&self, text: &str, files: &[PathBuf]) -> Vec<ContentBlock> {
+        let files = files.iter().map(|f| attachment(f, &self.can));
+        std::iter::once(ContentBlock::Text(TextContent::new(text)))
+            .chain(files)
+            .collect()
+    }
+
     fn discard_history(&mut self) {
         while let Ok(m) = self.from.try_recv() {
             let effort = self.launch.session_effort.clone();
@@ -193,7 +200,7 @@ impl Driver for Acp {
                 failed(&e, format!("agent refused: {e}"))
             }
         };
-        let agent = handshake(&cx, self.launch.auth.as_ref())
+        let (agent, steer) = handshake(&cx, self.launch.auth.as_ref())
             .await
             .map_err(refused)?;
         self.can = agent.prompt_capabilities.clone();
@@ -271,6 +278,7 @@ impl Driver for Acp {
             resume: Some(agent.load_session),
             fork: Some(fork),
             close: Some(agent.session_capabilities.close.is_some()),
+            steer,
             mode: Some(modes.is_some()),
             model: Some(self.launch.model.is_some()),
             effort: self.launch.effort.is_some().then_some(true),
@@ -307,8 +315,7 @@ impl Driver for Acp {
     }
 
     fn prompt(&mut self, text: &str, files: &[PathBuf]) -> Result<(), String> {
-        let mut blocks = vec![ContentBlock::Text(TextContent::new(text))];
-        blocks.extend(files.iter().map(|f| attachment(f, &self.can)));
+        let blocks = self.blocks(text, files);
         let (n, back) = (self.next, self.back.clone());
         self.next += 1;
         self.cx
@@ -321,6 +328,18 @@ impl Driver for Acp {
         self.prompts.insert(n);
         self.notes.push_back(Heard::Prompted);
         Ok(())
+    }
+
+    fn steer(&mut self, n: u64, text: &str, files: &[PathBuf]) -> Result<(), String> {
+        let message = wire::steering(&self.id, &self.blocks(text, files));
+        let back = self.back.clone();
+        self.cx
+            .send_request(message.map_err(|e| e.to_string())?)
+            .on_receiving_result(async move |r| {
+                back.send(FromAgent::Steered(n, r)).ok();
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
     }
 
     fn cancel(&mut self) -> Result<Stop, String> {

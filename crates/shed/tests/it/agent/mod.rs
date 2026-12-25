@@ -28,6 +28,7 @@ struct Agent {
     blocks: Vec<Value>,
     servers: Vec<Value>,
     kept: Vec<Value>,
+    late: Option<Value>,
 }
 
 /// Runs it, as a [`shed_host::runner::Stand`].
@@ -53,6 +54,7 @@ pub fn stand(run: Run) -> i32 {
         blocks: Vec::new(),
         servers: Vec::new(),
         kept: Vec::new(),
+        late: None,
     };
     loop {
         if let Err(Exit(code)) = agent.turn() {
@@ -262,6 +264,10 @@ impl Agent {
             "session/prompt" => {
                 self.check(ours, || "session/prompt: sessionId".to_owned())?;
                 self.prompt(id, params)
+            }
+            "_session/steering" => {
+                self.steered(params)?;
+                self.answer(id, &json!({"outcome": "promptRequired"}))
             }
             "session/cancel" => Ok(()),
             _ => self.check(false, || format!("unexpected message: {msg}")),

@@ -10,7 +10,7 @@ use shed_client::proto::flow::Life;
 use shed_client::proto::{
     CheckParams, CheckReply, ErrorCode, Event, EventKind, EventsParams, ExecParams, ExecResult,
     FileParams, Hello, LsParams, Method, Reported, RpcError, RunParams, ScreenUpdate, SendParams,
-    TerminalInfo, WaitOutcome, WaitParams, WaitResult,
+    SteerOutcome, TerminalInfo, WaitOutcome, WaitParams, WaitResult,
 };
 use shed_client::{Calls as _, Error, Shed, Streamed};
 
@@ -274,6 +274,23 @@ fn a_cued_agent_replies_to_each_prompt_in_turn_repeating_its_last() {
         );
     }
     assert_eq!(shed.get("t1").unwrap().reported.unwrap().state, "done");
+    let steered = SendParams {
+        name: "t1".into(),
+        text: "join".into(),
+        steer: true,
+        id: Some("m1".into()),
+        ..SendParams::default()
+    };
+    shed.send(&steered).unwrap();
+    next(&mut stream);
+    let steer = EventKind::Steer {
+        prompt: "join".into(),
+        id: Some("m1".into()),
+        outcome: SteerOutcome::NewTurn,
+        reason: None,
+    };
+    assert_eq!(next(&mut stream).kind, steer);
+    assert!(matches!(next(&mut stream).kind, EventKind::Turn { prompt, .. } if prompt == "join"));
 }
 
 #[test]

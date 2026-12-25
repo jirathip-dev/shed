@@ -17,6 +17,7 @@ mod replay;
 mod restart;
 mod resume;
 mod set;
+mod steer;
 mod tools;
 mod turn;
 mod usage;
