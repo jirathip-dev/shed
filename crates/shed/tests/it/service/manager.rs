@@ -72,7 +72,7 @@ fn doctor_that_could_not_ask_the_manager_never_says_to_stop_the_server() {
 
 #[test]
 fn a_test_build_told_of_no_fake_manager_fails_and_writes_no_job() {
-    let (home, decoy) = (temp_dir("no-tools"), decoy("no-tools-host-tools"));
+    let (home, decoy) = (temp_dir("nt"), decoy("no-tools-host-tools"));
     for tools in [None, Some(""), Some("fake-bin")] {
         for args in [
             &["install"][..],

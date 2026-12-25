@@ -1,4 +1,4 @@
-about = "every workspace test on the MSRV, crate by crate within its test_secs (scripts/budget.py), in a fresh temp dir no test may leave a shed-* folder in (scripts/temp-left.sh); each fixture proves its check bites; the property tests run on a fixed seed"
+about = "every workspace test on the MSRV, crate by crate within its test_secs (scripts/budget.py), in a fresh temp dir, on macOS with a path as long as a CI runner's own so a socket path too long there fails here (#914), that no test may leave a shed-* folder in (scripts/temp-left.sh); each fixture proves its check bites; the property tests run on a fixed seed"
 fix = "fix the failing or slow test the log names; make each test remove its temp folders"
 budget_secs = 600
 setup = ["rust"]
@@ -8,8 +8,10 @@ set -eu
 dir=$(mktemp -d /tmp/shed-test.XXXXXX)
 trap 'rm -rf "${dir:?}"' EXIT
 if [ "${GATEKEEPER_HOST:-}" = ci ]; then mkdir -p "${TMPDIR:-/tmp}/shed-acp-warm-1"; fi
-PROPTEST_RNG_SEED=0 TMPDIR="$dir" scripts/budget.py
+tmp="$dir"
+if [ "$(uname)" = Darwin ]; then tmp="$dir/as-long-as-a-ci-runner-tmp"; mkdir "$tmp"; fi
+PROPTEST_RNG_SEED=0 TMPDIR="$tmp" scripts/budget.py
 if scripts/budget.py ci/fixtures/budget; then echo "the budget fixture passed: the time budget does not bite"; exit 1; fi
-scripts/temp-left.sh "$dir/"
+scripts/temp-left.sh "$tmp/"
 ! scripts/temp-left.sh ci/fixtures/temp-left
 """
