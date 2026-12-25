@@ -178,7 +178,7 @@ pub trait Calls {
     fn wait_output(&self, name: &str, pattern: &str, secs: f64) -> Result<WaitResult, Error>;
     // acp.rs
     fn ready(&self, name: &str, secs: f64) -> Result<AcpSession, Error>;
-    fn prompt(&self, name: &str, text: &str) -> Result<(), Error>;   // `working`, then the framed input
+    fn prompt(&self, name: &str, text: &str) -> Result<(), Error>;   // the framed input; the server reports `working`
     fn approve(&self, name: &str, option: &str, request: Option<&str>) -> Result<(), Error>;
     fn cancel(&self, name: &str) -> Result<(), Error>;
     fn model(&self, name: &str, model: &str) -> Result<(), Error>;

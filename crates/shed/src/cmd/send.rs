@@ -30,7 +30,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     };
     let client = cx.server.connect(None)?;
     if client.get(&params.name)?.acp.is_some() {
-        client.prompt(&params.name, &params.text)?;
+        client.prompt_within(&params.name, &params.text, params.draft_wait)?;
     } else {
         client.send(&params)?;
     }

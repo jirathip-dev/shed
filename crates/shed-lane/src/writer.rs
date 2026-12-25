@@ -393,8 +393,9 @@ pub(super) async fn read_input(
                     Some(Input::Cancel)
                 }
                 b'\r' | b'\n' => {
-                    let text = String::from_utf8_lossy(&line).into_owned();
-                    line.clear();
+                    let starts = |w: &[u8]| matches!(w, [0x1e, b'{' | b'"']);
+                    let frame = line.windows(2).rposition(starts).unwrap_or(0);
+                    let text = String::from_utf8_lossy(&line.split_off(frame)).into_owned();
                     match text.strip_prefix('\x1e') {
                         Some(json) => serde_json::from_str(json).ok(),
                         None if text.trim().is_empty() => None,
@@ -468,6 +469,20 @@ mod tests {
         writer.open("two", false, &mut Vec::new());
         let two = sessions::read(&state, "two").unwrap();
         assert_eq!((&two.labels, two.source.as_deref()), on);
+    }
+
+    #[tokio::test]
+    async fn bug_927_only_a_frame_is_split_from_the_line_typed_before_it() {
+        let (tx, mut rx) = unbounded_channel();
+        let sent = shed_proto::frame(&Input::Prompt("sent".to_owned()));
+        let typed = format!("abc\x1edef\rhalf{sent} line\ra\x1eb{sent}\r");
+        read_input(Box::new(io::Cursor::new(typed.into_bytes())), tx).await;
+        let mut turns = Vec::new();
+        while let Some(input) = rx.recv().await {
+            turns.push(input);
+        }
+        let want = ["abc\x1edef", "sent", "half line", "sent", "a\x1eb"];
+        assert_eq!(turns, want.map(|t| Input::Prompt(t.to_owned())));
     }
 
     type Task = tokio::task::JoinHandle<Option<String>>;

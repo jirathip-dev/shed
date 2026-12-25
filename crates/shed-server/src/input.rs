@@ -1,11 +1,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use shed_core::Terminal;
 use shed_core::clock::tokio_now;
+use shed_core::{Report, Terminal};
 use shed_proto::{ErrorCode, RpcError};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::time::Instant;
+
+use crate::{Shared, lock};
 
 pub(crate) const DRAFT_WAIT: u64 = 60;
 const ENDS_LINE: [u8; 4] = [b'\r', b'\n', 0x03, 0x15];
@@ -25,6 +27,11 @@ impl Default for Draft {
 }
 
 impl Draft {
+    pub(crate) fn admit(&self, wait: u64) -> Option<OwnedMutexGuard<()>> {
+        let turn = Arc::clone(&self.sends).try_lock_owned().ok()?;
+        (wait == 0 || self.last_key.borrow().is_none()).then_some(turn)
+    }
+
     async fn cleared(&self, wait: Duration) -> bool {
         if wait.is_zero() {
             return true;
@@ -49,13 +56,25 @@ impl Draft {
 pub(crate) enum Input {
     Now(Arc<Terminal>, Vec<u8>),
     Typed(Arc<Terminal>, Vec<u8>, Arc<Draft>),
-    Sent {
-        name: String,
-        term: Arc<Terminal>,
-        bytes: Vec<u8>,
-        draft: Arc<Draft>,
-        wait: u64,
-    },
+}
+
+pub(crate) struct Sent {
+    pub(crate) name: String,
+    pub(crate) term: Arc<Terminal>,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) draft: Arc<Draft>,
+    pub(crate) wait: u64,
+    pub(crate) turn: bool,
+    pub(crate) admitted: Option<OwnedMutexGuard<()>>,
+}
+
+fn working(term: &Terminal) {
+    if term.report().is_none_or(|r| r.state != "working") {
+        term.set_report(Report {
+            state: "working".to_owned(),
+            ..Report::default()
+        });
+    }
 }
 
 async fn write(term: Arc<Terminal>, bytes: Vec<u8>) -> Result<(), RpcError> {
@@ -78,23 +97,33 @@ impl Input {
                 }
                 Ok(())
             }
-            Self::Sent {
-                name,
-                term,
-                bytes,
-                draft,
-                wait,
-            } => {
-                let _turn = draft.sends.lock().await;
-                if !draft.cleared(Duration::from_secs(wait)).await {
-                    let why = format!(
-                        "{name}: a person's unsent line held this send for {wait} s; nothing was written"
-                    );
-                    return Err(RpcError::new(ErrorCode::DraftHeld, why));
-                }
-                write(term, bytes).await
-            }
         }
+    }
+}
+
+impl Sent {
+    async fn admit(&mut self, registry: &Shared) -> Result<(), RpcError> {
+        let turn = Arc::clone(&self.draft.sends).lock_owned().await;
+        if !self.draft.cleared(Duration::from_secs(self.wait)).await {
+            let why = format!(
+                "{}: a person's unsent line held this send for {} s; nothing was written",
+                self.name, self.wait
+            );
+            return Err(RpcError::new(ErrorCode::DraftHeld, why));
+        }
+        lock(registry).admitted(&self.name, &self.term)?;
+        self.admitted = Some(turn);
+        Ok(())
+    }
+
+    pub(crate) async fn write(mut self, registry: &Shared) -> Result<(), RpcError> {
+        if self.admitted.is_none() {
+            self.admit(registry).await?;
+        }
+        if self.turn {
+            working(&self.term);
+        }
+        write(self.term, self.bytes).await
     }
 }
 
@@ -178,5 +207,63 @@ mod tests {
         shows(&term, "ready\nhalf line\nagent\ndraft\nmarker").await;
         assert!(!term.screen().contains("dropped"), "{}", term.screen());
         assert!(!term.screen().contains("late"), "{}", term.screen());
+    }
+
+    #[tokio::test]
+    async fn bug_927_a_held_send_moves_the_flow_only_once_it_is_let_through() {
+        let dir = crate::temp_dir("draft-flow");
+        let reg = Registry::load(&dir.join("state.json"), &dir.join("shed.sock"), Vec::new());
+        let registry = Arc::new(Mutex::new(reg.unwrap()));
+        let run = |id: &str| {
+            let run = json!({"name": "t", "id": id, "replace": true, "cwd": "/", "cmd": ["sleep", "100"]});
+            let mut reg = crate::lock(&registry);
+            reg.run(serde_json::from_value(run).unwrap(), "test")
+                .unwrap();
+            Arc::clone(reg.live("t").unwrap())
+        };
+        let term = run("one");
+        let typed = |text: &str| {
+            let params = json!({"terminal": "t", "text": text});
+            call(&registry, Method::Input, params)
+        };
+        let send = || {
+            let params = serde_json::from_value(json!({"name": "t", "text": "go"})).unwrap();
+            crate::lock(&registry).send(params)
+        };
+        let row = || {
+            let mut reg = crate::lock(&registry);
+            reg.refresh().unwrap();
+            reg.get("t").unwrap().flow.row
+        };
+        typed("half").await.unwrap();
+        term.set_report(Report {
+            state: "done".to_owned(),
+            ..Report::default()
+        });
+        assert_eq!(row(), "T16");
+        let held = send().unwrap();
+        assert_eq!((held.admitted.is_none(), row().as_str()), (true, "T16"));
+        typed("\u{15}").await.unwrap();
+        held.write(&registry).await.unwrap();
+        assert_eq!(row(), "T19");
+
+        for id in ["one", "two"] {
+            let term = Arc::clone(crate::lock(&registry).live("t").unwrap());
+            typed("half").await.unwrap();
+            let held = send().unwrap();
+            assert!(held.admitted.is_none());
+            term.kill(crate::registry::GRACE).unwrap();
+            crate::lock(&registry).refresh().unwrap();
+            if id == "one" {
+                run("two");
+            }
+            let before = row();
+            held.draft.last_key.send_replace(None);
+            let ended = held.write(&registry).await.unwrap_err();
+            assert_eq!(ended.code, ErrorCode::NoSuchTerminal.code(), "{ended}");
+            assert_eq!(row(), before);
+        }
+        let ended = send().err().unwrap();
+        assert_eq!(ended.code, ErrorCode::NoSuchTerminal.code());
     }
 }

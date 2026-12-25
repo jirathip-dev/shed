@@ -1,11 +1,15 @@
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use shed_client::{Calls as _, Conn};
 use shed_host::Paths;
 use shed_host::proto::{Input, Method, SendParams, Upload, UploadParams, frame};
 
-use super::{events_until, is_state, ok, reported, shed, start_fake};
+use super::{
+    asleep, events_until, first_turn, is_state, ok, reported, shed, sleepy_server, start_fake,
+    start_with_history, until,
+};
 use crate::agent::FAKE;
 use crate::common::{Server, temp_dir};
 
@@ -551,6 +555,88 @@ fn raw_send_waits_for_a_persons_unsent_line_on_an_acp_lane() {
         .map(|t| &t["prompt"])
         .collect();
     assert_eq!(turns, [&json!("unsent draft line"), &json!("next\nline")]);
+}
+
+#[test]
+fn bug_927_shed_send_honours_draft_wait_on_an_acp_lane() {
+    let dir = temp_dir("acp-send-draft-wait");
+    let _server = Server::start(&dir);
+    start_ready(&dir);
+    ok(&dir, &["send", "s", "first"]);
+    ok(&dir, &["wait", "s", "--until", "done", "--timeout", "60"]);
+    let before = reported(&dir, "s");
+    type_in(&dir, "s", "unsent draft");
+    let held = shed(&dir, &["send", "--draft-wait", "1", "s", "held"]);
+    let why = String::from_utf8_lossy(&held.stderr).into_owned();
+    assert!(!held.status.success(), "{held:?}");
+    assert!(why.contains("held this send for 1 s"), "{why}");
+    assert_eq!(before["state"], "done", "{before}");
+    assert_eq!(reported(&dir, "s"), before);
+    ok(&dir, &["send", "--draft-wait", "0", "s", "at once"]);
+    wait_replies(&dir, "s", 2);
+    type_in(&dir, "s", " line\r");
+    let events = wait_replies(&dir, "s", 3);
+    let turns: Vec<&Value> = of_kind(&events, "turn")
+        .into_iter()
+        .map(|t| &t["prompt"])
+        .collect();
+    let want = ["first", "at once", "unsent draft line"];
+    assert_eq!(turns, want.map(|t| json!(t)).iter().collect::<Vec<_>>());
+}
+
+fn shows(dir: &Path, name: &str) -> [Value; 2] {
+    let info: Value = serde_json::from_str(&ok(dir, &["get", name])).expect("JSON");
+    [info["reported"].clone(), info["flow"].clone()]
+}
+
+fn refused_over_a_draft(dir: &Path, name: &str) {
+    let held = shed(dir, &["send", "--draft-wait", "1", name, "held"]);
+    let why = String::from_utf8_lossy(&held.stderr).into_owned();
+    assert!(!held.status.success(), "{held:?}");
+    assert!(why.contains("held this send for 1 s"), "{why}");
+}
+
+fn draft_left_after_a_turn(dir: &Path, name: &str) {
+    ok(dir, &["send", name, "slow"]);
+    until(dir, name, "working");
+    type_in(dir, name, "unsent draft");
+    ok(dir, &["keys", name, "esc"]);
+    until(dir, name, "done");
+}
+
+#[test]
+fn bug_927_a_refused_send_leaves_a_done_lanes_flow_as_it_was() {
+    let dir = temp_dir("acp-send-held-done");
+    let _server = Server::start(&dir);
+    start_ready(&dir);
+    draft_left_after_a_turn(&dir, "s");
+    let before = shows(&dir, "s");
+    assert_eq!(before[1]["state"], "done", "{before:?}");
+    refused_over_a_draft(&dir, "s");
+    assert_eq!(shows(&dir, "s"), before);
+    ok(&dir, &["send", "--draft-wait", "0", "s", "at once"]);
+    wait_replies(&dir, "s", 2);
+}
+
+#[test]
+fn bug_927_a_refused_send_leaves_a_sleeping_lane_asleep_and_never_stuck() {
+    let dir = temp_dir("acp-send-held-asleep");
+    let server = sleepy_server(&dir);
+    let clock = server.1.clone();
+    start_with_history(&dir, "h", &dir.join("h.jsonl"), &[]);
+    first_turn(&dir, "h");
+    draft_left_after_a_turn(&dir, "h");
+    asleep(&clock, &dir, "h");
+    let before = shows(&dir, "h");
+    assert_eq!(before[1]["state"], "asleep", "{before:?}");
+    refused_over_a_draft(&dir, "h");
+    assert_eq!(shows(&dir, "h"), before);
+    clock.advance(Duration::from_secs(200));
+    assert_eq!(shows(&dir, "h"), before);
+    ok(&dir, &["send", "--draft-wait", "0", "h", "wake"]);
+    let events = wait_replies(&dir, "h", 3);
+    assert!(of_kind(&events, "stuck").is_empty(), "{events:?}");
+    until(&dir, "h", "done");
 }
 
 #[test]

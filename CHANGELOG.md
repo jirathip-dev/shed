@@ -16,6 +16,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `shed send --draft-wait` now works on an ACP lane as on a PTY terminal: it sets how long a person's unsent line may
+  hold the send, and `0` sends at once. It was ignored there, so the send always waited the default 60 s. A prompt sent
+  over an unsent line is now a turn of its own, and the line stays as the person left it. A send that is refused leaves
+  the lane's `reported` and `flow` as they were, so a sleeping lane is not called stuck: the server moves both only as
+  it writes the prompt. Update the server with the client: a 0.4.0 server does not report `working` itself, so
+  `shed wait --until done` right after a send to one can, rarely, match the turn before (#927).
 - An account marked signed out is checked again by itself, for every provider and with no session on it, so a working
   login comes back into use: a minute after a session's login error, backing off to half an hour, and every half hour
   when the status command says signed out. Where the record has a usage probe, only a usage reading ends a session's

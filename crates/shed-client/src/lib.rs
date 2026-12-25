@@ -86,11 +86,17 @@ macro_rules! calls {
 
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
 
-fn to_bridge<C: Calls + ?Sized>(calls: &C, name: &str, input: &Input) -> Result<(), Error> {
+fn to_bridge<C: Calls + ?Sized>(
+    calls: &C,
+    name: &str,
+    input: &Input,
+    draft_wait: Option<u64>,
+) -> Result<(), Error> {
     let (name, text) = (name.to_owned(), frame(input));
     calls.send(&SendParams {
         name,
         text,
+        draft_wait,
         ..SendParams::default()
     })
 }

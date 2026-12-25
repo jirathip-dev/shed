@@ -302,23 +302,26 @@ fn the_pool_keeps_at_most_four_idle_connections() {
 }
 
 #[test]
-fn a_prompt_reports_working_then_sends_the_framed_text() {
-    let lane = json!({"name": "lane", "labels": {}, "cwd": "/", "cmd": [], "keep": false,
-        "flow": {"state": "running", "since": 0, "row": "T4"}, "exit": null, "pid": 7});
-    let fake = fake("prompt", move |method, params, _| match method {
-        "state" => json!({"result": lane}),
-        _ => hello_or(method, params, &json!({})),
+fn a_prompt_is_one_send_of_the_framed_text() {
+    let fake = fake("prompt", |method, params, _| {
+        hello_or(method, params, &json!({}))
     });
     Shed::at(&fake.socket)
         .prompt("lane", "hi")
+        .expect("prompted");
+    Shed::at(&fake.socket)
+        .prompt_within("lane", "hi", Some(0))
         .expect("prompted");
     let seen = fake.seen.lock().unwrap().clone();
     let text = "\u{1e}{\"prompt\":\"hi\"}\n";
     assert_eq!(
         seen,
         [
-            ("state".into(), json!({"name": "lane", "state": "working"})),
             ("send".into(), json!({"name": "lane", "text": text})),
+            (
+                "send".into(),
+                json!({"name": "lane", "text": text, "draft_wait": 0})
+            ),
         ]
     );
 }

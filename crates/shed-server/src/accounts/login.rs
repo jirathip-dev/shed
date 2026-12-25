@@ -168,7 +168,7 @@ pub(crate) async fn answer(cx: &Call<'_>, p: AccountAnswer) -> Result<(), RpcErr
                 ..SendParams::default()
             };
             let input = cx.reg()?.send(send)?;
-            input.write().await
+            input.write(cx.registry).await
         }
         LoginAnswer::Callback => callback(text).await,
         LoginAnswer::None => {

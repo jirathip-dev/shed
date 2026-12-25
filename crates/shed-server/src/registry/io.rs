@@ -1,6 +1,6 @@
 use super::read::{last_lines, read_screen};
 use super::{Registry, account::still_refused, internal, load::history, run::size};
-use crate::input::{DRAFT_WAIT, Input};
+use crate::input::Input;
 use crate::lane::sessions;
 use shed_core::{Child, Report, STATES, Size, Terminal};
 use shed_host::older;
@@ -48,15 +48,6 @@ pub(super) fn to_children(children: Vec<ChildProc>) -> Vec<Child> {
 pub(super) fn told(term: &Terminal) -> (Option<Reported>, Vec<Reported>) {
     let records = term.records().into_iter().map(to_reported).collect();
     (term.report().map(to_reported), records)
-}
-
-fn acp_frames(text: String) -> Result<String, RpcError> {
-    if !text.starts_with('\x1e') {
-        return Ok(shed_proto::frame(&shed_proto::Input::Prompt(text)));
-    }
-    let inputs = shed_proto::unframe(&text)
-        .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, "text is not whole frames"))?;
-    Ok(inputs.iter().map(shed_proto::frame).collect())
 }
 
 impl Registry {
@@ -114,7 +105,7 @@ impl Registry {
         Ok(read)
     }
 
-    fn with_attachments(&self, p: &mut SendParams) -> Result<(), RpcError> {
+    pub(super) fn with_attachments(&self, p: &mut SendParams) -> Result<(), RpcError> {
         let files = (p.attachments.iter())
             .map(|handle| crate::uploads::file(&self.path, &p.name, handle))
             .collect::<Result<Vec<_>, _>>()?;
@@ -134,30 +125,6 @@ impl Registry {
             .collect();
         p.text = words.join(" ");
         Ok(())
-    }
-
-    pub(crate) fn send(&mut self, mut p: SendParams) -> Result<Input, RpcError> {
-        let term = self.input(&p.name)?;
-        let acp = self.entry(&p.name)?.info.acp.is_some();
-        if acp {
-            p.text = acp_frames(std::mem::take(&mut p.text))?;
-        }
-        self.with_attachments(&mut p)?;
-        let entry = self.entry(&p.name)?;
-        let mut bytes = p.text.into_bytes();
-        if !acp && !p.no_paste && term.bracketed_paste() {
-            bytes = [b"\x1b[200~".as_slice(), &bytes, b"\x1b[201~"].concat();
-        }
-        if !acp && !p.no_enter {
-            bytes.push(b'\r');
-        }
-        Ok(Input::Sent {
-            name: p.name,
-            term,
-            bytes,
-            draft: Arc::clone(&entry.draft),
-            wait: p.draft_wait.unwrap_or(DRAFT_WAIT),
-        })
     }
 
     pub(crate) fn typed(&mut self, mut p: SendParams) -> Result<Input, RpcError> {

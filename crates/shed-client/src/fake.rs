@@ -484,6 +484,14 @@ impl World {
         let Ok(Input::Prompt(prompt)) = serde_json::from_str(framed.trim_end()) else {
             return Ok(());
         };
+        let working = "working".to_owned();
+        self.report(
+            name,
+            Reported {
+                state: working,
+                ..Reported::default()
+            },
+        )?;
         let Some(cue) = self.cues.get_mut(name) else {
             return Ok(());
         };
