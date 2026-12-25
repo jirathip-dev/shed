@@ -1,5 +1,4 @@
 use super::{Change, Registry};
-use shed_core::Report;
 use shed_proto::TerminalInfo;
 use std::sync::Arc;
 
@@ -27,11 +26,7 @@ impl Registry {
             let (term, notes) = (Arc::clone(term), entry.notes.clone());
             self.log.append(entry, Change::Told);
             let text = if entry.info.acp.is_some() {
-                let state = "working".to_owned();
-                term.set_report(Report {
-                    state,
-                    ..Report::default()
-                });
+                crate::input::working(&term, crate::input::Turn::New);
                 shed_proto::frame(&shed_proto::Input::Prompt(notes.join("\n")))
             } else {
                 notes.into_iter().map(|n| n + "\r").collect()

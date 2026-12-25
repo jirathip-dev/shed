@@ -1,3 +1,4 @@
+use super::form::Form;
 use super::wire::{FromAgent, answered, current, handshake, update};
 use super::{Acp, AcpResult};
 use crate::{Error, Failed};
@@ -40,6 +41,8 @@ pub(crate) struct Launch {
     pub(crate) account: shed_accounts::env::Injected,
     pub(crate) auth: Option<(String, Option<Meta>)>,
     pub(crate) first: String,
+    pub(super) questions: bool,
+    pub(super) asked: u64,
 }
 
 impl Launch {
@@ -59,6 +62,7 @@ impl Launch {
             mcp: mcp_servers(&order.run.mcp_servers).map_err(Error::Acp)?,
             meta: order.run.meta.clone(),
             wrap: order.wrap.clone(),
+            questions: order.run.questions,
             seen: (order.run.acp.as_deref())
                 .and_then(|id| crate::tools::handshake(&order.state, id)),
             ..Self::default()
@@ -117,11 +121,12 @@ pub(super) async fn talk<T>(
     main: impl AsyncFnOnce(&mut Acp) -> Result<T, Failed>,
 ) -> Result<T, Error> {
     let used = launch.model_used.clone();
+    let takes = Arc::<AtomicBool>::default();
     connect(
         stdin,
         stdout,
         stderr,
-        used,
+        (used, Arc::clone(&takes)),
         async |cx, back, from, stirred| {
             let mut acp = Acp {
                 cx,
@@ -135,6 +140,8 @@ pub(super) async fn talk<T>(
                 prompts: BTreeSet::new(),
                 next: 0,
                 asks: VecDeque::new(),
+                forms: Vec::new(),
+                takes,
                 notes: VecDeque::new(),
                 outputs: VecDeque::new(),
             };
@@ -164,7 +171,7 @@ pub(super) async fn connect<T>(
     stdin: impl AsyncWrite + Send + Unpin + 'static,
     stdout: impl AsyncRead + Send + Unpin + 'static,
     stderr: impl AsyncRead + Send + Unpin + 'static,
-    used: Option<ModelUsed>,
+    (used, takes): (Option<ModelUsed>, Arc<AtomicBool>),
     main: impl AsyncFnOnce(
         ConnectionTo<Agent>,
         UnboundedSender<FromAgent>,
@@ -187,7 +194,7 @@ pub(super) async fn connect<T>(
         Ok::<_, io::Error>(stdin)
     });
     let (back, from_agent) = unbounded_channel();
-    let (updates, asks) = (back.clone(), back.clone());
+    let (updates, asks, forms) = (back.clone(), back.clone(), back.clone());
     agent_client_protocol::Client
         .v1()
         .name("shed")
@@ -207,6 +214,17 @@ pub(super) async fn connect<T>(
         .on_receive_request(
             async move |r: RequestPermissionRequest, asked, _| {
                 asks.send(FromAgent::Permission(Box::new(r), asked)).ok();
+                Ok(())
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |form: Form, asked, _| {
+                if !takes.load(Ordering::SeqCst) {
+                    return asked
+                        .respond_with_error(agent_client_protocol::Error::method_not_found());
+                }
+                forms.send(FromAgent::Form(form.0, asked)).ok();
                 Ok(())
             },
             agent_client_protocol::on_receive_request!(),
@@ -248,10 +266,16 @@ pub(super) fn oneshot<T>(
     runtime.block_on(async {
         let none = shed_accounts::env::Injected::default();
         let (child, stdin, stdout, stderr) = start(cmd, cwd, (&none, &[]))?;
-        let talk = connect(stdin, stdout, stderr, None, async |cx, _, _, _| {
-            let (can, _) = handshake(&cx, None).await?;
-            act(cx, can).await
-        });
+        let talk = connect(
+            stdin,
+            stdout,
+            stderr,
+            <_>::default(),
+            async |cx, _, _, _| {
+                let (can, _) = handshake(&cx, None, false).await?;
+                act(cx, can).await
+            },
+        );
         let done = shed_core::clock::timeout(Duration::from_secs(30), talk).await;
         crate::stop(child);
         done.map_err(|_| Error::Acp("the agent did not answer within 30 s".to_owned()))?

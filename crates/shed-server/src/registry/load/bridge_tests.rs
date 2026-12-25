@@ -1,6 +1,9 @@
 use super::*;
 use crate::registry::tests;
+use crate::registry::{GRACE, adopt::borrow};
+use shed_proto::Reported;
 use std::os::fd::AsFd as _;
+use std::os::unix::net::UnixStream;
 
 #[test]
 fn bug_408_a_bridge_that_hung_up_once_it_lent_its_pty_is_still_adopted() {

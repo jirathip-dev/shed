@@ -34,7 +34,7 @@ impl Lane {
     }
 
     pub(super) fn limited(&mut self, resets: Option<String>) {
-        self.state("rate-limited", resets);
+        self.state_under("rate-limited", resets);
         match self.pick(true) {
             Ok(to) => {
                 let deliver = Some(Input::Prompt(GO_ON.to_owned()));
@@ -45,7 +45,7 @@ impl Lane {
                 });
             }
             Err(e) if e.code == ErrorCode::AccountLimited.code() => {
-                self.state("rate-limited", Some(e.message));
+                self.state_under("rate-limited", Some(e.message));
             }
             Err(_) => {}
         }
@@ -63,6 +63,12 @@ impl Lane {
             deliver,
             why: "owner",
         });
+    }
+
+    pub(super) fn stayed(&mut self, why: String) {
+        let was = self.last.0.clone();
+        let state = if was == "working" { "error" } else { &was };
+        self.state(state, Some(why));
     }
 
     pub(super) fn switched(

@@ -62,7 +62,8 @@ impl Agent {
         })?;
         let one = params["protocolVersion"] == 1;
         self.check(one, || "initialize: protocolVersion 1".to_owned())?;
-        let caps = params["clientCapabilities"].is_object();
+        self.client = params["clientCapabilities"].clone();
+        let caps = self.client.is_object();
         self.check(caps, || "initialize: clientCapabilities".to_owned())?;
         let of = |flag: &str, all: &[&str]| -> Map<String, Value> {
             let caps = self.caps(flag);
@@ -175,6 +176,6 @@ impl Agent {
             let idle = json!({"outcome": "promptRequired", "reason": "noRunningTurn"});
             self.answer(&steer, &idle)?;
         }
-        Ok(())
+        self.form.take().map_or(Ok(()), |form| self.send(form))
     }
 }

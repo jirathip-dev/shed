@@ -1,8 +1,8 @@
 use super::*;
 use crate::bridge::still_kept;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use shed_host::cloud::{Closed, with_kept};
-use shed_proto::{AcpStats, Capabilities, Quota};
+use shed_proto::{AcpStats, AnswerAction, Capabilities, Quota};
 use std::ops::ControlFlow;
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -102,6 +102,10 @@ impl Driver for Scripted {
 
     fn approve(&mut self, _: &str, _: Option<&str>) -> Result<(), String> {
         self.approved = true;
+        Ok(())
+    }
+
+    fn answer(&mut self, _: &str, _: AnswerAction, _: Map<String, Value>) -> Result<(), String> {
         Ok(())
     }
 
@@ -664,6 +668,126 @@ async fn a_model_that_answered_is_told_once_until_another_one_answers() {
         }
     }
     assert_eq!(told, ["a-1", "b-2", "a-1"]);
+}
+
+fn form() -> Step {
+    hear(Heard::Question(shed_proto::Question {
+        id: "q1".into(),
+        message: "Which one?".into(),
+        ..shed_proto::Question::default()
+    }))
+}
+
+fn state(state: &str, note: Option<&str>) -> (String, Option<String>) {
+    (state.to_owned(), note.map(str::to_owned))
+}
+
+fn states(outs: &mut UnboundedReceiver<Out>) -> Vec<(String, Option<String>)> {
+    let mut states = Vec::new();
+    while let Ok(out) = outs.try_recv() {
+        if let Out::State(r) = out {
+            states.push((r.state, r.note));
+        }
+    }
+    states
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restart_or_a_switch_under_an_open_form_or_approval_leaves_no_state_that_waits() {
+    let ask = || {
+        hear(Heard::Ask(Ask {
+            id: "a1".into(),
+            title: Some("rm notes".into()),
+            tool_call: "t".into(),
+            options: Vec::new(),
+            call: None,
+            parent: None,
+        }))
+    };
+    let restart = || Input::Set {
+        to: Setting::default(),
+        restart: true,
+    };
+    let account = || Input::Account("b".into());
+    let (working, asked) = (
+        || state("working", None),
+        state("waiting-approval", Some("rm notes")),
+    );
+    let blocked = || state("blocked", Some("Which one?"));
+    let done = || state("done", Some("end_turn"));
+    let failed = |was: &str| state(was, Some("no copy"));
+    for (waits, input, want) in [
+        (
+            vec![end(1), form()],
+            restart(),
+            vec![working(), done(), blocked(), done(), failed("done")],
+        ),
+        (
+            vec![end(1), form()],
+            account(),
+            vec![working(), done(), blocked(), done(), failed("done")],
+        ),
+        (
+            vec![form()],
+            account(),
+            vec![working(), blocked(), working(), failed("error")],
+        ),
+        (
+            vec![ask(), form()],
+            account(),
+            vec![
+                working(),
+                asked.clone(),
+                blocked(),
+                working(),
+                failed("error"),
+            ],
+        ),
+        (
+            vec![ask()],
+            account(),
+            vec![working(), asked, working(), failed("error")],
+        ),
+    ] {
+        let mut steps = waits;
+        steps.extend([Step::Type(input), Step::Wait(1)]);
+        let (mut lane, mut driver, mut inputs, mut outs) =
+            harness("one", vec![steps], Provider::default(), true);
+        let ended = lane
+            .drive(&mut driver, &mut inputs, Path::new("/"), Start::default())
+            .await;
+        assert_eq!(ended, Ok(true));
+        assert!(!lane.waiting(), "nothing asks once its agent is gone");
+        lane.stayed("no copy".to_owned());
+        assert_eq!(states(&mut outs), want);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_prompt_or_a_limit_under_an_open_form_leaves_the_lane_blocked_until_it_closes() {
+    let first = vec![form(), Step::Type(Input::Prompt("two".into()))];
+    let second = vec![
+        hear(Heard::Limit(None)),
+        Step::Wait(1),
+        hear(Heard::Withdrawn("q1".into())),
+    ];
+    let turns = vec![first, second];
+    let (mut lane, mut driver, mut inputs, mut outs) =
+        harness("one", turns, Provider::default(), false);
+    let ended = lane
+        .drive(&mut driver, &mut inputs, Path::new("/"), Start::default())
+        .await;
+    assert_eq!(ended, Ok(false));
+    let states = states(&mut outs);
+    let blocked = || state("blocked", Some("Which one?"));
+    let want = [
+        state("working", None),
+        blocked(),
+        blocked(),
+        blocked(),
+        state("working", None),
+    ];
+    assert_eq!(states, want);
 }
 
 fn steer(text: &str) -> Step {

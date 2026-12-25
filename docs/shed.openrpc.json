@@ -466,6 +466,55 @@
       }
     },
     {
+      "name": "acp.answer",
+      "description": "Answer a form an ACP agent put to a person (the `question` event, open in `session.questions`; the lane was started with `run`'s `questions`): `accept` with `content`, each answered field's value by its id, `decline`, or `cancel`. `request` names the form by its id and may be left out while only one is open. An unknown id, a missing required field, a value that does not fit its field, or `content` without `accept` is refused with `INVALID_PARAMS`, and the form stays open. The bridge emits `question_closed` with the `outcome` and the ids of the answered fields; the values go to the agent only, never to an event, the session's transcript or a log.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The terminal's name."
+          }
+        },
+        {
+          "name": "request",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `question`'s id; needed when more than one is open."
+          }
+        },
+        {
+          "name": "action",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/AnswerAction",
+            "description": "Accept, decline or cancel."
+          }
+        },
+        {
+          "name": "content",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "With `accept`: each answered field's value by its id: a string, a number, a boolean or a list of strings."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
       "name": "acp.mode",
       "description": "Switch an ACP terminal's mode to one of its `session.modes`: its bridge asks the agent (`session/set_mode`) and emits `mode` with the new mode, kept as `session.mode`. An id the session does not offer, or a session with no modes, is refused with `INVALID_PARAMS` and nothing is sent.",
       "paramStructure": "by-name",
@@ -943,7 +992,7 @@
     },
     {
       "name": "emit",
-      "description": "Emit one of an ACP terminal's structured events (`turn`, `text`, `tool_call`, `plan`, `mode`, `approval_request`, `approved`, `reply`); its bridge (`shed run --acp`) calls this. Other events are refused.",
+      "description": "Emit one of an ACP terminal's structured events (`turn`, `text`, `tool_call`, `plan`, `mode`, `approval_request`, `approved`, `question`, `question_closed`, `reply`); its bridge (`shed run --acp`) calls this. Other events are refused.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -1407,6 +1456,50 @@
               "entries"
             ],
             "description": "ACP: the agent's plan, as it sent it."
+          },
+          {
+            "$ref": "#/components/schemas/Question",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "question"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the agent puts a form to a person; `acp.answer` answers it by its `id`. Only a lane that `run` started\nwith `questions` sends one. While it is open the lane is `blocked` with kind `question`, and the form is in\nthe session's `questions` too, so a client that connects late finds it there."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "question_closed"
+              },
+              "id": {
+                "type": "string",
+                "description": "The `question`'s id."
+              },
+              "outcome": {
+                "type": "string",
+                "description": "`accept`, `decline` or `cancel` as `acp.answer` said, or `withdrawn`: the turn, the agent or the lane ended\nfirst, or the agent took it back."
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "With `accept`: the ids of the fields that were answered, without their values."
+              }
+            },
+            "required": [
+              "event",
+              "id",
+              "outcome"
+            ],
+            "description": "ACP: a `question` is no longer open. The answer's values are in no event and no transcript."
           },
           {
             "$ref": "#/components/schemas/Usage",
@@ -3055,7 +3148,7 @@
     },
     {
       "name": "run",
-      "description": "Start a terminal. For a fresh local ACP launch, `fork` names an existing provider session to branch at its current tip. Check the source session's `capabilities.fork` first. The new bridge checks the handshake and requests `session/fork` once. Unsupported, refused and same-ID forks fail without starting a blank conversation or loading the parent. The child carries `lineage.kind=fork` and `lineage.parent` labels. Wait for its session event before sending a prompt. Do not combine with `resume`, `replace`, `warm` or `machine`. The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped. `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200. ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown. Unless `no_default_mcp` is set, enabled host-level MCP servers (`mcp.list`) and project `<repo>/.agents/tools.toml` / `.mcp.json` in `cwd` are merged under `tools` (resumed sessions keep their saved resolved servers); without `trust_project` a project server that runs a command (stdio) or reads a secret or env key refuses the run. `meta` (an object) goes unchanged as the session's `_meta`. `no_hibernate` keeps the agent running when idle. `mem_max_mb` (default the server's `$SHED_MEM_MAX`, e.g. `4G`) limits the process tree's memory, and a `mem-limit` event (with `notify`, a `[shed] <name> mem-limit …` line to the parent) says what was ended: on Linux with a user systemd that has the memory controller the program runs in its own scope with `MemoryMax` and the kernel ends a process (the agent's children are ranked first); elsewhere, once the tree is over for two samples in a row, the sampler ends the largest process the agent started (SIGTERM, SIGKILL 2 s later), and an agent over it by itself is only reported. The sampler is a guard against sustained use, not a hard limit: a fast allocation can pass it between samples. `warm` takes the ready spare session of the same recipe (agent, command, cwd, policy, MCP servers, meta, size), renamed to `name` with these labels, and starts the next spare; spares are listed as `.warm-N`, at most `$SHED_WARM_MAX` (default 2) of them, each killed after `$SHED_WARM_IDLE` seconds (default 600) unused. `parent` links it to the terminal that started it: when the parent's program ends the child is killed too, unless `outlive`; with `notify` a `[shed] <name> blocked|error|exited …` line is typed into the parent (a prompt for an ACP parent) when the child blocks, errors or ends, once per piece of news, held while the parent reports `working`. `account` (ACP, on the main host) runs the agent on that account of its provider (`account.ls`): its folder variable set, its token too while its own login is signed out, none of the record's `scrub` and `cache.api_vars` inherited, and a caller `env` setting any of them refused; `meta` and the command are unchanged, and the token is kept in memory only. `policy` `judge` (ACP) runs `judge` (argv) in the terminal's cwd for each permission request, with one JSON object on its stdin: `name`, `labels`, `cwd`, `tool_call` (the agent's ACP `toolCall`: `kind`, `title`, `rawInput`, `locations`, …; `null` when it sent none) and `options` (each `id`, `name`, `kind`); it answers on stdout with `{\"decision\": \"allow\" | \"deny\", \"reason\": \"…\"}`. `allow` picks the first `allow_once` option, else `allow_always`, so a later call still reaches the judge; `deny` picks the first `reject_once`, else `reject_always`; with no such option the request is cancelled. It fails closed: a judge that does not start, exits non-zero, takes over `judge_secs` (default 30) or prints no verdict is a `deny` with that reason. The `approved` event records `by: judge`, the `decision` and the `reason`. `sandbox` runs the program (ACP: the agent, each time the bridge starts it) inside `srt` with rules shed writes on that machine: the caller's `read`, `write`, `deny`, `hosts`, `sockets` and `mach`, the agent record's `[sandbox]`, and shed's own denies; a `write` that holds shed's state, its config or the folder `srt` or shed is in is `INVALID_PARAMS`, `keep` or `warm` with it is `INVALID_PARAMS`, and no `srt` there is `SANDBOX_MISSING` (`docs/hosts/sandbox.md`).",
+      "description": "Start a terminal. For a fresh local ACP launch, `fork` names an existing provider session to branch at its current tip. Check the source session's `capabilities.fork` first. The new bridge checks the handshake and requests `session/fork` once. Unsupported, refused and same-ID forks fail without starting a blank conversation or loading the parent. The child carries `lineage.kind=fork` and `lineage.parent` labels. Wait for its session event before sending a prompt. Do not combine with `resume`, `replace`, `warm` or `machine`. The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped. `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200. ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown. Unless `no_default_mcp` is set, enabled host-level MCP servers (`mcp.list`) and project `<repo>/.agents/tools.toml` / `.mcp.json` in `cwd` are merged under `tools` (resumed sessions keep their saved resolved servers); without `trust_project` a project server that runs a command (stdio) or reads a secret or env key refuses the run. `meta` (an object) goes unchanged as the session's `_meta`. `questions` (ACP, default off) tells the agent it may put a form to a person: each is a `question` event, holds the lane `blocked` with kind `question`, and waits for `acp.answer` with no time limit, so ask for it only when somebody can answer. Without it the agent is told nothing and a form is refused. `no_hibernate` keeps the agent running when idle. `mem_max_mb` (default the server's `$SHED_MEM_MAX`, e.g. `4G`) limits the process tree's memory, and a `mem-limit` event (with `notify`, a `[shed] <name> mem-limit …` line to the parent) says what was ended: on Linux with a user systemd that has the memory controller the program runs in its own scope with `MemoryMax` and the kernel ends a process (the agent's children are ranked first); elsewhere, once the tree is over for two samples in a row, the sampler ends the largest process the agent started (SIGTERM, SIGKILL 2 s later), and an agent over it by itself is only reported. The sampler is a guard against sustained use, not a hard limit: a fast allocation can pass it between samples. `warm` takes the ready spare session of the same recipe (agent, command, cwd, policy, MCP servers, meta, size), renamed to `name` with these labels, and starts the next spare; spares are listed as `.warm-N`, at most `$SHED_WARM_MAX` (default 2) of them, each killed after `$SHED_WARM_IDLE` seconds (default 600) unused. `parent` links it to the terminal that started it: when the parent's program ends the child is killed too, unless `outlive`; with `notify` a `[shed] <name> blocked|error|exited …` line is typed into the parent (a prompt for an ACP parent) when the child blocks, errors or ends, once per piece of news, held while the parent reports `working`. `account` (ACP, on the main host) runs the agent on that account of its provider (`account.ls`): its folder variable set, its token too while its own login is signed out, none of the record's `scrub` and `cache.api_vars` inherited, and a caller `env` setting any of them refused; `meta` and the command are unchanged, and the token is kept in memory only. `policy` `judge` (ACP) runs `judge` (argv) in the terminal's cwd for each permission request, with one JSON object on its stdin: `name`, `labels`, `cwd`, `tool_call` (the agent's ACP `toolCall`: `kind`, `title`, `rawInput`, `locations`, …; `null` when it sent none) and `options` (each `id`, `name`, `kind`); it answers on stdout with `{\"decision\": \"allow\" | \"deny\", \"reason\": \"…\"}`. `allow` picks the first `allow_once` option, else `allow_always`, so a later call still reaches the judge; `deny` picks the first `reject_once`, else `reject_always`; with no such option the request is cancelled. It fails closed: a judge that does not start, exits non-zero, takes over `judge_secs` (default 30) or prints no verdict is a `deny` with that reason. The `approved` event records `by: judge`, the `decision` and the `reason`. `sandbox` runs the program (ACP: the agent, each time the bridge starts it) inside `srt` with rules shed writes on that machine: the caller's `read`, `write`, `deny`, `hosts`, `sockets` and `mach`, the agent record's `[sandbox]`, and shed's own denies; a `write` that holds shed's state, its config or the folder `srt` or shed is in is `INVALID_PARAMS`, `keep` or `warm` with it is `INVALID_PARAMS`, and no `srt` there is `SANDBOX_MISSING` (`docs/hosts/sandbox.md`).",
       "paramStructure": "by-name",
       "params": [
         {
@@ -3222,6 +3315,14 @@
             "format": "uint64",
             "minimum": 0,
             "description": "ACP, `policy` `judge`: seconds the judge may take before the request is denied (default 30)."
+          }
+        },
+        {
+          "name": "questions",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "ACP: let the agent ask a person questions, which `acp.answer` answers; the turn waits for the answer, so set it\nonly when somebody watches the lane. Without it the agent is told that shed takes no forms."
           }
         },
         {
@@ -5199,6 +5300,26 @@
           "why"
         ],
         "description": "A terminal `account.use` leaves where it is."
+      },
+      "AnswerAction": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "accept",
+            "description": "Send the `content`."
+          },
+          {
+            "type": "string",
+            "const": "decline",
+            "description": "Refuse to answer; the agent goes on without."
+          },
+          {
+            "type": "string",
+            "const": "cancel",
+            "description": "Dismiss the form without a choice."
+          }
+        ],
+        "description": "What a person does with a [`Question`]."
       },
       "Policy": {
         "oneOf": [
@@ -7770,6 +7891,17 @@
             "type": "boolean",
             "description": "Whether `acp.set` changes the policy live (the ACP driver: the bridge answers), not by a restart."
           },
+          "takes_questions": {
+            "type": "boolean",
+            "description": "Whether the lane lets its agent ask a person questions (`run`'s `questions`)."
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Question"
+            },
+            "description": "The forms that wait for `acp.answer`, oldest first."
+          },
           "mcp_servers": {
             "type": "array",
             "items": true,
@@ -7861,6 +7993,157 @@
           "id"
         ],
         "description": "An ACP terminal's agent session, as its bridge last reported it."
+      },
+      "Question": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id, unique among the lane's forms, which `acp.answer`'s `request` names."
+          },
+          "message": {
+            "type": "string",
+            "description": "What the agent asks."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The form's title."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The form's description."
+          },
+          "tool_call": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the tool call that asks."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuestionField"
+            },
+            "description": "The fields, in the agent's order."
+          }
+        },
+        "required": [
+          "id",
+          "message"
+        ],
+        "description": "A form an ACP agent put to a person (`elicitation/create`), which `acp.answer` answers."
+      },
+      "QuestionField": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id: its key in `acp.answer`'s `content`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`text`, `number`, `integer`, `boolean`, `choice` (one of `options`) or `choices` (a list of them); with\n`schema`, the agent's own word for a type shed does not know."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its label."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it asks for."
+          },
+          "required": {
+            "type": "boolean",
+            "description": "Whether an accepted answer must have it."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuestionOption"
+            },
+            "description": "The choices."
+          },
+          "default": {
+            "description": "The value to show first."
+          },
+          "min": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The least: a number's value, a text's characters or how many `choices`."
+          },
+          "max": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The most, counted as `min` is."
+          },
+          "pattern": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A text's pattern, which the agent checks, not shed."
+          },
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A text's format, e.g. `email`, `uri`, `date` or `date-time`, which the agent checks, not shed."
+          },
+          "meta": {
+            "description": "The agent's `_meta` for the field, unchanged."
+          },
+          "schema": {
+            "description": "Only for a type shed does not know: the field as the agent sent it. An answer's value goes on unchecked."
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "description": "One field of a [`Question`]."
+      },
+      "QuestionOption": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "What an answer sends for it."
+          },
+          "title": {
+            "type": "string",
+            "description": "Its label."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it means."
+          }
+        },
+        "required": [
+          "value",
+          "title"
+        ],
+        "description": "One choice of a [`QuestionField`]."
       },
       "AcpUsage": {
         "type": "object",
@@ -7955,7 +8238,7 @@
             "type": "integer",
             "format": "uint64",
             "minimum": 0,
-            "description": "A permission request or a usage limit holding the turn."
+            "description": "A permission request, a question or a usage limit holding the turn."
           },
           "output_rate": {
             "type": [
@@ -9317,6 +9600,50 @@
               "entries"
             ],
             "description": "ACP: the agent's plan, as it sent it."
+          },
+          {
+            "$ref": "#/components/schemas/Question",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "question"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the agent puts a form to a person; `acp.answer` answers it by its `id`. Only a lane that `run` started\nwith `questions` sends one. While it is open the lane is `blocked` with kind `question`, and the form is in\nthe session's `questions` too, so a client that connects late finds it there."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "question_closed"
+              },
+              "id": {
+                "type": "string",
+                "description": "The `question`'s id."
+              },
+              "outcome": {
+                "type": "string",
+                "description": "`accept`, `decline` or `cancel` as `acp.answer` said, or `withdrawn`: the turn, the agent or the lane ended\nfirst, or the agent took it back."
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "With `accept`: the ids of the fields that were answered, without their values."
+              }
+            },
+            "required": [
+              "event",
+              "id",
+              "outcome"
+            ],
+            "description": "ACP: a `question` is no longer open. The answer's values are in no event and no transcript."
           },
           {
             "$ref": "#/components/schemas/Usage",
@@ -11358,6 +11685,50 @@
               "entries"
             ],
             "description": "ACP: the agent's plan, as it sent it."
+          },
+          {
+            "$ref": "#/components/schemas/Question",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "question"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the agent puts a form to a person; `acp.answer` answers it by its `id`. Only a lane that `run` started\nwith `questions` sends one. While it is open the lane is `blocked` with kind `question`, and the form is in\nthe session's `questions` too, so a client that connects late finds it there."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "question_closed"
+              },
+              "id": {
+                "type": "string",
+                "description": "The `question`'s id."
+              },
+              "outcome": {
+                "type": "string",
+                "description": "`accept`, `decline` or `cancel` as `acp.answer` said, or `withdrawn`: the turn, the agent or the lane ended\nfirst, or the agent took it back."
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "With `accept`: the ids of the fields that were answered, without their values."
+              }
+            },
+            "required": [
+              "event",
+              "id",
+              "outcome"
+            ],
+            "description": "ACP: a `question` is no longer open. The answer's values are in no event and no transcript."
           },
           {
             "$ref": "#/components/schemas/Usage",

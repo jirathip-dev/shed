@@ -28,6 +28,8 @@ struct Agent {
     blocks: Vec<Value>,
     servers: Vec<Value>,
     kept: Vec<Value>,
+    client: Value,
+    form: Option<Value>,
     late: Option<Value>,
 }
 
@@ -54,6 +56,8 @@ pub fn stand(run: Run) -> i32 {
         blocks: Vec::new(),
         servers: Vec::new(),
         kept: Vec::new(),
+        client: Value::Null,
+        form: None,
         late: None,
     };
     loop {
@@ -226,6 +230,7 @@ impl Agent {
         let (sessions, method) = (self.has("--sessions"), msg["method"].as_str());
         match method.unwrap_or_default() {
             "initialize" => self.initialize(id, params),
+            "" if msg["result"]["action"] == "cancel" => Ok(()),
             "session/list" if sessions => {
                 let result = if params["cursor"] == "p2" {
                     json!({"sessions": [{"sessionId": "sess-2", "cwd": "/work", "title": "Second"}]})

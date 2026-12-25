@@ -131,6 +131,7 @@ fn to_report(r: Reported) -> Report {
     Report {
         state: r.state,
         note: r.note,
+        kind: r.kind,
         children: to_children(r.children),
         ..Report::default()
     }

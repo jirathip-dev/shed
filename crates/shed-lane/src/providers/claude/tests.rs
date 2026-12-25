@@ -39,7 +39,12 @@ pub(super) fn show(heard: &Heard, provider: &Provider) -> String {
             let tokens = tokens.or_else(|| meta.as_ref().and_then(|m| provider.tokens(m)));
             format!("end {stop} {error:?} {tokens:?}")
         }
-        Heard::Ask(_) | Heard::Steered(..) | Heard::Skipped(_) | Heard::Note(_) => "other".to_owned(),
+        Heard::Ask(_)
+        | Heard::Question(_)
+        | Heard::Withdrawn(_)
+        | Heard::Steered(..)
+        | Heard::Skipped(_)
+        | Heard::Note(_) => "other".to_owned(),
     }
 }
 

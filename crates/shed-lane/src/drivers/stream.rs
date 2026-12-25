@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use shed_core::runner::{Outlet, Piped};
-use shed_proto::{Capabilities, Provider};
+use shed_proto::{AnswerAction, Capabilities, Provider};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -270,6 +270,10 @@ impl Driver for Agent {
     }
 
     fn approve(&mut self, _: &str, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn answer(&mut self, _: &str, _: AnswerAction, _: Map<String, Value>) -> Result<(), String> {
         Ok(())
     }
 

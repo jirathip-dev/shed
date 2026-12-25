@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use shed_proto::{EventKind, Method, Reported, SessionRecord, StateParams};
+use shed_proto::{EventKind, Method, Reported, SessionRecord};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::unix::pipe;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -16,11 +16,16 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use super::Input;
 use shed_client::Conn;
 use shed_host::cloud::with_kept;
-use shed_host::lane::sessions;
 use shed_host::lane::transcript::{Preview, stdout_style};
+use shed_host::lane::{Told, sessions, withdrawn};
 use shed_host::older;
 
+mod missed;
+pub(super) use missed::Missed;
+use missed::push_state;
+
 const DRAIN_TIMEOUT: Duration = Duration::from_millis(200);
+const RETRY: Duration = Duration::from_secs(1);
 
 pub(crate) enum Out {
     Emit(EventKind),
@@ -41,11 +46,7 @@ impl Drop for Lent {
     }
 }
 
-pub(super) fn lend(
-    master: OwnedFd,
-    at: &Path,
-    reported: Arc<Mutex<Option<Reported>>>,
-) -> io::Result<Lent> {
+pub(super) fn lend(master: OwnedFd, at: &Path, told: Arc<Mutex<Told>>) -> io::Result<Lent> {
     fs::remove_file(at).ok();
     let listener = UnixListener::bind(at)?;
     fs::set_permissions(at, fs::Permissions::from_mode(0o600))?;
@@ -56,7 +57,7 @@ pub(super) fn lend(
             if over.load(Ordering::SeqCst) {
                 return;
             }
-            let said = serde_json::to_vec(&*crate::lock(&reported)).unwrap_or_default();
+            let said = serde_json::to_vec(&*crate::lock(&told)).unwrap_or_default();
             shed_host::fds::hand_over(&server, &[master.as_fd()], &said).ok();
         }
     });
@@ -156,7 +157,7 @@ pub(super) struct Writer {
     pub(super) state: PathBuf,
     pub(super) record: SessionRecord,
     pub(super) tty: Option<File>,
-    pub(super) reported: Arc<Mutex<Option<Reported>>>,
+    pub(super) missed: Missed,
     pub(super) own: Option<Reported>,
     pub(super) kept: Option<String>,
     pub(super) server: Option<tokio::net::UnixStream>,
@@ -185,6 +186,17 @@ fn push_emit(out: &mut Vec<u8>, name: &str, kind_json: &[u8], replay: bool) {
     out.extend_from_slice(b"}}\n");
 }
 
+fn left_open(had: &str) -> String {
+    let forms = had.lines().filter(|l| l.contains("\"event\":\"question"));
+    let had = Told {
+        forms: forms.filter_map(|l| serde_json::from_str(l).ok()).collect(),
+        ..Told::default()
+    };
+    let lines = had.open().into_iter().map(|q| withdrawn(q.id.clone()));
+    let lines = lines.filter_map(|kind| serde_json::to_string(&kind).ok());
+    lines.map(|line| line + "\n").collect()
+}
+
 impl Writer {
     pub(super) async fn run(mut self, mut outs: UnboundedReceiver<Out>) -> Option<String> {
         let mut tty = self.tty.take().and_then(Tty::new);
@@ -202,8 +214,11 @@ impl Writer {
                     return self.kept;
                 },
                 () = &mut beat => {
-                    beat.set(shed_core::clock::rest(shed_host::HEARTBEAT));
-                    self.send(heartbeat.as_deref().unwrap_or_default()).await;
+                    let sent = self.send(heartbeat.as_deref().unwrap_or_default()).await;
+                    if sent {
+                        self.missed.beat(&self.name);
+                    }
+                    beat.set(shed_core::clock::rest(if sent { shed_host::HEARTBEAT } else { RETRY }));
                     continue;
                 }
                 ok = flush_tty(&mut tty, &self.preview), if tty.as_ref().is_some_and(Tty::pending) => {
@@ -219,6 +234,7 @@ impl Writer {
                 match out {
                     Out::Emit(mut kind) => {
                         older::zero(older::usage(&mut kind));
+                        self.missed.emitted(&kind);
                         scratch.clear();
                         if serde_json::to_writer(&mut scratch, &kind).is_ok() {
                             push_emit(&mut calls, &self.name, &scratch, false);
@@ -254,28 +270,23 @@ impl Writer {
             if let Some(transcript) = &mut self.transcript {
                 transcript.flush().ok();
             }
-            if !calls.is_empty() {
-                self.send(&calls).await;
+            if !calls.is_empty() && !self.send(&calls).await {
+                beat.set(shed_core::clock::rest(RETRY));
             }
+            self.missed.keep(&self.name);
             if redraw && !tty.as_mut().is_none_or(|t| t.queue(&self.preview)) {
                 tty = None;
             }
         }
     }
 
-    fn report(&self, calls: &mut Vec<u8>) {
+    fn report(&mut self, calls: &mut Vec<u8>) {
         let Some(mut report) = self.own.clone() else {
             return;
         };
         report.note = with_kept(report.note.take(), self.kept.as_deref());
-        *crate::lock(&self.reported) = Some(report.clone());
-        let params = StateParams {
-            name: self.name.clone(),
-            report,
-        };
-        calls.extend_from_slice(br#"{"jsonrpc":"2.0","method":"state","params":"#);
-        serde_json::to_writer(&mut *calls, &params).ok();
-        calls.extend_from_slice(b"}\n");
+        self.missed.reported(report.clone());
+        push_state(calls, &self.name, report);
     }
 
     fn keep(&mut self, mut kind: EventKind, scratch: &mut Vec<u8>) -> bool {
@@ -289,6 +300,10 @@ impl Writer {
                 if self.record.title.is_empty() {
                     self.record.title = sessions::title(prompt);
                 }
+            }
+            EventKind::Session(shown) if !shown.questions.is_empty() => {
+                shown.questions.clear();
+                reserialize = true;
             }
             EventKind::Reply { .. } => {
                 let _alone = sessions::alone(&self.state, &self.record.id);
@@ -347,7 +362,12 @@ impl Writer {
         };
         self.transcript = (sessions::create(&path, resumed).ok()).map(BufWriter::new);
         sessions::write(&self.state, &self.record).ok();
-        let had = had.unwrap_or_default();
+        let mut had = had.unwrap_or_default();
+        let left = left_open(&had);
+        if let Some(transcript) = &mut self.transcript {
+            transcript.write_all(left.as_bytes()).ok();
+        }
+        had.push_str(&left);
         calls.reserve(had.len().saturating_add(had.len() / 2));
         for line in had.lines() {
             let Ok(kind) = serde_json::from_str::<EventKind>(line) else {
@@ -360,23 +380,29 @@ impl Writer {
         }
     }
 
-    async fn send(&mut self, calls: &[u8]) {
+    async fn send(&mut self, calls: &[u8]) -> bool {
         for _ in 0..2 {
+            let mut missed: &[u8] = &[];
             if self.server.is_none() {
+                missed = self.missed.on_connect();
                 let socket = Conn::connect(&self.socket).ok().map(|c| c.split().1);
                 let socket = socket.filter(|s| s.set_nonblocking(true).is_ok());
                 self.server = socket.and_then(|s| tokio::net::UnixStream::from_std(s).ok());
             }
             let Some(server) = &mut self.server else {
-                return;
+                return false;
             };
-            let wrote =
-                shed_core::clock::timeout(shed_host::WRITE_TIMEOUT, server.write_all(calls)).await;
+            let both = async {
+                server.write_all(missed).await?;
+                server.write_all(calls).await
+            };
+            let wrote = shed_core::clock::timeout(shed_host::WRITE_TIMEOUT, both).await;
             if matches!(wrote, Ok(Ok(()))) {
-                return;
+                return true;
             }
             self.server = None;
         }
+        false
     }
 }
 
@@ -430,7 +456,7 @@ mod tests {
     use super::*;
     use shed_core::clock::PATIENCE;
     use shed_proto::AcpUsage;
-    use std::io::Read as _;
+    use std::io::{BufRead as _, Read as _};
     use std::os::unix::net::UnixStream;
     use tokio::sync::mpsc::unbounded_channel;
 
@@ -448,7 +474,7 @@ mod tests {
             state,
             record: SessionRecord::default(),
             tty,
-            reported: Arc::default(),
+            missed: Missed::default(),
             own: None,
             kept: None,
             server: None,
@@ -488,23 +514,35 @@ mod tests {
 
     type Task = tokio::task::JoinHandle<Option<String>>;
 
-    fn spawn_writer(tty_file: File) -> (UnboundedSender<Out>, Arc<Mutex<Option<Reported>>>, Task) {
+    fn spawn_writer(tty_file: File) -> (UnboundedSender<Out>, Arc<Mutex<Told>>, Task) {
         let (tx, rx) = unbounded_channel();
         let writer = writer(PathBuf::new(), Some(tty_file));
-        let reported = Arc::clone(&writer.reported);
+        let reported = Arc::clone(&writer.missed.told);
         let task = tokio::spawn(writer.run(rx));
         (tx, reported, task)
     }
 
-    async fn wait_state(reported: &Arc<Mutex<Option<Reported>>>, want: &str, msg: &str) {
+    async fn wait_state(told: &Arc<Mutex<Told>>, want: &str, msg: &str) {
         let deadline = shed_core::clock::now() + PATIENCE;
-        while crate::lock(reported)
+        while crate::lock(told)
+            .reported
             .as_ref()
             .is_none_or(|r| r.state != want)
         {
             assert!(shed_core::clock::now() < deadline, "{msg}");
             tokio::task::yield_now().await;
         }
+    }
+
+    #[test]
+    fn a_form_an_old_transcript_left_open_is_closed_and_an_answered_one_is_not() {
+        let asked =
+            |id: &str| format!("{{\"event\":\"question\",\"id\":\"{id}\",\"message\":\"m\"}}\n");
+        let answered = "{\"event\":\"question_closed\",\"id\":\"q1\",\"outcome\":\"accept\"}\n";
+        let had = [asked("q1"), answered.to_owned(), asked("q2")].concat();
+        let closed = "{\"event\":\"question_closed\",\"id\":\"q2\",\"outcome\":\"withdrawn\"}\n";
+        assert_eq!(left_open(&had), closed);
+        assert_eq!(left_open(&(had + closed)), "");
     }
 
     #[test]
@@ -550,6 +588,48 @@ mod tests {
         assert!(heard.contains(window), "{heard}");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_form_the_server_missed_reaches_it_once_it_listens_again() {
+        let dir = crate::temp_dir("writer-missed");
+        let mut writer = writer(dir.join("state.json"), None);
+        writer.socket = dir.join("s.sock");
+        let (at, told) = (writer.socket.clone(), Arc::clone(&writer.missed.told));
+        let (tx, rx) = unbounded_channel();
+        let question = shed_proto::Question {
+            id: "q1".to_owned(),
+            ..shed_proto::Question::default()
+        };
+        tx.send(Out::Emit(EventKind::Question(Box::new(question))))
+            .unwrap();
+        tx.send(Out::State(Reported {
+            state: "blocked".to_owned(),
+            ..Reported::default()
+        }))
+        .unwrap();
+        let task = tokio::spawn(writer.run(rx));
+        wait_state(&told, "blocked", "the writer never ran").await;
+        let listener = UnixListener::bind(&at).unwrap();
+        let (say, heard) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let (mut lane, _) = listener.accept().unwrap();
+            lane.set_read_timeout(Some(PATIENCE)).unwrap();
+            let mut lines = io::BufReader::new(lane.try_clone().unwrap()).lines();
+            let hello = lines.next().unwrap().unwrap();
+            let hello: serde_json::Value = serde_json::from_str(&hello).unwrap();
+            let reply =
+                serde_json::json!({"jsonrpc": "2.0", "id": hello["id"], "result": hello["params"]});
+            lane.write_all(format!("{reply}\n").as_bytes()).unwrap();
+            let calls = lines.by_ref().take(3).map(|line| {
+                let call: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+                call["method"].as_str().unwrap().to_owned()
+            });
+            say.send(calls.collect::<Vec<_>>()).unwrap();
+        });
+        assert_eq!(heard.await.unwrap(), ["emit", "state", "heartbeat"]);
+        drop(tx);
+        task.await.unwrap();
+    }
+
     #[tokio::test]
     async fn a_command_s_output_is_sent_and_never_logged() {
         let dir = crate::temp_dir("writer-output");
@@ -579,7 +659,7 @@ mod tests {
         lane.set_nonblocking(true).unwrap();
         let mut writer = writer(dir.join("state.json"), None);
         writer.server = Some(tokio::net::UnixStream::from_std(lane).unwrap());
-        let reported = Arc::clone(&writer.reported);
+        let told = Arc::clone(&writer.missed.told);
         let (tx, rx) = unbounded_channel();
         let state = |state: &str, note: Option<&str>| {
             Out::State(Reported {
@@ -621,7 +701,7 @@ mod tests {
                 "done: end_turn",
             ]
         );
-        let last = crate::lock(&reported).clone().unwrap();
+        let last = crate::lock(&told).reported.clone().unwrap();
         assert_eq!(last.note.as_deref(), Some("end_turn"));
     }
 

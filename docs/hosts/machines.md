@@ -18,8 +18,8 @@ shed machine stats --on box             # load, memory pressure, swap, disk, ter
 
 The local server keeps one link to each machine (`ssh <target> shed connect`, the protocol over
 stdin/stdout) and reconnects it when it drops. Through it, a machine's terminals show in the local `ls` and
-`events` as `<machine>/<name>`, and `get`, `read`, `send`, `keys`, `kill`, `wait`, `approve` and `cancel` take
-that name. A machine whose link is not up answers `NO_LINK` at once.
+`events` as `<machine>/<name>`, and `get`, `read`, `send`, `keys`, `kill`, `wait`, `approve`, `answer` and
+`cancel` take that name. A machine whose link is not up answers `NO_LINK` at once.
 
 The server is the machine list's one writer: `machine add` and `machine rm` ask it, and it writes the config
 file. It compares the file with its held links each minute, and at once when the file's modified time moves,

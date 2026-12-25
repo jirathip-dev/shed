@@ -8,6 +8,7 @@ itself sees:
 | `working` | a turn is open and the agent is producing output | ACP stream |
 | `running` | a tool call is `pending` or `in_progress` (note: its title), or the turn ended while a process the agent started is still alive (note: `running: <command> (<minutes>m)`, then ` +<n> more`; all of them in `reported.children`) | ACP tool calls, process tree |
 | `waiting-approval` | a `session/request_permission` waits for `shed approve` (note: the tool) | ACP stream |
+| `blocked` | a form waits for `shed answer`, only with `run --questions` (kind: `question`; note: its message's first line); an approval still waiting under it shows once it closes ([Questions](questions.md)) | ACP stream |
 | `rate-limited` | the agent hit its account limit (note: the reset time, when the agent states one) | the agent's limit pattern |
 | `done` | a clean turn end and no live process the agent started (note: the stop reason) | ACP stream |
 | `error` | the agent failed or exited (note: why) | ACP stream, exit |

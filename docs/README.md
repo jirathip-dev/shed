@@ -34,6 +34,7 @@ Agents over the Agent Client Protocol: install, run, approve, hibernate, resume.
 - [A persona's own config folder](acp/persona-folders.md)
 - [Prompt cache](acp/prompt-cache.md)
 - [Provider records](acp/provider-records.md)
+- [Questions from an agent](acp/questions.md)
 - [Record keys](acp/record-keys.md)
 - [Recorded turns: replay fixtures](acp/replay.md)
 - [Run one](acp/run.md)
@@ -112,7 +113,7 @@ One page per command; [All commands](commands.md) is the table built from these.
 <!-- pages: commands.md commands/*.md -->
 - [All commands](commands.md)
 - [`shed account add|ls|login|answer|status|rm|use|set`](commands/account.md)
-- [`shed agents [add|rm|sessions]`, `shed run --acp <agent>`, `shed approve`, `shed cancel`, `shed model`](commands/agents.md)
+- [`shed agents [add|rm|sessions]`, `shed run --acp <agent>`, `shed approve`, `shed answer`, `shed cancel`, `shed model`](commands/agents.md)
 - [`shed attach <t>`](commands/attach.md)
 - [`shed code grep|find|outline [--on M]`](commands/code.md)
 - [`shed events [--label k=v] [--since N]`](commands/events.md)

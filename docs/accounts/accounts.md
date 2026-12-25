@@ -56,7 +56,9 @@ it) and a named account that is not `ready` (`NO_ACCOUNT`, `ACCOUNT_SIGNED_OUT`,
   from the old folder to the new one, starts it on `<name>` and loads the session. A lane mid-turn or
   `rate-limited` then gets one prompt to go on; an idle lane just waits on the new account. A lane mid tool
   call moves once that call ends. A moved lane is on `auto` with `<name>` current, so its next limit moves it
-  again, and its `account` event says `why: owner`.
+  again, and its `account` event says `why: owner`. When the move fails, for example as the session cannot be
+  copied, the lane starts again on its old account with the reason as its note: its state is `error` when the move
+  stopped a turn, which does not go on by itself, and else the one it had.
 
 `default`'s sessions are copied from the record's `default_folder` (Claude Code: `~/.claude`); nothing is ever
 written there. Moving a healthy lane costs it its prompt cache: the owner accepts that by running the verb.

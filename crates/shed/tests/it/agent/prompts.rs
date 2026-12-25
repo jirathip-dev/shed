@@ -10,12 +10,14 @@ use sha2::Digest as _;
 use shed_host::{clock, runner};
 
 use super::{Agent, Go};
+use crate::common::eventually;
 
 pub(super) fn run(agent: &mut Agent, text: &str) -> Go<Value> {
     let word = text.split(' ').next().unwrap_or_default();
     let run = match word {
         "account" => account,
         "args" => args,
+        "ask" => ask,
         "auth" => auth,
         "blocks" => blocks,
         "busy" => busy,
@@ -65,6 +67,81 @@ fn account(agent: &mut Agent, text: &str) -> Go<Value> {
 fn args(agent: &mut Agent, _: &str) -> Go<Value> {
     agent.say(&agent.args.join(" "))?;
     Ok("end_turn".into())
+}
+
+fn form(agent: &Agent, message: &str) -> Value {
+    let choice = |v: &str| json!({"const": v, "title": v.to_uppercase()});
+    json!({"mode": "form", "sessionId": agent.session, "toolCallId": "call-1", "message": message,
+        "requestedSchema": {"type": "object", "required": ["color"], "properties": {
+            "color": {"type": "string", "title": "Color", "oneOf": [choice("blue"), choice("red")]},
+            "tags": {"type": "array", "items": {"anyOf": [choice("a"), choice("b"), choice("c")]}},
+            "note": {"type": "string", "title": "Other", "maxLength": 40},
+            "count": {"type": "integer", "minimum": 1}}}})
+}
+
+fn ask(agent: &mut Agent, text: &str) -> Go<Value> {
+    let how = text.strip_prefix("ask").unwrap_or_default().trim();
+    if how != "anyway" && !agent.client["elicitation"]["form"].is_object() {
+        agent.say("no forms")?;
+        return Ok("end_turn".into());
+    }
+    let mut asks = vec![(201, form(agent, "Which one?\nPick."))];
+    if how == "later" {
+        let params = &asks[0].1;
+        agent.form = Some(json!({"id": 201, "method": "elicitation/create", "params": params}));
+        return Ok("end_turn".into());
+    }
+    match how {
+        "two" => asks.push((202, form(agent, "And now?"))),
+        "odd" => {
+            asks[0].1["requestedSchema"]["properties"]["when"] =
+                json!({"type": "date-range", "title": "When", "span": 7});
+            let mut url = form(agent, "Sign in");
+            url["mode"] = "url".into();
+            asks.push((202, url));
+        }
+        _ => {}
+    }
+    let shown = how.strip_prefix("while ").map(Path::new);
+    if let Some(file) = shown {
+        eventually("the file of the form", || file.exists());
+    }
+    for (id, params) in &asks {
+        agent.send(json!({"id": id, "method": "elicitation/create", "params": params}))?;
+    }
+    if let Some(file) = shown {
+        eventually("the form's file to go", || !file.exists());
+    }
+    if how == "back" || shown.is_some() {
+        agent.send(json!({"method": "$/cancel_request", "params": {"requestId": 201}}))?;
+    }
+    if how == "end" {
+        return Ok("end_turn".into());
+    }
+    let mut stop = "end_turn";
+    let mut said = std::collections::BTreeMap::new();
+    while said.len() < asks.len() {
+        let msg = agent.read()?;
+        if msg["method"] == "session/cancel" {
+            stop = "cancelled";
+        } else if let Some(id) = msg["id"].as_u64().filter(|_| msg.get("method").is_none()) {
+            let (action, given) = (&msg["result"]["action"], &msg["result"]["content"]);
+            let action = action.as_str().or(msg["error"]["message"].as_str());
+            let note = given["note"].as_str().map(|n| n.chars().count());
+            let line = format!(
+                "{id} {} {} {} {} {}",
+                action.unwrap_or_default(),
+                given["color"],
+                given["tags"],
+                json!(note),
+                given["when"]
+            );
+            said.insert(id, line);
+        }
+    }
+    let said: Vec<_> = said.into_values().collect();
+    agent.say(&said.join("\n"))?;
+    Ok(stop.into())
 }
 
 fn auth(agent: &mut Agent, _: &str) -> Go<Value> {

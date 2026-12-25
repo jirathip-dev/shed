@@ -11,6 +11,7 @@ mod input;
 mod judge;
 mod output;
 mod providers;
+mod question;
 mod setting;
 mod stats;
 mod steer;
@@ -57,7 +58,7 @@ pub(crate) struct Lane {
     portable: Option<(String, String)>,
     prompted: bool,
     awaits: Option<Phase>,
-    asks: VecDeque<(String, Vec<ApprovalOption>)>,
+    asks: VecDeque<(String, Vec<ApprovalOption>, String)>,
     titles: BTreeMap<String, (String, Option<String>)>,
     reply: String,
     auth_checked: usize,
@@ -171,6 +172,7 @@ impl Lane {
         self.send(Out::State(Reported {
             state: state.to_owned(),
             note,
+            kind: (state == "blocked").then(|| "question".to_owned()),
             children: self.told.clone(),
             ..Reported::default()
         }))
@@ -191,14 +193,12 @@ impl Lane {
     }
 
     fn unopened(&self, failed: Failed) -> Failed {
-        match self.login_gone(&failed) {
-            Some(why) => Failed {
-                why,
-                login: true,
-                ..Failed::default()
-            },
-            None => failed,
-        }
+        let gone = self.login_gone(&failed);
+        gone.map_or(failed, |why| Failed {
+            why,
+            login: true,
+            ..Failed::default()
+        })
     }
 
     fn fail(&mut self, failed: Failed, driver: &mut impl Driver) -> Result<(), String> {
@@ -206,7 +206,7 @@ impl Lane {
         self.turns = 0;
         self.steers.drop_held();
         self.undelivered("the turn failed before the agent said whether it took the message");
-        let cancelled = self.input(Input::Cancel, driver);
+        let cancelled = self.cancel(driver);
         driver.forget();
         if let Some((_, resets)) = self.rules.limit_hit(&failed.why) {
             self.auth_checked = 0;
@@ -320,9 +320,9 @@ impl Lane {
                         self.settle();
                     }
                     let quiet = tokio_now() - self.heard;
-                    if self.asks.is_empty() && self.turns > 0 && self.open.is_empty() && quiet >= self.idle {
+                    if !self.waiting() && self.turns > 0 && self.open.is_empty() && quiet >= self.idle {
                         self.fail("no response".to_owned().into(), driver)?;
-                    } else if self.asks.is_empty() && self.turns == 0 && typing
+                    } else if !self.waiting() && self.turns == 0 && typing
                         && (start.resumed || self.prompted)
                         && ["done", "idle"].contains(&self.last.0.as_str())
                         && self.sleep_after.is_some_and(|d| quiet >= d)

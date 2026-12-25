@@ -66,6 +66,10 @@ impl Lane {
         let drove = self.converse(driver, inputs, cwd, start).await;
         let why = "the agent stopped before it said whether it took the message";
         self.unanswered(why, driver).await.ok();
+        self.withdraw(None);
+        if matches!(drove, Ok(true)) {
+            self.agent_left();
+        }
         drove
     }
 

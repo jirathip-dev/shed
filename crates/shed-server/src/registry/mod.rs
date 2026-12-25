@@ -10,6 +10,8 @@ use std::time::Duration;
 
 mod account;
 mod acp;
+mod adopt;
+mod answer;
 mod exit;
 mod family;
 mod guard;

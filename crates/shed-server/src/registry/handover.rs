@@ -1,8 +1,9 @@
 use super::log::{Held, StateFile};
-use super::{Registry, io::to_children, load::adopt, load::history};
+use super::{Registry, adopt::adopt, io::to_children, load::history};
 use crate::handover::Control;
 use serde::{Deserialize, Serialize};
 use shed_core::{Detached, Report, Terminal};
+use shed_host::lane::Told;
 use shed_proto::TerminalInfo;
 use std::collections::BTreeMap;
 use std::io;
@@ -57,7 +58,7 @@ pub(super) fn picked_up(
     file: &StateFile,
     handed: Option<&Handed>,
     masters: Vec<OwnedFd>,
-) -> BTreeMap<String, Terminal> {
+) -> BTreeMap<String, (Terminal, Option<Told>)> {
     let running = |name: &str| {
         let running = |s: &&Held| s.info.live() && s.info.name == name;
         file.terminals.iter().find(running).map(|s| &s.info)
@@ -67,14 +68,17 @@ pub(super) fn picked_up(
         .filter_map(|((name, repaint), master)| {
             Some((
                 name.clone(),
-                inherit(path, running(name)?, master, repaint)?,
+                (inherit(path, running(name)?, master, repaint)?, None),
             ))
         })
         .collect();
     let lanes: Vec<_> = (file.terminals.iter())
         .filter(|s| s.info.live() && s.info.acp.is_some())
         .filter(|s| !adopted.contains_key(&s.info.name))
-        .filter_map(|s| Some((s.info.name.clone(), adopt(socket, path, &s.info)?)))
+        .filter_map(|s| {
+            let (term, told) = adopt(socket, path, &s.info)?;
+            Some((s.info.name.clone(), (term, Some(told))))
+        })
         .collect();
     adopted.extend(lanes);
     adopted

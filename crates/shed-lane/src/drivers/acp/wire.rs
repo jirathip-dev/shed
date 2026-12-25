@@ -3,9 +3,9 @@ use super::{Acp, AcpResult, Asked};
 use crate::steer::Steered;
 use crate::{Ask, Failed, Heard, Tool};
 use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    AgentCapabilities, AuthenticateRequest, AvailableCommandInput, ContentBlock, ContentChunk,
+    AgentCapabilities, AuthenticateRequest, AvailableCommandInput, ClientCapabilities,
+    ContentBlock, ContentChunk, ElicitationCapabilities, ElicitationFormCapabilities,
     Implementation, InitializeRequest, Meta, PromptResponse, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
     SessionConfigKind as Kind, SessionConfigOption, SessionConfigOptionCategory as Category,
@@ -13,10 +13,11 @@ use agent_client_protocol::v1::schema::{
     SessionId, SessionMode, SessionModeState, SessionNotification, SessionUpdate,
     Usage as PromptUsage,
 };
+use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{Agent, Error, JsonRpcMessage as _, UntypedMessage};
 use serde::Serialize;
-use serde_json::{Value, json};
-use shed_proto::{ApprovalOption, ModelUsed, Tokens};
+use serde_json::{Map, Value, json};
+use shed_proto::{AnswerAction, ApprovalOption, ModelUsed, Tokens};
 
 pub(super) fn select<'o>(
     options: &'o [SessionConfigOption],
@@ -67,6 +68,8 @@ pub(super) enum FromAgent {
     Answered(String, String),
     Update(Result<Box<SessionUpdate>, String>),
     Permission(Box<RequestPermissionRequest>, Asked),
+    Form(Value, Responder<Value>),
+    Withdrawn(String),
     Prompt(u64, AcpResult<PromptResponse>),
     Config(Category, AcpResult<Vec<SessionConfigOption>>),
     Mode(AcpResult<String>),
@@ -116,9 +119,14 @@ pub(super) fn wire<T: Serialize>(value: &T) -> String {
 pub(super) async fn handshake(
     cx: &ConnectionTo<Agent>,
     auth: Option<&(String, Option<Meta>)>,
+    questions: bool,
 ) -> AcpResult<(AgentCapabilities, Option<bool>)> {
-    let init = InitializeRequest::new(ProtocolVersion::V1)
+    let mut init = InitializeRequest::new(ProtocolVersion::V1)
         .client_info(Implementation::new("shed", shed_proto::VERSION));
+    if questions {
+        let form = ElicitationCapabilities::new().form(ElicitationFormCapabilities::new());
+        init = init.client_capabilities(ClientCapabilities::new().elicitation(form));
+    }
     let agent = cx.send_request(init).block_task().await?;
     let steering = agent.meta.as_ref().and_then(|m| m.get("steering"));
     let steer = steering.and_then(|s| s.get("supported")?.as_bool());
@@ -189,6 +197,11 @@ impl Acp {
             FromAgent::Update(Ok(u)) => return self.update(*u),
             FromAgent::Update(Err(why)) => Heard::Skipped(why),
             FromAgent::Permission(request, asked) => self.permission(*request, asked),
+            FromAgent::Form(params, asked) => self.form(&params, asked),
+            FromAgent::Withdrawn(id) => {
+                let closed = self.close_form(&id, AnswerAction::Cancel, Map::new());
+                closed.map_or_else(Heard::Note, |()| Heard::Withdrawn(id))
+            }
             FromAgent::Prompt(n, r) if self.prompts.remove(&n) => match r {
                 Err(e) => Heard::TurnEnd {
                     stop: String::new(),

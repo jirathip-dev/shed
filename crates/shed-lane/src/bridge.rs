@@ -1,5 +1,5 @@
 use super::judge::Judge;
-use super::writer::{Out, Writer};
+use super::writer::{Missed, Out, Writer};
 use super::{Lane, Start, turn_idle_timeout, writer};
 use crate::Error;
 use crate::cloud::{self, Syncer, Vm};
@@ -44,6 +44,7 @@ impl Lane {
         };
         lane.judge = Judge::of(&order.run, name, cwd);
         (lane.shown.effort, lane.shown.policy) = (order.run.effort.clone(), Some(policy));
+        lane.shown.takes_questions = order.run.questions;
         let account = order.run.account.clone().unwrap_or_default();
         let auto = order.auto && order.cloud.is_none();
         lane.auto = auto.then(|| (account, order.socket.clone()));
@@ -255,8 +256,8 @@ pub(super) fn run(
     (tty, typing, killed): Io<impl FnOnce() -> io::Result<Outlet>>,
 ) -> Result<i32, Error> {
     let lent = pty_socket(&order.socket, name);
-    let reported = Arc::default();
-    let _lent = writer::lend(master, &lent, Arc::clone(&reported))?;
+    let missed = Missed::default();
+    let _lent = writer::lend(master, &lent, Arc::clone(&missed.told))?;
     let (out, outs) = unbounded_channel();
     let syncer = order.cloud.as_ref().and_then(|vm| {
         let out = out.downgrade();
@@ -267,7 +268,7 @@ pub(super) fn run(
         };
         Syncer::new(vm, tell)
     });
-    let writer = make_writer(order, (name, cwd), tty, reported, syncer.clone());
+    let writer = make_writer(order, (name, cwd), tty, missed, syncer.clone());
     let (typed, mut inputs) = unbounded_channel();
     let runtime = runtime()?;
     let writer = runtime.spawn(writer.run(outs));
@@ -366,8 +367,7 @@ async fn turns(
                     sw.deliver
                 }
                 Err(why) => {
-                    let was = lane.last.0.clone();
-                    lane.state(&was, Some(why));
+                    lane.stayed(why);
                     None
                 }
             };
@@ -385,7 +385,7 @@ fn make_writer(
     order: &Order,
     (name, cwd): (&str, &Path),
     tty: Option<File>,
-    reported: Arc<std::sync::Mutex<Option<Reported>>>,
+    missed: Missed,
     syncer: Option<Syncer>,
 ) -> Writer {
     Writer {
@@ -393,7 +393,7 @@ fn make_writer(
         state: order.state.clone(),
         record: session_record(order, cwd),
         tty,
-        reported,
+        missed,
         own: None,
         kept: None,
         server: None,

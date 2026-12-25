@@ -27,7 +27,7 @@ pub fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<Driver,
     if p.cloud.is_some() {
         record = crate::cloud::vm_record(record, p.effort.as_deref()).map_err(bad)?;
     }
-    let chosen = if p.fork.is_some() || p.cloud.is_some() {
+    let chosen = if p.fork.is_some() || p.cloud.is_some() || p.questions {
         Err("ACP required".to_owned())
     } else {
         super::choose::choose(&record, policy, &cmd, adapter, p.meta.as_ref())

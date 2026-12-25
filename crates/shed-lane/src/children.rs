@@ -25,7 +25,7 @@ fn same(a: &[ChildProc], b: &[ChildProc]) -> bool {
 
 impl Lane {
     pub(super) fn settle(&mut self) {
-        if !self.asks.is_empty() || ["error", "rate-limited"].contains(&self.last.0.as_str()) {
+        if ["error", "rate-limited"].contains(&self.last.0.as_str()) || self.waits() {
             return;
         }
         let tool = (self.open.last()).and_then(|id| self.titles.get(id));
@@ -34,6 +34,7 @@ impl Lane {
             _ if self.turns > 0 => ("working", None),
             (None, Some(_), Some(child)) => ("running", Some(child)),
             (None, Some(why), None) => ("done", Some(why.clone())),
+            _ if ["blocked", "waiting-approval"].contains(&self.last.0.as_str()) => ("done", None),
             (None, None, _) => return,
         };
         let others = state == "running" && !same(&self.told, &self.children);

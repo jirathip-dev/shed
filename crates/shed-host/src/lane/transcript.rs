@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use shed_proto::{EventKind, SteerOutcome};
+use shed_proto::{EventKind, Question, SteerOutcome};
 
 #[must_use]
 pub fn clean(text: &str) -> String {
@@ -73,7 +73,9 @@ impl Preview {
             | EventKind::Turn { .. }
             | EventKind::Plan { .. }
             | EventKind::ApprovalRequest { .. }
-            | EventKind::Approved { .. } => true,
+            | EventKind::Approved { .. }
+            | EventKind::Question(_)
+            | EventKind::QuestionClosed { .. } => true,
             _ => false,
         }
     }
@@ -103,7 +105,9 @@ impl Preview {
             | EventKind::Reply { .. }
             | EventKind::Plan { .. }
             | EventKind::ApprovalRequest { .. }
-            | EventKind::Approved { .. } => {}
+            | EventKind::Approved { .. }
+            | EventKind::Question(_)
+            | EventKind::QuestionClosed { .. } => {}
             _ => return false,
         }
         self.blocks.push(Ok(kind));
@@ -170,6 +174,12 @@ impl Preview {
                     let tool = tool.lines().next().unwrap_or("");
                     put("33", "? ", "  ", &format!("{tool}: {options}"));
                 }
+                Ok(EventKind::Question(question)) => {
+                    put("33", "? ", "  ", &asked(question));
+                }
+                Ok(EventKind::QuestionClosed { id, outcome, .. }) => {
+                    put("2", "", "", &format!("question {id}: {outcome}"));
+                }
                 Ok(EventKind::Approved {
                     option,
                     decision,
@@ -194,6 +204,27 @@ impl Preview {
         lines.reverse();
         lines
     }
+}
+
+/// A form as text: its id and message, then a line for each field with its choices.
+#[must_use]
+pub fn asked(question: &Question) -> String {
+    let mut lines = vec![format!("{}: {}", question.id, question.message)];
+    for field in &question.fields {
+        let about = [field.title.as_ref(), field.description.as_ref()];
+        let about: Vec<_> = about.into_iter().flatten().map(String::as_str).collect();
+        let about = Some(about.join(": ")).filter(|a| !a.is_empty());
+        let about = about.map(|a| format!(" {a}")).unwrap_or_default();
+        let must = if field.required { ", required" } else { "" };
+        lines.push(format!("{} ({}{must}){about}", field.id, field.kind));
+        for option in &field.options {
+            let title = Some(&option.title).filter(|t| **t != option.value);
+            let more = [title, option.description.as_ref()];
+            let more = more.into_iter().flatten().map(|m| format!(" - {m}"));
+            lines.push(format!("  {}{}", option.value, more.collect::<String>()));
+        }
+    }
+    lines.join("\n")
 }
 
 fn mark(status: &str) -> (&'static str, &'static str) {

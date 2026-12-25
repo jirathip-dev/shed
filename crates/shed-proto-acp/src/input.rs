@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
-use crate::Setting;
+use crate::{AnswerAction, Setting};
 
 /// One framed input to the bridge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +42,16 @@ pub enum Input {
     },
     /// Move to this named account now, then follow `auto`: the owner's `account.use`.
     Account(String),
+    /// Answer the open `question` with this id.
+    Answer {
+        /// The `question`'s id.
+        request: String,
+        /// Accept, decline or cancel.
+        action: AnswerAction,
+        /// With `accept`: each answered field's value by its id.
+        #[serde(default, skip_serializing_if = "Map::is_empty")]
+        content: Map<String, Value>,
+    },
     /// Answer permission request `request` (else the oldest) with this option id or kind.
     #[serde(untagged)]
     Approve {

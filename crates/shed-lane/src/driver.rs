@@ -2,7 +2,9 @@ use crate::output::Tail;
 use crate::steer::Steered;
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use shed_proto::{AcpUsage, ApprovalOption, Capabilities, Input, Tokens, Usage};
+use shed_proto::{
+    AcpUsage, AnswerAction, ApprovalOption, Capabilities, Input, Question, Tokens, Usage,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -39,6 +41,8 @@ pub(crate) enum Heard {
     Quota(Usage),
     Limit(Option<String>),
     Ask(Ask),
+    Question(Question),
+    Withdrawn(String),
     TurnEnd {
         stop: String,
         error: Option<Failed>,
@@ -145,5 +149,11 @@ pub(crate) trait Driver {
     fn mode(&mut self, mode: &str) -> Result<(), String>;
     fn effort(&mut self, effort: &str) -> Result<(), String>;
     fn approve(&mut self, request: &str, option: Option<&str>) -> Result<(), String>;
+    fn answer(
+        &mut self,
+        request: &str,
+        action: AnswerAction,
+        content: Map<String, Value>,
+    ) -> Result<(), String>;
     fn forget(&mut self);
 }

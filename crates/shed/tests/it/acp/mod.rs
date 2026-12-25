@@ -13,6 +13,7 @@ mod model;
 mod model_used;
 mod models;
 mod output;
+mod question;
 mod replay;
 mod restart;
 mod resume;

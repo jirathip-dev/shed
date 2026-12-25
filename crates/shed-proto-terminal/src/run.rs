@@ -59,6 +59,10 @@ pub struct RunParams {
     /// ACP, `policy` `judge`: seconds the judge may take before the request is denied (default 30).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge_secs: Option<u64>,
+    /// ACP: let the agent ask a person questions, which `acp.answer` answers; the turn waits for the answer, so set it
+    /// only when somebody watches the lane. Without it the agent is told that shed takes no forms.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub questions: bool,
     /// ACP: continue this session: replayed, then loaded (`session/load`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<String>,

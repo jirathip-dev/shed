@@ -17,6 +17,7 @@ A prompt's first word picks what it does; any other prompt gets the reply `you s
 |---|---|
 | `account`, `account limit`, `account keep` | Replies with the name of `$FAKE_HOME` and whether the session's file is in it. `limit` keeps the file and hits the usage limit; `keep` only keeps it. |
 | `args`, `env NAME` | Replies with its arguments, or with the length of a variable. |
+| `ask`, `ask two`, `ask odd`, `ask back`, `ask end`, `ask later`, `ask while FILE`, `ask anyway` | A form with one choice, several choices, a text and a whole number, then a line for each answer, with only the text's length. `two` sends two; `odd` adds a field of an unknown type and a `url` request; `back` takes it back; `end` ends the turn without waiting; `later` sends the form once the turn has ended; `while` sends it once `FILE` is there and takes it back once it is gone; `anyway` asks a client that declared no forms. |
 | `auth`, `unauth` | The expired-login reply of an adapter, or its `Authentication required` error. |
 | `blocks` | One line per block after the text: its type and sha256, text or link. |
 | `busy` | A tool call with a progress update every 0.3 s for 2.4 s. |

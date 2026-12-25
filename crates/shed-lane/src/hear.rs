@@ -75,6 +75,8 @@ impl Lane {
             Heard::Quota(usage) => self.emit(EventKind::Quota(usage)),
             Heard::Limit(resets) => self.limited(resets),
             Heard::Ask(ask) => return self.ask(ask, driver).await,
+            Heard::Question(question) => self.question(question),
+            Heard::Withdrawn(id) => self.taken_back(&id),
             Heard::TurnEnd {
                 stop,
                 error,
@@ -86,10 +88,13 @@ impl Lane {
                     self.cancel_by = None;
                 }
                 self.awaits = self.awaits.filter(|p| *p == Phase::Ready);
-                match error {
-                    Some(failed) => return self.fail(failed, driver),
-                    None => self.turn_end(stop, tokens, meta.as_ref()),
+                if let Some(failed) = error {
+                    return self.fail(failed, driver);
                 }
+                if self.turns == 0 {
+                    self.unask(driver)?;
+                }
+                self.turn_end(stop, tokens, meta.as_ref());
             }
             Heard::Steered(n, answer) => return self.steered((n, answer), driver).await,
             Heard::Skipped(why) => {
@@ -212,8 +217,8 @@ impl Lane {
         });
         let (allow, judged) = match self.policy {
             Policy::Ask => {
-                self.asks.push_back((ask.id, ask.options));
-                self.state("waiting-approval", Some(tool));
+                self.asks.push_back((ask.id, ask.options, tool.clone()));
+                self.state_under("waiting-approval", Some(tool));
                 return Ok(());
             }
             Policy::Allow => (true, None),
@@ -257,7 +262,7 @@ impl Lane {
         if self.ended.is_some() && self.pid.is_some() {
             soon(polled + std::time::Duration::from_secs(5));
         }
-        if self.asks.is_empty() {
+        if !self.waiting() {
             if self.turns > 0 && self.open.is_empty() {
                 soon(self.heard + self.idle);
             } else if self.turns == 0

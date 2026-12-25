@@ -23,6 +23,12 @@ All notable changes to this project are documented here. The format follows
   the server's event log in memory has it for a client that reconnects with `since`, a transcript never does. A provider
   record's `[command_output]` table says how an agent gives it. A failed Claude command on ACP now has its `exit_code`
   too, and Codex's pieces of a running command's output are no longer empty `tool_call` events (#942).
+- An agent can ask a person a question, with choices and free text. `shed run --acp <agent> --questions` (`questions`
+  of the `run` method, off by default) declares ACP's `elicitation.form`; each form is a `question` event and stays in
+  `session.questions` while it is open, the lane is `blocked` with kind `question`, and `shed answer` (`acp.answer`)
+  accepts it with values, declines or cancels it, by id when several are open. A `question_closed` event says how it
+  ended, also when the agent, its turn or the lane withdrew it. The answered values go to the agent only: events,
+  transcripts and logs name the fields. A lane without the flag declares nothing and behaves as before (#943).
 - `shed send --steer` puts a message into the turn an ACP agent is running, so Codex, like Claude, reads it while it
   works; without the flag, `send` is as before. A client sets `steer` on `send` and gets a `steer` event that says what
   became of the message: `joined` the turn, `new_turn` when none could take it, or `failed` with the reason. shed never
@@ -56,6 +62,9 @@ All notable changes to this project are documented here. The format follows
   includes an account that is only a key, which a later balance reading brings back. The Codex, Gemini and OpenCode
   records also know the text those agents gave for a refused login or key, in the new `auth_errors`: it counts only in
   an error, never in a reply that quotes it. An MCP server's login error no longer marks a Claude account (#933).
+- A lane whose move to another account fails while it stopped a turn is `error` with the reason as its note; it stayed
+  `working` with no turn open. A restart or a move also drops an approval still waiting, so the lane no longer waits for
+  one whose agent is gone (#943).
 
 ## [0.4.0] - 2026-12-25
 

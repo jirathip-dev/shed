@@ -1,53 +1,22 @@
 use super::log::{Held, StateFile, write_state};
-use super::{
-    Change, Entry, GRACE, Registry, handover::picked_up, io::to_children, run::size, run::spawn,
-};
+use super::{Change, Entry, Registry, handover::picked_up, run::size, run::spawn};
 use crate::events::RING;
-use shed_core::{History, Report, Terminal};
+use shed_core::History;
 use shed_proto::flow::Life;
 use shed_proto::flow::terminal::{Action, Fact};
-use shed_proto::{Reported, TerminalInfo};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 pub(super) fn history(state: &Path, name: &str) -> History {
     History {
         log: Some(state.with_file_name("history").join(format!("{name}.log"))),
         ..History::default()
     }
-}
-
-pub(super) fn adopt(socket: &Path, state: &Path, info: &TerminalInfo) -> Option<Terminal> {
-    let lent = crate::lane::pty_socket(socket, &info.name);
-    let taken = UnixStream::connect(&lent).and_then(|bridge| borrow(&bridge));
-    let Ok((Some(master), said)) = taken.map(|(fds, said)| (fds.into_iter().next(), said)) else {
-        fs::remove_file(lent).ok();
-        return None;
-    };
-    let term = Terminal::adopt(master, info.pid?, &history(state, &info.name), None).ok()?;
-    term.set_idle_after(info.idle_after.map(Duration::from_secs));
-    if let Ok(Some(r)) = serde_json::from_slice::<Option<Reported>>(&said) {
-        term.set_report(Report {
-            state: r.state,
-            note: r.note,
-            children: to_children(r.children),
-            ..Report::default()
-        });
-    }
-    Some(term)
-}
-
-fn borrow(bridge: &UnixStream) -> io::Result<(Vec<OwnedFd>, Vec<u8>)> {
-    bridge.set_read_timeout(Some(GRACE)).ok();
-    let (fds, mut said) = crate::handover::take_over(bridge, 4096)?;
-    io::Read::read_to_end(&mut &*bridge, &mut said).ok();
-    Ok((fds, said))
 }
 
 fn this_boot(state: &Path) -> bool {
@@ -116,8 +85,10 @@ impl Registry {
             if held.info.id.is_empty() {
                 held.info.id = registry.run_id(None);
             }
-            let (name, term) = (held.info.name.clone(), adopted.remove(&held.info.name));
-            let entry = Entry::new(held, term.map(Arc::new), &registry.life);
+            let name = held.info.name.clone();
+            let (term, told) = adopted.remove(&name).unzip();
+            let mut entry = Entry::new(held, term.map(Arc::new), &registry.life);
+            registry.log.catch_up(&mut entry, told.flatten());
             registry.entries.insert(name, entry);
         }
         let lost = registry
@@ -167,11 +138,15 @@ mod bridge_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::registry::GRACE;
     use crate::registry::tests::{dir, sleeper};
 
     use crate::lane::sessions;
 
-    use shed_proto::{EventKind, EventsParams, LsParams, Sample, SessionRecord, StateParams};
+    use shed_proto::{
+        EventKind, EventsParams, LsParams, Reported, Sample, SessionRecord, StateParams,
+        TerminalInfo,
+    };
 
     use std::fs;
     use std::path::Path;

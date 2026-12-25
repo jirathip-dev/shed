@@ -75,13 +75,14 @@ pub(crate) struct Sent {
     pub(crate) admitted: Option<OwnedMutexGuard<()>>,
 }
 
-fn working(term: &Terminal, turn: Turn) {
+pub(crate) fn working(term: &Terminal, turn: Turn) {
     let in_turn: &[&str] = match turn {
         Turn::None => return,
         Turn::New => &["working"],
         Turn::Join => &["working", "running", "waiting-approval"],
     };
-    if (term.report()).is_none_or(|r| !in_turn.contains(&r.state.as_str())) {
+    let asks = |r: &Report| r.state == "blocked" && r.kind.as_deref() == Some("question");
+    if (term.report()).is_none_or(|r| !in_turn.contains(&r.state.as_str()) && !asks(&r)) {
         term.set_report(Report {
             state: "working".to_owned(),
             ..Report::default()

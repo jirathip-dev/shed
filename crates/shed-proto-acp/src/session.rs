@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde_json::Value;
 use shed_record::Record;
 
-use crate::{AcpUsage, Capabilities, Policy};
+use crate::{AcpUsage, Capabilities, Policy, Question};
 
 /// An ACP terminal's agent session, as its bridge last reported it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
@@ -41,6 +41,12 @@ pub struct AcpSession {
     /// Whether `acp.set` changes the policy live (the ACP driver: the bridge answers), not by a restart.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub policy_live: bool,
+    /// Whether the lane lets its agent ask a person questions (`run`'s `questions`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub takes_questions: bool,
+    /// The forms that wait for `acp.answer`, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<Question>,
     /// The `run`'s `mcp_servers`, each env and header value as `***`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_servers: Vec<Value>,
@@ -93,7 +99,7 @@ pub struct TurnTime {
     pub generating_ms: u64,
     /// A tool call running, from its start to its end.
     pub tools_ms: u64,
-    /// A permission request or a usage limit holding the turn.
+    /// A permission request, a question or a usage limit holding the turn.
     pub waiting_ms: u64,
     /// Output tokens per generating second, when the turns carry token counts and generating time.
     #[serde(default, skip_serializing_if = "Option::is_none")]

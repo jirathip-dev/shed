@@ -6,10 +6,10 @@ hidden). Serve hands the bridge its terminal and its order, the whole run reques
 options only from that order, so its old `--socket`, `--state`, `--policy`, `--agent`, `--providers`, `--stream`
 and `--why` flags are gone. The bridge speaks ACP through the [`agent-client-protocol`](https://crates.io/crates/agent-client-protocol) SDK on a
 tokio runtime of its own. It runs the adapter with piped stdio, sends `initialize` (no `fs` or `terminal` client
-capabilities) and `session/new` (the terminal's cwd and MCP servers) or `session/load`, and then:
+capabilities; `elicitation.form` only with `--questions`) and `session/new` (the terminal's cwd and MCP servers) or `session/load`, and then:
 
 - reads its PTY in raw mode: `send`, `approve` (`{"approve": "<option>", "request": "<id>"}`, no `request`: the
-  oldest) and `cancel` write one framed line (`RS`, JSON, newline); a line
+  oldest), `answer` and `cancel` write one framed line (`RS`, JSON, newline); a line
   typed in `attach` is a prompt; `Esc` or `Ctrl+C` alone cancels;
 - reports its events with the `emit` method and its states with `state`, as notifications over the server
   socket, written in batches by a task of their own;
@@ -20,7 +20,7 @@ capabilities) and `session/new` (the terminal's cwd and MCP servers) or `session
   after `›`, each tool call as one dim line (`…` running, `✓` done, `✗` failed, ACP's `kind`, the title's first
   line), approvals in yellow, the plan as a checklist and the reply's markdown lightly styled, wrapped to the
   terminal and without colour under `NO_COLOR`; only ACP's own fields are read, never an agent's wording;
-- answers requests it does not offer (file system, terminals) with "method not found".
+- answers requests it does not offer (file system, terminals, a form without `--questions`) with "method not found".
 
 So kill, process-tree cleanup, resources and `wait` work as for any terminal. Agent text is shown with its
 control characters replaced, so it cannot drive the reader's terminal. See

@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use agent_client_protocol::Agent;
 use agent_client_protocol::v1::schema::{
@@ -11,10 +11,12 @@ use agent_client_protocol::v1::schema::{
     SessionId, SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest, TextContent,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
-use shed_proto::Capabilities;
+use serde_json::{Map, Value};
+use shed_proto::{AnswerAction, Capabilities};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 mod attach;
+mod form;
 mod output;
 mod run;
 #[cfg(test)]
@@ -46,12 +48,17 @@ pub(crate) struct Acp {
     prompts: BTreeSet<u64>,
     next: u64,
     asks: VecDeque<(String, Asked)>,
+    forms: Vec<form::Open>,
+    takes: Arc<AtomicBool>,
     notes: VecDeque<Heard>,
     outputs: VecDeque<(String, Tail)>,
 }
 
 impl Acp {
     fn check_servers(&self, http: bool, sse: bool) -> Result<(), String> {
+        if let Some(file) = &self.launch.seen {
+            crate::tools::seen(file, http, sse);
+        }
         for server in &self.launch.mcp {
             let (kind, name) = match server {
                 McpServer::Http(h) if !http => ("http", &h.name),
@@ -200,14 +207,11 @@ impl Driver for Acp {
                 failed(&e, format!("agent refused: {e}"))
             }
         };
-        let (agent, steer) = handshake(&cx, self.launch.auth.as_ref())
+        let (agent, steer) = handshake(&cx, self.launch.auth.as_ref(), self.launch.questions)
             .await
             .map_err(refused)?;
         self.can = agent.prompt_capabilities.clone();
         let can = &agent.mcp_capabilities;
-        if let Some(file) = &self.launch.seen {
-            crate::tools::seen(file, can.http, can.sse);
-        }
         self.check_servers(can.http, can.sse)?;
         let (mcp, meta) = (self.launch.mcp.clone(), self.launch.meta.clone());
         let fork = agent.session_capabilities.fork.is_some();
@@ -286,6 +290,7 @@ impl Driver for Acp {
             mcp_sse: Some(agent.mcp_capabilities.sse),
             ..Capabilities::default()
         };
+        self.takes.store(self.launch.questions, Ordering::SeqCst);
         Ok(Opened {
             id: self.id.to_string(),
             resumable: agent.load_session,
@@ -352,6 +357,7 @@ impl Driver for Acp {
         while let Some((_, asked)) = self.asks.pop_front() {
             answer(asked, None)?;
         }
+        self.close_forms()?;
         Ok(Stop::No)
     }
 
@@ -390,6 +396,15 @@ impl Driver for Acp {
             Some((_, asked)) => answer(asked, option),
             None => Ok(()),
         }
+    }
+
+    fn answer(
+        &mut self,
+        request: &str,
+        action: AnswerAction,
+        content: Map<String, Value>,
+    ) -> Result<(), String> {
+        self.close_form(request, action, content)
     }
 
     fn forget(&mut self) {
