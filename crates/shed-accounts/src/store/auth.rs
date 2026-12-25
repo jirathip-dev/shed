@@ -51,12 +51,15 @@ impl Unauthed {
             Some(_) => reading.usage.as_ref().map(|u| u.read_at),
             None => reading.checked_at.filter(|_| reading.signed_in),
         };
-        let saved = token.map(|t| t.saved_at);
-        worked.max(saved).is_some_and(|t| t > self.at)
+        let paid = reading.balance.as_ref().filter(|_| !reading.signed_in);
+        let key = paid.map(|b| b.read_at).max(token.map(|t| t.saved_at));
+        worked.max(key).is_some_and(|t| t > self.at)
     }
 
-    pub(super) fn retry_at(&self, reading: &Reading) -> Option<u64> {
-        let said_out = !reading.signed_in && reading.checked_at.is_some_and(|t| t > self.at);
+    pub(super) fn retry_at(&self, provider: &Provider, reading: &Reading) -> Option<u64> {
+        let said_out = provider.status.is_some()
+            && !reading.signed_in
+            && reading.checked_at.is_some_and(|t| t > self.at);
         let last = Unanswered {
             at: self.tried_at.unwrap_or(self.at),
             tries: self.tries.saturating_add(1),

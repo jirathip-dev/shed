@@ -54,6 +54,7 @@ impl Lane {
             self.send(Out::Kept(None)).ok();
         }
         match (ran, vm.told) {
+            (Err(Error::Auth(why)), Some(note)) => Err(Error::Auth(format!("{why}; {note}"))),
             (Err(e), Some(note)) => Err(Error::Acp(format!("{e}; {note}"))),
             (Ok(code), Some(note)) => {
                 self.state("error", Some(note));
@@ -67,6 +68,9 @@ impl Lane {
 pub(super) fn still_kept(e: Error, kept: Option<&str>) -> Error {
     let why = match e {
         e if kept.is_none() => return e,
+        Error::Auth(why) => {
+            return Error::Auth(with_kept(Some(why), kept).unwrap_or_default());
+        }
         Error::Acp(why) => why,
         e => e.to_string(),
     };

@@ -20,6 +20,24 @@ lane's events are then compared with `crates/shed/tests/golden/recorded/<source>
 A second test fails when a source lacks a kind, when a header names no CLI or version, or when a fixture
 holds a home path, a temp path, a host name, an email, a token or a UUID that is not a stand-in.
 
+## Login failures
+
+`crates/shed/tests/fixtures/signed-out/` holds what agents answered to an invalid login: `codex-expired`,
+`codex-refused`, `gemini-none`, `gemini-key`, `opencode-key` and `pi-acp-key`. A test in
+`crates/shed/tests/it/acp/login.rs` replays each under its real provider record, on an account of its own, and checks
+the lane's `auth:` note and the account's mark. Every line of a built-in record's `auth_errors` comes
+from one of them, and another test there checks that a reply quoting it ends its turn as usual and marks nothing.
+
+Record one with the kind `signed-out` on a throwaway folder that holds a made-up login or key, never on an account in
+use, and with `env -i` so that no real key is inherited:
+
+```sh
+env -i HOME=$T PATH="$PATH" CODEX_HOME=$T/codex scripts/record.py acp signed-out \
+  crates/shed/tests/fixtures/signed-out/codex-refused.jsonl -- codex-acp
+```
+
+`gemini` and `antigravity-acp` with a Google login open a sign-in page in the browser instead of failing.
+
 ## When to re-record
 
 Re-record when a CLI update changes its output, and then only that source. The signs are a lane or chat

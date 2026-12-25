@@ -1,13 +1,13 @@
 use super::wire::{FromAgent, answered, current, handshake, update};
 use super::{Acp, AcpResult};
-use crate::Error;
+use crate::{Error, Failed};
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     AgentCapabilities, CloseSessionRequest, McpServer, Meta, PromptCapabilities,
     RequestPermissionRequest, SessionConfigOption, SessionConfigOptionCategory as Category,
     SessionId, SessionNotification,
 };
-use agent_client_protocol::{Agent, ErrorCode, JsonRpcMessage as _, Lines, UntypedMessage};
+use agent_client_protocol::{Agent, JsonRpcMessage as _, Lines, UntypedMessage};
 use futures::{sink, stream};
 use shed_core::runner::{Input, Outlet, Piped};
 use shed_host::lane::order::Order;
@@ -21,10 +21,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-
-pub(super) fn acp_error(why: impl Into<String>) -> agent_client_protocol::Error {
-    agent_client_protocol::Error::new(ErrorCode::INTERNAL_ERROR, why)
-}
 
 #[derive(Default)]
 pub(crate) struct Launch {
@@ -116,7 +112,7 @@ pub(super) async fn talk<T>(
     stderr: impl AsyncRead + Send + Unpin + 'static,
     pid: Option<i32>,
     launch: &mut Launch,
-    main: impl AsyncFnOnce(&mut Acp) -> Result<T, String>,
+    main: impl AsyncFnOnce(&mut Acp) -> Result<T, Failed>,
 ) -> Result<T, Error> {
     let used = launch.model_used.clone();
     connect(
@@ -141,17 +137,18 @@ pub(super) async fn talk<T>(
             };
             let done = main(&mut acp).await;
             *launch = acp.launch;
-            done.map_err(acp_error)
+            Ok(done)
         },
     )
-    .await
+    .await?
+    .map_err(Error::from)
 }
 
 pub(crate) async fn run<T>(
     cmd: &[String],
     cwd: &Path,
     launch: &mut Launch,
-    main: impl AsyncFnOnce(&mut Acp) -> Result<T, String>,
+    main: impl AsyncFnOnce(&mut Acp) -> Result<T, Failed>,
 ) -> Result<(Piped, T), Error> {
     let (child, mut stdin, stdout, stderr) = start(cmd, cwd, (&launch.account, &launch.wrap))?;
     stdin.write_all(launch.first.as_bytes()).await.ok();

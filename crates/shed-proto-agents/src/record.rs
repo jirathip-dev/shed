@@ -271,7 +271,14 @@ impl Provider {
         Some(if api { cache.api } else { cache.plan })
     }
 
-    /// The first line of `text` that says the login expired.
+    /// The first line of an error's `text` that says the login expired, by `auth_errors` or `auth_failures`.
+    #[must_use]
+    pub fn auth_error<'t>(&self, text: &'t str) -> Option<&'t str> {
+        let known = self.auth_errors.iter().chain(&self.auth_failures);
+        text.lines().find(|l| known.clone().any(|s| l.contains(s)))
+    }
+
+    /// The first line of `text`, a reply or a screen, that says the login expired, by `auth_failures` alone.
     #[must_use]
     pub fn auth_failure<'t>(&self, text: &'t str) -> Option<&'t str> {
         text.lines()

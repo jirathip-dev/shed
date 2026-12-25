@@ -25,9 +25,9 @@ pub(crate) use run::{Launch, run};
 use shed_host::mcp::redacted;
 
 use attach::attachment;
-use wire::{FromAgent, answer, handshake};
+use wire::{FromAgent, answer, failed, handshake};
 
-use crate::{Driver, Heard, Opened, Start, Stop};
+use crate::{Driver, Failed, Heard, Opened, Start, Stop};
 
 type AcpResult<T> = Result<T, agent_client_protocol::Error>;
 type Asked = Responder<RequestPermissionResponse>;
@@ -79,11 +79,10 @@ impl Acp {
         &mut self,
         options: &mut Vec<SessionConfigOption>,
         (what, of, value): (&str, Category, String),
-    ) -> Result<(), String> {
+    ) -> Result<(), Failed> {
         let Some((option, select)) = wire::select(options, &of) else {
-            return Err(format!(
-                "the agent offers no {what} option to set {value} in"
-            ));
+            let none = format!("the agent offers no {what} option to set {value} in");
+            return Err(none.into());
         };
         if select.current_value.to_string() == value {
             return Ok(());
@@ -93,11 +92,9 @@ impl Acp {
             .collect();
         if !listed.contains(&value) {
             let listed = listed.join(", ");
-            return Err(format!(
-                "the agent lists no {what} {value}; it lists {listed}"
-            ));
+            return Err(format!("the agent lists no {what} {value}; it lists {listed}").into());
         }
-        let refused = |e: String| format!("agent refused {what}: {e}");
+        let refused = |e: String| Failed::from(format!("agent refused {what}: {e}"));
         self.config(of, option.id.to_string(), &value)
             .map_err(refused)?;
         let cx = self.cx.clone();
@@ -116,7 +113,7 @@ impl Acp {
                 }
                 Some(FromAgent::Config(_, Err(e))) => {
                     *options = told.unwrap_or_else(|| std::mem::take(options));
-                    return Err(refused(e.to_string()));
+                    return Err(failed(&e, format!("agent refused {what}: {e}")));
                 }
                 Some(FromAgent::Update(Ok(u))) => match *u {
                     SessionUpdate::ConfigOptionUpdate(c) => told = Some(c.config_options),
@@ -137,7 +134,7 @@ impl Acp {
         &mut self,
         mut options: Vec<SessionConfigOption>,
         resumed: bool,
-    ) -> Result<Vec<SessionConfigOption>, String> {
+    ) -> Result<Vec<SessionConfigOption>, Failed> {
         let again = !resumed || self.launch.on_vm();
         let in_args = self.launch.effort_in_args;
         let model = self.launch.session_model.clone().filter(|_| again);
@@ -153,7 +150,9 @@ impl Acp {
                 continue;
             }
             match self.pick(&mut options, (what, of.clone(), value)).await {
-                Err(why) if (resumed || in_args) && !self.cx.is_incoming_closed() => {
+                Err(Failed { why, .. })
+                    if (resumed || in_args) && !self.cx.is_incoming_closed() =>
+                {
                     let kept = format!("shed: the session goes on without its {what} pick: {why}");
                     self.notes.push_back(Heard::Note(kept));
                     self.launch.refused(&of, &options);
@@ -182,13 +181,13 @@ impl Acp {
 impl Driver for Acp {
     const NAME: &'static str = "acp";
 
-    async fn open(&mut self, cwd: &Path, start: &Start) -> Result<Opened, String> {
+    async fn open(&mut self, cwd: &Path, start: &Start) -> Result<Opened, Failed> {
         let cx = self.cx.clone();
         let refused = |e| {
             if cx.is_incoming_closed() {
-                "the agent closed its stdout".to_owned()
+                Failed::from("the agent closed its stdout".to_owned())
             } else {
-                format!("agent refused: {e}")
+                failed(&e, format!("agent refused: {e}"))
             }
         };
         let agent = handshake(&cx, self.launch.auth.as_ref())
@@ -206,7 +205,8 @@ impl Driver for Acp {
             (Start { resumed: true, .. }, _) if !agent.load_session => {
                 return Err(
                     "the agent cannot resume a session (capability resume: no loadSession)"
-                        .to_owned(),
+                        .to_owned()
+                        .into(),
                 );
             }
             (
@@ -227,7 +227,9 @@ impl Driver for Acp {
             }
             (_, Some(source)) => {
                 if !fork {
-                    return Err("the agent does not advertise session/fork".to_owned());
+                    return Err("the agent does not advertise session/fork"
+                        .to_owned()
+                        .into());
                 }
                 let parent = SessionId::new(source);
                 let request = ForkSessionRequest::new(parent.clone(), cwd)
@@ -239,7 +241,9 @@ impl Driver for Acp {
                     .await
                     .map_err(refused)?;
                 if child.session_id == parent || child.session_id.to_string().trim().is_empty() {
-                    return Err("session/fork did not return a distinct child".to_owned());
+                    return Err("session/fork did not return a distinct child"
+                        .to_owned()
+                        .into());
                 }
                 self.id = child.session_id;
                 self.discard_history();

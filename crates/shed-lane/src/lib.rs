@@ -17,7 +17,7 @@ mod writer;
 
 pub use bridge::{bridge, stand};
 pub(crate) use bridge::{echo, stop};
-pub(crate) use driver::{Ask, Driver, Heard, Opened, Start, Stop, Tool};
+pub(crate) use driver::{Ask, Driver, Failed, Heard, Opened, Start, Stop, Tool};
 pub use drivers::acp::close;
 pub use tools::config;
 
@@ -177,16 +177,32 @@ impl Lane {
         self.send(Out::Say(line))
     }
 
-    fn auth(&self, text: &str) -> Option<String> {
-        self.rules.auth_failure(text).map(|l| format!("{AUTH}{l}"))
+    fn login_gone(&self, failed: &Failed) -> Option<String> {
+        if failed.login {
+            return Some(failed.why.lines().next().unwrap_or_default().to_owned());
+        }
+        let line = self.rules.auth_error(&failed.said);
+        line.or_else(|| self.rules.auth_error(&failed.why))
+            .map(str::to_owned)
     }
 
-    fn fail(&mut self, why: String, driver: &mut impl Driver) -> Result<(), String> {
+    fn unopened(&self, failed: Failed) -> Failed {
+        match self.login_gone(&failed) {
+            Some(why) => Failed {
+                why,
+                login: true,
+                ..Failed::default()
+            },
+            None => failed,
+        }
+    }
+
+    fn fail(&mut self, failed: Failed, driver: &mut impl Driver) -> Result<(), String> {
         self.cancel_by = None;
         self.turns = 0;
         let cancelled = self.input(Input::Cancel, driver);
         driver.forget();
-        if let Some((_, resets)) = self.rules.limit_hit(&why) {
+        if let Some((_, resets)) = self.rules.limit_hit(&failed.why) {
             self.auth_checked = 0;
             let text = std::mem::take(&mut self.reply);
             self.emit(EventKind::Reply {
@@ -196,13 +212,16 @@ impl Lane {
             self.limited(resets);
             return cancelled;
         }
-        let auth = self.auth(&why);
+        let auth = self.login_gone(&failed);
         if auth.is_some() {
             self.auth_checked = 0;
             let (text, stop_reason) = (std::mem::take(&mut self.reply), "auth_error".to_owned());
             self.emit(EventKind::Reply { text, stop_reason });
         }
-        self.state("error", Some(auth.unwrap_or(why)));
+        self.state(
+            "error",
+            Some(auth.map_or(failed.why, |l| format!("{AUTH}{l}"))),
+        );
         cancelled
     }
 
@@ -226,18 +245,18 @@ impl Lane {
         inputs: &mut UnboundedReceiver<Input>,
         cwd: &Path,
         start: Start,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, Failed> {
         let acp = D::NAME == acp::Acp::NAME;
         if acp {
             self.phase(Phase::Spawned);
         }
-        let opened = driver.open(cwd, &start).await?;
+        let opened = (driver.open(cwd, &start).await).map_err(|f| self.unopened(f))?;
         if self
             .portable
             .as_ref()
             .is_some_and(|(parent, _)| parent == &opened.id)
         {
-            return Err("fresh agent reused the source session ID".into());
+            return Err("fresh agent reused the source session ID".to_owned().into());
         }
         self.phase(if acp { Phase::Ready } else { Phase::Spawned });
         self.awaits = (!acp).then_some(Phase::Ready);
@@ -308,7 +327,7 @@ impl Lane {
                     }
                     let quiet = tokio_now() - self.heard;
                     if self.asks.is_empty() && self.turns > 0 && self.open.is_empty() && quiet >= self.idle {
-                        self.fail("no response".to_owned(), driver)?;
+                        self.fail("no response".to_owned().into(), driver)?;
                     } else if self.asks.is_empty() && self.turns == 0 && typing
                         && (start.resumed || self.prompted)
                         && ["done", "idle"].contains(&self.last.0.as_str())

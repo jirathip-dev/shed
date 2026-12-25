@@ -1,7 +1,7 @@
 # Claude Code, and its ACP adapter. A file <config>/providers/<this folder>.toml overrides keys of this record.
 id = "claude-acp"
 agent = "claude"
-auth_failures = ["Failed to authenticate", "OAuth session expired", "Authentication required"]
+auth_failures = ["Failed to authenticate", "OAuth session expired"]
 limit = ["hit your limit", "hit your weekly limit", "hit your session limit", "usage limit reached"]
 resets = ["resets "]
 install = "curl -fsSL https://claude.ai/install.sh | bash"

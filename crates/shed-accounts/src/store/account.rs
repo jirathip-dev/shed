@@ -84,7 +84,7 @@ impl Store {
         let unauthed =
             (reading.unauthed.as_ref()).filter(|u| !u.cleared(provider, &reading, token.as_ref()));
         let drifted = differ.filter(|_| unauthed.is_some() || !works(provider, &reading));
-        let retry_at = (unauthed.and_then(|u| u.retry_at(&reading)))
+        let retry_at = (unauthed.and_then(|u| u.retry_at(provider, &reading)))
             .or(reading.unanswered.map(super::Unanswered::retry_at));
         let signed = reading.signed_in || token.is_some_and(|t| !t.rejected);
         let state = if !signed || drifted.is_some() || unauthed.is_some() {

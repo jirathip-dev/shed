@@ -39,13 +39,40 @@ pub(crate) enum Heard {
     Ask(Ask),
     TurnEnd {
         stop: String,
-        error: Option<String>,
+        error: Option<Failed>,
         #[serde(default)]
         tokens: Option<Tokens>,
         meta: Option<Map<String, Value>>,
     },
     Skipped(String),
     Note(String),
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+pub(crate) struct Failed {
+    pub why: String,
+    pub said: String,
+    pub login: bool,
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<Failed> for shed_host::Error {
+    fn from(failed: Failed) -> Self {
+        if failed.login {
+            Self::Auth(failed.why)
+        } else {
+            Self::Acp(failed.why)
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -98,7 +125,7 @@ pub(crate) struct Opened {
 
 pub(crate) trait Driver {
     const NAME: &'static str;
-    async fn open(&mut self, cwd: &Path, start: &Start) -> Result<Opened, String>;
+    async fn open(&mut self, cwd: &Path, start: &Start) -> Result<Opened, Failed>;
     async fn heard(&mut self) -> Option<Heard>;
     fn gone(&self) -> impl Future<Output = ()> + 'static;
     fn prompt(&mut self, text: &str, files: &[PathBuf]) -> Result<(), String>;

@@ -29,8 +29,8 @@ impl Lane {
                 });
                 if self.turns > 0 && !self.rules.auth_failures.is_empty() {
                     let tail = self.reply.get(self.auth_checked..).unwrap_or_default();
-                    if self.auth(tail).is_some() {
-                        return self.fail(self.reply.clone(), driver);
+                    if self.rules.auth_failure(tail).is_some() {
+                        return self.fail(self.reply.clone().into(), driver);
                     }
                     self.auth_checked = self.reply.rfind('\n').map_or(0, |i| i + 1);
                 }
@@ -83,7 +83,7 @@ impl Lane {
                 }
                 self.awaits = self.awaits.filter(|p| *p == Phase::Ready);
                 match error {
-                    Some(why) => return self.fail(why, driver),
+                    Some(failed) => return self.fail(failed, driver),
                     None => self.turn_end(stop, tokens, meta.as_ref()),
                 }
             }

@@ -150,7 +150,7 @@ impl Claude {
         let error = (line["is_error"] == true).then(|| {
             let errors = line["errors"].as_array().into_iter().flatten();
             let errors: Vec<_> = errors.filter_map(Value::as_str).collect();
-            (line["result"].as_str()).map_or_else(|| errors.join("; "), str::to_owned)
+            (line["result"].as_str()).map_or_else(|| errors.join("; "), str::to_owned).into()
         });
         let stop = line["stop_reason"].as_str().unwrap_or("end_turn").to_owned();
         let meta = meta.as_object().cloned();

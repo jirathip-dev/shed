@@ -1,3 +1,4 @@
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -31,17 +32,25 @@ pub(crate) fn on_a_clock(name: &str, provider: Provider, test: impl AsyncFnOnce(
     let mut runtime = tokio::runtime::Builder::new_current_thread();
     let runtime = runtime.enable_all().build().expect("runtime");
     host::within(Some(host), || {
+        let key = provider.config_dir_var.is_none().then(|| {
+            let key = dir.0.join("key");
+            std::fs::write(&key, "k").expect("write");
+            std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+            key
+        });
         let add = AccountAdd {
             provider: "fake".into(),
             name: "work".into(),
+            token_file: key,
             ..AccountAdd::default()
         };
         let folder = store.add(&provider, &add).expect("added").folder;
+        let folder = folder.unwrap_or_else(|| dir.0.clone());
         runtime.block_on(test(World {
             _dir: dir,
             store,
             provider,
-            folder: folder.expect("folder"),
+            folder,
             hands,
         }));
     });
@@ -86,6 +95,15 @@ pub(crate) fn with_balance() -> Provider {
             fresh: 600,
         })),
         ..only_status()
+    }
+}
+
+fn only_a_key() -> Provider {
+    Provider {
+        config_dir_var: None,
+        token_var: Some("FAKE_API_KEY".into()),
+        status: None,
+        ..with_balance()
     }
 }
 
@@ -201,6 +219,40 @@ fn with_a_usage_probe_status_alone_does_not_end_a_login_error_and_the_checks_bac
         assert_eq!(read.usage, None);
         let at = w.session_fails();
         w.waits_until(at + 60);
+    });
+}
+
+#[test]
+fn a_login_error_on_an_account_that_is_only_a_key_ends_with_a_later_balance() {
+    on_a_clock("again-key", only_a_key(), async |mut w| {
+        let url = format!("file://{}", w.folder.join("balance").display());
+        w.provider.balance.as_mut().expect("a probe").url = url;
+        let paid = r#"{"currency":"CNY","total":"5.00"}"#;
+        w.set("balance", paid);
+        let read = w.check().await;
+        assert!(read.balance.is_some(), "{read:?}");
+        assert!(w.picked());
+        w.unset("balance");
+        w.later(10);
+        let mut last = w.session_fails();
+        for wait in [60, 120, 240, 480, 960, SLOWEST, SLOWEST] {
+            assert_eq!(w.account().retry_at, Some(last + wait));
+            w.waits_until(last + wait);
+            w.later(wait);
+            let read = w.check().await;
+            assert_eq!(state(&read), Some(State::SignedOut), "{read:?}");
+            assert!(read.balance.is_some(), "the balance from before the error");
+            assert!(!w.picked());
+            let mark = w.store.reading(&w.provider, "work").unauthed;
+            last = mark.and_then(|m| m.tried_at).expect("a try");
+        }
+        w.set("balance", paid);
+        w.later(SLOWEST);
+        let back = w.check().await;
+        assert_eq!(state(&back), Some(State::SignedIn), "{back:?}");
+        assert_eq!(back.retry_at, None);
+        assert!(w.picked());
+        w.waits_until(back.checked_at.expect("checked") + 600);
     });
 }
 

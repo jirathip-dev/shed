@@ -12,7 +12,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::Error;
-use crate::{Driver, Heard, Opened, Start, Stop};
+use crate::{Driver, Failed, Heard, Opened, Start, Stop};
 use shed_host::lane::order::Order;
 use shed_host::lane::sessions;
 
@@ -182,7 +182,7 @@ impl Drop for Agent {
 impl Driver for Agent {
     const NAME: &'static str = "stream";
 
-    async fn open(&mut self, cwd: &Path, start: &Start) -> Result<Opened, String> {
+    async fn open(&mut self, cwd: &Path, start: &Start) -> Result<Opened, Failed> {
         let session = Some(start.session.clone()).filter(|s| !s.is_empty());
         self.launch.session = session.map_or_else(mint, Ok)?;
         (self.launch.cwd, self.launch.resumed) = (cwd.to_owned(), start.resumed);
@@ -280,7 +280,7 @@ impl Driver for Agent {
 
 pub(crate) async fn run<T>(
     launch: &mut Launch,
-    main: impl AsyncFnOnce(&mut Agent) -> Result<T, String>,
+    main: impl AsyncFnOnce(&mut Agent) -> Result<T, Failed>,
 ) -> Result<(Piped, T), Error> {
     let name = (launch.record.stream.as_ref()).map_or("", |s| s.wire.as_str());
     let wire =
@@ -299,7 +299,7 @@ pub(crate) async fn run<T>(
     };
     let done = main(&mut agent).await;
     *launch = std::mem::take(&mut agent.launch);
-    let done = done.map_err(Error::Acp)?;
+    let done = done?;
     let child = agent
         .child
         .take()

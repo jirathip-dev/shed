@@ -26,7 +26,7 @@ struct Scripted {
 impl Driver for Scripted {
     const NAME: &'static str = "scripted";
 
-    async fn open(&mut self, _: &Path, _: &Start) -> Result<Opened, String> {
+    async fn open(&mut self, _: &Path, _: &Start) -> Result<Opened, Failed> {
         Ok(Opened {
             id: "s".into(),
             resumable: self.resumable,
@@ -407,7 +407,11 @@ async fn limit_hit_error_emits_rate_limited_reply_and_state() {
         text("half"),
         Step::Hear(Heard::TurnEnd {
             stop: "error".into(),
-            error: Some("usage limit reached, try again at Dec 23 at 8am (UTC+7)".into()),
+            error: Some(
+                "usage limit reached, try again at Dec 23 at 8am (UTC+7)"
+                    .to_owned()
+                    .into(),
+            ),
             tokens: None,
             meta: None,
         }),
@@ -592,6 +596,9 @@ fn a_lane_that_ends_by_itself_names_a_kept_ref_only_when_its_commits_did_not_lan
         ran.map_or_else(|e| Some(still_kept(e, still).to_string()), |_| said)
     };
     let died = || Err(Error::Acp("it died".to_owned()));
+    let unauthed = || Err(Error::Auth("login gone".to_owned()));
+    let noted = format!("auth: login gone; {gone}; {kept}");
+    assert_eq!(end(unauthed(), Some(gone), false), Some(noted));
     let both = |a: &str, b: &str| Some(format!("{a}; {b}"));
     assert_eq!(end(Ok(0), Some(lost), true).as_deref(), Some(lost));
     assert_eq!(end(Ok(0), Some(gone), false), both(gone, kept));

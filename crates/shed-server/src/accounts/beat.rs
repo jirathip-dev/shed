@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 use super::{flowed, home, records_in, refresh};
 use crate::call::blocking;
 use crate::changes::Changes;
-use crate::proto::{Account, Provider, TerminalInfo};
+use crate::proto::{Account, Provider, Reported, TerminalInfo};
 use crate::registry::Registry;
 use crate::{Shared, lock, providers};
 
@@ -95,7 +95,12 @@ fn warn_ending(store: &Store, all: &[(Vec<Account>, Provider)], now: u64) {
     }
 }
 
-pub(crate) fn reported(registry: &Shared, reg: &Registry, info: &TerminalInfo, was: Option<&str>) {
+pub(crate) fn reported(
+    registry: &Shared,
+    reg: &Registry,
+    info: &TerminalInfo,
+    was: Option<&Reported>,
+) {
     drop(record_reported(registry, reg, info, was));
 }
 
@@ -103,12 +108,15 @@ fn record_reported(
     registry: &Shared,
     reg: &Registry,
     info: &TerminalInfo,
-    was: Option<&str>,
+    was: Option<&Reported>,
 ) -> Option<JoinHandle<()>> {
-    let report = info.reported.as_ref();
-    let report = report.filter(|r| was != Some(r.state.as_str()))?;
-    let unauthed = report.state == "error"
-        && (report.note.as_deref()).is_some_and(|n| n.starts_with(crate::lane::AUTH));
+    let report = info.reported.as_ref()?;
+    let (own, _) = split_kept(report.note.as_deref());
+    let unauthed = report.state == "error" && own.is_some_and(|n| n.starts_with(crate::lane::AUTH));
+    let same = |w: &Reported| !unauthed || split_kept(w.note.as_deref()).0 == own;
+    if was.is_some_and(|w| w.state == report.state && same(w)) {
+        return None;
+    }
     if report.state != "rate-limited" && !unauthed {
         return None;
     }
@@ -116,7 +124,7 @@ fn record_reported(
     let catalog = providers::Catalog::load(&reg.providers).0;
     let mut provider = catalog
         .by_id(id)
-        .filter(|p| p.config_dir_var.is_some())
+        .filter(|p| unauthed || p.config_dir_var.is_some())
         .cloned()?;
     let name = info
         .account
@@ -128,7 +136,6 @@ fn record_reported(
         store.unauthed(&provider, &name, &info.name, now).ok();
         return None;
     }
-    let (own, _) = split_kept(report.note.as_deref());
     let note = own.map(str::to_owned);
     let resets = note.as_deref().and_then(|n| crate::proto::when(n, now));
     let registry = Arc::clone(registry);
@@ -206,12 +213,12 @@ mod tests {
         assert!(account.limited_until.is_some());
         assert_eq!(account.line, "resets Dec 23 at 8am (UTC+7)");
 
-        info.reported = Some(Reported {
+        let was = info.reported.replace(Reported {
             state: "error".into(),
             note: Some(format!("{}Please sign in again", crate::lane::AUTH)),
             ..Reported::default()
         });
-        reported(&registry, &lock(&registry), &info, Some("rate-limited"));
+        reported(&registry, &lock(&registry), &info, was.as_ref());
         let account = store.account(&provider, "default").expect("account");
         assert_eq!(
             account.flow.as_ref().map(|f| f.state),
@@ -222,6 +229,115 @@ mod tests {
             "{}",
             account.line
         );
+    }
+
+    struct Keyed {
+        dir: std::path::PathBuf,
+        registry: crate::Shared,
+        store: Store,
+        provider: shed_proto::Provider,
+        info: TerminalInfo,
+    }
+
+    impl Keyed {
+        fn new(test: &str) -> Self {
+            let dir = crate::temp_dir(test);
+            let providers = dir.join("providers");
+            std::fs::create_dir_all(&providers).expect("mkdir");
+            let record = "id = \"keyed-acp\"\nagent = \"keyed\"\ntoken_var = \"KEYED\"\n";
+            std::fs::write(providers.join("keyed.toml"), record).expect("write");
+            let state = dir.join("state.json");
+            let reg = Registry::load(&state, Path::new("shed.sock"), Vec::new()).expect("load");
+            let catalog = crate::providers::Catalog::load(&providers).0;
+            let provider = catalog.by_id("keyed-acp").expect("the record").clone();
+            let store = Store::beside(&state);
+            let key = dir.join("key");
+            std::fs::write(&key, "k").expect("key");
+            std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+            let add = shed_proto::AccountAdd {
+                provider: "keyed".into(),
+                name: "work".into(),
+                token_file: Some(key),
+                ..shed_proto::AccountAdd::default()
+            };
+            store.add(&provider, &add).expect("added");
+            let info = serde_json::from_value(serde_json::json!({
+                "name": "s1", "labels": {}, "cwd": "/", "cmd": [], "keep": false,
+                "flow": {"state": "running", "since": 0, "row": "T4"}, "exit": null, "pid": null,
+                "acp": "keyed-acp", "account": "work",
+            }));
+            Self {
+                dir,
+                registry: Arc::new(Mutex::new(reg)),
+                store,
+                provider,
+                info: info.expect("terminal"),
+            }
+        }
+
+        fn reports(&mut self, note: &str, was: Option<&str>) {
+            let error = |note: &str| Reported {
+                state: "error".into(),
+                note: Some(note.into()),
+                ..Reported::default()
+            };
+            self.info.reported = Some(error(note));
+            let was = was.map(error);
+            reported(
+                &self.registry,
+                &lock(&self.registry),
+                &self.info,
+                was.as_ref(),
+            );
+        }
+
+        fn state(&self) -> Option<State> {
+            let account = self.store.account(&self.provider, "work");
+            account.expect("account").flow.map(|f| f.state)
+        }
+    }
+
+    #[test]
+    fn a_login_error_marks_a_key_only_account_once_for_each_note() {
+        let mut k = Keyed::new("beat-key-only");
+        let gone = format!("{}Authentication required", crate::lane::AUTH);
+        k.reports("no response", None);
+        assert_eq!(k.state(), Some(State::SignedIn), "a plain error");
+        k.reports(&gone, Some(&gone));
+        assert_eq!(k.state(), Some(State::SignedIn), "the same report again");
+        k.reports(&gone, Some("no response"));
+        assert_eq!(k.state(), Some(State::SignedOut), "after another error");
+    }
+
+    #[test]
+    fn a_cloud_sync_note_on_an_old_login_error_does_not_undo_a_new_key() {
+        let mut k = Keyed::new("beat-kept");
+        let now = shed_core::clock::unix_now();
+        let marked = k.store.unauthed(&k.provider, "work", "s1", now - 100);
+        marked.expect("marked");
+        let token = k.dir.join("accounts/keyed/work.token");
+        let saved = |at| {
+            let file = std::fs::File::options().write(true).open(&token);
+            let at = std::time::UNIX_EPOCH + Duration::from_secs(at);
+            file.expect("open").set_modified(at).expect("mtime");
+        };
+        saved(now - 200);
+        assert_eq!(k.state(), Some(State::SignedOut));
+        saved(now - 50);
+        assert_eq!(k.state(), Some(State::SignedIn), "a new key");
+        let gone = format!("{}Authentication required", crate::lane::AUTH);
+        let kept = |at: &str| format!("{gone}; cloud sync: commits kept in {at}");
+        for (note, was) in [
+            (kept("a"), gone.clone()),
+            (kept("b"), kept("a")),
+            (gone.clone(), kept("b")),
+        ] {
+            k.reports(&note, Some(&was));
+            assert_eq!(k.state(), Some(State::SignedIn), "{was} -> {note}");
+        }
+        let other = format!("{}key refused; cloud sync: x", crate::lane::AUTH);
+        k.reports(&other, Some(&kept("b")));
+        assert_eq!(k.state(), Some(State::SignedOut), "another login error");
     }
 
     const USAGE: &str = "[usage]\ncommand = 'echo Session: 40% used'\nfresh = 300\nhold = 3600\n\

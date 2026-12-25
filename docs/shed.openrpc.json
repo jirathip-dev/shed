@@ -639,7 +639,7 @@
     },
     {
       "name": "agents.match",
-      "description": "Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, as an ACP lane would read them. An agent with no record matches nothing. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
+      "description": "Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, as an ACP lane would read them in a reply. An agent with no record matches nothing. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -5235,12 +5235,20 @@
             "description": "the agent program's own name; a record whose `agent` is another record's runs on that record's accounts",
             "default": ""
           },
+          "auth_errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "text in a line of a turn's or a session's error that says the login expired; not looked for in a reply, which may only quote it",
+            "default": []
+          },
           "auth_failures": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "text in a line that says the login expired",
+            "description": "text in a line that says the login expired, in a reply as well as in an error: only for an agent that reports the failure as its reply",
             "default": []
           },
           "balance": {

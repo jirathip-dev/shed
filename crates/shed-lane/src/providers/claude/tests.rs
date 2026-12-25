@@ -35,6 +35,7 @@ pub(super) fn show(heard: &Heard, provider: &Provider) -> String {
         Heard::Limit(at) => format!("limit {at:?}"),
         Heard::Quota(u) => format!("quota {:?} {:?}", u.windows, u.extra),
         Heard::TurnEnd { stop, error, tokens, meta } => {
+            let error = error.as_ref().map(|e| e.why.as_str());
             let tokens = tokens.or_else(|| meta.as_ref().and_then(|m| provider.tokens(m)));
             format!("end {stop} {error:?} {tokens:?}")
         }

@@ -1,5 +1,5 @@
 use super::{Acp, AcpResult, Asked};
-use crate::{Ask, Heard, Tool};
+use crate::{Ask, Failed, Heard, Tool};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
@@ -11,7 +11,7 @@ use agent_client_protocol::v1::schema::{
     SessionMode, SessionModeState, SessionNotification, SessionUpdate, ToolCallUpdate,
     Usage as PromptUsage,
 };
-use agent_client_protocol::{Agent, JsonRpcMessage as _};
+use agent_client_protocol::{Agent, Error, JsonRpcMessage as _};
 use serde::Serialize;
 use serde_json::Value;
 use shed_proto::{ApprovalOption, ModelUsed, Tokens};
@@ -35,6 +35,29 @@ pub(super) fn choices(select: &SessionConfigSelect) -> Vec<&SessionConfigSelectO
         Choices::Ungrouped(o) => o.iter().collect(),
         Choices::Grouped(g) => g.iter().flat_map(|g| &g.options).collect(),
         _ => Vec::new(),
+    }
+}
+
+fn login_required(e: &Error) -> bool {
+    let standard = Error::auth_required();
+    let rest = e.message.strip_prefix(&standard.message);
+    e.code == standard.code && rest.is_some_and(|r| r.is_empty() || r == "." || r.starts_with(": "))
+}
+
+pub(super) fn failed(e: &Error, why: String) -> Failed {
+    let login = login_required(e);
+    let said = match &e.data {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Object(fields)) => {
+            let texts: Vec<_> = fields.values().filter_map(Value::as_str).collect();
+            texts.join("\n")
+        }
+        _ => String::new(),
+    };
+    Failed {
+        why: if login { e.message.clone() } else { why },
+        said,
+        login,
     }
 }
 
@@ -147,7 +170,7 @@ impl Acp {
             FromAgent::Prompt(n, r) if self.prompts.remove(&n) => match r {
                 Err(e) => Heard::TurnEnd {
                     stop: String::new(),
-                    error: Some(e.message),
+                    error: Some(failed(&e, e.message.clone())),
                     tokens: None,
                     meta: None,
                 },

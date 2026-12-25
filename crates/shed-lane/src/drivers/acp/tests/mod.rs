@@ -3,6 +3,7 @@ mod judge;
 mod limit;
 mod permission;
 mod picks;
+mod signed_out;
 mod usage;
 mod watchdog;
 

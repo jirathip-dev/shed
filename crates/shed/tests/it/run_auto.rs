@@ -9,8 +9,7 @@ use shed_host::Paths;
 use shed_host::proto::{EventsParams, Method};
 
 const RECORD: &str = "id = \"fake\"\nagent = \"fake\"\nconfig_dir_var = \"FAKE_HOME\"\n\
-                      status = \"echo in\"\nlimit = [\"hit your limit\"]\n\
-                      auth_failures = [\"Authentication required\"]\nresets = [\"resets \"]\n\
+                      status = \"echo in\"\nlimit = [\"hit your limit\"]\nresets = [\"resets \"]\n\
                       session_files = [\"projects/*/{session}.jsonl\"]\n";
 
 fn json_of(dir: &Path, args: &[&str]) -> Value {

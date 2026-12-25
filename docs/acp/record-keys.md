@@ -8,7 +8,8 @@ optional. The accounts' design is [docs/architecture/accounts/](../architecture/
 | key | what it says |
 |---|---|
 | `agent` | the agent program's own name; a record whose `agent` is another record's runs on that record's accounts |
-| `auth_failures` | text in a line that says the login expired |
+| `auth_errors` | text in a line of a turn's or a session's error that says the login expired; not looked for in a reply, which may only quote it |
+| `auth_failures` | text in a line that says the login expired, in a reply as well as in an error: only for an agent that reports the failure as its reply |
 | `[balance]` | the balance probe: the API's `url`, the `auth` header (`{token}` stands for the key), the keys and indexes down to the answer's `currency` and `total`, and how long a reading is `fresh`. See [Balance](../accounts/balance.md) |
 | `[cache]` | `plan` and `api`, the prompt cache's lifetime in seconds on each login, and `api_vars`, the variables that mean an API key; see [Prompt cache](prompt-cache.md) |
 | `caller` | with `caller = true` a lane's adapter or stream driver starts with `caller_var` set to `shed`, or to the record's `env` value for it, a run's own `--env` winning over both; off, shed sets nothing and the adapter's own value stands |

@@ -31,16 +31,18 @@ comes from the record and what the last check said:
 | the status check did not complete (timed out, did not start), or without a `status` the probe did not answer | at `retry_at`: a minute after the first such check, doubling up to half an hour; its state and `checked_at` stay |
 | a session reported a login error | at `retry_at`, on the same schedule, counted from the error |
 
-A record without a `status` command has only its probes: they run while the account is signed in. An account with a
-login running is left alone until that login ends.
+A record without a `status` command has only its probes: they run while the account is signed in, and at `retry_at`
+after a login error. An account with a login running is left alone until that login ends.
 
-A session's login error (the record's `auth_failures`) marks the account signed out, and `auto` skips it. What ends the
+A session's login error ([what counts as one](accounts.md#an-expired-login)) marks the account signed out, and `auto` skips it. What ends the
 mark is what shows the login works again:
 
 - a record with `[usage]`: a later usage reading. The status command alone is not enough, as it may only read the
   saved login;
 - a record without: a later status check that says signed in;
-- either: a newer saved token.
+- an account on its key alone, with `[balance]`: a later balance reading, as the key is what reads it;
+- any: a newer saved token. Where the record has no `[balance]`, nothing else can end the mark of an account on its key
+  alone.
 
 `status` of some records only tests that a login file is there, so for those a signed-in reading does not show that the
 login works.
