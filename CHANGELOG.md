@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-26
+
 ### Added
 
 - Releases also have `shed-aarch64-unknown-linux-gnu`, for arm64 Linux, such as a Linux container on an Apple silicon
