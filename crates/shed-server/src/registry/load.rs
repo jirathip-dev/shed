@@ -1,19 +1,19 @@
+use super::log::{Held, StateFile, write_state};
 use super::{
-    Entry, GRACE, Registry, handover::picked_up, run::size, run::spawn, save::FILE_VERSION,
-    save::Saved, save::StateFile, save::write_state,
+    Change, Entry, GRACE, Registry, handover::picked_up, io::to_children, run::size, run::spawn,
 };
-use crate::flows::Driven;
+use crate::events::RING;
 use shed_core::{History, Report, Terminal};
+use shed_proto::flow::Life;
 use shed_proto::flow::terminal::{Action, Fact};
-use shed_proto::flow::{Flow, FlowReport, Life};
-use shed_proto::{EventKind, Reported, TerminalInfo};
+use shed_proto::{Reported, TerminalInfo};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 pub(super) fn history(state: &Path, name: &str) -> History {
@@ -36,6 +36,7 @@ pub(super) fn adopt(socket: &Path, state: &Path, info: &TerminalInfo) -> Option<
         term.set_report(Report {
             state: r.state,
             note: r.note,
+            children: to_children(r.children),
             ..Report::default()
         });
     }
@@ -44,7 +45,9 @@ pub(super) fn adopt(socket: &Path, state: &Path, info: &TerminalInfo) -> Option<
 
 fn borrow(bridge: &UnixStream) -> io::Result<(Vec<OwnedFd>, Vec<u8>)> {
     bridge.set_read_timeout(Some(GRACE)).ok();
-    crate::handover::take_over(bridge, 4096)
+    let (fds, mut said) = crate::handover::take_over(bridge, 4096)?;
+    io::Read::read_to_end(&mut &*bridge, &mut said).ok();
+    Ok((fds, said))
 }
 
 fn this_boot(state: &Path) -> bool {
@@ -59,73 +62,21 @@ fn this_boot(state: &Path) -> bool {
 fn read(path: &Path) -> io::Result<StateFile> {
     match fs::read(path) {
         Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(StateFile {
-            version: FILE_VERSION,
-            terminals: Vec::new(),
-            handover: None,
-        }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(StateFile::default()),
         Err(e) => Err(e),
     }
 }
 
-struct Revive {
-    now: u64,
-    this_boot: bool,
-}
-
-impl Revive {
-    fn new(state: &Path) -> Self {
-        Self {
-            now: shed_core::clock::unix_now(),
-            this_boot: this_boot(state),
-        }
+fn revived(mut held: Held, now: u64, this_boot: bool) -> Held {
+    if held.info.flow.state == Life::Free {
+        let running = held.state.take().as_deref() == Some("running");
+        held.info.flow =
+            crate::flows::placed(if running { Life::Running } else { Life::Gone }, now);
     }
-
-    fn entry(
-        &self,
-        saved: Saved,
-        adopted: Option<Terminal>,
-        life: &Arc<Mutex<FlowReport>>,
-    ) -> Entry {
-        let Saved {
-            mut info,
-            state,
-            leader,
-            recipe,
-            was,
-            notes,
-            speaks,
-            tools,
-        } = saved;
-        if info.flow.state == Life::Free {
-            let state = if state.as_deref() == Some("running") {
-                Life::Running
-            } else {
-                Life::Gone
-            };
-            info.flow = Flow {
-                state,
-                since: self.now,
-                row: String::new(),
-                stuck: None,
-            };
-        }
-        let ours = |p: &i32| u32::try_from(*p).ok() != Some(shed_core::runner::pid());
-        let leader = leader.or(info.pid).filter(|_| self.this_boot).filter(ours);
-        let term = adopted.map(Arc::new);
-        info.pid = term.as_ref().map(|t| t.pid());
-        let flow = Driven::resume(life, &info.flow);
-        let entry = Entry::new(info, term, flow);
-        Entry {
-            leader: entry.leader.or(leader),
-            notes,
-            recipe,
-            was,
-            speaks,
-            tools,
-            ..entry
-        }
-    }
+    let ours = |p: &i32| u32::try_from(*p).ok() != Some(shed_core::runner::pid());
+    let leader = held.leader.or(held.info.pid);
+    held.leader = leader.filter(|_| this_boot).filter(ours);
+    held
 }
 
 fn drop_stray_histories(state: &Path, entries: &BTreeMap<String, Entry>) {
@@ -155,15 +106,19 @@ impl Registry {
         let handed = (file.handover.clone()).filter(|h| h.format == crate::handover::FORMAT);
         let mut adopted = picked_up(path, socket, &file, handed.as_ref(), masters);
         let mut registry = Self::new(path, socket);
-        registry.events.resume(handed.as_ref().map_or(0, |h| h.seq));
-        let cx = Revive::new(path);
-        for saved in file.terminals {
-            let term = adopted.remove(&saved.info.name);
-            let mut entry = cx.entry(saved, term, &registry.life);
-            if entry.info.id.is_empty() {
-                entry.info.id = registry.run_id(None);
+        let unsaved = if file.seq == 0 { 0 } else { RING };
+        let past = file.seq.saturating_add(unsaved);
+        let seq = handed.as_ref().map_or(past, |h| h.seq);
+        registry.log.events.resume(seq);
+        let (now, this_boot) = (shed_core::clock::unix_now(), this_boot(path));
+        for held in file.terminals {
+            let mut held = revived(held, now, this_boot);
+            if held.info.id.is_empty() {
+                held.info.id = registry.run_id(None);
             }
-            registry.entries.insert(entry.info.name.clone(), entry);
+            let (name, term) = (held.info.name.clone(), adopted.remove(&held.info.name));
+            let entry = Entry::new(held, term.map(Arc::new), &registry.life);
+            registry.entries.insert(name, entry);
         }
         let lost = registry
             .entries
@@ -200,14 +155,14 @@ impl Registry {
         let Some(entry) = self.entries.get_mut(name) else {
             return;
         };
-        let term = Arc::new(term);
-        (entry.leader, entry.info.pid) = (Some(term.pid()), Some(term.pid()));
-        (entry.info.cmd, entry.info.exit, entry.info.id) = (cmd, None, id);
-        entry.term = Some(term);
-        self.events.emit(&entry.info, EventKind::Started);
+        self.log
+            .append(entry, Change::Shell(Arc::new(term), cmd, id));
         self.fact(name, Fact::Ready).ok();
     }
 }
+
+#[cfg(test)]
+mod bridge_tests;
 
 #[cfg(test)]
 mod tests {
@@ -216,22 +171,10 @@ mod tests {
 
     use crate::lane::sessions;
 
-    use shed_proto::SessionRecord;
-    use shed_proto::{LsParams, Sample};
+    use shed_proto::{EventKind, EventsParams, LsParams, Sample, SessionRecord, StateParams};
 
     use std::fs;
-    use std::os::fd::AsFd as _;
     use std::path::Path;
-
-    #[test]
-    fn a_bridge_that_hung_up_once_it_lent_its_pty_is_still_adopted() {
-        let (ours, bridge) = UnixStream::pair().unwrap();
-        let (pty, _peer) = UnixStream::pair().unwrap();
-        crate::handover::hand_over(&bridge, &[pty.as_fd()], b"null").unwrap();
-        drop(bridge);
-        let (fds, said) = borrow(&ours).unwrap();
-        assert_eq!((fds.len(), said), (1, b"null".to_vec()));
-    }
 
     #[test]
     fn state_files_of_every_past_release_load() {
@@ -279,6 +222,62 @@ mod tests {
     }
 
     #[test]
+    fn a_reload_replays_every_change_and_the_log_goes_on_past_its_seq() {
+        let path = dir("replay").join("state.json");
+        let load = || Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
+        let mut registry = load();
+        let term = sleeper(&mut registry, "lane");
+        registry.set_labels("lane", &["issue=858".into()]).unwrap();
+        let report = Reported {
+            state: "done".into(),
+            note: Some("ok".into()),
+            ..Reported::default()
+        };
+        let name = "lane".to_owned();
+        registry.state(StateParams { name, report }).unwrap();
+        registry.kill("lane").unwrap();
+        let status = term.kill(GRACE).unwrap();
+        registry.ended("lane", &term, status);
+        let entry = registry.entries.get_mut("lane").unwrap();
+        for change in [
+            Change::Note("[shed] child exited 0".into()),
+            Change::Spare("recipe".into()),
+            Change::Auto,
+            Change::Emit(EventKind::Mode { mode: "ask".into() }, false),
+        ] {
+            registry.log.append(entry, change);
+        }
+        let (all, seq) = (LsParams::default(), registry.log.events.seq());
+        write_state(&path, &registry.state_file()).unwrap();
+        let mut again = load();
+        assert_eq!(again.ls(&all), registry.ls(&all));
+        let (was, is) = (&registry.entries["lane"], &again.entries["lane"]);
+        assert_eq!((&is.notes, &is.recipe), (&was.notes, &was.recipe));
+        assert_eq!((is.notes.len(), is.info.auto), (1, true));
+        let since = Some(seq);
+        let mut seen = again.log.events.subscribe(EventsParams {
+            since,
+            ..EventsParams::default()
+        });
+        again.set_labels("lane", &["issue".into()]).unwrap();
+        let seqs: Vec<u64> = seen.events().iter().map(|e| e.seq).collect();
+        assert_eq!(seqs, [seq + RING + 1], "past any unsaved event");
+    }
+
+    #[test]
+    fn a_version_1_file_is_read_once_and_kept_readable_by_the_release_before() {
+        let path = dir("version-1").join("state.json");
+        let old = r#"{"version":1,"terminals":[{"name":"old","labels":{},"cwd":"/","cmd":["make"],"keep":false,"state":"exited","exit":0,"pid":null}],"handover":{"format":1,"seq":41,"screens":[]}}"#;
+        fs::write(&path, old).unwrap();
+        let registry = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
+        let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!((&file["version"], &file["seq"]), (&2.into(), &41.into()));
+        let kept: Vec<TerminalInfo> = serde_json::from_value(file["terminals"].clone()).unwrap();
+        assert_eq!(kept, registry.ls(&LsParams::default()));
+        assert_eq!(kept[0].flow.state, Life::Gone);
+    }
+
+    #[test]
     fn a_corrupt_state_file_is_refused_and_kept() {
         let path = dir("corrupt").join("state.json");
         fs::write(&path, "{\"version\":1,\"terminals\":[").unwrap();
@@ -315,21 +314,42 @@ mod tests {
         assert_eq!(exists(), [false; 4]);
     }
 
+    #[derive(serde::Deserialize)]
+    struct Seed806 {
+        keep_days: u64,
+        old_day: String,
+        kept_day: String,
+        bogus_day: String,
+    }
+
     #[test]
-    fn the_stats_pass_returns_the_error_when_ageing_usage_days_cannot_write() {
+    fn the_stats_pass_ages_usage_days_and_returns_the_error_when_it_cannot_write() {
+        let seed: Seed806 = toml::from_str(include_str!("../../tests/seeds/bug-806.toml")).unwrap();
         let root = dir("usage-age-fails");
-        let path = root.join("state.json");
-        let accounts = root.join("accounts");
-        fs::create_dir_all(accounts.join("accounts.new")).unwrap();
-        let old = r#"{"x/a":{"line":"","daily":{"2000-01-01":{}}}}"#;
-        fs::write(accounts.join("accounts.json"), old).unwrap();
+        let (path, config) = (root.join("state.json"), root.join("config.toml"));
+        let json = root.join("accounts/accounts.json");
+        fs::create_dir_all(root.join("accounts")).unwrap();
+        let usage = format!("[usage]\nkeep_days = {}\n", seed.keep_days);
+        fs::write(&config, usage).unwrap();
+        let file = |days: &[&String]| {
+            let day = |d: &&String| ((*d).clone(), serde_json::json!({}));
+            let daily: serde_json::Map<_, _> = days.iter().map(day).collect();
+            serde_json::json!({"x/a": {"line": "", "daily": daily}}).to_string()
+        };
+        let days = [&seed.old_day, &seed.kept_day, &seed.bogus_day];
+        fs::write(&json, file(&days)).unwrap();
         let mut registry = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
-        let err = registry.record(Sample::default(), root.join("config.toml"))().unwrap_err();
+        registry.record(Sample::default(), config.clone())().unwrap();
+        let aged: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&json).unwrap()).unwrap();
+        let left: Vec<&String> = aged["x/a"]["daily"].as_object().unwrap().keys().collect();
+        assert_eq!(left, [&seed.kept_day]);
+        let old = file(&[&seed.old_day]);
+        fs::write(&json, &old).unwrap();
+        fs::create_dir_all(root.join("accounts/accounts.new")).unwrap();
+        let err = registry.record(Sample::default(), config)().unwrap_err();
         assert!(err.message.contains("accounts.json"), "{err}");
-        assert_eq!(
-            fs::read_to_string(accounts.join("accounts.json")).unwrap(),
-            old
-        );
+        assert_eq!(fs::read_to_string(&json).unwrap(), old);
     }
 
     #[test]

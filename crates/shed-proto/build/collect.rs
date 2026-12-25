@@ -117,3 +117,37 @@ pub fn check(records: Vec<Record>, unique: &[&str]) -> Result<Vec<Record>, Strin
     }
     Ok(records)
 }
+
+pub fn arms(records: &[Record], arm: impl Fn(&Record) -> Option<String>) -> String {
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for r in records {
+        let Some(body) = arm(r) else { continue };
+        let variant = format!("Self::{}", r.variant);
+        match groups.iter_mut().find(|(b, _)| *b == body) {
+            Some((_, variants)) => variants.push(variant),
+            None => groups.push((body, vec![variant])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(body, variants)| format!("{} => {body},\n", variants.join(" | ")))
+        .collect::<Vec<_>>()
+        .concat()
+}
+
+pub fn variants(records: &[Record], doc: impl Fn(&Record) -> String) -> String {
+    records
+        .iter()
+        .map(|r| format!("#[doc = {:?}]\n{},\n", doc(r), r.variant))
+        .collect::<Vec<_>>()
+        .concat()
+}
+
+pub fn list(records: &[Record], keep: impl Fn(&Record) -> bool) -> String {
+    let names: Vec<String> = records
+        .iter()
+        .filter(|r| keep(r))
+        .map(|r| format!("Self::{}", r.variant))
+        .collect();
+    names.join(" | ")
+}

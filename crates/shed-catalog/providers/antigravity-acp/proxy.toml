@@ -1,0 +1,23 @@
+[proxy]
+upstream = "https://cloudcode-pa.googleapis.com"
+paths = ["/v1beta/", "/v1/"]
+auth = "authorization: Bearer {token}"
+mode = "cloud-code"
+
+[proxy.oauth]
+file = "antigravity-acp/acp_token.json"
+access_token = "/access_token"
+refresh_token = "/refresh_token"
+expires_at = "/expiry"
+account_id = "/project_id"
+token_uri_pointer = "/token_uri"
+refresh_url = "https://oauth2.googleapis.com/token"
+client_id_pointer = "/client_id"
+client_secret_pointer = "/client_secret"
+refresh_format = "form"
+
+[proxy.vm]
+cmd = ["agy", "acp"]
+env = { AGY_ACP_ENABLE_GATEWAY_AUTH = "1", AGY_ACP_DISABLE_WORKSPACE_TRUST = "1" }
+acp_auth_method = "gateway"
+acp_auth_meta = "{\"gateway\":{\"baseUrl\":\"http://127.0.0.1:{port}\",\"headers\":{\"Authorization\":\"Bearer {key}\"}}}"

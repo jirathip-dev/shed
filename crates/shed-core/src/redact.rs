@@ -1,4 +1,12 @@
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr as _};
+use crate::screen::cells;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Wrap {
+    #[default]
+    Hard,
+    Loose,
+    Soft,
+}
 
 const SECRET_KEYS: [&str; 4] = ["token", "secret", "password", "key"];
 
@@ -12,19 +20,115 @@ fn is_token(run: &str) -> bool {
         && run.contains(|c: char| c.is_ascii_alphabetic())
 }
 
-fn link(word: &str, out: &mut String) {
-    for part in word.split_inclusive(['?', '&', '#']) {
-        match part.split_once('=') {
-            Some((k, v))
-                if SECRET_KEYS
-                    .iter()
-                    .any(|s| k.to_ascii_lowercase().contains(s)) =>
-            {
-                let end = v.trim_end_matches(['&', '#']);
-                out.extend([k, "=[redacted]", v.strip_prefix(end).unwrap_or_default()]);
-            }
-            _ => out.push_str(part),
+fn assignment(part: &str) -> Option<(usize, usize)> {
+    let (k, v) = part.split_once('=')?;
+    SECRET_KEYS
+        .iter()
+        .any(|s| k.to_ascii_lowercase().contains(s))
+        .then(|| {
+            (
+                k.len() + 1,
+                k.len() + 1 + v.trim_end_matches(['&', '#']).len(),
+            )
+        })
+}
+
+fn secrets(rows: &[&str]) -> Vec<(usize, usize)> {
+    let url = rows.concat();
+    let mut found = Vec::new();
+    let mut at = 0;
+    for part in url.split_inclusive(['?', '&', '#']) {
+        found.extend(assignment(part).map(|(s, e)| (at + s, at + e)));
+        at += part.len();
+    }
+    let delims: Vec<usize> = url.match_indices(['?', '&', '#']).map(|(i, _)| i).collect();
+    let equals: Vec<usize> = url.match_indices('=').map(|(i, _)| i).collect();
+    let (mut d, mut q, mut seen) = (0, 0, None);
+    at = 0;
+    for row in rows {
+        while delims.get(d).is_some_and(|&i| i < at) {
+            d += 1;
         }
+        while equals.get(q).is_some_and(|&i| i < at) {
+            q += 1;
+        }
+        let end = delims.get(d).map_or(url.len(), |&i| i + 1);
+        if let Some(&eq) = equals.get(q)
+            && eq < end
+            && seen != Some(eq)
+        {
+            seen = Some(eq);
+            let part = url.get(at..end).unwrap_or_default();
+            found.extend(assignment(part).map(|(s, e)| (at + s, at + e)));
+        }
+        at += row.len();
+    }
+    found.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(found.len());
+    for (s, e) in found {
+        match merged.last_mut() {
+            Some(last) if s <= last.1 => last.1 = last.1.max(e),
+            _ => merged.push((s, e)),
+        }
+    }
+    merged
+}
+
+fn link(rows: &[&str], out: &mut String) {
+    let secrets = secrets(rows);
+    let (mut hide, mut mark, mut at) = (0, 0, 0);
+    for (i, row) in rows.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        for c in row.chars() {
+            let end = at + c.len_utf8();
+            while secrets.get(hide).is_some_and(|&(_, e)| e <= at) {
+                hide += 1;
+            }
+            if secrets.get(hide).is_none_or(|&(s, _)| s > at) {
+                out.push(c);
+            }
+            while secrets.get(mark).is_some_and(|&(s, _)| s < end) {
+                mark += 1;
+            }
+            if secrets.get(mark).is_some_and(|&(s, _)| s == end) {
+                out.push_str("[redacted]");
+                mark += 1;
+            }
+            at = end;
+        }
+    }
+}
+
+fn head(rows: &[&str]) -> String {
+    rows.iter().flat_map(|r| r.chars()).take(8).collect()
+}
+
+fn is_link(head: &str) -> bool {
+    head.starts_with("https://") || head.starts_with("http://")
+}
+
+fn opens_link(head: &str) -> bool {
+    !head.is_empty() && ("https://".starts_with(head) || "http://".starts_with(head))
+}
+
+fn flush(rows: &[&str], cut: bool, out: &mut String) {
+    if is_link(&head(rows)) {
+        if cut {
+            let mut hidden = String::new();
+            link(rows, &mut hidden);
+            words(&hidden, out);
+        } else {
+            link(rows, out);
+        }
+        return;
+    }
+    for (i, row) in rows.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        words(row, out);
     }
 }
 
@@ -41,45 +145,87 @@ fn words(word: &str, out: &mut String) {
     }
 }
 
+fn abandon(rows: &mut Vec<&str>, next: &str, cut: bool, out: &mut String) {
+    let head: String = head(rows).chars().chain(next.chars()).take(8).collect();
+    if rows.is_empty() || is_link(&head) || opens_link(&head) {
+        return;
+    }
+    flush(rows, cut, out);
+    out.push('\n');
+    rows.clear();
+}
+
+fn full(row: &str, next: Option<&str>, cols: Option<u16>) -> bool {
+    let next_wide = next.and_then(|n| n.chars().next()).map(cells) == Some(2);
+    row.trim_end() == row
+        && cols.is_some_and(|c| {
+            let (cols, width) = (usize::from(c), row.chars().map(cells).sum::<usize>());
+            width == cols || (next_wide && width + 1 == cols)
+        })
+}
+
 /// `text` with anything that looks like a token replaced by `[redacted]`: a run of 20 or more token characters
 #[must_use]
 pub fn redact(text: &str, cols: Option<u16>) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut wrapped = false;
-    let mut lines = text.split_inclusive('\n').peekable();
-    while let Some(line) = lines.next() {
-        let row = line.strip_suffix('\n').unwrap_or(line);
-        let mut in_link = false;
-        for word in line.split_inclusive(char::is_whitespace) {
-            let bare = word.trim_end();
-            in_link = std::mem::take(&mut wrapped)
-                || bare.starts_with("https://")
-                || bare.starts_with("http://");
-            if in_link {
-                link(bare, &mut out);
-            } else {
-                words(bare, &mut out);
-            }
-            out.push_str(word.strip_prefix(bare).unwrap_or_default());
+    redact_rows(text, 0, |_, row, next| {
+        if full(row, next, cols) {
+            Wrap::Soft
+        } else {
+            Wrap::Hard
         }
-        let next_wide = lines
-            .peek()
-            .and_then(|next| next.chars().next())
-            .and_then(UnicodeWidthChar::width)
-            == Some(2);
-        wrapped = in_link
-            && row.trim_end() == row
-            && cols.is_some_and(|c| {
-                let (cols, width) = (usize::from(c), row.width());
-                width == cols || (next_wide && width + 1 == cols)
-            });
+    })
+}
+
+pub(crate) fn redact_rows(
+    text: &str,
+    skip: usize,
+    wraps: impl Fn(usize, &str, Option<&str>) -> Wrap,
+) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rows: Vec<&str> = Vec::new();
+    let mut cut = false;
+    let mut lines = text.split_inclusive('\n').enumerate().peekable();
+    while let Some((i, line)) = lines.next() {
+        let row = line.strip_suffix('\n').unwrap_or(line);
+        let wrap = wraps(i, row, lines.peek().map(|&(_, next)| next));
+        let mut parts = line.split_inclusive(char::is_whitespace).peekable();
+        while let Some(word) = parts.next() {
+            let bare = word.trim_end();
+            let gap = word.strip_prefix(bare).unwrap_or_default();
+            let run_on = wrap != Wrap::Hard && gap == "\n" && parts.peek().is_none();
+            abandon(&mut rows, bare, cut, &mut out);
+            if rows.is_empty() {
+                cut = i < skip;
+            }
+            if rows.is_empty() && !is_link(bare) && !(run_on && opens_link(bare)) {
+                words(bare, &mut out);
+            } else {
+                rows.push(bare);
+                let head = head(&rows);
+                if run_on && (is_link(&head) || opens_link(&head)) {
+                    cut |= wrap == Wrap::Loose;
+                    continue;
+                }
+                flush(&rows, cut, &mut out);
+                rows.clear();
+            }
+            out.push_str(gap);
+        }
+    }
+    if !rows.is_empty() {
+        flush(&rows, cut, &mut out);
+        out.push('\n');
     }
     out
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::redact;
+    use crate::{Screen, Size};
 
     #[test]
     fn redacts_tokens_keeps_words_paths_codes_and_links() {
@@ -156,5 +302,157 @@ mod tests {
             redact(&narrow, Some(30)),
             "https://example.com/a?b=xyzzz\n![redacted]"
         );
+    }
+
+    #[test]
+    fn bug_838_a_secret_key_or_value_wrapped_at_any_column_stays_redacted() {
+        let secret = "sk_live_0123456789abcdef9876543210";
+        for key in ["access_token", "client_secret", "password", "api_key"] {
+            let url = format!("https://example.com/cb?x=1&{key}={secret}&state=ok");
+            let whole = redact(&url, None);
+            assert_eq!(
+                whole,
+                format!("https://example.com/cb?x=1&{key}=[redacted]&state=ok")
+            );
+            for cols in 8..=url.len() {
+                let screen = url
+                    .as_bytes()
+                    .chunks(cols)
+                    .map(|c| std::str::from_utf8(c).unwrap())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let cols16 = u16::try_from(cols).unwrap();
+                let shown = redact(&screen, Some(cols16));
+                assert_eq!(shown.replace('\n', ""), whole, "{key} cols={cols}");
+                assert_eq!(
+                    shown.lines().count(),
+                    screen.lines().count(),
+                    "{key} cols={cols}"
+                );
+                for tail in 0..secret.len() - 4 {
+                    assert!(
+                        !shown.contains(&secret[tail..]),
+                        "{key} cols={cols}: {shown}"
+                    );
+                }
+            }
+        }
+        let split_value =
+            "https://example.com/cb?access_token=abcd\nef0123456789ghij9876543210&state=ok";
+        assert_eq!(
+            redact(split_value, Some(40)),
+            "https://example.com/cb?access_token=[redacted]\n&state=ok"
+        );
+        let split_key =
+            "https://example.com/a?x=1&access_to\nken=sk_live_0123456789abcdef9876543210";
+        assert_eq!(
+            redact(split_key, Some(35)),
+            "https://example.com/a?x=1&access_to\nken=[redacted]"
+        );
+        assert_eq!(
+            redact(&format!("{split_key}\n"), Some(35))
+                .matches('\n')
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn bug_838_a_link_whose_scheme_wraps_at_any_start_column_stays_redacted() {
+        let secret = "abcdefghijk0123456789";
+        for scheme in ["https://", "http://"] {
+            let url = format!("{scheme}x.co/?access_token={secret}&state=ok");
+            let whole = redact(&url, None);
+            for cols in 8..=24 {
+                for pad in 0..cols {
+                    let lead = if pad == 0 {
+                        String::new()
+                    } else {
+                        format!("{} ", "o".repeat(pad - 1))
+                    };
+                    let printed = format!("{lead}{url}");
+                    let screen = printed
+                        .as_bytes()
+                        .chunks(cols)
+                        .map(|c| std::str::from_utf8(c).unwrap())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let shown = redact(&screen, Some(u16::try_from(cols).unwrap()));
+                    let at = format!("{scheme} cols={cols} pad={pad}: {shown}");
+                    assert_eq!(shown.replace('\n', ""), format!("{lead}{whole}"), "{at}");
+                    assert_eq!(shown.lines().count(), screen.lines().count(), "{at}");
+                    assert!(!shown.contains("0123"), "{at}");
+                }
+            }
+        }
+        assert_eq!(
+            redact(
+                "Open this link: http\ns://x.co/?access_tok\nen=abcdefghijk&state\n=ok",
+                Some(20)
+            ),
+            "Open this link: http\ns://x.co/?access_tok\nen=[redacted]&state\n=ok"
+        );
+    }
+
+    #[test]
+    fn a_word_like_a_scheme_at_a_full_row_end_stays_words() {
+        let token = format!("sk-{}", "a1".repeat(12));
+        assert_eq!(redact("see http\nstuff ok", Some(8)), "see http\nstuff ok");
+        assert_eq!(
+            redact(&format!("go: htt\n{token}"), Some(7)),
+            "go: htt\n[redacted]"
+        );
+        assert_eq!(redact("a htt", Some(5)), "a htt");
+    }
+
+    #[test]
+    fn bug_838_a_rendered_screen_hides_secrets_after_a_failed_scheme_an_emoji_or_a_row_join() {
+        for (cols, printed, shown) in [
+            (
+                24,
+                "Use this protocol:  http\r\nhttps://x/?token=abc",
+                "Use this protocol:  http\nhttps://x/?token=[redacted]",
+            ),
+            (
+                24,
+                "\u{1f469}\u{200d}\u{1f4bb} https://x/?token=abcdefghi&x=1",
+                "\u{1f469}\u{200d}\u{1f4bb} https://x/?token=[redacted]\n&x=1",
+            ),
+            (
+                20,
+                "https://x/?state=abc\r\ntoken=abc",
+                "https://x/?state=abc\ntoken=[redacted]",
+            ),
+        ] {
+            let mut screen = Screen::new(Size { rows: 6, cols }, 0);
+            screen.feed(printed.as_bytes());
+            assert_eq!(redact(&screen.text(), Some(cols)), shown, "{printed:?}");
+        }
+    }
+
+    fn rows(text: &str, cols: usize) -> String {
+        let bytes = text.as_bytes().chunks(cols);
+        let rows: Vec<&str> = bytes.map(|c| std::str::from_utf8(c).unwrap()).collect();
+        rows.join("\n")
+    }
+
+    #[test]
+    fn bug_838_a_long_wrapped_link_is_scanned_once() {
+        for count in [4000, 8000] {
+            let plain = rows(&format!("https://{}", "a".repeat(count * 80 - 8)), 80);
+            assert_eq!(redact(&plain, Some(80)), plain);
+            let secret = rows(&format!("https://x/?token={}", "b7".repeat(count * 40)), 80);
+            let shown = redact(&secret, Some(80));
+            assert_eq!(shown.split('\n').count(), secret.split('\n').count());
+            assert!(shown.starts_with("https://x/?token=[redacted]\n") && !shown.contains("b7"));
+        }
+    }
+
+    #[test]
+    fn many_secret_params_redact_each_one() {
+        let url = format!("https://x/?{}", "key=a&".repeat(5000));
+        let shown = redact(&url, None);
+        assert_eq!(shown.matches("key=[redacted]&").count(), 5000);
+        assert!(!shown.contains("=a"));
     }
 }

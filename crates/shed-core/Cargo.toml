@@ -10,15 +10,18 @@ publish = true
 
 [dependencies]
 pty-process.workspace = true
-rustix = { workspace = true, features = ["event", "termios"] }
+rustix = { workspace = true, features = ["event", "net", "termios"] }
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 unicode-width.workspace = true
 vte.workspace = true
 
+[dev-dependencies]
+proptest.workspace = true
+
 [package.metadata.gate]
-test_secs = 20
+test_secs = 10
 
 [lints]
 workspace = true

@@ -32,7 +32,10 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     let lease = match &p.slot {
         Some(slot) => {
             let held = Arc::clone(&lock(cx.registry).slots);
-            match held.take(slot).await {
+            cx.session.in_line.store(true, Relaxed);
+            let taken = held.take(slot).await;
+            cx.session.in_line.store(false, Relaxed);
+            match taken {
                 (Some(lease), _) => Some(lease),
                 (None, waited) => {
                     let late = format!("no {} slot within {waited} s; nothing ran", slot.kind);

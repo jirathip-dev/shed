@@ -62,7 +62,7 @@ pub(crate) fn report(state: &Path, since: Option<u64>, now: u64) -> Report {
         fresh::<Terminal>(&kept, Mode::Drive),
         fresh::<Link>(&kept, Mode::Drive),
         fresh::<Machine>(&kept, Mode::Drive),
-        account::report(),
+        account::held().report(),
         fresh::<Key>(&kept, Mode::Drive),
     ];
     Report {
@@ -140,10 +140,6 @@ impl<T: Table> Driven<T> {
         lock(&self.tracker).kept()
     }
 
-    pub(crate) fn state(&self) -> T::State {
-        lock(&self.tracker).state()
-    }
-
     pub(crate) fn step(&self, fact: T::Fact, now: u64) -> Step<T> {
         let step = lock(&self.tracker).on(fact, now);
         count(&mut lock(&self.report), &step, &name(fact, '_'));
@@ -176,14 +172,84 @@ pub(crate) fn driven<T: Table>() -> Arc<Mutex<FlowReport>> {
     Arc::new(Mutex::new(fresh::<T>(&[], Mode::Drive)))
 }
 
+pub(crate) fn placed<S>(state: S, since: u64) -> Flow<S> {
+    Flow {
+        state,
+        since,
+        row: String::new(),
+        stuck: None,
+    }
+}
+
+pub(crate) fn tally(report: &Mutex<FlowReport>, subjects: usize) -> FlowReport {
+    FlowReport {
+        subjects: u64::try_from(subjects).unwrap_or(u64::MAX),
+        ..lock(report).clone()
+    }
+}
+
+pub(crate) struct Fold<T: Table> {
+    report: Arc<Mutex<FlowReport>>,
+    held: Mutex<BTreeMap<String, Arc<Driven<T>>>>,
+    owed: Mutex<Vec<(String, T::Action)>>,
+}
+
+impl<T: Table> Default for Fold<T> {
+    fn default() -> Self {
+        Self {
+            report: driven::<T>(),
+            held: Mutex::default(),
+            owed: Mutex::default(),
+        }
+    }
+}
+
+impl<T: Table> Fold<T> {
+    fn subject(&self, id: &str, start: impl FnOnce() -> Flow<T::State>) -> Arc<Driven<T>> {
+        let mut held = lock(&self.held);
+        let new = || Arc::new(Driven::resume(&self.report, &start()));
+        Arc::clone(held.entry(id.to_owned()).or_insert_with(new))
+    }
+
+    fn on(&self, id: &str, driven: &Driven<T>, fact: T::Fact, now: u64) {
+        let owed = driven.on(fact, now).map(|action| (id.to_owned(), action));
+        lock(&self.owed).extend(owed);
+    }
+
+    fn tick(&self, now: u64, gave_up: impl Fn(&str, &Driven<T>)) {
+        let held = lock(&self.held).clone();
+        for (id, driven) in held {
+            let Some(step) = driven.ticked(now) else {
+                continue;
+            };
+            if step.stuck.is_some() {
+                gave_up(&id, &driven);
+            }
+            lock(&self.owed).extend(step.run.map(|action| (id, action)));
+        }
+    }
+
+    fn owed(&self) -> Vec<(String, T::Action)> {
+        std::mem::take(&mut *lock(&self.owed))
+    }
+
+    fn resume(&self, kept: &FlowReport) {
+        *lock(&self.report) = kept.clone();
+    }
+
+    fn report(&self) -> FlowReport {
+        tally(&self.report, lock(&self.held).len())
+    }
+}
+
 fn reports(registry: &Shared, links: &Links) -> Vec<FlowReport> {
     let terminal = lock(registry).flow();
     vec![
         terminal,
         links.flow(),
         links.machines.flow(),
-        account::report(),
-        key::report(),
+        account::held().report(),
+        key::held().report(),
     ]
 }
 
@@ -209,23 +275,162 @@ pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
     let kept = counts(&state);
     links.resume(&fresh::<Link>(&kept, Mode::Drive));
     *lock(&lock(&registry).life) = fresh::<Terminal>(&kept, Mode::Drive);
-    account::resume(&fresh::<Account>(&kept, Mode::Drive));
+    account::held().resume(&fresh::<Account>(&kept, Mode::Drive));
     key::resume(&fresh::<Key>(&kept, Mode::Drive), &state);
     for n in 0u64.. {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        shed_core::clock::rest(Duration::from_secs(1)).await;
         let now = shed_core::clock::unix_now();
         links.tick(now);
         terminal::drive(&registry, now, n % 2 == 0).await;
         machine::tick(&links, &registry, now, n % 60 == 0);
         key::tick(&state, now);
         key::act(&registry, &links).await;
-        account::tick(now);
+        account::held().tick(now, |_, _| {});
         account::act(&registry, &links).await;
         if n % 60 == 0 {
             accounts(&registry).await;
             let (file, counts) = (state.clone(), reports(&registry, &links));
             blocking(move || write(&file, &counts).ok()).await.ok();
         }
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+
+    use shed_proto::flow::account::State as A;
+    use shed_proto::flow::link::State as L;
+    use shed_proto::flow::machine::State as M;
+    use shed_proto::flow::terminal::State as S;
+    use shed_proto::flow::{self, Step, Stuck, Tracker};
+
+    use super::*;
+
+    type Steps = Vec<(Option<prop::sample::Index>, u64)>;
+
+    fn steps() -> impl Strategy<Value = Steps> {
+        let fact = proptest::option::weighted(0.6, any::<prop::sample::Index>());
+        let gap = prop_oneof![9 => 0_u64..400, 1 => 0..=u64::MAX / 4];
+        vec((fact, gap), 0..60)
+    }
+
+    fn walk<T: Table>(steps: &Steps) -> Result<(), TestCaseError> {
+        let report = driven::<T>();
+        let mut flow = Driven::<T>::new(&report, 0);
+        let (mut now, mut fed) = (0_u64, Vec::new());
+        let (mut fired, mut unexpected, mut stuck) = (0_u64, 0_u64, 0_u64);
+        for (fact, gap) in steps {
+            now = now.saturating_add(*gap);
+            let from = flow.kept().state;
+            let step = if let Some(at) = fact {
+                let fact = T::FACTS[at.index(T::FACTS.len())];
+                fed.push(name(fact, '_'));
+                Some(flow.step(fact, now))
+            } else {
+                flow.ticked(now)
+            };
+            if let Some(step) = &step {
+                prop_assert_eq!(step.from, from);
+                let counted = fact.is_some() || step.stuck.is_some();
+                fired += u64::from(counted);
+                unexpected += u64::from(counted && step.unexpected);
+                stuck += u64::from(step.stuck.is_some());
+            }
+            let kept = flow.kept();
+            prop_assert_eq!(step.map_or(from, |s| s.to), kept.state);
+            prop_assert!(kept.since <= now);
+            prop_assert!(
+                kept.stuck
+                    .is_none_or(|s| s.since <= now && s.since >= kept.since)
+            );
+            let again = Driven::<T>::resume(&report, &flow.kept());
+            prop_assert_eq!(again.kept(), flow.kept());
+            if gap % 7 == 0 {
+                flow = again;
+            }
+        }
+        let report = lock(&report);
+        let sum = |map: &BTreeMap<String, u64>| map.values().sum::<u64>();
+        prop_assert_eq!(sum(&report.fired), fired);
+        prop_assert_eq!(sum(&report.unexpected), unexpected);
+        prop_assert_eq!(sum(&report.stuck), stuck);
+        for (row, times) in &report.unexpected {
+            prop_assert_eq!(
+                report.fired.get(row),
+                Some(times),
+                "a never row fires as nothing else"
+            );
+        }
+        for fact in T::FACTS.iter().filter(|f| **f != T::GAVE_UP) {
+            let fact = name(fact, '_');
+            prop_assert_ne!(report.never_seen.contains(&fact), fed.contains(&fact));
+        }
+        Ok(())
+    }
+
+    fn resumes<T: Table>(states: &[T::State], now: u64) -> Result<(), TestCaseError> {
+        for state in states {
+            for fact in T::FACTS {
+                let mut live = Tracker::<T>::new(now);
+                let mut kept = live.kept();
+                kept.state = *state;
+                live = Tracker::resume(&kept);
+                let step = live.on(*fact, now);
+                if step.from == step.to {
+                    continue;
+                }
+                let mut again = Tracker::<T>::resume(&live.kept());
+                prop_assert_eq!(again.kept(), live.kept());
+                prop_assert_eq!(again.due(), live.due(), "{:?} {:?}", state, fact);
+                let soon = now.saturating_add(9_000).min(u64::MAX - 1);
+                while let Some(due) = live.due().filter(|due| *due <= soon) {
+                    let (a, b) = (again.tick(due), live.tick(due));
+                    let ran = |s: &Step<T>| (s.row.id, s.from, s.to, s.run, s.stuck);
+                    prop_assert_eq!(a.as_ref().map(ran), b.as_ref().map(ran));
+                    prop_assert_eq!(again.kept(), live.kept());
+                }
+                let mut stuck = live.kept();
+                stuck.stuck = Some(Stuck {
+                    why: String::new(),
+                    row: String::new(),
+                    since: now,
+                });
+                prop_assert_eq!(Tracker::<T>::resume(&stuck).due(), None);
+            }
+        }
+        Ok(())
+    }
+
+    proptest! {
+        #[test]
+        fn prop_a_report_counts_every_fact_and_every_give_up(steps in steps()) {
+            walk::<Terminal>(&steps)?;
+            walk::<Link>(&steps)?;
+            walk::<Machine>(&steps)?;
+            walk::<Account>(&steps)?;
+            walk::<Key>(&steps)?;
+            walk::<shed_proto::flow::drain::Drain>(&steps)?;
+        }
+
+    #[test]
+    fn prop_a_resumed_subject_owes_what_it_owed(
+        now in prop_oneof![any::<u64>(), Just(u64::MAX), Just(u64::MAX - 120)],
+    ) {
+        resumes::<flow::terminal::Terminal>(
+            &[S::Free, S::Starting, S::Running, S::Asleep, S::Done, S::Exited, S::Gone],
+            now,
+        )?;
+        resumes::<flow::link::Link>(&[L::Down, L::Reconnecting, L::Up, L::Slow, L::Hung], now)?;
+        resumes::<flow::machine::Machine>(
+            &[M::Removed, M::Added, M::Up, M::Offline, M::Draining, M::KeyChanged],
+            now,
+        )?;
+        resumes::<flow::account::Account>(&[A::SignedOut, A::SignedIn, A::AtLimit, A::Switched], now)?;
+        resumes::<flow::drain::Drain>(&[flow::drain::State::Serving, flow::drain::State::Draining], now)?;
+        resumes::<flow::key::Key>(&[flow::key::State::Issued, flow::key::State::InUse, flow::key::State::Ended], now)?;
+    }
     }
 }
 

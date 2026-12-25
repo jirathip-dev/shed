@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
 use std::process::Stdio;
@@ -27,7 +28,8 @@ pub fn held(
     capture: bool,
 ) -> io::Result<Held> {
     let (program, args) = cmd.split_first().ok_or(io::ErrorKind::InvalidInput)?;
-    let child = tokio::process::Command::new(program)
+    let path = env.get("PATH").map(OsStr::new);
+    let child = tokio::process::Command::from(super::command(program, path))
         .args(args)
         .current_dir(cwd)
         .envs(env)
@@ -43,6 +45,6 @@ pub fn held(
         .spawn()?;
     let group = child
         .id()
-        .and_then(|id| Pid::from_raw(i32::try_from(id).ok()?));
+        .and_then(|id| crate::proctree::terminal_pid(i32::try_from(id).ok()?));
     Ok(Held { child, group })
 }

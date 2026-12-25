@@ -1,0 +1,15 @@
+about = "Kani proof: the key statechart never resurrects an Ended key, probes only Issued keys on Unknown, and closes every cell"
+fix = "fix crates/shed-proto-flow/flows/key.md or crates/shed-proto-flow/src/flow.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-proto-flow --lib --exact --harness flow::laws::key_flow_non_resurrection_and_unknown_safety"
+setup = ["rust"]
+paths = [
+    "crates/shed-proto-flow/flows/key.md",
+    "crates/shed-proto-flow/build/flows.rs",
+    "crates/shed-proto-flow/src/flow.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-proto-flow/flows/key.md", "crates/shed-proto-flow/src/flow.rs"]

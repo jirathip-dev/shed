@@ -12,13 +12,20 @@ keywords = ["shed", "json-rpc", "protocol", "terminal", "agents"]
 categories = ["api-bindings", "development-tools"]
 
 [dependencies]
+schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-shed-tools.workspace = true
-schemars = { workspace = true, optional = true }
+shed-proto-accounts.workspace = true
+shed-proto-acp.workspace = true
+shed-proto-agents.workspace = true
+shed-proto-events.workspace = true
+shed-proto-flow.workspace = true
+shed-proto-machine.workspace = true
+shed-proto-terminal.workspace = true
+shed-record.workspace = true
 
 [features]
-schema = ["dep:schemars", "serde_json/preserve_order", "shed-tools/schema"]
+schema = ["dep:schemars", "serde_json/preserve_order", "shed-proto-accounts/schema", "shed-proto-acp/schema", "shed-proto-agents/schema", "shed-proto-events/schema", "shed-proto-flow/schema", "shed-proto-machine/schema", "shed-proto-terminal/schema"]
 
 [[test]]
 name = "protocol_doc"

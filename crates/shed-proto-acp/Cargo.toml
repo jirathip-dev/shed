@@ -1,0 +1,24 @@
+[package]
+name = "shed-proto-acp"
+description = "An ACP terminal's session, usage, settings, sandbox and the prompt framing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+
+[dependencies]
+schemars = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+shed-record.workspace = true
+
+[features]
+schema = ["dep:schemars"]
+
+[package.metadata.gate]
+test_secs = 5
+
+[lints]
+workspace = true

@@ -1,9 +1,6 @@
 use super::Registry;
 use crate::input::Input;
-use shed_accounts::store::DEFAULT;
-use shed_proto::{
-    Applied, ErrorCode, ModeParams, ModelParams, Provider, RpcError, SetParams, Setting,
-};
+use shed_proto::{Applied, ErrorCode, ModeParams, ModelParams, RpcError, SetParams, Setting};
 use std::sync::Arc;
 
 impl Registry {
@@ -63,13 +60,16 @@ impl Registry {
         let restart = (effort && !session.effort_live) || (policy && !session.policy_live);
         if restart {
             let catalog = crate::providers::Catalog::load(&self.providers).0;
-            let record = catalog.by_id(id).cloned().unwrap_or_default();
+            let mut record = catalog.by_id(id).cloned().unwrap_or_default();
+            if crate::cloud::on_vm(info) {
+                record = record.on_vm();
+            }
             let was = Setting {
                 effort: session.effort.clone(),
                 policy: session.policy,
             };
             let stream = session.driver == "stream";
-            crate::drivers::setting::relaunch(&info.cmd, &record, stream, (&was, &p.to))
+            crate::lane::setting::relaunch(&info.cmd, &record, stream, (&was, &p.to))
                 .map_err(bad)?;
             if !p.confirm {
                 return Ok((Applied::RestartNeeded, None));
@@ -83,35 +83,5 @@ impl Registry {
             Applied::Live
         };
         Ok((applied, Some(input)))
-    }
-
-    pub(crate) fn use_account(
-        &mut self,
-        provider: &Provider,
-        to: &str,
-    ) -> Vec<(String, Result<Input, String>)> {
-        let text = shed_proto::frame(&shed_proto::Input::Account(to.to_owned()));
-        let mut told = Vec::new();
-        for entry in self.entries.values_mut() {
-            let info = &mut entry.info;
-            let lane = info.acp.as_deref() == Some(provider.id.as_str());
-            let on = info.account.clone().unwrap_or_else(|| DEFAULT.to_owned());
-            let why = match &entry.term {
-                _ if !info.live() || !lane => continue,
-                _ if provider.session_files.is_empty() => "no session files to copy".to_owned(),
-                _ if on == to => format!("already on {to}"),
-                _ if on != DEFAULT && !info.auto => format!("on named account {on}"),
-                None => continue,
-                Some(term) => {
-                    info.auto = true;
-                    let input = Input::Now(Arc::clone(term), text.clone().into_bytes());
-                    told.push((info.name.clone(), Ok(input)));
-                    continue;
-                }
-            };
-            told.push((info.name.clone(), Err(why)));
-        }
-        self.save();
-        told
     }
 }

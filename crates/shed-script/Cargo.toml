@@ -7,13 +7,22 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = true
+autotests = false
 
 [dependencies]
 serde_json = { workspace = true, features = ["preserve_order"] }
 shed-pattern.workspace = true
 
+[dev-dependencies]
+proptest.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/main.rs"
+
 [package.metadata.gate]
 test_secs = 10
+test_secs_linux = 15
 
 [lints]
 workspace = true

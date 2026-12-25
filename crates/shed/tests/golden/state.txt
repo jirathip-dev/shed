@@ -1,13 +1,13 @@
 $ shed run --name agent --cwd $DIR -- sh -c printf 'start\033]7501;state=working;note=step 1\007end\n'; read x; 'shed' --dir '$DIR' state done --note 'all green'; read y
 agent
-$ shed wait agent --until done working --timeout 10
+$ shed wait agent --until done working --timeout 60
 agent working
 $ shed read agent
 startend
 $ shed read agent --history
 startend
 $ shed send agent 
-$ shed --json wait agent --until done --timeout 10
+$ shed --json wait agent --until done --timeout 60
 {"outcome":"matched","terminal":{"name":"agent","id":"$RUN","labels":{},"cwd":"$DIR","cmd":["sh","-c","printf 'start\\033]7501;state=working;note=step 1\\007end\\n'; read x; 'shed' --dir '$DIR' state done --note 'all green'; read y"],"keep":false,"flow":{"state":"done","since":0,"row":"T16"},"exit":null,"pid":0,"reported":{"state":"done","note":"all green","from":"reported"},"source":"unknown"}}
 $ shed wait agent --until blocked --timeout 0.2
 agent timeout

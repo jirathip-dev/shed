@@ -2,13 +2,13 @@
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use shed_record::Record;
 
 use crate::{BUILD, ErrorCode, JSONRPC, Method, OLDEST_PROTOCOL, PROTOCOL, VERSION};
 
 /// A JSON-RPC request. Without an `id` it is a notification and gets no response.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Record)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Request {
     /// Always `"2.0"`.
@@ -37,7 +37,7 @@ impl Request {
 }
 
 /// A JSON-RPC response: exactly one of `result` and `error` is set.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Record)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Response {
     /// Always `"2.0"`.
@@ -77,7 +77,7 @@ impl Response {
 }
 
 /// A JSON-RPC error object.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Record)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct RpcError {
     /// The numeric code; see [`ErrorCode`].
@@ -139,7 +139,7 @@ impl std::fmt::Display for RpcError {
 }
 
 /// `hello` params and result: the sender's product, version, build and protocol range.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Record)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Hello {
     /// The product, `shed`; a peer that sends none is refused like another protocol.

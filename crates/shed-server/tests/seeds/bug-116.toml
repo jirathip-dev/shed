@@ -1,0 +1,4 @@
+bug = 116
+kind = "owned"
+owner = "crates/shed/tests/it/reliability/lock.rs"
+refusal = "already runs"

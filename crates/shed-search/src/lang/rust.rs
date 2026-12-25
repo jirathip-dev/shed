@@ -1,4 +1,4 @@
-use shed_proto::Kind;
+use shed_proto_machine::Kind;
 
 use super::{ident, strip_any};
 

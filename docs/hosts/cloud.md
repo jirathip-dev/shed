@@ -1,0 +1,131 @@
+# Cloud lanes: throwaway VMs with zero credentials on the machine
+
+`shed run --acp <agent> --cloud` runs an ACP agent inside a throwaway Linux cloud VM while keeping the same
+`ls`, `read`, `send`, `approve`, `cancel`, `kill`, `rm`, `watch`, and `events` UX as a local lane.
+
+## Security model (zero credentials on the VM)
+
+- VMs are created with clean environments and pre-checked before any code is sent so no host logins
+  (`gh`, provider CLIs, `~/.ssh/id_*`, or provider credential files) exist on the VM.
+- No real OAuth access token, refresh token, or API key ever touches the VM. Instead, `shed serve` mints a
+  per-run ephemeral `shk-...` proxy key bound to the run id, gives the VM a reverse tunnel to the host's
+  `proxy.sock`, and translates/signs upstream requests locally using the host's existing interactive OAuth logins
+  (or `--token` setup tokens) with automatic local refresh and `account = auto` rotation. A login in the macOS
+  keychain is read but never refreshed ([why](../accounts/token-proxy.md)): for a lane that outlives it, save a
+  setup token.
+- The proxy key goes to the VM over the agent's input, never as an argument, so no process list on the host shows it.
+- The host's and the project's MCP servers are not started for a cloud lane, and a run with `--cloud` that names
+  `--mcp` or `--tools` is refused: they need this host's programs and keys. A lane that falls back to the host gets
+  its MCP servers as any local lane does. `--env` sets variables of shed's side only; they do not reach the VM. The
+  one thing of the host's side that does is the variable of a `--model` pick ([below](#the-agent-on-the-vm)).
+- Set up for Claude (`ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`) and Codex (a `config.toml`
+  whose model provider and `chatgpt_base_url` are the proxy, a synthetic local `/oauth/token` refresh and a
+  placeholder `auth.json`; the key reaches the model, usage and workspace policy calls only, so plugins and
+  connectors do not load on the VM).
+- Antigravity does not work in the cloud yet (#915). Its lane starts (ACP gateway `authenticate`, Cloud Code REST/SSE
+  translation), but Google answers every model call with HTTP 429, also when the same account and model work on the host.
+
+## Configuration (`[cloud]` in `config.toml`)
+
+Cloud lanes are **off by default**. While `[cloud]` is off or omitted no VM is started. Turning it off does not
+strand the VMs that are up: `kill`, `rm` and the sweep still end them.
+
+```toml
+[cloud]
+enabled = true
+provider = "boat"
+size = "default"
+ttl_mins = 120
+max_machines = 2
+fallback_local = true
+host_name = "my-host"
+```
+
+- `max_machines`: maximum concurrently active VMs across all lanes (enforced by the record-before-create
+  JSON ledger `cloud/machines.json` beside `state.json`). A VM the provider refused to create frees its slot at once;
+  after an unclear answer, such as a timeout, the slot is held for up to 20 minutes, until no VM can still appear.
+- `ttl_mins`: hard lifetime limit. Every minute `shed serve` sweeps the ledger: it ends the VMs no live lane holds
+  and those past their limit, and marks a VM gone only once the provider confirms `not_found`. The provider is given
+  15 minutes more, so shed makes the last copy before the provider deletes the VM; that later deadline counts only
+  when `shed serve` is not running. A lane still on a VM that reached its limit is ended with it, and says so.
+- `host_name`: optional host display name reported when a cloud lane falls back to running locally.
+- `bin`: path of the provider's CLI. Unset, it is `$SHED_CLOUD_BIN`, else the `provider` name found on `PATH`.
+- `api_key`: the provider's API key, handed to that CLI in its environment and never sent to the VM. Unset, it is
+  `$SHED_CLOUD_API_KEY`; with neither, the CLI uses its own login on the host.
+
+## The tunnel
+
+The lane opens a loopback port on the host that reaches `proxy.sock`, and the provider's CLI forwards the same port
+number on the VM to it (`boat forward --reverse`). Each lane has a port of its own. The number is the same at both ends
+because Boat 1.0.180 reads `--local` and `--remote` the other way round than its help says. The agent starts only after a request made on the VM got the proxy's answer;
+if none does within 90 s the lane ends with the CLI's last line as its reason. While the lane lives, a tunnel that
+ends is started again.
+
+## The agent on the VM
+
+`[proxy.vm] cmd` in the agent's [record](../acp/provider-records.md) starts it. A clean VM has Node but no ACP adapter,
+so the Claude and Codex records run theirs with `npx -y <package>@<version>`: the first start downloads that pinned
+version, which needs the npm registry. To run another version, set `cmd` in a record of your own. Antigravity's record
+runs the VM's own `agy acp`.
+
+- The program is looked up on a login shell's `PATH`, where nvm puts Node. If the VM does not have it, the lane ends
+  before it opens the tunnel, with a reason that names the program.
+- `--model` and `--effort` reach the agent as they do on the host ([session picks](../acp/session-picks.md)): the
+  record's `model_env` is set on the VM, arguments follow `cmd`, and the rest is set in the ACP session, again after a
+  restart. The adapters of Claude and Codex ignore an effort in their arguments, so with `session_effort = true` in
+  `[proxy.vm]` the session sets it.
+- An effort the record does not list, an effort for an agent that takes none, and a model missing from the list kept for
+  the run's account are refused before a VM is started. What only the agent knows, such as a model with no effort levels,
+  ends a new lane with the agent's answer as its reason. After a restart it is a line on the lane's terminal, and the
+  lane goes on.
+- A lane whose model calls (`POST`s; a usage or models `GET` does not count) the provider answers with HTTP 429 three
+  times in a row stays `working`, and its report's note says so with the provider's message. The note goes as soon as
+  the provider accepts a model call, before its answer has ended.
+- Codex's placeholder `auth.json` names no `account_id`. Codex looks for that id in the account's real workspace list
+  (`/backend-api/wham/accounts/check`) and refuses the session when a list without it arrives, so a placeholder id let a
+  lane start only when the list was late or failed. Without one Codex does not ask, and the proxy adds the real id to
+  each call it signs.
+
+## Workspace modes (`--workspace git|scratch`)
+
+- **`git` (default):** bundles the local branch and optional upstream ref into `~/repo` on the VM with zero
+  git remotes, pulls verified fast-forward commits back every 5 minutes and on turn end, disables repo hooks
+  (`core.hooksPath=/dev/null`), rejects symlink escapes, and never overwrites local work: neither changed files nor
+  files git does not track, ignored ones such as `.env` included. The upstream ref (`cloud.upstream` of `run`) keeps
+  its full name on the VM (`main`, `origin/main`); a name that is no ref is refused before a VM is started.
+  Commits the branch cannot take (the worktree is dirty, a local file is in the way, or its branch moved, also while
+  they were being copied) are fetched all the same and kept in `refs/shed-cloud/<commit>`, and the next sync that succeeds drops the ref.
+  Lanes of one worktree move its branch one at a time. When the VM drops a commit that was synced, the branch follows at the VM's next new commit. Changes nobody
+  committed on the VM are not copied.
+  While commits are kept, the lane's report (`reported.note` in `ls`, `get` and the `state` event) ends with
+  `cloud sync: the cloud lane's commits are kept at refs/shed-cloud/<commit>, not on the branch: <why>`, after the note
+  it has anyway (`end_turn; cloud sync: …`), in every state and across turns. The state does not change: a finished
+  turn is `done`. The sync starts when the turn ends, so the note comes in a second `done` report, once the
+  commits are copied. It goes with the next sync that succeeds, the last one when the lane closes included, also
+  when that one tells of lost uncommitted changes. The lane's terminal has the same line, and also says
+  when a sync failed for another reason, which the report does not.
+  A lane started in a subfolder sends and syncs the whole worktree, and its agent works in the same subfolder of
+  `~/repo`; a folder git does not track starts empty there.
+- **`scratch`:** creates a clean empty `~/workspace` directory on the VM with no local git sync.
+
+## Lane location metadata, lifecycle, and fallback
+
+- Cloud-requested lanes report `cloud.place` (`"cloud"` or `"host"`) and display `cloud.name` in `TerminalInfo`
+  (`run`, `ls`, `get`), keeping provider-specific machine IDs strictly inside the compute provider adapter.
+- `cloud.key_id` is the id of the lane's proxy key, as `shed proxy keys` lists it. It is set only while `place` is
+  `"cloud"`; the key is ended with the VM, and the id is never the key itself.
+- A run is checked in full (its options, name, parent, tools and account) before a VM is started for it. A run
+  refused after that ends its VM and its key.
+- A run repeated with the same `id` while its VM starts waits for that start and answers the same lane. The start goes
+  on when the caller leaves. If another lane took the `id` meanwhile, the VM is ended.
+- The VM stays alive for the lifetime of the lane (multi-turn sessions remain warm without hibernation). When the
+  lane exits, is killed (`shed kill`) or is removed (`shed rm`), its commits come back first and then the VM is
+  deleted. What did not reach the branch is the lane's last report, also when the sweep ended the VM: the kept ref,
+  that there were uncommitted changes, or that the VM vanished and since which commit. If the commits cannot be copied
+  at all, the VM stays up and the sweep tries again until `ttl_mins`.
+- Moving a lane to another account (`shed account use`, or `account = auto` at a limit) changes only whose token
+  the proxy signs with: the agent and the VM go on. A setting that needs a restart starts the agent again on the same
+  VM and session.
+- If a VM fails to start and fallback is enabled (`[cloud] fallback_local = true` or `--fallback-local`),
+  the lane falls back cleanly to running locally on the host and updates its location to `place = "host"`
+  with the host display `name`. Pass `--no-fallback-local` to refuse fallback.

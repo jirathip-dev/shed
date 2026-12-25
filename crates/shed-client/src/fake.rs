@@ -332,6 +332,7 @@ impl World {
             auto: false,
             sandboxed: params.sandbox.is_some(),
             source: None,
+            cloud: None,
         };
         self.terminals.insert(name.clone(), info.clone());
         self.emit(&name, EventKind::Started);

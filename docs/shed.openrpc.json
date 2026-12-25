@@ -2,8 +2,8 @@
   "openrpc": "1.3.2",
   "info": {
     "title": "shed",
-    "version": "0.3.4",
-    "x-protocol": 12,
+    "version": "0.4.0",
+    "x-protocol": 13,
     "x-oldest": 1
   },
   "methods": [
@@ -738,7 +738,7 @@
             "items": {
               "type": "string"
             },
-            "description": "`*.rs` keeps, `!tests/` drops, in `.gitignore` syntax."
+            "description": "`*.rs` keeps, `!tests/` drops, in `.gitignore` syntax: a brace is plain, an empty one is skipped."
           }
         },
         {
@@ -778,7 +778,7 @@
           "required": true,
           "schema": {
             "type": "string",
-            "description": "shed's pattern syntax, or plain text with `fixed`."
+            "description": "A pattern in the `regex` crate's syntax with ASCII `\\d \\w \\s \\b`, or plain text with `fixed`."
           }
         },
         {
@@ -834,7 +834,7 @@
             "items": {
               "type": "string"
             },
-            "description": "`*.rs` keeps, `!tests/` drops, in `.gitignore` syntax."
+            "description": "`*.rs` keeps, `!tests/` drops, in `.gitignore` syntax: a brace is plain, an empty one is skipped."
           }
         },
         {
@@ -2489,6 +2489,245 @@
       }
     },
     {
+      "name": "mcp.enable",
+      "description": "Enable or disable a host-level MCP server by name. Disabled servers stay saved in `mcp-servers.json` but are not injected into ACP runs by default.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The server's name."
+          }
+        },
+        {
+          "name": "enabled",
+          "required": true,
+          "schema": {
+            "type": "boolean",
+            "description": "Whether it is injected into ACP runs by default."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/McpServerInfo"
+        }
+      }
+    },
+    {
+      "name": "mcp.list",
+      "description": "Host-level MCP servers saved on this host, sorted by name. Secret and environment references stay by name, plain values are redacted to `***`, and `secrets` reports whether each referenced `secret:NAME` exists in shed's secret store (never values).",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/McpServerInfo"
+          }
+        }
+      }
+    },
+    {
+      "name": "mcp.remove",
+      "description": "Remove a host-level MCP server definition by name (idempotent). Stored secrets under `shed/mcp` or another scope are not removed.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The server's name."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      }
+    },
+    {
+      "name": "mcp.set",
+      "description": "Add or replace a host-level MCP server definition (`stdio`, `http`, or `sse`), persisted in `mcp-servers.json`. `secret:NAME` refs default to the `shed/mcp` secret scope unless `keys` is set. Plain values that look like raw credentials are refused so secrets never land in config; returns the saved server with plain values redacted.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The server's name, as the agent sees it."
+          }
+        },
+        {
+          "name": "tools",
+          "required": false,
+          "schema": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools the agent may see and call; absent: all."
+          }
+        },
+        {
+          "name": "keys",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret store scope for `secret:` refs; absent: `\"shed/mcp\"`."
+          }
+        },
+        {
+          "name": "enabled",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Whether this server is injected into ACP runs by default (`true` when absent).",
+            "default": true
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/McpServerInfo"
+        }
+      },
+      "x-params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The server's name, as the agent sees it."
+          },
+          "tools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools the agent may see and call; absent: all."
+          },
+          "keys": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret store scope for `secret:` refs; absent: `\"shed/mcp\"`."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether this server is injected into ACP runs by default (`true` when absent).",
+            "default": true
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "stdio"
+              },
+              "command": {
+                "type": "string",
+                "description": "The program."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Its arguments."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "Its variables."
+              }
+            },
+            "required": [
+              "type",
+              "command"
+            ],
+            "description": "A program speaking MCP on its stdin and stdout."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "http"
+              },
+              "url": {
+                "type": "string",
+                "description": "Its URL."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "The headers of each request."
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "description": "A streamable HTTP endpoint."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "sse"
+              },
+              "url": {
+                "type": "string",
+                "description": "Its URL."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "The headers of each request."
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "description": "A server-sent events endpoint."
+          }
+        ],
+        "description": "One host-level MCP server definition (`mcp.set`, persisted in `mcp-servers.json`)."
+      }
+    },
+    {
       "name": "models.ls",
       "description": "The models each ACP agent last reported on each account, kept in the state folder with no session running: per agent and account, in that order, the `[id, name]` pairs in the agent's order as `session.models` gave them, when (`seen`, unix ms) and `age_secs`; `agent` and `account` filter them. Each `session` event of an ACP lane that carries models replaces its agent and account's row (a lane on no account counts as `default`); a stream lane's models are its record's and are not kept. Once a day `shed serve` starts each installed ACP agent on each ready account whose row is missing or 24 h old or more in a scratch folder, keeps the models it reports, and closes it without a prompt; a failed start keeps the old row and is tried on the next day's pass. `probe = false` under `[models]` in the config file turns it off.",
       "paramStructure": "by-name",
@@ -2742,7 +2981,7 @@
     },
     {
       "name": "run",
-      "description": "Start a terminal. For a fresh local ACP launch, `fork` names an existing provider session to branch at its current tip. Check the source session's `capabilities.fork` first. The new bridge checks the handshake and requests `session/fork` once. Unsupported, refused and same-ID forks fail without starting a blank conversation or loading the parent. The child carries `lineage.kind=fork` and `lineage.parent` labels. Wait for its session event before sending a prompt. Do not combine with `resume`, `replace`, `warm` or `machine`. The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped. `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200. ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown. `meta` (an object) goes unchanged as the session's `_meta`. `no_hibernate` keeps the agent running when idle. `mem_max_mb` (default the server's `$SHED_MEM_MAX`, e.g. `4G`) limits the process tree's memory, and a `mem-limit` event (with `notify`, a `[shed] <name> mem-limit …` line to the parent) says what was ended: on Linux with a user systemd that has the memory controller the program runs in its own scope with `MemoryMax` and the kernel ends a process (the agent's children are ranked first); elsewhere, once the tree is over for two samples in a row, the sampler ends the largest process the agent started (SIGTERM, SIGKILL 2 s later), and an agent over it by itself is only reported. The sampler is a guard against sustained use, not a hard limit: a fast allocation can pass it between samples. `warm` takes the ready spare session of the same recipe (agent, command, cwd, policy, MCP servers, meta, size), renamed to `name` with these labels, and starts the next spare; spares are listed as `.warm-N`, at most `$SHED_WARM_MAX` (default 2) of them, each killed after `$SHED_WARM_IDLE` seconds (default 600) unused. `parent` links it to the terminal that started it: when the parent's program ends the child is killed too, unless `outlive`; with `notify` a `[shed] <name> blocked|error|exited …` line is typed into the parent (a prompt for an ACP parent) when the child blocks, errors or ends, once per piece of news, held while the parent reports `working`. `account` (ACP, on the main host) runs the agent on that account of its provider (`account.ls`): its folder variable set, its token too while its own login is signed out, none of the record's `scrub` and `cache.api_vars` inherited, and a caller `env` setting any of them refused; `meta` and the command are unchanged, and the token is kept in memory only. `policy` `judge` (ACP) runs `judge` (argv) in the terminal's cwd for each permission request, with one JSON object on its stdin: `name`, `labels`, `cwd`, `tool_call` (the agent's ACP `toolCall`: `kind`, `title`, `rawInput`, `locations`, …; `null` when it sent none) and `options` (each `id`, `name`, `kind`); it answers on stdout with `{\"decision\": \"allow\" | \"deny\", \"reason\": \"…\"}`. `allow` picks the first `allow_once` option, else `allow_always`, so a later call still reaches the judge; `deny` picks the first `reject_once`, else `reject_always`; with no such option the request is cancelled. It fails closed: a judge that does not start, exits non-zero, takes over `judge_secs` (default 30) or prints no verdict is a `deny` with that reason. The `approved` event records `by: judge`, the `decision` and the `reason`. `sandbox` runs the program (ACP: the agent, each time the bridge starts it) inside `srt` with rules shed writes on that machine: the caller's `read`, `write`, `deny`, `hosts`, `sockets` and `mach`, the agent record's `[sandbox]`, and shed's own denies; a `write` that holds shed's state, its config or the folder `srt` or shed is in is `INVALID_PARAMS`, `keep` or `warm` with it is `INVALID_PARAMS`, and no `srt` there is `SANDBOX_MISSING` (`docs/hosts/sandbox.md`).",
+      "description": "Start a terminal. For a fresh local ACP launch, `fork` names an existing provider session to branch at its current tip. Check the source session's `capabilities.fork` first. The new bridge checks the handshake and requests `session/fork` once. Unsupported, refused and same-ID forks fail without starting a blank conversation or loading the parent. The child carries `lineage.kind=fork` and `lineage.parent` labels. Wait for its session event before sending a prompt. Do not combine with `resume`, `replace`, `warm` or `machine`. The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped. `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200. ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown. Unless `no_default_mcp` is set, enabled host-level MCP servers (`mcp.list`) and project `<repo>/.agents/tools.toml` / `.mcp.json` in `cwd` are merged under `tools` (resumed sessions keep their saved resolved servers); without `trust_project` a project server that runs a command (stdio) or reads a secret or env key refuses the run. `meta` (an object) goes unchanged as the session's `_meta`. `no_hibernate` keeps the agent running when idle. `mem_max_mb` (default the server's `$SHED_MEM_MAX`, e.g. `4G`) limits the process tree's memory, and a `mem-limit` event (with `notify`, a `[shed] <name> mem-limit …` line to the parent) says what was ended: on Linux with a user systemd that has the memory controller the program runs in its own scope with `MemoryMax` and the kernel ends a process (the agent's children are ranked first); elsewhere, once the tree is over for two samples in a row, the sampler ends the largest process the agent started (SIGTERM, SIGKILL 2 s later), and an agent over it by itself is only reported. The sampler is a guard against sustained use, not a hard limit: a fast allocation can pass it between samples. `warm` takes the ready spare session of the same recipe (agent, command, cwd, policy, MCP servers, meta, size), renamed to `name` with these labels, and starts the next spare; spares are listed as `.warm-N`, at most `$SHED_WARM_MAX` (default 2) of them, each killed after `$SHED_WARM_IDLE` seconds (default 600) unused. `parent` links it to the terminal that started it: when the parent's program ends the child is killed too, unless `outlive`; with `notify` a `[shed] <name> blocked|error|exited …` line is typed into the parent (a prompt for an ACP parent) when the child blocks, errors or ends, once per piece of news, held while the parent reports `working`. `account` (ACP, on the main host) runs the agent on that account of its provider (`account.ls`): its folder variable set, its token too while its own login is signed out, none of the record's `scrub` and `cache.api_vars` inherited, and a caller `env` setting any of them refused; `meta` and the command are unchanged, and the token is kept in memory only. `policy` `judge` (ACP) runs `judge` (argv) in the terminal's cwd for each permission request, with one JSON object on its stdin: `name`, `labels`, `cwd`, `tool_call` (the agent's ACP `toolCall`: `kind`, `title`, `rawInput`, `locations`, …; `null` when it sent none) and `options` (each `id`, `name`, `kind`); it answers on stdout with `{\"decision\": \"allow\" | \"deny\", \"reason\": \"…\"}`. `allow` picks the first `allow_once` option, else `allow_always`, so a later call still reaches the judge; `deny` picks the first `reject_once`, else `reject_always`; with no such option the request is cancelled. It fails closed: a judge that does not start, exits non-zero, takes over `judge_secs` (default 30) or prints no verdict is a `deny` with that reason. The `approved` event records `by: judge`, the `decision` and the `reason`. `sandbox` runs the program (ACP: the agent, each time the bridge starts it) inside `srt` with rules shed writes on that machine: the caller's `read`, `write`, `deny`, `hosts`, `sockets` and `mach`, the agent record's `[sandbox]`, and shed's own denies; a `write` that holds shed's state, its config or the folder `srt` or shed is in is `INVALID_PARAMS`, `keep` or `warm` with it is `INVALID_PARAMS`, and no `srt` there is `SANDBOX_MISSING` (`docs/hosts/sandbox.md`).",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2919,7 +3158,7 @@
               "string",
               "null"
             ],
-            "description": "ACP: continue this session: shed's transcript of it is replayed, then\nthe agent loads it (`session/load`)."
+            "description": "ACP: continue this session: replayed, then loaded (`session/load`)."
           }
         },
         {
@@ -2930,7 +3169,7 @@
               "string",
               "null"
             ],
-            "description": "Fork this ACP session at its current tip on a fresh local launch. Requires\n`session/fork` support and excludes `resume`, `replace`, `warm` and `machine`."
+            "description": "Fork this ACP session on a fresh local launch (`session/fork`); excludes `resume`, `replace`, `warm`, `machine`."
           }
         },
         {
@@ -2965,7 +3204,23 @@
                 "type": "null"
               }
             ],
-            "description": "ACP: the MCP servers and CLIs the agent needs (`tools.check`'s list): shed gives each server in the agent's\nown form, through `shed mcp proxy` where needed, and refuses `TOOLS_MISSING` when one cannot load; not with\n`mcp_servers`. Kept in memory and the state file, never a key's value."
+            "description": "ACP: the MCP servers and CLIs the agent needs (`tools.check`'s list), layered over host and project defaults\nunless `no_default_mcp` is set; refuses `TOOLS_MISSING` when one cannot load; not with `mcp_servers`."
+          }
+        },
+        {
+          "name": "no_default_mcp",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "ACP: skip host-level default MCP servers and project-layer `.agents/tools.toml` / `.mcp.json`."
+          }
+        },
+        {
+          "name": "trust_project",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "ACP: trust the project layer in `cwd`, letting its servers read shed's secrets or environment."
           }
         },
         {
@@ -3087,6 +3342,21 @@
               }
             ],
             "description": "Run it inside `srt` with these rules (ACP: the agent, not its bridge); no `srt` there is `SANDBOX_MISSING`."
+          }
+        },
+        {
+          "name": "cloud",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloudRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ACP: run on a throwaway cloud VM, talking back via `proxy.sock`; takes no `tools` or `mcp_servers`, and loads no default ones."
           }
         }
       ],
@@ -3290,7 +3560,7 @@
     },
     {
       "name": "send",
-      "description": "Paste text into the terminal, then press enter: bracketed when the program has turned bracketed paste on, unless `no_paste`; no enter with `no_enter`. While a person has an unsent line (typed through `terminal.input`), the send waits until they press enter or clear it (`ctrl+u`, `ctrl+c`), or `DRAFT_HELD` once `draft_wait` seconds (default 60, 0 off) pass after their last key, writing nothing. Sends go in one at a time, each whole. ACP: the text goes to the bridge as it is. `attachments` (`upload` handles) go with the text: a PTY terminal gets each file's path after the text, space-separated; an ACP bridge sends each with the next prompt as a block the agent declared (`promptCapabilities`): an image or audio file up to 5 MB as an `image` or `audio` block, a UTF-8 text file under 1 MB as an embedded `resource`, anything else as a `resource_link` to the saved file. An unknown handle is `INVALID_PARAMS`.",
+      "description": "Paste text into the terminal, then press enter: bracketed when the program has turned bracketed paste on, unless `no_paste`; no enter with `no_enter`. While a person has an unsent line (typed through `terminal.input`), the send waits until they press enter or clear it (`ctrl+u`, `ctrl+c`), or `DRAFT_HELD` once `draft_wait` seconds (default 60, 0 off) pass after their last key, writing nothing. Sends go in one at a time, each whole. ACP: plain text goes to the bridge as one prompt, newlines and all (`no_enter` and `no_paste` do nothing); text starting with `RS` (`\\x1e`) must be whole frames, each `RS`, one JSON input and a newline, else `INVALID_PARAMS` and nothing is written. A person's unsent line holds it as above. `attachments` (`upload` handles) go with the text: a PTY terminal gets each file's path after the text, space-separated; an ACP bridge sends each with the next prompt as a block the agent declared (`promptCapabilities`): an image or audio file up to 5 MB as an `image` or `audio` block, a UTF-8 text file under 1 MB as an embedded `resource`, anything else as a `resource_link` to the saved file. An unknown handle is `INVALID_PARAMS`.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -3660,6 +3930,17 @@
             ],
             "description": "A one-line description (OSC 7501's `msg`, decoded)."
           }
+        },
+        {
+          "name": "children",
+          "required": false,
+          "schema": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChildProc"
+            },
+            "description": "ACP, `running` after the turn ended: every live process the agent left running, with those below it."
+          }
         }
       ],
       "result": {
@@ -3863,7 +4144,7 @@
     },
     {
       "name": "tools.check",
-      "description": "Whether `agent` could start with `tools` on this host, starting nothing: each server it would get, directly or through `shed mcp proxy`, and each server or CLI it would lack. A server is proxied when the agent does not take its transport (the record's `[capabilities]` `mcp_http` and `mcp_sse`, over which the agent's last ACP handshake wins; unknown is stdio only), when it lists `tools` or when it names a key. A key is looked up by name only, never read: `secret:NAME` in shed's store under the list's `keys` scope, `env:NAME` in the server's environment. Each CLI's probe runs (5 s).",
+      "description": "Whether `agent` could start with the resolved `tools` on this host, starting nothing: each server it would get, directly or through `shed mcp proxy`, and each server or CLI it would lack. Unless `no_default_mcp` is true, enabled host-level MCP servers (`mcp.list`) are merged with any project `<repo>/.agents/tools.toml` / `.mcp.json` found in `cwd`, then with `tools`. Unless `trust_project` is true, a project server that runs a command (stdio) or reads a secret or env key is refused and project CLIs are not probed. A server is proxied when the agent does not take its transport (the record's `[capabilities]` `mcp_http` and `mcp_sse`, over which the agent's last ACP handshake wins; unknown is stdio only), when it lists `tools` or when it names a key. A key is looked up by name only, never read: `secret:NAME` in shed's store under the server's `keys` scope (defaulting to the list's `keys` scope, or `shed/mcp` for host servers), `env:NAME` in the server's environment. Each host, `tools` or trusted project CLI's probe runs (5 s).",
       "paramStructure": "by-name",
       "params": [
         {
@@ -3876,10 +4157,38 @@
         },
         {
           "name": "tools",
-          "required": true,
+          "required": false,
           "schema": {
             "$ref": "#/components/schemas/Tools",
-            "description": "The servers and CLIs."
+            "description": "The per-run servers, CLIs and overrides; empty checks host and project layers alone.",
+            "default": {}
+          }
+        },
+        {
+          "name": "cwd",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Working directory for resolving project-layer `.agents/tools.toml` and `.mcp.json`; absent skips the project layer."
+          }
+        },
+        {
+          "name": "no_default_mcp",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Skip host-level default MCP servers and project-layer files, checking only `tools`."
+          }
+        },
+        {
+          "name": "trust_project",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Trust the project layer in `cwd`: its servers may read shed's secrets or environment and its CLI floors are probed."
           }
         }
       ],
@@ -3989,7 +4298,7 @@
     },
     {
       "name": "wait",
-      "description": "Answer once the reported state is one of `until` (`idle` too, from the `idle_after` fallback; `blocked` only of `kind`, if given) or a visible screen line matches the pattern `output` (`matched`), the program exits (`exited`) or `timeout` seconds pass (`timeout`). The server blocks; nothing polls. With `children`, `name` is a parent: `all` matches once no child is working (`terminal` is the parent), `any` on the next child that reports `done`, `blocked` or `error`, or exits (`terminal` is that child; `exited` when no child runs).",
+      "description": "Answer once the reported state is one of `until` (`idle` too, from the `idle_after` fallback; `blocked` only of `kind`, if given) or a visible screen line matches the pattern `output` (`matched`), the program exits (`exited`) or `timeout` seconds pass (`timeout`). With `output`, `exited` comes once the program's last output is read and has no match; that read takes at most a second, and never longer than `timeout`. The server blocks; nothing polls. With `children`, `name` is a parent: `all` matches once no child is working (`terminal` is the parent), `any` on the next child that reports `done`, `blocked` or `error`, or exits (`terminal` is that child; `exited` when no child runs).",
       "paramStructure": "by-name",
       "params": [
         {
@@ -4046,7 +4355,7 @@
               "string",
               "null"
             ],
-            "description": "A pattern (`.`, `[…]`, `\\d \\w \\s`, `( | )`, `* + ? {n,m}`, `\\b`, `^ $`) that ends the wait when a screen line matches."
+            "description": "A pattern in the `regex` crate's syntax (ASCII `\\d \\w \\s \\b`) that ends the wait when a screen line matches."
           }
         },
         {
@@ -5135,7 +5444,7 @@
                 "type": "null"
               }
             ],
-            "description": "the upstream, the allowed `paths`, the variables a run gets (`base_url_var`, `key_var`), the `auth` header and headers to `append`",
+            "description": "the upstream, allowed `paths`, run variables (`base_url_var`, `key_var`), `auth` header, `append`/`strip` headers, `mode`, `[proxy.oauth]` interactive OAuth refresh, and `[proxy.vm]` throwaway VM bootstrap",
             "default": null
           },
           "quota": {
@@ -5690,11 +5999,13 @@
           },
           "base_url_var": {
             "type": "string",
-            "description": "The variable that points the agent at the proxy."
+            "description": "The variable that points the agent at the proxy; without it a run on another machine is refused.",
+            "default": ""
           },
           "key_var": {
             "type": "string",
-            "description": "The variable that carries the run's key."
+            "description": "The variable that carries the run's key; without it a run on another machine is refused.",
+            "default": ""
           },
           "auth": {
             "type": "string",
@@ -5707,16 +6018,220 @@
             },
             "description": "Values added to a header's list when the request lacks them.",
             "default": {}
+          },
+          "strip": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra caller headers stripped before forwarding upstream."
+          },
+          "synthetic_refresh_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Local path answered synthetically with a fresh dummy JWT so remote clients never sign out."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ProxyMode",
+            "description": "Optional request/response translation mode.",
+            "default": "passthrough"
+          },
+          "oauth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProxyOAuth"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Interactive OAuth token source and local refresh config on the host."
+          },
+          "vm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProxyVm"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the agent on a throwaway VM is set up to reach the proxy."
           }
         },
         "required": [
           "upstream",
           "paths",
-          "base_url_var",
-          "key_var",
           "auth"
         ],
         "description": "The token proxy: where a run on another machine's calls go, and how they are signed."
+      },
+      "ProxyMode": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "passthrough",
+            "description": "Forward allowed HTTP paths directly to `upstream`."
+          },
+          {
+            "type": "string",
+            "const": "cloud-code",
+            "description": "Translate standard REST model-list and SSE generation calls to Cloud Code envelope endpoints."
+          }
+        ],
+        "description": "Proxy translation mode."
+      },
+      "ProxyOAuth": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Relative path to the login JSON file inside the account folder (or default folder)."
+          },
+          "access_token": {
+            "type": "string",
+            "description": "JSON pointer to the access token inside the file."
+          },
+          "refresh_token": {
+            "type": "string",
+            "description": "JSON pointer to the refresh token inside the file."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional JSON pointer to the token expiry (unix seconds, unix ms, or RFC3339)."
+          },
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional JSON pointer to an account or project identifier."
+          },
+          "account_id_header": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional upstream header name populated with `account_id`."
+          },
+          "token_uri_pointer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional JSON pointer to the token refresh URL inside the file."
+          },
+          "refresh_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default token refresh URL when `token_uri_pointer` is unset or missing."
+          },
+          "client_id_pointer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional JSON pointer to `client_id` inside the file."
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Static OAuth `client_id` used when `client_id_pointer` is unset or missing."
+          },
+          "client_secret_pointer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional JSON pointer to `client_secret` inside the file."
+          },
+          "refresh_format": {
+            "$ref": "#/components/schemas/OAuthRefreshFormat",
+            "description": "Encoding of the OAuth refresh POST body (`form` or `json`).",
+            "default": "form"
+          },
+          "keychain": {
+            "type": "boolean",
+            "description": "Read the `[credentials]` keychain item before `file`; a login found there is never refreshed."
+          }
+        },
+        "required": [
+          "file",
+          "access_token",
+          "refresh_token"
+        ],
+        "description": "Interactive OAuth credential source and local refresh specification on the host."
+      },
+      "OAuthRefreshFormat": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "form",
+            "description": "`application/x-www-form-urlencoded` fields."
+          },
+          {
+            "type": "string",
+            "const": "json",
+            "description": "`application/json` object."
+          }
+        ],
+        "description": "Refresh request body format for interactive OAuth tokens."
+      },
+      "ProxyVm": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "cmd": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Remote command to run the ACP agent on the VM when no explicit command is given; its program is looked up on a login shell's `PATH`, and a pick's arguments follow its last word."
+          },
+          "session_effort": {
+            "type": "boolean",
+            "description": "Whether that agent takes its effort from the ACP session, not from the record's `effort_args`."
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Extra environment variables on the VM (`{port}`, `{key}`, `{config_dir}` are expanded)."
+          },
+          "files": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Placeholder files written into the VM's clean config directory (`{port}`, `{key}`, `{config_dir}`, `{jwt}`, `{now_rfc3339}`)."
+          },
+          "acp_auth_method": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ACP `authenticate` method id sent right after `initialize` (e.g. `gateway`)."
+          },
+          "acp_auth_meta": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "JSON object template for ACP `authenticate` `_meta` (`{port}` and `{key}` expanded)."
+          }
+        },
+        "description": "How a throwaway remote VM configures the agent to reach the forwarded loopback proxy."
       },
       "Quota": {
         "type": "object",
@@ -6694,6 +7209,17 @@
               "null"
             ],
             "description": "The client that ran it, as the server stamped it from that connection's `hello`; no client sets or changes it."
+          },
+          "cloud": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloudInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cloud VM metadata when running on a throwaway cloud VM (`run`'s `cloud`)."
           }
         },
         "required": [
@@ -6703,7 +7229,7 @@
           "cmd",
           "keep"
         ],
-        "description": "A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `id` is its run's id; `flow` is its place in the\nterminal flow (`starting`, `running`, `asleep`, `done`, `exited` while shed ends what the program left, `gone` once\nnothing of it runs) with `since`, `row` and `stuck` while a row gave up; `exit` is the\nexit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;\n`pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC\n7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, or `stuck` while the program has left\ninput unread for over a second (`send`, `keys` and `acp.model` then fail, their input queued); `records` are\nits OSC 7501 reports with an `id`, one per id; `idle_after` is set when the `idle` fallback is on;\n`resources` is the process tree's memory (MiB) and CPU (percent of one core) at the last sample, while\nrunning; an ACP terminal's `session` is its agent session (`id`, for `run`'s `resume`; the current `model`\nand the `models`, `[id, name]`; `run`'s `mcp_servers` with each env and header value as `***`; the agent's\nslash `commands`, `[name, description, hint]`; its last `usage`: `used` and `size` of the context window in\ntokens, and the `cost` when sent); `parent` names the terminal that started it (absent without one), with\n`outlive` and `notify` as `run` set them; `redacted` (a login's terminal) means `read`, `screen.watch`,\n`wait`'s `output` and its events show its text with anything like a token as `[redacted]`, and `attach` is refused;\n`account` is the account it runs on."
+        "description": "A terminal, as `run`, `ls`, `get`, `kill` and `rm` return it: `id` is its run's id; `flow` is its place in the\nterminal flow (`starting`, `running`, `asleep`, `done`, `exited` while shed ends what the program left, `gone` once\nnothing of it runs) with `since`, `row` and `stuck` while a row gave up; `exit` is the\nexit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;\n`pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC\n7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, an ACP lane's `children` (every process its\nagent left running after the turn, with its whole command), or `stuck` while the program has left\ninput unread for over a second (`send`, `keys` and `acp.model` then fail, their input queued); `records` are\nits OSC 7501 reports with an `id`, one per id; `idle_after` is set when the `idle` fallback is on;\n`resources` is the process tree's memory (MiB) and CPU (percent of one core) at the last sample, while\nrunning; an ACP terminal's `session` is its agent session (`id`, for `run`'s `resume`; the current `model`\nand the `models`, `[id, name]`; `run`'s `mcp_servers` with each env and header value as `***`; the agent's\nslash `commands`, `[name, description, hint]`; its last `usage`: `used` and `size` of the context window in\ntokens, and the `cost` when sent); `parent` names the terminal that started it (absent without one), with\n`outlive` and `notify` as `run` set them; `redacted` (a login's terminal) means `read`, `screen.watch`,\n`wait`'s `output` and its events show its text with anything like a token as `[redacted]`, and `attach` is refused;\n`account` is the account it runs on."
       },
       "Flow2": {
         "type": "object",
@@ -6853,12 +7379,51 @@
               "null"
             ],
             "description": "A one-line description (OSC 7501's `msg`, decoded)."
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChildProc"
+            },
+            "description": "ACP, `running` after the turn ended: every live process the agent left running, with those below it."
           }
         },
         "required": [
           "state"
         ],
         "description": "A state a terminal's program reported."
+      },
+      "ChildProc": {
+        "type": "object",
+        "properties": {
+          "pid": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its id."
+          },
+          "ppid": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its parent's id: another child's, or the agent's own process for a top-level one."
+          },
+          "elapsed_s": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Seconds since it started, as of this report."
+          },
+          "command": {
+            "type": "string",
+            "description": "Its whole command line, arguments joined by spaces."
+          }
+        },
+        "required": [
+          "pid",
+          "ppid",
+          "elapsed_s",
+          "command"
+        ],
+        "description": "A process an ACP agent started that outlived its turn, as `reported.children` lists it."
       },
       "Resources": {
         "type": "object",
@@ -7071,16 +7636,22 @@
         "type": "object",
         "properties": {
           "used": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "uint64",
             "minimum": 0,
-            "description": "Tokens in context."
+            "description": "Tokens in context, once the agent has reported them."
           },
           "size": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "uint64",
             "minimum": 0,
-            "description": "The context window, in tokens."
+            "description": "The context window, in tokens, once the agent has reported it."
           },
           "cost": {
             "description": "The session's total cost so far (`amount`, `currency`), when the agent reports it."
@@ -7108,10 +7679,6 @@
             "description": "The session's tokens over its turns so far, when the agent's prompt responses carry them."
           }
         },
-        "required": [
-          "used",
-          "size"
-        ],
         "description": "An ACP session's context window use and cost, as the agent last reported it."
       },
       "AcpStats": {
@@ -7197,6 +7764,79 @@
           "name"
         ],
         "description": "A child's link to the terminal that started it."
+      },
+      "CloudInfo": {
+        "type": "object",
+        "properties": {
+          "place": {
+            "$ref": "#/components/schemas/CloudPlace",
+            "description": "Where the lane is running (`cloud` or `host` after fallback)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name of the cloud machine or host."
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Generic compute provider name (present when `place` is `cloud`)."
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloudWorkspace"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Workspace mode (`git` or `scratch`)."
+          },
+          "key_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ephemeral proxy key id bound to this cloud run."
+          }
+        },
+        "required": [
+          "place",
+          "name"
+        ],
+        "description": "Cloud location metadata exposed on a terminal (`place` and display `name`)."
+      },
+      "CloudPlace": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "host",
+            "description": "Running locally on the host (for example after fallback from cloud)."
+          },
+          {
+            "type": "string",
+            "const": "cloud",
+            "description": "Running on a throwaway cloud VM."
+          }
+        ],
+        "description": "Where a cloud-requested lane is running (`host` or `cloud`)."
+      },
+      "CloudWorkspace": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "git",
+            "description": "Bundle the local git branch and upstream ref out, and pull verified fast-forward commits back."
+          },
+          {
+            "type": "string",
+            "const": "scratch",
+            "description": "Start with a clean empty workspace on the VM with no local sync."
+          }
+        ],
+        "description": "Workspace synchronization mode for a cloud run."
       },
       "Matched": {
         "type": "object",
@@ -7952,7 +8592,7 @@
             "type": "integer",
             "format": "uint64",
             "minimum": 0,
-            "description": "Counts up from 1 for every event the server emits, so a reconnecting client can ask for what it\nmissed with `since`."
+            "description": "Counts up from 1 for every event the server emits, so a reconnecting client can ask for what it\nmissed with `since`; a restarted server goes on past the last count it saved."
           },
           "name": {
             "type": "string",
@@ -9560,6 +10200,176 @@
         ],
         "description": "One process, as `terminal.procs` and `machine.stats`'s `top` report it."
       },
+      "McpServerInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The server's name, as the agent sees it."
+          },
+          "tools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools the agent may see and call; absent: all."
+          },
+          "keys": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret store scope for `secret:` refs; absent: `\"shed/mcp\"`."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether this server is injected into ACP runs by default."
+          },
+          "secrets": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "For each `secret:NAME` referenced by this server, whether a value is saved in shed's secret store."
+          }
+        },
+        "required": [
+          "name",
+          "enabled"
+        ],
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "stdio"
+              },
+              "command": {
+                "type": "string",
+                "description": "The program."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Its arguments."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "Its variables."
+              }
+            },
+            "required": [
+              "type",
+              "command"
+            ],
+            "description": "A program speaking MCP on its stdin and stdout."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "http"
+              },
+              "url": {
+                "type": "string",
+                "description": "Its URL."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "The headers of each request."
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "description": "A streamable HTTP endpoint."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "sse"
+              },
+              "url": {
+                "type": "string",
+                "description": "Its URL."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "description": "The headers of each request."
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "description": "A server-sent events endpoint."
+          }
+        ],
+        "description": "A host-level MCP server as returned by `mcp.list`, `mcp.set` and `mcp.enable`; never exposes secret values."
+      },
+      "Ref": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "secret": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "secret"
+            ],
+            "additionalProperties": false,
+            "description": "A secret of the `keys` scope in shed's store, by name."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "env": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "env"
+            ],
+            "additionalProperties": false,
+            "description": "A variable of shed's own environment, by name."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "plain": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "plain"
+            ],
+            "additionalProperties": false,
+            "description": "The value itself; never a key."
+          }
+        ],
+        "description": "A value: a key named in shed's store or the server's environment, or plain text."
+      },
       "SeenModels": {
         "type": "object",
         "properties": {
@@ -10432,6 +11242,13 @@
               "null"
             ],
             "description": "The scope of shed's secret store that `secret:` names are read from (`drover/app`, `cooee`)."
+          },
+          "overrides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServerOverride"
+            },
+            "description": "Per-server overrides applied to inherited servers (disable a server or narrow its `tools` allowlist)."
           }
         },
         "description": "The MCP servers and CLIs one agent start needs, and whose keys `secret:` names."
@@ -10452,6 +11269,13 @@
               "type": "string"
             },
             "description": "The tools the agent may see and call; absent: all."
+          },
+          "keys": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret store scope for this server's `secret:` refs; absent: the tools list's `keys`."
           }
         },
         "required": [
@@ -10543,50 +11367,6 @@
         ],
         "description": "One MCP server: its name, where it runs and which of its tools the agent may see and call."
       },
-      "Ref": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "secret": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "secret"
-            ],
-            "additionalProperties": false,
-            "description": "A secret of the `keys` scope in shed's store, by name."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "env": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "env"
-            ],
-            "additionalProperties": false,
-            "description": "A variable of shed's own environment, by name."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "plain": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "plain"
-            ],
-            "additionalProperties": false,
-            "description": "The value itself; never a key."
-          }
-        ],
-        "description": "A value: a key named in shed's store or the server's environment, or plain text."
-      },
       "Cli": {
         "type": "object",
         "additionalProperties": false,
@@ -10621,6 +11401,62 @@
       },
       "Version": {
         "type": "string"
+      },
+      "ServerOverride": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The inherited server's name."
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Set to `false` to disable this server for this project or run."
+          },
+          "tools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Narrow the server's allowed tools; intersects with any parent allowlist."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "description": "An override applied to an inherited MCP server (disable it or narrow its allowed tools)."
+      },
+      "CloudRun": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "$ref": "#/components/schemas/CloudWorkspace",
+            "description": "Workspace mode (`git` or `scratch`, default `git`).",
+            "default": "git"
+          },
+          "fallback_local": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Override whether a cloud start failure falls back to running locally in the same lane."
+          },
+          "upstream": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional git ref sent alongside `HEAD` in `git` mode, under its own name (default: `HEAD` alone)."
+          }
+        },
+        "description": "Cloud execution options on `run`."
       },
       "ScreenUpdate": {
         "type": "object",
@@ -11035,6 +11871,21 @@
               "null"
             ],
             "description": "The transcript's path; filled in by `agents sessions`, not stored."
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Tools"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The resolved layered MCP servers and CLIs of this session (refs only, never secret values), reused on `--resume`."
+          },
+          "no_default_mcp": {
+            "type": "boolean",
+            "description": "Whether this session opted out of default MCP servers (`--no-default-mcp`), preserved on `--resume`."
           }
         },
         "required": [

@@ -1,6 +1,6 @@
 # Recorded turns: replay fixtures
 
-Shed's drivers are tested against fakes (`crates/shed/tests/fake_acp.py`, `fake_stream.py`) and against
+Shed's drivers are tested against fakes (`crates/shed/tests/it/agent`, `fake_stream.py`) and against
 real turns that live CLIs produced. The real turns sit in `crates/shed/tests/fixtures/recorded/`, one file
 per source and turn kind: `<source>-<kind>.jsonl`. The sources are `acp-claude` (claude-agent-acp),
 `acp-codex` (codex-acp) and `stream-claude` (`claude -p` on the stream driver). The kinds are `plain`,
@@ -12,7 +12,7 @@ sent and `{"out": …}` for what the CLI wrote.
 
 ## What CI checks
 
-`crates/shed/tests/acp/replay.rs` starts a shed server and runs each fixture as a lane. Its agent is
+`crates/shed/tests/it/acp/replay.rs` starts a shed server and runs each fixture as a lane. Its agent is
 `crates/shed/tests/replay.py`, which answers each message shed sends with the lines recorded after it. The
 lane runs through the real ACP or stream driver, under the real provider record (`claude-acp`, `codex-acp`).
 The test sends the recorded prompt; on an `interrupted` turn it cancels after the first tool call. The
@@ -46,7 +46,7 @@ scripts/record.py stream tools $F/stream-claude-tools.jsonl -- claude -p --input
   --session-id "$(uuidgen | tr A-Z a-z)"
 ```
 
-Then run `SHED_BLESS=1 cargo test -p shed-cli --test acp replay` to rewrite the goldens, and read their diff.
+Then run `SHED_BLESS=1 cargo test -p shed-cli --test it acp::replay` to rewrite the goldens, and read their diff.
 That diff is what the new CLI changed in shed's events: fix the driver or the provider record if a change
 is wrong, and commit the fixture and golden together.
 

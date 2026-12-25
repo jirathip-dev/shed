@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use shed_proto::{FindResult, GrepResult, OutlineResult, Symbol};
+use shed_proto_machine::{FindResult, GrepResult, OutlineResult, Symbol};
 
 /// Grep: each file, its groups under their symbols, its lines; with `count` a file and its count a line.
 #[must_use]

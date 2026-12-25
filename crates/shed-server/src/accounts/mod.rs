@@ -1,11 +1,8 @@
 mod beat;
-pub(crate) mod cli;
 mod login;
 mod moves;
-mod usage;
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use shed_accounts::{Store, check, choice, store};
@@ -14,14 +11,15 @@ use shed_core::clock;
 pub(crate) use beat::{beat, noted, reported};
 pub(crate) use login::{answer, login};
 pub(crate) use moves::moves;
-pub(crate) use usage::{quota, spent};
+pub(crate) use shed_host::accounts::{home, quota, records_in, spent};
 
 use crate::call::{Call, blocking};
+use crate::lock;
 use crate::proto::{Account, ErrorCode, Provider, RpcError};
 use crate::registry::Registry;
-use crate::{lock, providers};
 
-static PROBING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+#[derive(Default)]
+struct Probing(Mutex<BTreeSet<String>>);
 
 pub(crate) async fn open(cx: &Call<'_>, provider: &str) -> Result<(Store, Provider), RpcError> {
     let all = records(cx).await?;
@@ -31,12 +29,6 @@ pub(crate) async fn open(cx: &Call<'_>, provider: &str) -> Result<(Store, Provid
     Ok((store(cx), provider))
 }
 
-pub(crate) fn home() -> PathBuf {
-    crate::config::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default()
-}
-
 pub(crate) fn store(cx: &Call<'_>) -> Store {
     Store::beside(&lock(cx.registry).path)
 }
@@ -44,18 +36,6 @@ pub(crate) fn store(cx: &Call<'_>) -> Store {
 pub(crate) async fn records(cx: &Call<'_>) -> Result<Vec<Provider>, RpcError> {
     let dir = lock(cx.registry).providers.clone();
     blocking(move || records_in(&dir)).await
-}
-
-pub(crate) fn records_in(dir: &Path) -> Vec<Provider> {
-    let catalog = providers::Catalog::load(dir).0;
-    let held = catalog.iter().map(|e| &e.provider);
-    let held = held.filter(|p| p.config_dir_var.is_some() || p.balance.is_some());
-    held.cloned()
-        .map(|mut p| {
-            cli::discover(&p.agent, &mut p.env);
-            p
-        })
-        .collect()
 }
 
 pub(crate) fn flowed(reg: &Registry, provider: &Provider, accounts: Vec<Account>) -> Vec<Account> {
@@ -79,17 +59,18 @@ pub(crate) fn listed(reg: &Registry, provider: &Provider, accounts: Vec<Account>
             ..account
         })
         .collect();
-    let now = clock::unix_now();
+    let (now, probing) = (clock::unix_now(), shed_core::host::own::<Probing>());
     choice::rank(&mut shown, now);
     for a in shown.iter().filter(|a| check::stale(provider, a, now)) {
         let key = format!("{}/{}", a.provider, a.name);
-        if !lock(&PROBING).insert(key.clone()) {
+        if !lock(&probing.0).insert(key.clone()) {
             continue;
         }
         let (store, provider, name) = (Store::beside(&reg.path), provider.clone(), a.name.clone());
+        let probing = std::sync::Arc::clone(&probing);
         tokio::spawn(async move {
             check::status(&store, &provider, &name, &home()).await.ok();
-            lock(&PROBING).remove(&key);
+            lock(&probing.0).remove(&key);
         });
     }
     shown

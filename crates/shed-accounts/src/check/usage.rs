@@ -194,4 +194,77 @@ mod tests {
         );
         assert_eq!(merged.extra, Some(false));
     }
+
+    #[test]
+    fn bug_740_with_why_replaces_suffix_and_window_rank_orders_all_buckets() {
+        assert_eq!(super::with_why("signed in", None), "signed in");
+        assert_eq!(super::with_why("signed in · usage: old", None), "signed in");
+        assert_eq!(
+            super::with_why("signed in · usage: old", Some("usage: PERMISSION_DENIED")),
+            "signed in · usage: PERMISSION_DENIED"
+        );
+        assert_eq!(
+            super::with_why("signed in", Some("usage: not read")),
+            "signed in · usage: not read"
+        );
+
+        let win = |id: &str| Window {
+            id: id.into(),
+            used_pct: 10,
+            resets_at: Some(9000),
+        };
+        let old = Usage {
+            windows: vec![win("10d"), win("30d"), win("7d-sonnet"), win("7d")],
+            read_at: 1000,
+            extra: None,
+        };
+        let next = Usage {
+            windows: vec![win("7d-opus"), win("5h")],
+            read_at: 2000,
+            extra: None,
+        };
+        let merged = merge_quota(Some(old), next);
+        let ids: Vec<&str> = merged.windows.iter().map(|w| w.id.as_str()).collect();
+        assert_eq!(ids, ["5h", "7d", "7d-opus", "7d-sonnet", "30d", "10d"]);
+    }
+
+    #[test]
+    fn bug_817_merge_usage_and_quota_expire_windows_at_exact_read_at_boundary() {
+        let old = Usage {
+            windows: vec![
+                Window {
+                    id: "5h".into(),
+                    used_pct: 50,
+                    resets_at: Some(2000),
+                },
+                Window {
+                    id: "7d".into(),
+                    used_pct: 60,
+                    resets_at: Some(2000),
+                },
+                Window {
+                    id: "30d".into(),
+                    used_pct: 70,
+                    resets_at: Some(2001),
+                },
+            ],
+            read_at: 1000,
+            extra: None,
+        };
+        let next = Usage {
+            windows: vec![Window {
+                id: "5h".into(),
+                used_pct: 20,
+                resets_at: None,
+            }],
+            read_at: 2000,
+            extra: None,
+        };
+        let merged_usage = merge_usage(Some(old.clone()), next.clone());
+        assert_eq!(merged_usage.windows[0].resets_at, None);
+
+        let merged_quota = merge_quota(Some(old), next);
+        let ids: Vec<&str> = merged_quota.windows.iter().map(|w| w.id.as_str()).collect();
+        assert_eq!(ids, ["5h", "30d"]);
+    }
 }

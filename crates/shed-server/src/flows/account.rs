@@ -1,28 +1,19 @@
 use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
 
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
-use shed_proto::flow::FlowReport;
 use shed_proto::flow::account::{self as table, Action, Fact, State};
 use shed_proto::{Account, Event, EventKind};
 
-use super::{Driven, driven};
+use super::{Fold, placed};
 use crate::links::Links;
 use crate::registry::Registry;
 use crate::{Shared, lock};
 
-struct Accounts {
-    report: Arc<Mutex<FlowReport>>,
-    held: Mutex<BTreeMap<String, Arc<Driven<table::Account>>>>,
-    owed: Mutex<Vec<(String, Action)>>,
+pub(super) fn held() -> Arc<Fold<table::Account>> {
+    shed_core::host::own()
 }
-
-static ACCOUNTS: LazyLock<Accounts> = LazyLock::new(|| Accounts {
-    report: driven::<table::Account>(),
-    held: Mutex::default(),
-    owed: Mutex::default(),
-});
 
 fn facts(a: &Account, moved: bool) -> Vec<Fact> {
     let signed_in = a.flow.as_ref().is_some_and(|f| f.state != State::SignedOut);
@@ -45,46 +36,16 @@ pub(crate) fn read(reg: &Registry, accounts: &mut [Account], now: u64) {
     for a in accounts {
         let id = format!("{}/{}", a.provider, a.name);
         let moved = a.runs == 0 && keys.auto_on(&a.provider, &a.name).is_empty();
-        let driven = Arc::clone(
-            lock(&ACCOUNTS.held)
-                .entry(id.clone())
-                .or_insert_with(|| Arc::new(Driven::new(&ACCOUNTS.report, now))),
-        );
+        let driven = held().subject(&id, || placed(State::SignedOut, now));
         for fact in facts(a, moved) {
-            if let Some(action) = driven.on(fact, now) {
-                lock(&ACCOUNTS.owed).push((id.clone(), action));
-            }
+            held().on(&id, &driven, fact, now);
         }
         a.flow = Some(driven.kept());
     }
 }
 
-pub(crate) fn tick(now: u64) {
-    let held: Vec<_> = (lock(&ACCOUNTS.held).iter())
-        .map(|(id, d)| (id.clone(), Arc::clone(d)))
-        .collect();
-    for (id, driven) in held {
-        if let Some(action) = driven.tick(now) {
-            lock(&ACCOUNTS.owed).push((id, action));
-        }
-    }
-}
-
-pub(crate) fn resume(kept: &FlowReport) {
-    *lock(&ACCOUNTS.report) = kept.clone();
-}
-
-pub(crate) fn report() -> FlowReport {
-    let subjects = u64::try_from(lock(&ACCOUNTS.held).len()).unwrap_or(u64::MAX);
-    FlowReport {
-        subjects,
-        ..lock(&ACCOUNTS.report).clone()
-    }
-}
-
 pub(crate) async fn act(registry: &Shared, links: &Links) {
-    let owed = std::mem::take(&mut *lock(&ACCOUNTS.owed));
-    for (id, action) in owed {
+    for (id, action) in held().owed() {
         match action {
             Action::Switch => switch(registry, links, &id).await,
         }
@@ -105,20 +66,27 @@ async fn switch(registry: &Shared, links: &Links, id: &str) {
             return;
         };
         keys.repoint(&terminal, &to);
+        if lock(registry).account_moved(&terminal, name, &to) {
+            crate::proxy::go_on(registry, links, &terminal).await;
+            continue;
+        }
         let kind = EventKind::Account {
             account: to,
             was: Some(name.to_owned()),
             why: "limit".to_owned(),
         };
-        lock(registry).events.push(Event {
-            seq: 0,
-            name: terminal.clone(),
-            labels: BTreeMap::new(),
-            parent: None,
-            kind,
-            replay: false,
-        });
-        crate::proxy::go_on(links, &terminal).await;
+        lock(registry).log.events.push(
+            Event {
+                seq: 0,
+                name: terminal.clone(),
+                labels: BTreeMap::new(),
+                parent: None,
+                kind,
+                replay: false,
+            },
+            false,
+        );
+        crate::proxy::go_on(registry, links, &terminal).await;
     }
 }
 
@@ -178,8 +146,8 @@ mod tests {
         assert_eq!((flow.state, flow.row.as_str()), (State::AtLimit, "A4"));
         let mut tries = Vec::new();
         for now in 0..=100 {
-            tick(now);
-            let owed = lock(&ACCOUNTS.owed).iter().any(|(id, _)| id == "capped/a");
+            held().tick(now, |_, _| {});
+            let owed = lock(&held().owed).iter().any(|(id, _)| id == "capped/a");
             if owed {
                 tries.push(now);
             }
@@ -195,7 +163,7 @@ mod tests {
         );
         assert_eq!(limit(&registry, &p, 1).await.flow.unwrap().row, "A7");
         add("b");
-        let mut seen = lock(&registry).events.subscribe(EventsParams {
+        let mut seen = lock(&registry).log.events.subscribe(EventsParams {
             since: Some(0),
             ..EventsParams::default()
         });

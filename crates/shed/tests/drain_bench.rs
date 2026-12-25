@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::Paths;
-use shed_server::proto::Method;
+use shed_host::Paths;
+use shed_host::proto::Method;
 
 fn ps(pid: u32, field: &str) -> String {
     let ps = Command::new("ps")
@@ -45,7 +45,7 @@ fn drain(dir: &std::path::Path, kind: &str) {
         .expect("shed serve starts");
     let socket = Paths::in_dir(&state).socket;
     while UnixStream::connect(&socket).is_err() {
-        shed_server::clock::sleep(Duration::from_millis(20));
+        shed_host::clock::sleep(Duration::from_millis(20));
     }
     let mut client = Conn::connect(&socket).expect("connect");
     let done = AtomicBool::new(false);
@@ -56,7 +56,7 @@ fn drain(dir: &std::path::Path, kind: &str) {
             let mut peak = 0;
             while !done.load(Ordering::Relaxed) {
                 peak = peak.max(rss_kb(pid));
-                shed_server::clock::sleep(Duration::from_millis(10));
+                shed_host::clock::sleep(Duration::from_millis(10));
             }
             peak.max(rss_kb(pid))
         });
@@ -66,7 +66,7 @@ fn drain(dir: &std::path::Path, kind: &str) {
             "cat \"$0\"; exec sleep 600",
             file.to_str().expect("utf-8"),
         ];
-        let start = shed_server::clock::now();
+        let start = shed_host::clock::now();
         let run = json!({"name": "t", "cmd": cmd, "cwd": "/"});
         let _: Value = client.call(Method::Run, &run).expect("run");
         let read = json!({"name": "t", "lines": 1});
@@ -75,7 +75,7 @@ fn drain(dir: &std::path::Path, kind: &str) {
                 start.elapsed() < Duration::from_mins(2),
                 "{kind} never drained"
             );
-            shed_server::clock::sleep(Duration::from_millis(2));
+            shed_host::clock::sleep(Duration::from_millis(2));
         }
         let secs = start.elapsed().as_secs_f64();
         done.store(true, Ordering::Relaxed);

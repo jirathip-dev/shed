@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-# The event fan-out bench (crates/shed-server/tests/bench/fanout.rs) at the base and the head checkouts:
+# The event fan-out bench (crates/shed-host/tests/bench/fanout.rs) at the base and the head checkouts:
 # the median of 5 interleaved release runs each. Fails if the head is more than 10% slower.
 # A base without the bench gets the head's. Builds go to $BENCH_TARGET/fanout-{base,head}. Then, report
 # only, 500 idle events clients and one state change at each side (crates/shed/tests/idle_bench.rs).
 set -euo pipefail
 base=$(cd "$1" && pwd) head=$(cd "$2" && pwd)
 target=${BENCH_TARGET:-$head/target}
-bench=crates/shed-server/tests/bench/fanout.rs
-if [ ! -f "$base/$bench" ]; then
-  mkdir -p "$(dirname "$base/$bench")"
-  cp "$head/$bench" "$base/$bench"
-  printf '\n#[cfg(test)]\n#[path = "../tests/bench/fanout.rs"]\nmod bench;\n' >>"$base/crates/shed-server/src/events.rs"
+owner() { if [ -f "$1/crates/shed-host/src/events.rs" ]; then echo shed-host; else echo shed-server; fi; }
+bench=tests/bench/fanout.rs
+if [ ! -f "$base/crates/$(owner "$base")/$bench" ]; then
+  at="$base/crates/$(owner "$base")"
+  mkdir -p "$at/tests/bench"
+  cp "$head/crates/shed-host/$bench" "$at/$bench"
+  printf '\n#[cfg(test)]\n#[path = "../tests/bench/fanout.rs"]\nmod bench;\n' >>"$at/src/events.rs"
 fi
 run() {
-  (cd "$1" && CARGO_TARGET_DIR="$target/fanout-$2" cargo nextest run --cargo-quiet -p shed-server --release --locked --lib \
+  (cd "$1" && CARGO_TARGET_DIR="$target/fanout-$2" cargo nextest run --cargo-quiet -p "$(owner "$1")" --release --locked --lib \
     -- --ignored --exact --nocapture events::bench::fanout)
 }
 median() { printf '%s\n' "$@" | sort -n | sed -n 3p; }

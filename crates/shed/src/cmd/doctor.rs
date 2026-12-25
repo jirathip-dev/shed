@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
-use shed_server::proto::CheckStatus;
-use shed_server::runner::ExitCode;
+use shed_host::proto::CheckStatus;
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 use crate::service;

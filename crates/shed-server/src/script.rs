@@ -68,7 +68,7 @@ pub(crate) async fn answer(
         acting: Mutex::new(Vec::new()),
     };
     let mut run = Run::new(&program, Limits::default(), &host);
-    let outcome = tokio::time::timeout_at(deadline, drive(&mut run)).await;
+    let outcome = shed_core::clock::timeout_at(deadline, drive(&mut run)).await;
     let outcome = outcome.unwrap_or_else(|_| Err(run.stopped(Limit::Deadline)));
     let acting = std::mem::take(&mut *lock(&host.acting));
     reply(outcome, Some(&mut run), acting, started)
@@ -98,7 +98,7 @@ fn reply(
     let (logs, calls) = run
         .as_ref()
         .map_or((Vec::new(), 0), |r| (r.logs().to_vec(), r.counts().calls));
-    let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let ms = u64::try_from((clock::tokio_now() - started).as_millis()).unwrap_or(u64::MAX);
     let mut answer = ScriptResult {
         logs,
         calls,

@@ -2,18 +2,15 @@
 
 mod find;
 mod grep;
-mod ignore;
 pub mod lang;
 mod matcher;
-mod needle;
 pub mod text;
 mod walk;
 
 use std::fmt;
 use std::time::Duration;
 
-use shed_pattern::Scratch;
-use shed_proto::{
+use shed_proto_machine::{
     FileMatches, FindParams, FindResult, GrepParams, GrepResult, OutlineParams, OutlineResult,
 };
 
@@ -145,9 +142,8 @@ pub fn grep(
     let max_line = limits.line;
     let searched = walk_parallel(
         &tree,
-        &Scratch::new,
-        &|rel, hay, scratch, check_expired| {
-            let hits = matcher.lines_with(hay, scratch, check_expired)?;
+        &|rel, hay, check_expired| {
+            let hits = matcher.lines(hay, check_expired)?;
             if hits.is_empty() {
                 return Some(None);
             }
@@ -195,7 +191,7 @@ pub fn find(
     limits: &Limits,
     expired: &dyn Fn() -> bool,
 ) -> Result<FindResult, Error> {
-    let words = find::words(&p.query);
+    let words = find::words(&p.query)?;
     if words.is_empty() {
         return Err(Error::Query("a find needs at least one word".into()));
     }
@@ -209,8 +205,7 @@ pub fn find(
     };
     let searched = walk_parallel(
         &tree,
-        &|| (),
-        &|rel, hay, (), _| Some(find::rank(&words, rel, hay)),
+        &|rel, hay, _| Some(find::rank(&words, rel, hay)),
         &mut |_, found| {
             files.extend(found);
             Ok(())

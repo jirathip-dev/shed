@@ -51,3 +51,38 @@ impl fmt::Display for Name {
         f.write_str(&self.0)
     }
 }
+
+#[cfg(kani)]
+mod laws {
+    use super::Name;
+    use std::str::FromStr as _;
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn skill_name_is_path_and_flag_safe_and_roundtrips() {
+        let raw: [u8; 3] = kani::any();
+        let len: usize = kani::any_where(|n| *n <= 3);
+        let Ok(text) = std::str::from_utf8(&raw[..len]) else {
+            return;
+        };
+        let valid = len > 0
+            && raw[0] != b'-'
+            && raw[..len]
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-');
+        match Name::from_str(text) {
+            Ok(name) => {
+                assert!(valid);
+                let bytes = name.as_ref().as_bytes();
+                assert!(!bytes.is_empty() && bytes[0] != b'-');
+                assert!(
+                    bytes
+                        .iter()
+                        .all(|&b| b != b'/' && b != b'\\' && b != b'.' && b != 0)
+                );
+                assert_eq!(Name::from_str(name.as_ref()).ok(), Some(name));
+            }
+            Err(_) => assert!(!valid),
+        }
+    }
+}

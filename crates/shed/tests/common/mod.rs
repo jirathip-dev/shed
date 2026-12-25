@@ -1,11 +1,14 @@
 use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 
 use shed_client::Conn;
-use shed_server::proto::{LsParams, Method, TerminalInfo};
-use shed_server::{Paths, clock};
+use shed_host::proto::{LsParams, Method, TerminalInfo};
+use shed_host::{Paths, clock};
 
 struct Made(RefCell<Vec<PathBuf>>);
 
@@ -23,11 +26,24 @@ impl Drop for Made {
 thread_local!(static MADE: Made = const { Made(RefCell::new(Vec::new())) });
 
 pub fn temp_dir(name: &str) -> PathBuf {
+    static NAMES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
     let dir = std::env::temp_dir().join(format!("shed-{name}-{}", std::process::id()));
+    let ours = MADE.with(|m| m.0.borrow().contains(&dir));
+    let new = NAMES.lock().expect("names").insert(name.to_owned());
+    assert!(ours || new, "two tests share the temp dir {name}");
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).expect("temp dir");
     MADE.with(|m| m.0.borrow_mut().push(dir.clone()));
     dir.canonicalize().expect("canonical temp dir")
+}
+
+/// `PATH` with `dirs` first, then one whose `launchctl` and `systemctl` refuse: no test may reach this host's jobs.
+pub fn path_from(dirs: &[&Path]) -> OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let refusing = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/no-ctl");
+    let first = dirs.iter().map(|d| (*d).to_owned());
+    let all = first.chain([refusing]).chain(std::env::split_paths(&path));
+    std::env::join_paths(all).expect("a folder PATH can name")
 }
 
 pub fn eventually(what: &str, check: impl FnMut() -> bool) {
@@ -37,7 +53,7 @@ pub fn eventually(what: &str, check: impl FnMut() -> bool) {
     );
 }
 
-pub struct Server(pub Child, PathBuf);
+pub struct Server(pub Child, pub PathBuf);
 
 impl Server {
     pub fn start(dir: &Path) -> Self {
@@ -56,6 +72,7 @@ impl Server {
         let child = Command::new(exe)
             .args(["serve", "--sample", secs, "--dir"])
             .arg(dir)
+            .env("PATH", path_from(&[]))
             .env("SHELL", "/bin/sh")
             .env("PS1", "$ ")
             .env_remove("ENV")

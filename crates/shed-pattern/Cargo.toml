@@ -1,12 +1,19 @@
 [package]
 name = "shed-pattern"
-description = "shed's pattern matcher: a Pike VM whose time is at most pattern size times line length."
+description = "shed's pattern matcher: the regex crate behind shed's limits, with the fixed text a match needs."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = true
+
+[dependencies]
+regex = "1.13.2"
+regex-syntax = "0.8.12"
+
+[dev-dependencies]
+proptest.workspace = true
 
 [package.metadata.gate]
 test_secs = 5

@@ -1,0 +1,11 @@
+bug = 767
+kind = "protocol_window"
+legacy_protocol = 11
+flow_only_protocol = 12
+peer_ranges = [
+  [1, 11],
+  [11, 11],
+  [11, 12],
+  [12, 12],
+  [1, 99],
+]

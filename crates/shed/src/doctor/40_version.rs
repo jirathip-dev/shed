@@ -1,5 +1,5 @@
 use shed_client::Error;
-use shed_server::proto::{BUILD, LONG_VERSION};
+use shed_host::proto::{BUILD, LONG_VERSION};
 
 use crate::service::{Checks, Row};
 

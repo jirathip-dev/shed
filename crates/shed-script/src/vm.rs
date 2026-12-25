@@ -288,6 +288,7 @@ pub struct Run<'h, H: Host> {
     pub(crate) steps: u64,
     pub(crate) result_pos: Pos,
     pub(crate) retries: u8,
+    pub(crate) compiled: bool,
     pub(crate) done: Option<Result<Json, ScriptError>>,
 }
 
@@ -320,6 +321,7 @@ impl<'h, H: Host> Run<'h, H> {
             steps: 0,
             result_pos: Pos { line: 1, column: 1 },
             retries: 0,
+            compiled: false,
             done: None,
         };
         let Ok(main) = run.promise_cell(0) else {
@@ -388,12 +390,13 @@ impl<H: Host> Run<'_, H> {
         }
     }
 
-    /// Runs one slice: at most 10,000 steps or units of collecting.
+    /// Runs one slice: at most 10,000 steps or units of collecting, and one pattern compiled.
     pub fn step(&mut self) -> Step {
         let (start, mut collected) = (self.steps, 0);
+        self.compiled = false;
         loop {
             let units = self.steps.saturating_sub(start) + collected;
-            if self.done.is_some() || units >= SLICE {
+            if self.done.is_some() || self.compiled || units >= SLICE {
                 break;
             }
             if self.heap.collecting() || self.heap.wants_collection() {
@@ -499,6 +502,7 @@ impl<H: Host> Run<'_, H> {
                     budget = budget.saturating_sub(self.steps.saturating_sub(before));
                     if self.heap.wants_collection()
                         || self.frames.is_empty()
+                        || self.compiled
                         || self.steps >= self.limits.fuel
                     {
                         return Ok(());
@@ -1848,7 +1852,7 @@ impl<H: Host> Run<'_, H> {
         }
         if let Some((s, len)) = self.str_info(from) {
             let slice: Option<Box<str>> = if len == s.len() {
-                s.get(at..at + 1).map(Into::into)
+                s.get(at..=at).map(Into::into)
             } else {
                 s.char_indices()
                     .nth(at)

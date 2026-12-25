@@ -1,6 +1,6 @@
 use shed_client::Calls as _;
-use shed_server::proto::ReadParams;
-use shed_server::runner::ExitCode;
+use shed_host::proto::ReadParams;
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 
@@ -33,11 +33,11 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     params.n = params.lines.filter(|_| params.events);
     let mut read = cx.server.connect(None)?.read(&params)?;
     if params.events && !cx.json {
-        let mut preview = shed_server::lane::transcript::Preview::default();
+        let mut preview = shed_host::lane::transcript::Preview::default();
         for e in read.events.drain(..) {
             preview.push(e.kind);
         }
-        let (cols, _, color) = shed_server::lane::transcript::stdout_style();
+        let (cols, _, color) = shed_host::lane::transcript::stdout_style();
         read.text = preview.draw(cols, color, usize::MAX).join("\n");
     }
     let end = if read.text.is_empty() { "" } else { "\n" };

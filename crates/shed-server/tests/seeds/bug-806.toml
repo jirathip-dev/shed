@@ -1,0 +1,7 @@
+bug = 806
+kind = "owned"
+owner = "crates/shed-server/src/registry/load.rs"
+keep_days = 29
+old_day = "2000-01-01"
+kept_day = "2099-12-31"
+bogus_day = "bogus-day"

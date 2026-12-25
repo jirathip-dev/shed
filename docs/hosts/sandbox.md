@@ -79,7 +79,7 @@ start a terminal, read a file, or name an account, a secret or a VM.
 
 ## Proven by
 
-`crates/shed/tests/sandbox.rs`, on macOS and Linux: an orchestrator's negative probes (`~/.ssh`, a file in shed's state
+`crates/shed/tests/it/sandbox.rs`, on macOS and Linux: an orchestrator's negative probes (`~/.ssh`, a file in shed's state
 folder, `state.json`, another folder in home, a host off the list, a method off the inside list) all fail inside
 a sandbox shed made, while the work folder and two cache folders take writes; the refused writes; the rules'
 mode and removal; every method on the inside socket. Without `srt` on PATH the same tests prove

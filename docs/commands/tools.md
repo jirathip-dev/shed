@@ -1,3 +1,3 @@
-`shed tools check --agent <ID> <FILE>`
+`shed tools check --agent <ID> [--cwd D] [--no-default-mcp | --trust-project] [FILE]`
 
-Whether an agent could start with the MCP servers and CLIs a tools list (JSON, the `tools` of `run`) names, starting nothing: each server it would get, `direct` or through the `shed mcp proxy`, and each `missing` server or CLI with why; exit 1 when anything is missing (docs/acp/tools.md).
+Whether an agent could start with the resolved MCP servers and CLIs (enabled host defaults from `shed mcp ls`, project `<repo>/.agents/tools.toml` / `.mcp.json` in `--cwd`, and optional tools list `FILE`, or only `FILE` with `--no-default-mcp`; the project's command-running (stdio) or key-reading servers and CLI probes need `--trust-project`), starting nothing: each server it would get, `direct` or through `shed mcp proxy`, and each `missing` server or CLI with why; exit 1 when anything is missing (docs/acp/tools.md).

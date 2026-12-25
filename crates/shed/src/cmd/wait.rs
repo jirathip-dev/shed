@@ -1,7 +1,7 @@
 use anyhow::Context as _;
 use shed_client::Calls as _;
-use shed_server::proto::{Children, WaitOutcome, WaitParams, WaitResult};
-use shed_server::runner::ExitCode;
+use shed_host::proto::{Children, WaitOutcome, WaitParams, WaitResult};
+use shed_host::runner::ExitCode;
 
 use crate::args::children;
 use crate::cx::{Cx, On};
@@ -30,7 +30,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     let server = &cx.server;
     let name = match args.name {
         Some(name) => name,
-        None => shed_server::config::var("SHED")
+        None => shed_host::config::var("SHED")
             .context("no terminal given and $SHED is unset (it is set inside a terminal)")?,
     };
     let params = WaitParams {
@@ -41,9 +41,9 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         output: args.output,
         timeout: args.timeout,
     };
-    let started = shed_server::clock::now();
+    let started = shed_host::clock::now();
     let done: WaitResult = server.again(|c| {
-        let gone = shed_server::clock::now()
+        let gone = shed_host::clock::now()
             .duration_since(started)
             .as_secs_f64();
         let timeout = params.timeout.map(|t| (t - gone).max(0.0));

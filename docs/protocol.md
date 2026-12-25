@@ -2,7 +2,7 @@
 
 <!-- Generated from crates/shed-proto by `SHED_BLESS=1 cargo test -p shed-proto --features schema`; do not edit. -->
 
-Version: `0.3.4`, protocol `12`, oldest served `1`.
+Version: `0.4.0`, protocol `13`, oldest served `1`.
 
 Newline-delimited [JSON-RPC 2.0](https://www.jsonrpc.org/specification) over a Unix socket, mode 0600:
 `$XDG_RUNTIME_DIR/shed.sock` (macOS: `~/Library/Caches/shed/shed.sock`). One request per line, one
@@ -16,7 +16,8 @@ A field a method returns is never dropped while `oldest served` still covers a p
 stays, or `oldest served` is raised past that protocol so the handshake refuses those clients instead
 of answering in a shape they can't decode (`scripts/protocol.py` fails the change). A client before
 protocol 12 still gets `state`, read off `flow`: a terminal's `running` or `exited`, an account's
-`signed-out`, `ready` or `limited`, a proxy key's `live` or `ended`.
+`signed-out`, `ready` or `limited`, a proxy key's `live` or `ended`. One before protocol 13 gets
+`used` and `size` as 0 in a `usage` whose agent has not reported them.
 Another product, or ranges that don't overlap, are refused with `SHED_VERSION: client <sha> protocol
 <a>-<b> / server <sha> protocol <c>-<d>; update <side>` (a peer that sends no `product` shows as
 `unnamed`, no `protocol` as 0, no `oldest` as its `protocol`).
@@ -26,7 +27,8 @@ terminal flow (`starting`, `running`, `asleep`, `done`, `exited` while shed ends
 nothing of it runs) with `since`, `row` and `stuck` while a row gave up; `exit` is the
 exit status (128 + N for signal N), `null` while running or when the program was lost in a server restart;
 `pid` is set while running; `reported` is the state the program last reported (absent until then), with OSC
-7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, or `stuck` while the program has left
+7501's `kind`, `progress`, `app`, `title` and `msg` when it sent them, an ACP lane's `children` (every process its
+agent left running after the turn, with its whole command), or `stuck` while the program has left
 input unread for over a second (`send`, `keys` and `acp.model` then fail, their input queued); `records` are
 its OSC 7501 reports with an `id`, one per id; `idle_after` is set when the `idle` fallback is on;
 `resources` is the process tree's memory (MiB) and CPU (percent of one core) at the last sample, while
@@ -324,8 +326,8 @@ Keep the connection alive. Once a connection sends one, the server closes it whe
 The handshake; must come first on every connection. Another product, or a protocol range that does not overlap the server's, is refused with `SHED_VERSION`. A client's `client` names it: the server stamps it as the `source` of each terminal the connection runs (else the `tool`'s name, else `unknown`).
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"build":"4254d78","oldest":11,"product":"shed","protocol":12,"version":"0.3.4"}}
-{"jsonrpc":"2.0","id":1,"result":{"build":"4254d78","oldest":11,"product":"shed","protocol":12,"version":"0.3.4"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"build":"4254d78","oldest":12,"product":"shed","protocol":13,"version":"0.4.0"}}
+{"jsonrpc":"2.0","id":1,"result":{"build":"4254d78","oldest":12,"product":"shed","protocol":13,"version":"0.4.0"}}
 ```
 
 ### `install.back`
@@ -424,7 +426,7 @@ Every machine in the list, and those removed in the last 24 h: its target, its p
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"machine.ls","params":{}}
-{"jsonrpc":"2.0","id":1,"result":[{"by":"drover","flow":{"row":"M4","since":1762416000,"state":"up"},"link":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":12,"version":"0.3.4"},"home":"/home/user","os":"linux","proxy":41234},"name":"box","target":"user@box.example"},{"by":"file","flow":{"row":"M9","since":1762416000,"state":"removed"},"name":"old","target":"user@old.example"}]}
+{"jsonrpc":"2.0","id":1,"result":[{"by":"drover","flow":{"row":"M4","since":1762416000,"state":"up"},"link":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":13,"version":"0.4.0"},"home":"/home/user","os":"linux","proxy":41234},"name":"box","target":"user@box.example"},{"by":"file","flow":{"row":"M9","since":1762416000,"state":"removed"},"name":"old","target":"user@old.example"}]}
 ```
 
 ### `machine.rm`
@@ -443,6 +445,42 @@ The machine's health now: load per CPU, memory pressure (percent of memory not a
 ```json
 {"jsonrpc":"2.0","id":1,"method":"machine.stats","params":{"since":1762416000,"top":1}}
 {"jsonrpc":"2.0","id":1,"result":{"at":1762416090,"cpus":8,"disk_free_mb":120000,"disk_total_mb":460000,"history":[{"at":1762416060,"cpus":8,"disk_free_mb":120000,"disk_total_mb":460000,"load_per_cpu":0.25,"mem_free_mb":9500,"mem_level":"normal","mem_pressure_pct":42,"mem_total_mb":16384,"swap_out_pages":12000,"swap_used_mb":512,"terminals":{"exited":1,"working":2},"uptime_s":86400}],"load_per_cpu":0.25,"mem_free_mb":9500,"mem_level":"normal","mem_pressure_pct":42,"mem_total_mb":16384,"swap_out_pages":12000,"swap_used_mb":512,"terminals":{"exited":1,"working":2},"top_cpu":[{"command":"cargo test --workspace","cpu_ms":510000,"cpu_pct":85,"depth":1,"elapsed_s":600,"own":false,"pid":4242,"ppid":4200,"rss_mb":1200,"terminal":"box/lane-1"}],"top_mem":[{"command":"cargo test --workspace","cpu_ms":510000,"cpu_pct":85,"depth":1,"elapsed_s":600,"own":false,"pid":4242,"ppid":4200,"rss_mb":1200,"terminal":"box/lane-1"}],"uptime_s":86400}}
+```
+
+### `mcp.enable`
+
+Enable or disable a host-level MCP server by name. Disabled servers stay saved in `mcp-servers.json` but are not injected into ACP runs by default.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"mcp.enable","params":{"enabled":false,"name":"supabase"}}
+{"jsonrpc":"2.0","id":1,"result":{"enabled":false,"headers":{"Authorization":{"secret":"SUPABASE_MCP_AUTH"}},"name":"supabase","secrets":{"SUPABASE_MCP_AUTH":true},"type":"http","url":"https://mcp.supabase.com/mcp"}}
+```
+
+### `mcp.list`
+
+Host-level MCP servers saved on this host, sorted by name. Secret and environment references stay by name, plain values are redacted to `***`, and `secrets` reports whether each referenced `secret:NAME` exists in shed's secret store (never values).
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"mcp.list","params":{}}
+{"jsonrpc":"2.0","id":1,"result":[{"enabled":true,"headers":{"Authorization":{"secret":"SUPABASE_MCP_AUTH"}},"name":"supabase","secrets":{"SUPABASE_MCP_AUTH":true},"type":"http","url":"https://mcp.supabase.com/mcp"}]}
+```
+
+### `mcp.remove`
+
+Remove a host-level MCP server definition by name (idempotent). Stored secrets under `shed/mcp` or another scope are not removed.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"mcp.remove","params":{"name":"supabase"}}
+{"jsonrpc":"2.0","id":1,"result":{}}
+```
+
+### `mcp.set`
+
+Add or replace a host-level MCP server definition (`stdio`, `http`, or `sse`), persisted in `mcp-servers.json`. `secret:NAME` refs default to the `shed/mcp` secret scope unless `keys` is set. Plain values that look like raw credentials are refused so secrets never land in config; returns the saved server with plain values redacted.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"mcp.set","params":{"enabled":true,"headers":{"Authorization":{"secret":"SUPABASE_MCP_AUTH"}},"name":"supabase","tools":["execute_sql","list_tables"],"type":"http","url":"https://mcp.supabase.com/mcp"}}
+{"jsonrpc":"2.0","id":1,"result":{"enabled":true,"headers":{"Authorization":{"secret":"SUPABASE_MCP_AUTH"}},"name":"supabase","secrets":{"SUPABASE_MCP_AUTH":true},"tools":["execute_sql","list_tables"],"type":"http","url":"https://mcp.supabase.com/mcp"}}
 ```
 
 ### `models.ls`
@@ -514,12 +552,12 @@ The whole API as one OpenRPC document, as `shed schema` prints it (`docs/shed.op
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"rpc.discover","params":{}}
-{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.3.4","x-oldest":1,"x-protocol":12},"openrpc":"1.3.2"}}
+{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.4.0","x-oldest":1,"x-protocol":13},"openrpc":"1.3.2"}}
 ```
 
 ### `run`
 
-Start a terminal. For a fresh local ACP launch, `fork` names an existing provider session to branch at its current tip. Check the source session's `capabilities.fork` first. The new bridge checks the handshake and requests `session/fork` once. Unsupported, refused and same-ID forks fail without starting a blank conversation or loading the parent. The child carries `lineage.kind=fork` and `lineage.parent` labels. Wait for its session event before sending a prompt. Do not combine with `resume`, `replace`, `warm` or `machine`. The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped. `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200. ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown. `meta` (an object) goes unchanged as the session's `_meta`. `no_hibernate` keeps the agent running when idle. `mem_max_mb` (default the server's `$SHED_MEM_MAX`, e.g. `4G`) limits the process tree's memory, and a `mem-limit` event (with `notify`, a `[shed] <name> mem-limit …` line to the parent) says what was ended: on Linux with a user systemd that has the memory controller the program runs in its own scope with `MemoryMax` and the kernel ends a process (the agent's children are ranked first); elsewhere, once the tree is over for two samples in a row, the sampler ends the largest process the agent started (SIGTERM, SIGKILL 2 s later), and an agent over it by itself is only reported. The sampler is a guard against sustained use, not a hard limit: a fast allocation can pass it between samples. `warm` takes the ready spare session of the same recipe (agent, command, cwd, policy, MCP servers, meta, size), renamed to `name` with these labels, and starts the next spare; spares are listed as `.warm-N`, at most `$SHED_WARM_MAX` (default 2) of them, each killed after `$SHED_WARM_IDLE` seconds (default 600) unused. `parent` links it to the terminal that started it: when the parent's program ends the child is killed too, unless `outlive`; with `notify` a `[shed] <name> blocked|error|exited …` line is typed into the parent (a prompt for an ACP parent) when the child blocks, errors or ends, once per piece of news, held while the parent reports `working`. `account` (ACP, on the main host) runs the agent on that account of its provider (`account.ls`): its folder variable set, its token too while its own login is signed out, none of the record's `scrub` and `cache.api_vars` inherited, and a caller `env` setting any of them refused; `meta` and the command are unchanged, and the token is kept in memory only. `policy` `judge` (ACP) runs `judge` (argv) in the terminal's cwd for each permission request, with one JSON object on its stdin: `name`, `labels`, `cwd`, `tool_call` (the agent's ACP `toolCall`: `kind`, `title`, `rawInput`, `locations`, …; `null` when it sent none) and `options` (each `id`, `name`, `kind`); it answers on stdout with `{"decision": "allow" | "deny", "reason": "…"}`. `allow` picks the first `allow_once` option, else `allow_always`, so a later call still reaches the judge; `deny` picks the first `reject_once`, else `reject_always`; with no such option the request is cancelled. It fails closed: a judge that does not start, exits non-zero, takes over `judge_secs` (default 30) or prints no verdict is a `deny` with that reason. The `approved` event records `by: judge`, the `decision` and the `reason`. `sandbox` runs the program (ACP: the agent, each time the bridge starts it) inside `srt` with rules shed writes on that machine: the caller's `read`, `write`, `deny`, `hosts`, `sockets` and `mach`, the agent record's `[sandbox]`, and shed's own denies; a `write` that holds shed's state, its config or the folder `srt` or shed is in is `INVALID_PARAMS`, `keep` or `warm` with it is `INVALID_PARAMS`, and no `srt` there is `SANDBOX_MISSING` (`docs/hosts/sandbox.md`).
+Start a terminal. For a fresh local ACP launch, `fork` names an existing provider session to branch at its current tip. Check the source session's `capabilities.fork` first. The new bridge checks the handshake and requests `session/fork` once. Unsupported, refused and same-ID forks fail without starting a blank conversation or loading the parent. The child carries `lineage.kind=fork` and `lineage.parent` labels. Wait for its session event before sending a prompt. Do not combine with `resume`, `replace`, `warm` or `machine`. The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped. `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200. ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown. Unless `no_default_mcp` is set, enabled host-level MCP servers (`mcp.list`) and project `<repo>/.agents/tools.toml` / `.mcp.json` in `cwd` are merged under `tools` (resumed sessions keep their saved resolved servers); without `trust_project` a project server that runs a command (stdio) or reads a secret or env key refuses the run. `meta` (an object) goes unchanged as the session's `_meta`. `no_hibernate` keeps the agent running when idle. `mem_max_mb` (default the server's `$SHED_MEM_MAX`, e.g. `4G`) limits the process tree's memory, and a `mem-limit` event (with `notify`, a `[shed] <name> mem-limit …` line to the parent) says what was ended: on Linux with a user systemd that has the memory controller the program runs in its own scope with `MemoryMax` and the kernel ends a process (the agent's children are ranked first); elsewhere, once the tree is over for two samples in a row, the sampler ends the largest process the agent started (SIGTERM, SIGKILL 2 s later), and an agent over it by itself is only reported. The sampler is a guard against sustained use, not a hard limit: a fast allocation can pass it between samples. `warm` takes the ready spare session of the same recipe (agent, command, cwd, policy, MCP servers, meta, size), renamed to `name` with these labels, and starts the next spare; spares are listed as `.warm-N`, at most `$SHED_WARM_MAX` (default 2) of them, each killed after `$SHED_WARM_IDLE` seconds (default 600) unused. `parent` links it to the terminal that started it: when the parent's program ends the child is killed too, unless `outlive`; with `notify` a `[shed] <name> blocked|error|exited …` line is typed into the parent (a prompt for an ACP parent) when the child blocks, errors or ends, once per piece of news, held while the parent reports `working`. `account` (ACP, on the main host) runs the agent on that account of its provider (`account.ls`): its folder variable set, its token too while its own login is signed out, none of the record's `scrub` and `cache.api_vars` inherited, and a caller `env` setting any of them refused; `meta` and the command are unchanged, and the token is kept in memory only. `policy` `judge` (ACP) runs `judge` (argv) in the terminal's cwd for each permission request, with one JSON object on its stdin: `name`, `labels`, `cwd`, `tool_call` (the agent's ACP `toolCall`: `kind`, `title`, `rawInput`, `locations`, …; `null` when it sent none) and `options` (each `id`, `name`, `kind`); it answers on stdout with `{"decision": "allow" | "deny", "reason": "…"}`. `allow` picks the first `allow_once` option, else `allow_always`, so a later call still reaches the judge; `deny` picks the first `reject_once`, else `reject_always`; with no such option the request is cancelled. It fails closed: a judge that does not start, exits non-zero, takes over `judge_secs` (default 30) or prints no verdict is a `deny` with that reason. The `approved` event records `by: judge`, the `decision` and the `reason`. `sandbox` runs the program (ACP: the agent, each time the bridge starts it) inside `srt` with rules shed writes on that machine: the caller's `read`, `write`, `deny`, `hosts`, `sockets` and `mach`, the agent record's `[sandbox]`, and shed's own denies; a `write` that holds shed's state, its config or the folder `srt` or shed is in is `INVALID_PARAMS`, `keep` or `warm` with it is `INVALID_PARAMS`, and no `srt` there is `SANDBOX_MISSING` (`docs/hosts/sandbox.md`).
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"run","params":{"cmd":["make","test"],"cwd":"/home/user/project","id":"lane-7","keep":true,"labels":{"issue":"7","role":"impl"},"mem_max_mb":4096,"name":"build","parent":{"name":"lead","notify":true},"replace":true}}
@@ -573,7 +611,7 @@ Saves one of shed's own secrets (a VM provider's key) on the main host: a Keycha
 
 ### `send`
 
-Paste text into the terminal, then press enter: bracketed when the program has turned bracketed paste on, unless `no_paste`; no enter with `no_enter`. While a person has an unsent line (typed through `terminal.input`), the send waits until they press enter or clear it (`ctrl+u`, `ctrl+c`), or `DRAFT_HELD` once `draft_wait` seconds (default 60, 0 off) pass after their last key, writing nothing. Sends go in one at a time, each whole. ACP: the text goes to the bridge as it is. `attachments` (`upload` handles) go with the text: a PTY terminal gets each file's path after the text, space-separated; an ACP bridge sends each with the next prompt as a block the agent declared (`promptCapabilities`): an image or audio file up to 5 MB as an `image` or `audio` block, a UTF-8 text file under 1 MB as an embedded `resource`, anything else as a `resource_link` to the saved file. An unknown handle is `INVALID_PARAMS`.
+Paste text into the terminal, then press enter: bracketed when the program has turned bracketed paste on, unless `no_paste`; no enter with `no_enter`. While a person has an unsent line (typed through `terminal.input`), the send waits until they press enter or clear it (`ctrl+u`, `ctrl+c`), or `DRAFT_HELD` once `draft_wait` seconds (default 60, 0 off) pass after their last key, writing nothing. Sends go in one at a time, each whole. ACP: plain text goes to the bridge as one prompt, newlines and all (`no_enter` and `no_paste` do nothing); text starting with `RS` (`\x1e`) must be whole frames, each `RS`, one JSON input and a newline, else `INVALID_PARAMS` and nothing is written. A person's unsent line holds it as above. `attachments` (`upload` handles) go with the text: a PTY terminal gets each file's path after the text, space-separated; an ACP bridge sends each with the next prompt as a block the agent declared (`promptCapabilities`): an image or audio file up to 5 MB as an `image` or `audio` block, a UTF-8 text file under 1 MB as an embedded `resource`, anything else as a `resource_link` to the saved file. An unknown handle is `INVALID_PARAMS`.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"send","params":{"attachments":["1-lint.log"],"name":"build","text":"make lint"}}
@@ -681,7 +719,7 @@ Resize the terminal, as `resize`; without `terminal`, the one this connection wa
 
 ### `tools.check`
 
-Whether `agent` could start with `tools` on this host, starting nothing: each server it would get, directly or through `shed mcp proxy`, and each server or CLI it would lack. A server is proxied when the agent does not take its transport (the record's `[capabilities]` `mcp_http` and `mcp_sse`, over which the agent's last ACP handshake wins; unknown is stdio only), when it lists `tools` or when it names a key. A key is looked up by name only, never read: `secret:NAME` in shed's store under the list's `keys` scope, `env:NAME` in the server's environment. Each CLI's probe runs (5 s).
+Whether `agent` could start with the resolved `tools` on this host, starting nothing: each server it would get, directly or through `shed mcp proxy`, and each server or CLI it would lack. Unless `no_default_mcp` is true, enabled host-level MCP servers (`mcp.list`) are merged with any project `<repo>/.agents/tools.toml` / `.mcp.json` found in `cwd`, then with `tools`. Unless `trust_project` is true, a project server that runs a command (stdio) or reads a secret or env key is refused and project CLIs are not probed. A server is proxied when the agent does not take its transport (the record's `[capabilities]` `mcp_http` and `mcp_sse`, over which the agent's last ACP handshake wins; unknown is stdio only), when it lists `tools` or when it names a key. A key is looked up by name only, never read: `secret:NAME` in shed's store under the server's `keys` scope (defaulting to the list's `keys` scope, or `shed/mcp` for host servers), `env:NAME` in the server's environment. Each host, `tools` or trusted project CLI's probe runs (5 s).
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"tools.check","params":{"agent":"antigravity-acp","tools":{"clis":[{"min":"2.0","name":"deno"}],"keys":"drover/app","servers":[{"headers":{"Authorization":{"secret":"SUPABASE_MCP_AUTH"}},"name":"supabase-dev","type":"http","url":"https://mcp.supabase.com/mcp?project_ref=dev"}]}}}
@@ -708,7 +746,7 @@ Save a file for a terminal's prompts, one chunk a call: a `file` starts a new up
 
 ### `wait`
 
-Answer once the reported state is one of `until` (`idle` too, from the `idle_after` fallback; `blocked` only of `kind`, if given) or a visible screen line matches the pattern `output` (`matched`), the program exits (`exited`) or `timeout` seconds pass (`timeout`). The server blocks; nothing polls. With `children`, `name` is a parent: `all` matches once no child is working (`terminal` is the parent), `any` on the next child that reports `done`, `blocked` or `error`, or exits (`terminal` is that child; `exited` when no child runs).
+Answer once the reported state is one of `until` (`idle` too, from the `idle_after` fallback; `blocked` only of `kind`, if given) or a visible screen line matches the pattern `output` (`matched`), the program exits (`exited`) or `timeout` seconds pass (`timeout`). With `output`, `exited` comes once the program's last output is read and has no match; that read takes at most a second, and never longer than `timeout`. The server blocks; nothing polls. With `children`, `name` is a parent: `all` matches once no child is working (`terminal` is the parent), `any` on the next child that reports `done`, `blocked` or `error`, or exits (`terminal` is that child; `exited` when no child runs).
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"wait","params":{"kind":"question","name":"build","output":"^ok \\d+ tests$","timeout":600.0,"until":["done","blocked"]}}
@@ -824,5 +862,5 @@ An error's `message` starts with its name: `NAME: detail`. `NAME_TAKEN` and `STI
 | -32700 | `PARSE` |
 
 ```json
-{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"SHED_VERSION: client 02fcf97 protocol 13-14 / server 56de739 protocol 11-12; update the server and restart shed serve"}}
+{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"SHED_VERSION: client 02fcf97 protocol 14-15 / server 56de739 protocol 12-13; update the server and restart shed serve"}}
 ```

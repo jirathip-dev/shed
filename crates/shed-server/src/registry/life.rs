@@ -1,10 +1,9 @@
-use super::{Entry, Registry, exit::exit_code, family::note, io::to_reported, not_found};
+use super::{Change, Entry, Registry, exit::exit_code, family::note, io::told, not_found};
 use crate::flows::{Driven, wire};
 use shed_core::Terminal;
 use shed_core::runner::ExitStatus;
-use shed_proto::flow::FlowReport;
 use shed_proto::flow::terminal::{Action, Fact, Terminal as Table};
-use shed_proto::flow::{FlowName, Life, Owner, Step, Table as _};
+use shed_proto::flow::{FlowReport, Life};
 use shed_proto::{ErrorCode, EventKind, RpcError, TerminalInfo};
 use std::io::Write as _;
 use std::sync::Arc;
@@ -35,51 +34,19 @@ fn refusal(code: ErrorCode, info: &TerminalInfo) -> RpcError {
     RpcError::new(code, detail).with_data(data)
 }
 
-fn gave_up_event(info: &TerminalInfo, why: &str, row: &str) -> EventKind {
-    let shed = Table::ROWS.iter().find(|r| r.id == row);
-    let shed = shed
-        .and_then(|r| r.clock)
-        .is_some_and(|c| c.owner == Owner::Shed);
-    EventKind::Stuck {
-        flow: FlowName::Terminal,
-        id: info.id.clone(),
-        state: wire(info.flow.state),
-        row: row.to_owned(),
-        why: why.to_owned(),
-        tries: if shed { 3 } else { 0 },
-    }
-}
-
 impl Entry {
     pub(super) fn life(&self) -> Life {
-        self.flow.state()
+        self.info.flow.state
     }
 
     pub(super) fn live(&self) -> bool {
         live(self.life())
     }
-
-    fn moved(&mut self, step: &Step<Table>, fact: &str) -> Option<EventKind> {
-        self.info.flow = self.flow.kept();
-        if step.to == step.from {
-            return None;
-        }
-        Some(EventKind::Flow {
-            flow: FlowName::Terminal,
-            id: self.info.id.clone(),
-            from: wire(step.from),
-            to: wire(step.to),
-            fact: fact.to_owned(),
-            row: step.row.id.to_owned(),
-        })
-    }
 }
 
 impl Registry {
     pub(crate) fn flow(&self) -> FlowReport {
-        let subjects = u64::try_from(self.entries.len()).unwrap_or(u64::MAX);
-        let flow = crate::lock(&self.life).clone();
-        FlowReport { subjects, ..flow }
+        crate::flows::tally(&self.life, self.entries.len())
     }
 
     pub(super) fn by_state(&self) -> std::collections::BTreeMap<String, u64> {
@@ -90,10 +57,6 @@ impl Registry {
         counts
     }
 
-    pub(super) fn driven(&self, now: u64) -> Driven<Table> {
-        Driven::new(&self.life, now)
-    }
-
     pub(super) fn run_id(&mut self, id: Option<String>) -> String {
         self.runs = self.runs.wrapping_add(1);
         id.unwrap_or_else(|| format!("{:x}{:04x}", shed_core::clock::unix_now(), self.runs))
@@ -102,18 +65,14 @@ impl Registry {
     pub(crate) fn fact(&mut self, name: &str, fact: Fact) -> Result<Option<Action>, RpcError> {
         let now = shed_core::clock::unix_now();
         let Some(entry) = self.entries.get_mut(name) else {
-            let step = self.driven(now).step(fact, now);
+            let step = Driven::<Table>::new(&self.life, now).step(fact, now);
             return step
                 .refuse
                 .map_or(Ok(step.run), |c| Err(RpcError::new(c, name)));
         };
-        let (step, leader) = (entry.flow.step(fact, now), entry.leader);
+        let (step, leader) = (self.log.step(entry, fact, now), entry.leader);
         if let Some(code) = step.refuse {
             return Err(refusal(code, &entry.info));
-        }
-        if let Some(kind) = entry.moved(&step, &crate::flows::name(fact, '_')) {
-            self.events.emit(&entry.info, kind);
-            self.save();
         }
         if step.run == Some(Action::EndTree) && fact != Fact::Kill {
             self.acts.push((name.to_owned(), leader, Action::EndTree));
@@ -143,28 +102,27 @@ impl Registry {
             return;
         }
         let code = exit_code(status);
-        (entry.info.exit, entry.info.pid, entry.resources) = (code, None, None);
-        entry.info.reported = term.report().map(to_reported);
-        entry.info.records = term.records().into_iter().map(to_reported).collect();
+        let (reported, records) = told(term);
+        self.log
+            .append(entry, Change::Ended(code, reported, records));
         let (kind, what) = match code {
             _ if entry.killing => (EventKind::Killed, "killed".to_owned()),
             Some(n) => (EventKind::Exited { code }, format!("exited {n}")),
             None => (EventKind::Exited { code }, "exited".to_owned()),
         };
-        let told = note(&entry.info, &what);
+        let noted = note(&entry.info, &what);
         self.ends(name, Fact::Exit);
-        if let Some(entry) = self.entries.get(name) {
-            self.events.emit(&entry.info, kind);
+        if let Some(entry) = self.entries.get_mut(name) {
+            self.log.append(entry, Change::Emit(kind, false));
         }
-        self.deliver(told.into_iter().collect());
-        self.save();
+        self.deliver(noted.into_iter().collect());
     }
 
     pub(super) fn lost(&mut self, name: &str) {
         let Some(entry) = self.entries.get_mut(name) else {
             return;
         };
-        (entry.info.exit, entry.info.pid) = (None, None);
+        self.log.append(entry, Change::Lost);
         if let Some(pid) = self.ends(name, Fact::Lost) {
             writeln!(
                 std::io::stderr(),
@@ -189,23 +147,10 @@ impl Registry {
     }
 
     pub(crate) fn tick(&mut self, now: u64) -> Vec<Box<dyn FnOnce() + Send>> {
-        let mut stuck = Vec::new();
         for (name, entry) in &mut self.entries {
-            let Some(step) = entry.flow.ticked(now) else {
-                continue;
-            };
-            self.acts
-                .extend(step.run.map(|run| (name.clone(), entry.leader, run)));
-            entry.info.flow = entry.flow.kept();
-            if let (Some(why), Some(gave_up)) = (step.stuck, &entry.info.flow.stuck) {
-                stuck.push((name.clone(), gave_up_event(&entry.info, why, &gave_up.row)));
+            if let Some(run) = self.log.tick(entry, now) {
+                self.acts.push((name.clone(), entry.leader, run));
             }
-        }
-        for (name, kind) in stuck {
-            if let Some(entry) = self.entries.get(&name) {
-                self.events.emit(&entry.info, kind);
-            }
-            self.save();
         }
         self.expire(now)
     }
@@ -221,7 +166,7 @@ impl Registry {
         let mut cleared: Vec<Box<dyn FnOnce() + Send>> = Vec::new();
         for name in names {
             if self.fact(&name, Fact::Expired) == Ok(Some(Action::Clear))
-                && let Some((_, _, clear)) = self.clear(&name)
+                && let Some((_, clear)) = self.clear(&name)
             {
                 cleared.push(Box::new(clear));
             }
@@ -294,7 +239,7 @@ mod tests {
     #[test]
     fn a_report_moves_the_flow_and_input_to_a_done_terminal_runs_it_again() {
         let mut reg = registry("life-input");
-        let mut seen = reg.events.subscribe(EventsParams::default());
+        let mut seen = reg.log.events.subscribe(EventsParams::default());
         let term = sleeper(&mut reg, "lane");
         assert_eq!(reg.get("lane").unwrap().flow.state, Life::Running);
         report(&term, "done");
@@ -412,7 +357,7 @@ mod tests {
     #[tokio::test]
     async fn a_program_that_leaves_a_child_stays_exited_then_is_stuck_after_two_retries() {
         let mut reg = registry("life-stuck");
-        let mut seen = reg.events.subscribe(EventsParams::default());
+        let mut seen = reg.log.events.subscribe(EventsParams::default());
         let cmd = ["sh", "-c", "trap '' HUP; sleep 60 & exit 3"];
         let p = serde_json::json!({"name": "left", "cwd": "/", "cmd": cmd});
         reg.run(serde_json::from_value(p).unwrap(), "test").unwrap();
@@ -441,5 +386,52 @@ mod tests {
         crate::flows::terminal::clear(Some(term.pid()));
         reg.empty("left", &info.id);
         assert_eq!(reg.get("left").unwrap().flow.state, Life::Gone);
+    }
+}
+
+#[cfg(kani)]
+mod laws {
+    use super::{live, report_fact};
+    use shed_proto::flow::Life;
+    use shed_proto::flow::terminal::Fact;
+
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn live_partitions_life_and_report_fact_tracks_state_changes() {
+        let all = [
+            Life::Free,
+            Life::Starting,
+            Life::Running,
+            Life::Asleep,
+            Life::Done,
+            Life::Exited,
+            Life::Gone,
+        ];
+        let state = all[kani::any_where(|i: &usize| *i < 7)];
+        let is_live = live(state);
+        assert_eq!(
+            is_live,
+            !matches!(state, Life::Free | Life::Exited | Life::Gone)
+        );
+        let choices: [Option<&str>; 5] = [
+            None,
+            Some("done"),
+            Some("hibernated"),
+            Some("working"),
+            Some("clear"),
+        ];
+        let was = choices[kani::any_where(|i: &usize| *i < 5)];
+        let now = choices[kani::any_where(|i: &usize| *i < 5)];
+        let fact = report_fact(was, now);
+        if was == now {
+            assert_eq!(fact, None);
+        } else {
+            let expected = match now {
+                Some("done") => Fact::Done,
+                Some("hibernated") => Fact::Slept,
+                _ => Fact::Working,
+            };
+            assert_eq!(fact, Some(expected));
+        }
     }
 }

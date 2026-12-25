@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use shed_core::clock::unix_now;
-use shed_proto::flow::{Flow, FlowReport, link};
+use shed_proto::flow::{FlowReport, link};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::call::blocking;
@@ -58,12 +58,7 @@ impl Held {
             watched: links.watched.clone(),
             calls: Mutex::new(None),
             link: Mutex::new(LinkInfo {
-                flow: Flow {
-                    state: link::State::Down,
-                    since: now,
-                    row: String::new(),
-                    stuck: None,
-                },
+                flow: crate::flows::placed(link::State::Down, now),
                 last_up: Some(now),
                 error: None,
                 proxy: None,
@@ -183,12 +178,7 @@ impl Links {
     }
 
     pub(crate) fn flow(&self) -> FlowReport {
-        let subjects = lock(&self.held).len();
-        let flow = lock(&self.flow).clone();
-        FlowReport {
-            subjects: u64::try_from(subjects).unwrap_or(u64::MAX),
-            ..flow
-        }
+        crate::flows::tally(&self.flow, lock(&self.held).len())
     }
 
     pub(crate) fn tick(&self, now: u64) {
@@ -275,7 +265,7 @@ impl Links {
         });
         let answer = match bound {
             None => answer.await,
-            Some(bound) => tokio::time::timeout(bound, answer)
+            Some(bound) => shed_core::clock::timeout(bound, answer)
                 .await
                 .unwrap_or_else(|_| {
                     crate::flows::link::late(&late, bound, alone);

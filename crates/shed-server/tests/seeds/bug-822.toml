@@ -1,0 +1,8 @@
+bug = 822
+kind = "owned"
+owner = "crates/shed/tests/it/update.rs"
+from_version = "0.3.3"
+to_version = "0.9.9"
+from_build = "5f43bb6"
+to_build = "1a2b3c4"
+neighbor_bytes = ["0", "9", ".", "a", "\u0000"]

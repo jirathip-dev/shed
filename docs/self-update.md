@@ -12,18 +12,28 @@ holds the channel:
 
 ```toml
 [update]
-source = "file:///path/to/forge/releases"  # a GitLab feed, http(s) or file://; default https://gitlab.com/guyjrt/shed/-/releases
+source = "file:///path/to/forge/releases"  # a GitHub or GitLab feed, http(s) or file://; default https://github.com/jirathip-dev/shed/releases
 enabled = true                             # false: every pass is a no-op that says so, and shed install writes no update job
 pin = "1.2.3"                              # the channel's newest version; a pass never goes past it
 ```
 
-A source ending in `/-/releases` is a GitLab release feed (the default, `https://gitlab.com/guyjrt/shed/-/releases`,
-one GitLab release per `v*` tag): shed lists the tags from the releases API
+A source `https://github.com/<owner>/<repo>/releases` is a GitHub release feed (the default,
+`https://github.com/jirathip-dev/shed/releases`): shed lists the tags from the releases API
+(`https://api.github.com/repos/<owner>/<repo>/releases`) and fetches each file from `<source>/download/<tag>/<file>`,
+which the API's limit does not count. Drafts and prereleases are skipped. No token is sent, so GitHub allows 60 API
+requests an hour for each address, shared by every host behind it. The list is newest first and releases are cut from
+main in version order, so a pass reads pages of 100 only until one names a release at or under `pin`: one request as
+a rule. Past the limit the pass is `unreachable` with `rate limited (HTTP 403)`, and a later pass asks again.
+
+A source ending in `/-/releases` is a GitLab release feed: shed lists the tags from the releases API
 (`<host>/api/v4/projects/<url-encoded path>/releases`) and fetches each file from
-`<source>/<tag>/downloads/<file>`. No token is sent, so a private project answers 404. Any other source is a
-folder: a release is `<source>/v<x.y.z>/` holding the binaries, `SHA256SUMS` and `SHA256SUMS.sig`; a `file://`
-source lists its folder, and an http(s) one must answer `<source>/` with a page naming its `v<x.y.z>` releases. `$SHED_UPDATE_RELEASES` overrides `source`, and `$SHED_UPDATE_SIGNERS` names an allowed-signers file in
-place of the release key built into the binary (the tests use both, with a `file://` folder and a throwaway key).
+`<source>/<tag>/downloads/<file>`. No token is sent, so a private project answers 404.
+
+Any other source is a folder: a release is `<source>/v<x.y.z>/` holding the binaries, `SHA256SUMS` and
+`SHA256SUMS.sig`; a `file://` source lists its folder, and an http(s) one must answer `<source>/` with a page
+naming its `v<x.y.z>` releases. `$SHED_UPDATE_RELEASES` overrides `source`, and `$SHED_UPDATE_SIGNERS` names an
+allowed-signers file in place of the release key built into the binary (the tests use both, with a `file://` folder
+and a throwaway key).
 
 ## The job
 
@@ -72,7 +82,7 @@ it differs from the last one (or on a terminal), so the job's log holds changes 
 ```console
 $ shed self-update --dry-run
 current  e55a367, serve e55a367
-source   https://gitlab.com/guyjrt/shed/-/releases
+source   https://github.com/jirathip-dev/shed/releases
 target   v0.2.0
 would    fetch shed-aarch64-apple-darwin, verify, check, swap, hand over
 $ shed self-update --force      # by hand only: past a crates or client hold
@@ -85,7 +95,7 @@ command reads its paths from its `cx` (crates/shed/src/cmd/self_update.rs).
 
 `shed doctor`'s `update` row shows the last pass (a `held` one with its reason) and the source, says `off` when `enabled = false`, and fails on
 a `rejected`, `deferred` or `unreachable` one with its reason (an unreachable one names the URL and the error,
-for example a 404).
+for example a 404 or GitHub's rate limit).
 A serve from before the handover cannot take over: run `shed install` once, which restarts it cold.
 
 ## Clients

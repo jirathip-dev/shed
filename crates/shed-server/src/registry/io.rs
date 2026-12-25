@@ -1,15 +1,17 @@
-use super::{Registry, internal, load::history, run::size};
+use super::read::{last_lines, read_screen};
+use super::{Registry, account::still_refused, internal, load::history, run::size};
 use crate::input::{DRAFT_WAIT, Input};
 use crate::lane::sessions;
-use shed_core::{Report, STATES, Screen, Size};
+use shed_core::{Child, Report, STATES, Size, Terminal};
+use shed_host::older;
 use shed_proto::{
-    Cursor, ErrorCode, KeysParams, Logged, ReadParams, ReadResult, Reported, ResizeParams,
+    ChildProc, ErrorCode, KeysParams, Logged, ReadParams, ReadResult, Reported, ResizeParams,
     RpcError, SendParams, StateParams, TerminalInfo,
 };
 use std::fs;
 use std::sync::Arc;
 
-pub(super) fn to_reported(r: Report) -> Reported {
+fn to_reported(r: Report) -> Reported {
     Reported {
         state: r.state,
         note: r.note,
@@ -21,36 +23,40 @@ pub(super) fn to_reported(r: Report) -> Reported {
         app: r.app,
         title: r.title,
         msg: r.msg,
+        children: (r.children.into_iter())
+            .map(|c| ChildProc {
+                pid: c.pid,
+                ppid: c.ppid,
+                elapsed_s: c.elapsed_s,
+                command: c.command,
+            })
+            .collect(),
     }
 }
 
-fn read_screen(s: &Screen, p: &ReadParams, redacted: bool) -> ReadResult {
-    let (visible, n, seq) = (s.text(), p.lines.unwrap_or(usize::MAX), s.scrolled());
-    let screen = (visible.bytes()).fold(0x811c_9dc5, |h, b| {
-        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
-    });
-    let mut read = ReadResult::default();
-    read.cursor = Cursor { seq, screen };
-    read.text = match p.since {
-        Some(since) => {
-            let (mut lines, lost) = s.scrolled_since(since.seq);
-            read.changed = since.screen != screen;
-            lines.extend(read.changed.then_some(visible));
-            read.lost = (lost > 0).then_some(lost);
-            lines.join("\n")
-        }
-        None if p.history => s.history(n),
-        None => last_lines(&visible, n),
-    };
-    if redacted {
-        read.text = shed_core::redact(&read.text, Some(s.size().cols));
-    }
-    read
+pub(super) fn to_children(children: Vec<ChildProc>) -> Vec<Child> {
+    (children.into_iter())
+        .map(|c| Child {
+            pid: c.pid,
+            ppid: c.ppid,
+            elapsed_s: c.elapsed_s,
+            command: c.command,
+        })
+        .collect()
 }
 
-fn last_lines(text: &str, n: usize) -> String {
-    let skip = text.lines().count().saturating_sub(n);
-    text.lines().skip(skip).collect::<Vec<_>>().join("\n")
+pub(super) fn told(term: &Terminal) -> (Option<Reported>, Vec<Reported>) {
+    let records = term.records().into_iter().map(to_reported).collect();
+    (term.report().map(to_reported), records)
+}
+
+fn acp_frames(text: String) -> Result<String, RpcError> {
+    if !text.starts_with('\x1e') {
+        return Ok(shed_proto::frame(&shed_proto::Input::Prompt(text)));
+    }
+    let inputs = shed_proto::unframe(&text)
+        .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, "text is not whole frames"))?;
+    Ok(inputs.iter().map(shed_proto::frame).collect())
 }
 
 impl Registry {
@@ -92,7 +98,8 @@ impl Registry {
                     .collect();
                 let mut events = Vec::with_capacity(raw.len().min(limit));
                 for (seq, line) in raw.into_iter().rev() {
-                    if let Ok(kind) = serde_json::from_str(line) {
+                    if let Ok(mut kind) = serde_json::from_str(line) {
+                        older::unzero(older::usage(&mut kind));
                         events.push(Logged { seq, kind });
                         if events.len() >= limit {
                             break;
@@ -131,16 +138,17 @@ impl Registry {
 
     pub(crate) fn send(&mut self, mut p: SendParams) -> Result<Input, RpcError> {
         let term = self.input(&p.name)?;
+        let acp = self.entry(&p.name)?.info.acp.is_some();
+        if acp {
+            p.text = acp_frames(std::mem::take(&mut p.text))?;
+        }
         self.with_attachments(&mut p)?;
         let entry = self.entry(&p.name)?;
-        if entry.info.acp.is_some() {
-            return Ok(Input::Now(term, p.text.into_bytes()));
-        }
         let mut bytes = p.text.into_bytes();
-        if !p.no_paste && term.bracketed_paste() {
+        if !acp && !p.no_paste && term.bracketed_paste() {
             bytes = [b"\x1b[200~".as_slice(), &bytes, b"\x1b[201~"].concat();
         }
-        if !p.no_enter {
+        if !acp && !p.no_enter {
             bytes.push(b'\r');
         }
         Ok(Input::Sent {
@@ -199,12 +207,7 @@ impl Registry {
                 "state must be working, blocked, done or error",
             ));
         }
-        self.live(&p.name)?.set_report(Report {
-            state: p.report.state,
-            note: p.report.note,
-            ..Report::default()
-        });
-        self.refresh()?;
-        self.get(&p.name)
+        let was = self.live(&p.name)?.report();
+        self.report(&p.name, still_refused(was, p.report))
     }
 }

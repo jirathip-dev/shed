@@ -1,0 +1,4 @@
+bug = 241
+kind = "owned"
+owner = "crates/shed/tests/it/run_env.rs"
+vars = ["SHED_ACP_HIBERNATE_AFTER", "SHED_ACP_RESUME", "SHED_ACP_MCP", "SHED_ACP_META"]

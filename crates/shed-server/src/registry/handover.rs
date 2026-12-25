@@ -1,6 +1,5 @@
-use super::{
-    Registry, load::adopt, load::history, save::Saved, save::StateFile, save::write_state,
-};
+use super::log::{Held, StateFile};
+use super::{Registry, io::to_children, load::adopt, load::history};
 use crate::handover::Control;
 use serde::{Deserialize, Serialize};
 use shed_core::{Detached, Report, Terminal};
@@ -45,6 +44,7 @@ fn inherit(state: &Path, info: &TerminalInfo, master: OwnedFd, repaint: &str) ->
             title,
             msg,
             from: None,
+            children: to_children(r.children),
         };
         term.set_report(report);
     }
@@ -59,7 +59,7 @@ pub(super) fn picked_up(
     masters: Vec<OwnedFd>,
 ) -> BTreeMap<String, Terminal> {
     let running = |name: &str| {
-        let running = |s: &&Saved| s.info.live() && s.info.name == name;
+        let running = |s: &&Held| s.info.live() && s.info.name == name;
         file.terminals.iter().find(running).map(|s| &s.info)
     };
     let screens = handed.iter().flat_map(|h| h.screens.iter()).zip(masters);
@@ -100,10 +100,10 @@ impl Registry {
         frozen.retain(|(name, _)| self.live(name).is_ok());
         self.handed = Some(Handed {
             format: crate::handover::FORMAT,
-            seq: self.events.seq(),
+            seq: self.log.events.seq(),
             screens: (frozen.iter().map(|(n, d)| (n.clone(), d.repaint.clone()))).collect(),
         });
-        let saved = write_state(&self.path, &self.state_file());
+        let saved = self.save_now();
         (frozen, saved, self.control.clone())
     }
 

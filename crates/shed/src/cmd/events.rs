@@ -1,11 +1,12 @@
-use std::io::{self, BufRead as _, Write as _};
+use std::io::BufRead as _;
 
 use serde_json::Value;
-use shed_server::proto::{Event, EventsParams, Method};
-use shed_server::runner::ExitCode;
+use shed_host::proto::{Event, EventsParams, Method};
+use shed_host::runner::ExitCode;
 
 use crate::args::label;
 use crate::cx::{Cx, On};
+use crate::out;
 
 pub const ON: On = On::Link;
 
@@ -26,7 +27,6 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     };
     let mut client = server.connect(None)?;
     let _: Value = client.call(Method::Events, &params)?;
-    let mut out = io::stdout().lock();
     let mut lines = client.split().0.lines();
     loop {
         let Some(line) = lines.next() else {
@@ -52,7 +52,6 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
                 line = serde_json::to_string(&event)?;
             }
         }
-        writeln!(out, "{line}")?;
-        out.flush()?;
+        out::bytes(format!("{line}\n").as_bytes())?;
     }
 }

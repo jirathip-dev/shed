@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use shed_proto::{Addr, AgentInfo, Provider, Session, Switch};
+use shed_proto_agents::{Addr, AgentInfo, Provider, Session, Switch};
 use toml::Table;
 
 const BUILT_IN: &[(&str, &[(&str, &str)])] = include!(concat!(env!("OUT_DIR"), "/providers.rs"));

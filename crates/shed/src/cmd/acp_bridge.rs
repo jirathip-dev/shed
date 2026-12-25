@@ -1,6 +1,5 @@
 use anyhow::Context as _;
-use shed_server::lane;
-use shed_server::runner::ExitCode;
+use shed_host::runner::ExitCode;
 
 use crate::attach::RawMode;
 use crate::cx::{Cx, On};
@@ -15,8 +14,8 @@ pub struct Args {
 }
 
 pub fn run(_: &Cx<'_>, Args { cmd }: Args) -> anyhow::Result<ExitCode> {
-    let here = std::env::current_dir().context("current directory")?;
+    let here = shed_host::host::cwd().context("current directory")?;
     let _raw = RawMode::enter(1, 0)?;
-    let code = lane::bridge(&cmd, &here)?;
+    let code = shed_lane::bridge(&cmd, &here)?;
     Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
 }

@@ -1,0 +1,69 @@
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
+use std::process::Output;
+
+use crate::agent::FAKE;
+use crate::common::{Server, ok, shed, temp_dir};
+use shed_host::Paths;
+
+const KEY: &str = "sk-fake-deepseek-0123456789";
+const MODEL: &str = "deepseek/deepseek-chat";
+const CONFIG: &str = r#"{"model":"{env:OPENCODE_MODEL}"}"#;
+
+fn start(dir: &Path, id: &str, model: &[&str]) -> Output {
+    let run = ["run", "--name", id, "--acp", id, "--account", "work"];
+    let cmd = ["--", FAKE, "--unique"];
+    let out = shed(dir, &[&run[..], model, &cmd].concat());
+    if out.status.success() {
+        let ready = [
+            "wait",
+            id,
+            "--output",
+            "ACP session ready",
+            "--timeout",
+            "60",
+        ];
+        ok(dir, &ready);
+    }
+    out
+}
+
+fn says(dir: &Path, name: &str, var: &str) -> String {
+    ok(dir, &["send", name, &format!("env {var}")]);
+    ok(dir, &["wait", name, "--until", "done", "--timeout", "60"]);
+    let read = ok(dir, &["read", name]);
+    read.lines().last().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn opencode_and_pi_run_on_a_deepseek_key_with_no_provider_file() {
+    let dir = temp_dir("run-deepseek");
+    let _server = Server::start(&dir);
+    let file = dir.join("work.key");
+    std::fs::write(&file, KEY).expect("write the key");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    let file = file.to_str().expect("utf-8");
+    let add = ["account", "add", "deepseek", "work", "--token-file", file];
+    ok(&dir, &add);
+    assert!(!Paths::in_dir(&dir).providers().exists());
+
+    let out = start(&dir, "opencode", &["--model", MODEL]);
+    assert!(out.status.success(), "{out:?}");
+    let has = |var: &str, value: &str| format!("{var} has {} chars", value.len());
+    let key = "DEEPSEEK_API_KEY";
+    assert_eq!(says(&dir, "opencode", key), has(key, KEY));
+    let model = "OPENCODE_MODEL";
+    assert_eq!(says(&dir, "opencode", model), has(model, MODEL));
+    let config = "OPENCODE_CONFIG_CONTENT";
+    assert_eq!(says(&dir, "opencode", config), has(config, CONFIG));
+
+    let out = start(&dir, "pi-acp", &["--model", "smart"]);
+    assert!(out.status.success(), "{out:?}");
+    crate::common::eventually("the session's model", || {
+        let info = ok(&dir, &["get", "pi-acp"]);
+        let info: serde_json::Value = serde_json::from_str(&info).expect("JSON");
+        info["session"]["model"] == "smart"
+    });
+    assert_eq!(says(&dir, "pi-acp", key), has(key, KEY));
+    assert_eq!(says(&dir, "pi-acp", model), format!("no {model}"));
+}

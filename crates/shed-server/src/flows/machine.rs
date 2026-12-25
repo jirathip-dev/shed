@@ -56,11 +56,7 @@ impl Default for Machines {
 
 impl Machines {
     pub(crate) fn flow(&self) -> FlowReport {
-        let subjects = lock(&self.all).len();
-        FlowReport {
-            subjects: u64::try_from(subjects).unwrap_or(u64::MAX),
-            ..lock(&self.report).clone()
-        }
+        super::tally(&self.report, lock(&self.all).len())
     }
 }
 

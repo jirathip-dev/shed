@@ -47,13 +47,13 @@ pub struct Reading {
     /// The provider's reset text while a limit is held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_note: Option<String>,
-    /// The `saved_at` of the token the proxy's upstream refused.
+    /// The `saved_at` of the token the proxy's upstream refused; only `reject` writes it.
     #[serde(default)]
     pub rejected: Option<u64>,
     /// What the last drift check found.
     #[serde(default)]
     pub drift: Option<Drift>,
-    /// `auto` picks it first while it is ready.
+    /// `auto` picks it first while it is ready; only `prefer` writes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub preferred: bool,
     /// Its tokens and cost this month; only `spent` writes it.
@@ -102,20 +102,17 @@ impl Store {
     pub fn keep(&self, provider: &Provider, name: &str, reading: Reading) -> Result<(), RpcError> {
         let key = format!("{}/{name}", provider.agent);
         self.update(|all| {
-            let was = all.get(&key);
-            let spend = was.and_then(|r| r.spend.clone());
-            let fell = was.and_then(|r| r.fell.clone());
-            let daily = was.map(|r| r.daily.clone()).unwrap_or_default();
-            let unauthed = was.and_then(|r| r.unauthed.clone());
-            let ends = was.and_then(|r| r.ends.clone());
+            let was = all.remove(&key).unwrap_or_default();
             all.insert(
                 key,
                 Reading {
-                    spend,
-                    fell,
-                    daily,
-                    unauthed,
-                    ends,
+                    rejected: was.rejected,
+                    preferred: was.preferred,
+                    spend: was.spend,
+                    fell: was.fell,
+                    daily: was.daily,
+                    unauthed: was.unauthed,
+                    ends: was.ends,
                     ..reading
                 },
             );

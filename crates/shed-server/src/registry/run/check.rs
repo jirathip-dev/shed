@@ -31,6 +31,26 @@ pub(super) fn options(p: &RunParams) -> Result<(), RpcError> {
     if p.tools.is_some() && (p.acp.is_none() || p.warm || !p.mcp_servers.is_empty()) {
         return Err(bad("tools need acp and take no warm or mcp_servers"));
     }
+    if p.no_default_mcp && p.acp.is_none() {
+        return Err(bad("no_default_mcp needs acp"));
+    }
+    if p.cloud.is_some()
+        && (p.acp.is_none()
+            || p.warm
+            || p.fork.is_some()
+            || p.resume.is_some()
+            || p.sandbox.is_some()
+            || p.machine.is_some())
+    {
+        return Err(bad(
+            "cloud needs acp without warm, fork, resume, sandbox or machine",
+        ));
+    }
+    if p.cloud.is_some() && (p.tools.is_some() || !p.mcp_servers.is_empty()) {
+        return Err(bad(
+            "cloud takes no tools or mcp_servers: they need this host's programs and keys, which no VM gets",
+        ));
+    }
     Ok(())
 }
 
@@ -47,13 +67,51 @@ pub(super) fn checked(p: &RunParams) -> Result<(), RpcError> {
     if p.labels.keys().any(|k| k.is_empty() || k.contains('=')) {
         return Err(bad("label keys must be non-empty and have no '='"));
     }
-    crate::drivers::acp::mcp_servers(&p.mcp_servers).map_err(|e| bad(&e))?;
+    crate::mcp::mcp_servers(&p.mcp_servers).map_err(|e| bad(&e))?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fork_warm_resume_and_tools_exclude_each_other_in_every_combination() {
+        for bits in 0_u32..1 << 12 {
+            let on = |bit: u32| bits >> bit & 1 == 1;
+            let text = |bit: u32| on(bit).then(|| "x".to_owned());
+            let env = on(10).then(|| ("K".to_owned(), "v".to_owned()));
+            let some = RunParams {
+                acp: text(0),
+                resume: text(1),
+                model: text(2),
+                effort: text(3),
+                machine: text(4),
+                warm: on(5),
+                replace: on(6),
+                no_default_mcp: on(7),
+                tools: on(8).then(Default::default),
+                mcp_servers: vec![serde_json::Value::Null; usize::from(on(9))],
+                env: env.into_iter().collect(),
+                sandbox: on(11).then(Default::default),
+                ..RunParams::default()
+            };
+            for fork in [None, Some("p"), Some(" ")] {
+                let p = RunParams {
+                    fork: fork.map(str::to_owned),
+                    ..some.clone()
+                };
+                let fresh = !p.warm && !p.replace && p.resume.is_none() && p.machine.is_none();
+                let forks = fork.is_none_or(|parent| parent == "p" && fresh);
+                let plain = p.resume.is_none() && p.env.is_empty() && p.sandbox.is_none();
+                let tools = p.tools.is_none() || (!p.warm && p.mcp_servers.is_empty());
+                let agent = fork.is_some() || p.warm || p.model.is_some() || p.effort.is_some();
+                let agent = agent || p.tools.is_some() || p.no_default_mcp;
+                let want = forks && (!p.warm || plain) && tools && (p.acp.is_some() || !agent);
+                assert_eq!(options(&p).is_ok(), want, "{p:?}");
+            }
+        }
+    }
 
     #[test]
     fn native_fork_requires_fresh_local_acp() {

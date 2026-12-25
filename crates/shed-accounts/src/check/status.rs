@@ -208,4 +208,82 @@ mod tests {
         assert_eq!(out.flow.as_ref().map(|f| f.state), Some(State::SignedOut));
         assert!(!stale(&p, &out, clock::unix_now() + 3600));
     }
+
+    #[tokio::test]
+    async fn bug_763_status_keeps_who_skips_usage_when_signed_out_and_keeps_limit_at_100() {
+        let dir = temp("bug-763-status");
+        let store = Store::beside(&dir.path().join("state.json"));
+        let mut p = provider();
+        added(&p, &store);
+        p.status_read = Some(shed_proto::StatusRead {
+            format: shed_proto::StatusFormat::Json,
+            signed_in: "signedIn".into(),
+            who: vec!["email".into()],
+            how: Some("method".into()),
+        });
+        let probe_mark = dir.path().join("usage-ran");
+        p.usage = Some(shed_proto::UsageProbe {
+            command: r#"touch "$SHED_TEST_USAGE_MARK" && printf '5h window: 100%% used, resets 2099-01-01T00:00:00Z\n'"#.to_owned(),
+            env: std::collections::BTreeMap::from([(
+                "SHED_TEST_USAGE_MARK".to_owned(),
+                probe_mark.display().to_string(),
+            )]),
+            unset: Vec::new(),
+            fresh: 600,
+            hold: 600,
+            windows: vec![shed_proto::WindowRead {
+                id: "5h".into(),
+                line: "5h window:".into(),
+                used: "% used".into(),
+                resets: "resets".into(),
+            }],
+            extra: None,
+        });
+        p.status = Some(r#"printf '{"signedIn":false}'"#.into());
+        let signed_out = checked(&p, &store).await;
+        assert_eq!(
+            signed_out.flow.as_ref().map(|f| f.state),
+            Some(State::SignedOut)
+        );
+        assert!(!probe_mark.exists(), "usage probe ran while signed out");
+        assert!(signed_out.usage.is_none());
+
+        let future = clock::unix_now() + 3600;
+        store
+            .keep(
+                &p,
+                "work",
+                crate::store::Reading {
+                    limited_until: Some(future),
+                    limit_note: Some("quota full".into()),
+                    ..crate::store::Reading::default()
+                },
+            )
+            .expect("limit");
+        p.status = Some(r#"printf '{"signedIn":true,"email":"a@b.test","method":"oauth"}'"#.into());
+        let at_full = checked(&p, &store).await;
+        assert_eq!(at_full.who.as_deref(), Some("a@b.test"));
+        assert!(probe_mark.exists());
+        assert_eq!(at_full.limited_until, Some(future));
+        assert_eq!(
+            store.reading(&p, "work").limit_note.as_deref(),
+            Some("quota full")
+        );
+
+        if let Some(usage) = p.usage.as_mut() {
+            usage.command =
+                "printf '5h window: 99%% used, resets 2099-01-01T00:00:00Z\\n'".to_owned();
+        }
+        let below_full = checked(&p, &store).await;
+        assert_eq!(below_full.limited_until, None);
+        assert_eq!(store.reading(&p, "work").limit_note, None);
+
+        p.status = Some("sleep 600".into());
+        tokio::time::pause();
+        let timed_out = checked(&p, &store).await;
+        tokio::time::resume();
+        let retry_at = timed_out.retry_at.expect("retry_at");
+        assert!(!stale(&p, &timed_out, retry_at - 1));
+        assert!(stale(&p, &timed_out, retry_at));
+    }
 }

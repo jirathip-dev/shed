@@ -1,12 +1,8 @@
-#![cfg(test)]
-
-mod common;
-
 use serde_json::{Value as Json, json};
-use shed_script::vm::{Limits, Run};
+use shed_script::vm::{Limits, Run, Step};
 use shed_script::{Program, ScriptError};
 
-use common::{Fixture, drive};
+use crate::common::{Fixture, drive};
 
 fn run_with(code: &str, limits: Limits) -> (Result<Json, ScriptError>, Run<'static, Fixture>) {
     let program = Program::parse(code).unwrap();
@@ -177,7 +173,7 @@ macro_rules! throws {
 throws! {
     no_implicit_conversion_in_math: "return Math.floor('2')" => "TypeError 1:13: Math.floor takes a number, not a string: convert with Number(x)";
     replace_takes_a_string: "return 'a'.replace(1, 'b')" => "TypeError 1:12: .replace (a string, not a regex) takes a string, not a number";
-    a_bad_pattern_is_a_syntax_error: "return 'a'.matches('(')" => "SyntaxError 1:12: bad pattern \"(\": unclosed (";
+    a_bad_pattern_is_a_syntax_error: "return 'a'.matches('(')" => "SyntaxError 1:12: bad pattern \"(\": unclosed group";
     bad_json_is_a_syntax_error: "return JSON.parse('{')" => "SyntaxError 1:13: JSON.parse: EOF while parsing an object at line 1 column 1";
     a_replacer_is_refused: "return JSON.stringify({}, (k, v) => v)" => "TypeError 1:13: JSON.stringify takes no replacer: pass null, and map the value first";
     a_negative_repeat_is_a_range_error: "return 'a'.repeat(-1)" => "RangeError 1:12: repeat(-1): give a count from 0";
@@ -231,6 +227,39 @@ fn builtins_pay_fuel_for_what_they_touch() {
     let (outcome, run) = run_with("const s = 'x'.repeat(1e6)\nreturn s.length", limits);
     assert_eq!(outcome.unwrap_err().code.as_deref(), Some("FUEL"));
     assert_eq!(run.counts().steps, 1000);
+}
+
+#[test]
+fn a_slice_compiles_one_pattern_at_most() {
+    for (code, compiles) in [
+        (
+            "for (let i = 1; i <= 60; i++) { 'abc'.matches('b{' + i + '}') }",
+            60,
+        ),
+        (
+            "for (let i = 1; i <= 60; i++) { try { 'a'.matches('(' + i) } catch (e) {} }",
+            60,
+        ),
+        (
+            "for (let i = 1; i <= 60; i++) { try { 'a'.matches('(') } catch (e) {} }",
+            60,
+        ),
+        ("for (let i = 1; i <= 60; i++) { 'abc'.matches('b') }", 1),
+        (
+            "return Array.from({ length: 60 }, (_, i) => i + 1).map((i) => 'b'.matches('a{' + i + '}'))",
+            60,
+        ),
+    ] {
+        let program = Program::parse(code).unwrap();
+        let host = Fixture::default();
+        let mut run = Run::new(&program, Limits::default(), &host);
+        let mut slices = 1;
+        while run.step() == Step::More {
+            slices += 1;
+        }
+        assert_eq!(slices, compiles + 1, "{code}");
+        assert!(run.counts().steps < 10_000, "{code}");
+    }
 }
 
 #[test]

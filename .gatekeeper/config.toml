@@ -19,7 +19,7 @@ platform = "linux"
 "rust/complexity" = "gatekeeper 1.7 reports functions reached through a build script's OUT_DIR (the generated methods.rs and the wait.rs it includes) by absolute path, so no baseline matches on two hosts"
 
 [docs]
-watch = ["crates/shed/src/cmd/**", "crates/shed-server/src/config/**", "crates/shed-proto/methods/**", "crates/shed-proto/src/**"]
+watch = ["crates/shed/src/cmd/**", "crates/shed-host/src/config/**", "crates/shed-proto/methods/**", "crates/shed-proto*/src/**"]
 
 [docs.records]
 "docs/decisions/**" = "decision records, kept as written"
@@ -31,7 +31,10 @@ watch = ["crates/shed/src/cmd/**", "crates/shed-server/src/config/**", "crates/s
 [rust.exported]
 "crates/shed-client/src/**" = "the client library other repos build against; its callers live outside this workspace"
 "crates/shed-skills/src/**" = "#671: the skills library cooee and drover build against; its library callers live outside this workspace"
-"crates/shed-proto/src/accounts/record.rs" = "the types the record keys in crates/shed-proto/record/*.md name: build.rs writes them into Provider, which no .rs source spells out"
+"crates/shed-proto-accounts/src/record.rs" = "the types the record keys in crates/shed-proto-agents/record/*.md name: build.rs writes them into Provider, which no .rs source spells out"
+
+[rust.proptest]
+paths = ["crates/shed-accounts/**", "crates/shed-core/**", "crates/shed-host/**", "crates/shed-lane/**", "crates/shed-pattern/**", "crates/shed-script/**", "crates/shed-server/**", "crates/shed-skills/**"]
 
 [scope]
 graphs = ["cargo"]

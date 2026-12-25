@@ -1,0 +1,45 @@
+[package]
+name = "shed-lane"
+description = "shed's agent bridge: one ACP or stream lane per terminal."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+
+[dependencies]
+shed-host.workspace = true
+agent-client-protocol.workspace = true
+futures.workspace = true
+shed-accounts.workspace = true
+shed-cloud.workspace = true
+shed-core.workspace = true
+shed-client.workspace = true
+shed-proto = { workspace = true, features = ["schema"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+rustix = { workspace = true, features = ["event", "fs", "net", "stdio", "termios"] }
+toml.workspace = true
+tokio = { workspace = true, features = [
+    "io-std",
+    "io-util",
+    "macros",
+    "net",
+    "process",
+    "rt",
+    "rt-multi-thread",
+    "signal",
+    "sync",
+    "time",
+] }
+
+[package.metadata.gate]
+test_secs = 30
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

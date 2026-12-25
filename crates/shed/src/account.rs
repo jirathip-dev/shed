@@ -1,8 +1,8 @@
 use std::fmt::Write as _;
 
-use shed_server::proto::flow::account::State;
-use shed_server::proto::{Account, Drift};
-use shed_server::runner::ExitCode;
+use shed_host::proto::flow::account::State;
+use shed_host::proto::{Account, Drift};
+use shed_host::runner::ExitCode;
 
 use crate::cx::Cx;
 

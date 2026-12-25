@@ -1,5 +1,3 @@
-#![cfg(test)]
-
 use shed_script::heap::{Full, Heap};
 use shed_script::value::{Cell, Handle, Value};
 

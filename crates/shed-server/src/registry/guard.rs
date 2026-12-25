@@ -1,4 +1,4 @@
-use super::{Entry, Registry, family::note};
+use super::{Change, Entry, Registry, family::note};
 use crate::lane::sessions;
 use shed_core::proctree::{self, ProcessInfo};
 use shed_proto::{EventKind, MachineStats, Resources, Sample};
@@ -117,12 +117,13 @@ impl Registry {
                 .is_none_or(|old| moved(old.rss_mb, now.rss_mb) || moved(old.cpu_pct, now.cpu_pct))
             {
                 entry.emitted = Some(now);
-                self.events.emit(&entry.info, EventKind::Resources(now));
+                self.log
+                    .append(entry, Change::Emit(EventKind::Resources(now), false));
             }
             let limit = entry.info.mem_max_mb;
             if let Some((line, kind, end)) = limit.and_then(|mb| entry.guard(procs, &tree, mb)) {
                 notes.extend(note(&entry.info, &line));
-                self.events.emit(&entry.info, kind);
+                self.log.append(entry, Change::Emit(kind, false));
                 ended.extend(end);
             }
         }
@@ -185,6 +186,38 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn a_figure_moves_past_a_tenth_of_its_last_value() {
+        for (old, new, want) in [
+            (0, 0, false),
+            (0, 1, true),
+            (1, 1, false),
+            (100, 110, false),
+            (100, 90, false),
+            (100, 111, true),
+            (100, 89, true),
+        ] {
+            assert_eq!(super::moved(old, new), want, "{old} -> {new}");
+        }
+    }
+
+    #[test]
+    fn the_largest_process_is_the_one_with_most_memory() {
+        let proc = |pid: i32, rss_bytes: u64| ProcessInfo {
+            pid,
+            ppid: 2,
+            pgid: 2,
+            rss_bytes,
+            cpu: Duration::ZERO,
+            elapsed: Duration::ZERO,
+            zombie: false,
+        };
+        let procs = [proc(10, 5), proc(11, 9), proc(12, 7)];
+        let all: Vec<_> = procs.iter().collect();
+        assert_eq!(super::largest(&all).map(|p| p.pid), Some(11));
+        assert!(super::largest(&[]).is_none());
+    }
+
+    #[test]
     fn the_sampler_ends_a_child_over_the_limit_for_two_samples_and_leaves_the_rest() {
         if crate::limit::scoped() {
             writeln!(io::stderr(), "skipped: this host limits terminals by scope").ok();
@@ -223,7 +256,7 @@ mod tests {
             procs.retain(|p| p.rss_bytes > 0);
             procs
         };
-        let mut sub = registry.events.subscribe(EventsParams {
+        let mut sub = registry.log.events.subscribe(EventsParams {
             labels: BTreeMap::new(),
             since: Some(0),
         });

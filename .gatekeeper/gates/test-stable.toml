@@ -4,4 +4,4 @@ when = "nightly"
 budget_secs = 420
 setup = ["rust"]
 paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
-run = "RUSTUP_TOOLCHAIN=stable cargo test --workspace --locked"
+run = "PROPTEST_RNG_SEED=0 RUSTUP_TOOLCHAIN=stable cargo test --workspace --locked"

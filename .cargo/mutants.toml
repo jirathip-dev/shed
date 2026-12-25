@@ -1,0 +1,4 @@
+all_features = true
+exclude_globs = ["crates/**/*laws.rs"]
+exclude_re = ["\\blaws::"]
+test_tool = "nextest"

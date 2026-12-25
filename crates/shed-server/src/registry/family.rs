@@ -1,4 +1,4 @@
-use super::Registry;
+use super::{Change, Registry};
 use shed_core::Report;
 use shed_proto::TerminalInfo;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ impl Registry {
     pub(super) fn deliver(&mut self, notes: Vec<(String, String)>) {
         for (parent, note) in notes {
             if let Some(entry) = self.entries.get_mut(&parent) {
-                entry.notes.push(note);
+                self.log.append(entry, Change::Note(note));
             }
         }
         for entry in self.entries.values_mut() {
@@ -24,7 +24,8 @@ impl Registry {
             if entry.notes.is_empty() || !entry.live() || working(&entry.info) {
                 continue;
             }
-            let notes = std::mem::take(&mut entry.notes);
+            let (term, notes) = (Arc::clone(term), entry.notes.clone());
+            self.log.append(entry, Change::Told);
             let text = if entry.info.acp.is_some() {
                 let state = "working".to_owned();
                 term.set_report(Report {
@@ -35,8 +36,7 @@ impl Registry {
             } else {
                 notes.into_iter().map(|n| n + "\r").collect()
             };
-            let term = Arc::clone(term);
-            std::thread::spawn(move || term.write(text.as_bytes()).ok());
+            shed_core::host::spawn(move || term.write(text.as_bytes()).ok());
         }
     }
 

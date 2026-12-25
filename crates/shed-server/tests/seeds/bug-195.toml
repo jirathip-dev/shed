@@ -1,0 +1,10 @@
+bug = 195
+kind = "owned"
+owner = "crates/shed/tests/it/cli/state.rs"
+[[case]]
+timeout = "0.5"
+says = "shed: no answer from the server within 500ms ($SHED_STATE_TIMEOUT)\n"
+
+[[case]]
+timeout = "0.05"
+says = "shed: no answer from the server within 50ms ($SHED_STATE_TIMEOUT)\n"

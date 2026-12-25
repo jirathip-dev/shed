@@ -1,7 +1,7 @@
 use std::os::unix::net::UnixStream;
 
 use anyhow::{Context as _, bail};
-use shed_server::runner::ExitCode;
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On, connect};
 
@@ -24,6 +24,6 @@ pub fn run(cx: &Cx<'_>, Args { autostart }: Args) -> anyhow::Result<ExitCode> {
         }
         connect(paths, cx.dir, Some(true), None)?;
     }
-    shed_server::relay::relay(&paths.socket).context("shed connect")?;
+    shed_host::relay::relay(&paths.socket).context("shed connect")?;
     Ok(ExitCode::SUCCESS)
 }

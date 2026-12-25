@@ -19,6 +19,7 @@ use crate::proto::{
 const LOGIN: Duration = Duration::from_mins(10);
 const LINK: Duration = Duration::from_secs(30);
 const CALLBACK: Duration = Duration::from_secs(15);
+const LAST_WORDS: Duration = Duration::from_secs(10);
 
 pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcError> {
     let (store, provider) = open(cx, &p.provider).await?;
@@ -210,6 +211,9 @@ async fn checked(
     if !matches!(ended, Ok(Wake::Exited)) {
         crate::serve::kill(&registry, &terminal).await.ok();
     }
+    if prefix.is_some() {
+        term.read_out(LAST_WORDS).await;
+    }
     let token = prefix.and_then(|p| Token::on_screen(&term.screen(), &p));
     if let Some(token) = token {
         store.save_token(&provider, &name, &token).ok();
@@ -220,5 +224,54 @@ async fn checked(
             .is_some_and(|f| f.state == shed_proto::flow::account::State::SignedIn)
     }) {
         store.signed_in(&provider, &name, clock::unix_now()).ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::Mutex;
+
+    use shed_core::host;
+    use shed_core::{Size, Terminal};
+
+    use super::*;
+    use crate::registry::Registry;
+
+    const RECORD: &str = "id = \"key\"\nagent = \"key\"\nconfig_dir_var = \"KEY_HOME\"\n";
+
+    #[tokio::test]
+    async fn a_login_that_ends_before_its_last_output_is_read_has_its_token_saved() {
+        let state = crate::temp_dir("login-token").join("state.json");
+        let reg = Registry::load(&state, Path::new("shed.sock"), Vec::new()).unwrap();
+        fs::create_dir_all(&reg.providers).unwrap();
+        fs::write(reg.providers.join("key.toml"), RECORD).unwrap();
+        let mut records = super::super::records_in(&reg.providers).into_iter();
+        let provider = records.find(|p| p.id == "key").unwrap();
+        let store = Store::beside(&state);
+        let add = shed_proto::AccountAdd {
+            provider: "key".into(),
+            name: "work".into(),
+            ..shed_proto::AccountAdd::default()
+        };
+        store.add(&provider, &add).unwrap();
+        let (host, say) = crate::late::ends_before_its_words("login", "sk-test-last-words");
+        let term = host::within(Some(host), || {
+            let (env, size): ([(&str, &str); 0], _) = ([], Size { rows: 24, cols: 80 });
+            Terminal::spawn(&["login"], Path::new("/"), env, size).unwrap()
+        });
+        let term = Arc::new(term);
+        let patience = Some(clock::now() + clock::PATIENCE);
+        let ended = term.wait_until(|_| false, patience).await;
+        assert!(matches!(ended, Ok(Wake::Exited)), "{ended:?}");
+        let (reg, on) = (Arc::new(Mutex::new(reg)), (store, provider, "work".into()));
+        let login = checked(reg, "login".into(), term, on, Some("sk-test-".into()));
+        let mut login = std::pin::pin!(login);
+        let early = clock::timeout(Duration::ZERO, &mut login).await;
+        assert!(early.is_err(), "it waits for the last words");
+        say.send(()).unwrap();
+        login.await;
+        let token = fs::read_to_string(state.with_file_name("accounts/key/work.token"));
+        assert_eq!(token.unwrap(), "sk-test-last-words");
     }
 }

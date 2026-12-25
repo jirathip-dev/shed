@@ -50,7 +50,8 @@ fn markdown() -> String {
          stays, or `oldest served` is raised past that protocol so the handshake refuses those clients instead\n\
          of answering in a shape they can't decode (`scripts/protocol.py` fails the change). A client before\n\
          protocol 12 still gets `state`, read off `flow`: a terminal's `running` or `exited`, an account's\n\
-         `signed-out`, `ready` or `limited`, a proxy key's `live` or `ended`.\n\
+         `signed-out`, `ready` or `limited`, a proxy key's `live` or `ended`. One before protocol 13 gets\n\
+         `used` and `size` as 0 in a `usage` whose agent has not reported them.\n\
          Another product, or ranges that don't overlap, are refused with `SHED_VERSION: client <sha> protocol\n\
          <a>-<b> / server <sha> protocol <c>-<d>; update <side>` (a peer that sends no `product` shows as\n\
          `unnamed`, no `protocol` as 0, no `oldest` as its `protocol`).\n\n\
@@ -140,7 +141,7 @@ fn record_keys() -> String {
     let doc = openrpc();
     let mut md = String::from(
         "# Record keys\n\n\
-         <!-- Generated from crates/shed-proto/record/ by `just generate`; do not edit. -->\n\n\
+         <!-- Generated from crates/shed-proto-agents/record/ by `just generate`; do not edit. -->\n\n\
          Every key of a [provider record](provider-records.md), in name order; a table key is written `[key]`. Every key is\n\
          optional. The accounts' design is [docs/architecture/accounts/](../architecture/accounts/README.md).\n\n\
          | key | what it says |\n|---|---|\n",

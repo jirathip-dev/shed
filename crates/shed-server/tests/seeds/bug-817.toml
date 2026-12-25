@@ -1,0 +1,17 @@
+bug = 817
+kind = "quota_merge"
+old_read_at = 1000
+new_read_at = 2000
+old_windows = [
+  { id = "10d", used_pct = 5, resets_at = 9000 },
+  { id = "30d", used_pct = 10, resets_at = 2001 },
+  { id = "7d-sonnet", used_pct = 15, resets_at = 9000 },
+  { id = "7d", used_pct = 60, resets_at = 2000 },
+  { id = "5h", used_pct = 50, resets_at = 2000 },
+]
+new_windows = [
+  { id = "7d-opus", used_pct = 25, resets_at = 9000 },
+  { id = "5h", used_pct = 20 },
+]
+expected_ids = ["5h", "7d-opus", "7d-sonnet", "30d", "10d"]
+expected_5h_reset_none = true

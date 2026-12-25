@@ -8,13 +8,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rustix::process::{Resource, Rlimit, Signal, getrlimit, setrlimit};
+use serde_json::Value;
 use shed_core::proctree::ProcessTable as _;
 use shed_core::{Terminal, Wake};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::call::blocking;
 use crate::dispatch::connection;
-use crate::proto::{DoctorCheck, ErrorCode, LONG_VERSION, RpcError, TerminalInfo};
+use crate::proto::{DoctorCheck, ErrorCode, LONG_VERSION, Provider, RpcError, TerminalInfo};
 use crate::registry::{self, Registry};
 use crate::{Error, Paths, Shared, handover, links, lock, proctree, runner, stats};
 
@@ -44,14 +45,14 @@ pub(crate) async fn kill(registry: &Shared, name: &str) -> Result<TerminalInfo, 
         let status = status.map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
         lock(registry).ended(name, &term, status);
     }
-    let mut reg = lock(registry);
-    let info = reg.get(name)?;
-    Ok(reg.saved(info))
+    let info = lock(registry).saved_of(name)?;
+    let closed = crate::cloud::end(registry, &info).await;
+    lock(registry).left_behind(name, closed)
 }
 
 async fn sample(registry: Shared, every: Duration) {
     loop {
-        tokio::time::sleep(every).await;
+        shed_core::clock::rest(every).await;
         for name in lock(&registry).stale_spares() {
             let registry = Arc::clone(&registry);
             tokio::spawn(async move {
@@ -94,12 +95,23 @@ async fn record_stats(registry: &Mutex<Registry>, config: &Path) -> Duration {
 /// The checks `shed doctor` prints, for the `doctor` method: the CLI's own code.
 pub type Doctor = fn(&Paths) -> Result<Vec<DoctorCheck>, String>;
 
+/// The code `shed serve` hands the server, so the server builds without the CLI and the agent bridge.
+#[derive(Debug, Clone, Copy)]
+pub struct Hooks {
+    /// The checks `shed doctor` prints.
+    pub doctor: Doctor,
+    /// Closes a gone terminal's ACP session.
+    pub close: fn(&TerminalInfo) -> Result<(), Error>,
+    /// The MCP servers in the form an agent's record reads.
+    pub config: fn(&Provider, &[Value]) -> String,
+}
+
 pub fn serve(
     paths: &Paths,
     sample_every: Duration,
     inherit: bool,
     again: handover::Restart,
-    doctor: Doctor,
+    hooks: Hooks,
     status: Option<u16>,
 ) -> Result<(), Error> {
     let served = (|| {
@@ -107,33 +119,14 @@ pub fn serve(
         if inherited.is_none() && UnixStream::connect(&paths.socket).is_ok() {
             return Err(Error::AlreadyRunning(paths.socket.clone()));
         }
-        if let Some(dir) = paths.state.parent() {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(dir)?;
-        }
-        let held = fs::File::create(paths.state.with_extension("lock"))?;
-        match held.try_lock() {
-            Err(fs::TryLockError::WouldBlock) => {
-                return Err(Error::AlreadyRunning(paths.socket.clone()));
-            }
-            locked => locked.map_err(io::Error::from)?,
-        }
+        let _held = handover::hold(paths, inherited.is_some())?;
         raise_open_files();
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(workers)
             .enable_all()
             .build()?;
-        let served = runtime.block_on(listen(
-            paths,
-            sample_every,
-            inherited,
-            again,
-            doctor,
-            status,
-        ));
+        let served = runtime.block_on(listen(paths, sample_every, inherited, again, hooks, status));
         runtime.shutdown_background();
         served
     })();
@@ -171,35 +164,40 @@ async fn listen(
     sample_every: Duration,
     inherited: Option<handover::Inherited>,
     again: handover::Restart,
-    doctor: Doctor,
+    hooks: Hooks,
     status: Option<u16>,
 ) -> Result<(), Error> {
     let stop = stop_signals()?;
     if let Some(port) = status {
         crate::ops::heartbeat(port);
     }
-    let (listener, masters, early) = match inherited {
-        Some(i) => (Some(i.listener), i.masters, i.early),
-        None => (None, Vec::new(), Vec::new()),
-    };
-    let (registry, mut handovers) = load(paths, masters, again, doctor)?;
+    let (listener, masters, early) = inherited.map_or((None, Vec::new(), Vec::new()), |i| {
+        (Some(i.listener), i.masters, i.early)
+    });
+    let (registry, mut handovers) = load(paths, masters, again, hooks)?;
     let links = start(&registry, paths, sample_every).await?;
     let listener = open(paths, listener, early, &registry, &links)?;
+    writeln!(
+        io::stdout(),
+        "shed ready {LONG_VERSION} {}",
+        paths.socket.display()
+    )
+    .ok();
     serving(&listener, &registry, &links, stop, &mut handovers).await;
     links.close_all();
     drain(&registry).await;
     Ok(())
 }
 
-fn load(
+pub(crate) fn load(
     paths: &Paths,
     masters: Vec<OwnedFd>,
     again: handover::Restart,
-    doctor: Doctor,
+    hooks: Hooks,
 ) -> io::Result<(Shared, UnboundedReceiver<()>)> {
     let mut loaded = Registry::load(&paths.state, &paths.socket, masters)?;
-    loaded.providers = paths.providers();
-    loaded.doctor = Some((doctor, paths.clone()));
+    (loaded.config, loaded.providers) = (paths.config.clone(), paths.providers());
+    loaded.hooks = Some((hooks, paths.clone()));
     let (asked, handovers) = tokio::sync::mpsc::unbounded_channel();
     loaded.control = Some(Arc::new(handover::Control { again, asked }));
     let registry = Arc::new(Mutex::new(loaded));
@@ -209,7 +207,7 @@ fn load(
     Ok((registry, handovers))
 }
 
-async fn start(
+pub(crate) async fn start(
     registry: &Shared,
     paths: &Paths,
     sample_every: Duration,
@@ -221,7 +219,7 @@ async fn start(
     tokio::spawn(async move {
         let mut wait = first;
         loop {
-            tokio::time::sleep(wait).await;
+            shed_core::clock::rest(wait).await;
             wait = record_stats(&recorder, &config).await;
         }
     });
@@ -235,20 +233,21 @@ async fn start(
     let changes = Arc::clone(&links.changes);
     crate::accounts::noted(registry, &changes).await;
     tokio::spawn(crate::accounts::beat(Arc::clone(registry), changes));
-    tokio::spawn(crate::models::daily(
+    tokio::spawn(crate::probe::daily(
         Arc::clone(registry),
         paths.config.clone(),
     ));
     crate::flows::machine::start(&links, registry, &paths.state);
     tokio::spawn(crate::flows::run(Arc::clone(registry), Arc::clone(&links)));
     crate::proxy::start(registry, watched, bind(&crate::proxy::socket(control))?);
+    crate::cloud::spawn_sweeper(registry);
     if let Err(e) = crate::inside::listen(registry, &links, &paths.state) {
         writeln!(io::stderr(), "shed serve: no inside socket: {e}").ok();
     }
     Ok(links)
 }
 
-fn open(
+pub(crate) fn open(
     paths: &Paths,
     inherited: Option<std::os::unix::net::UnixListener>,
     early: Vec<UnixStream>,
@@ -261,17 +260,11 @@ fn open(
     };
     let early = early.into_iter().map(tokio::net::UnixStream::from_std);
     let early = early.collect::<io::Result<Vec<_>>>()?;
-    writeln!(
-        io::stdout(),
-        "shed ready {LONG_VERSION} {}",
-        paths.socket.display()
-    )
-    .ok();
-    for early in early {
+    for s in early {
         tokio::spawn(connection(
             Arc::clone(registry),
             Arc::clone(links),
-            early,
+            s,
             false,
         ));
     }
@@ -301,7 +294,7 @@ async fn serving(
     }
 }
 
-async fn drain(registry: &Shared) {
+pub(crate) async fn drain(registry: &Shared) {
     let saved = lock(registry).close();
     saved.await;
     let rest = lock(registry).release_lanes();
@@ -339,7 +332,7 @@ pub(crate) async fn accept(
             }
             Err(e) => {
                 writeln!(io::stderr(), "shed serve: accept: {e}").ok();
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                shed_core::clock::rest(Duration::from_secs(1)).await;
             }
         }
     }

@@ -153,4 +153,41 @@ mod tests {
             .expect("mtime");
         assert_eq!(written, again);
     }
+
+    #[test]
+    fn bug_806_age_retains_cutoff_day_drops_older_and_invalid_and_surfaces_write_error() {
+        let dir = temp("bug-806-age");
+        let store = Store::beside(&dir.path().join("state.json"));
+        let p = provider();
+        store.add(&p, &add("a", None)).expect("added");
+        let tok = Tokens {
+            input: 10,
+            output: 2,
+            ..Tokens::default()
+        };
+        for day in ["2026-12-01", "2026-12-02", "not-a-day"] {
+            store
+                .spent(&p, "a", ("x-acp", day), tok, None)
+                .expect("spent");
+        }
+        store.age("", 29).expect("invalid today is a no-op");
+        let all = UsageParams {
+            from: "2000-01-01".into(),
+            to: "2099-12-31".into(),
+            account: None,
+            agent: None,
+        };
+        assert_eq!(store.days(&all).len(), 2);
+        store.age("2026-12-31", 29).expect("aged");
+        let left: Vec<String> = store.days(&all).into_iter().map(|r| r.day).collect();
+        assert_eq!(left, ["2026-12-02"]);
+        let raw = fs::read_to_string(dir.path().join("accounts/accounts.json")).expect("read");
+        assert!(!raw.contains("not-a-day"));
+
+        fs::create_dir_all(dir.path().join("accounts/accounts.new")).expect("blocker dir");
+        let err = store
+            .age("2027-01-31", 1)
+            .expect_err("write failure must surface");
+        assert!(err.message.contains("accounts.json"), "{err}");
+    }
 }

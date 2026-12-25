@@ -3,8 +3,8 @@ use std::io::Read as _;
 
 use clap::Subcommand;
 use shed_client::Calls as _;
-use shed_server::proto::SavedSecret;
-use shed_server::runner::ExitCode;
+use shed_host::proto::SavedSecret;
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 use crate::out;
@@ -46,7 +46,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     match args.action {
         Action::Set { name, scope } => {
             let mut value = String::new();
-            std::io::stdin().read_to_string(&mut value)?;
+            out::stdin().read_to_string(&mut value)?;
             if value.ends_with('\n') {
                 value.pop();
             }

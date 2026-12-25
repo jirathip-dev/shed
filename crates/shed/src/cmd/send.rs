@@ -1,7 +1,7 @@
 use serde_json::json;
 use shed_client::Calls as _;
-use shed_server::proto::SendParams;
-use shed_server::runner::ExitCode;
+use shed_host::proto::SendParams;
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 

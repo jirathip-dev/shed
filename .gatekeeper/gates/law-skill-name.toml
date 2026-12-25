@@ -1,0 +1,9 @@
+about = "Kani proof: SkillName::parse accepts only non-empty lowercase ASCII [a-z0-9._-] starting with an alphanumeric character, rejects path separators and leading hyphens, and roundtrips"
+fix = "fix SkillName::parse in crates/shed-skills/src/name.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-skills --lib --exact --harness name::laws::skill_name_is_path_and_flag_safe_and_roundtrips"
+setup = ["rust"]
+paths = ["crates/shed-skills/src/name.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-skills/src/name.rs"]

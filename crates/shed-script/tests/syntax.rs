@@ -1,5 +1,3 @@
-#![cfg(test)]
-
 use shed_script::ast::{Expr, Item, Stmt};
 use shed_script::parse;
 

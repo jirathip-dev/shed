@@ -11,10 +11,10 @@ use common::{Server, temp_dir};
 use serde_json::Value;
 use shed_client::Conn;
 use shed_core::proctree::{self, ProcessTable as _};
-use shed_server::Paths;
-use shed_server::lane::sessions;
-use shed_server::proto::{EventsParams, Method};
-use shed_server::proto::{Input, frame};
+use shed_host::Paths;
+use shed_host::lane::sessions;
+use shed_host::proto::{EventsParams, Method};
+use shed_host::proto::{Input, frame};
 
 const UPDATES: usize = 1_000;
 
@@ -82,7 +82,7 @@ fn best_turn<E>(
         .map(|_| {
             let mut events = events(&dir);
             let text = frame(&Input::Prompt(format!("flood {updates}")));
-            let sent = shed_server::clock::now();
+            let sent = shed_host::clock::now();
             let params = serde_json::json!({ "name": name, "text": text });
             let _: Value = client.call(Method::Send, &params).expect("send");
             let (texts, first) = count(&mut events, sent);
@@ -124,7 +124,7 @@ fn shed_only() {
             if line.contains(r#""event":"text""#) {
                 texts += 1;
                 first = if texts == 1 {
-                    shed_server::clock::now()
+                    shed_host::clock::now()
                 } else {
                     first
                 };
@@ -151,7 +151,7 @@ fn replay() {
     std::fs::write(&transcript, format!("{chunk}\n").repeat(UPDATES)).expect("the transcript");
     let _server = Server::start(&dir);
     let mut events = events(&dir, "r");
-    let began = shed_server::clock::now();
+    let began = shed_host::clock::now();
     let history = history.to_str().expect("utf-8");
     start(&dir, "r", &["--resume", "sess-1"], &["--history", history]);
     assert_eq!(texts_until(&mut events, "session"), UPDATES);
@@ -183,7 +183,7 @@ fn rss(dir: &Path, name: &str) -> (u64, usize) {
 
 fn wake(dir: &Path, name: &str, prompt: &str) -> u128 {
     let mut events = events(dir, name).filter(|e| e["replay"] != true);
-    let began = shed_server::clock::now();
+    let began = shed_host::clock::now();
     out(dir, &["send", name, prompt]);
     let first =
         events.find(|e| ["text", "tool_call", "plan"].contains(&e["event"].as_str().unwrap_or("")));
@@ -227,7 +227,7 @@ fn hibernate() {
             out(&dir, &["send", name, "hi"]);
             out(&dir, &["wait", name, "--until", "done", "--timeout", "10"]);
         }
-        shed_server::clock::sleep(std::time::Duration::from_secs(2));
+        shed_host::clock::sleep(std::time::Duration::from_secs(2));
         if after != "0" {
             for name in &names {
                 out(

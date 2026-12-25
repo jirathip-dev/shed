@@ -6,49 +6,26 @@
 //! from these types (`SHED_BLESS=1 cargo test -p shed-proto --features schema`); CI fails when it drifts.
 #![forbid(unsafe_code)]
 
-pub mod accounts;
-pub use accounts::*;
-pub mod acp;
-pub use acp::*;
-pub mod agents;
-pub use agents::*;
-pub mod change;
-pub use change::*;
-pub mod code;
-pub use code::*;
+pub use shed_proto_accounts as accounts;
+pub use shed_proto_accounts::*;
+pub use shed_proto_acp as acp;
+pub use shed_proto_acp::*;
+pub use shed_proto_agents as agents;
+pub use shed_proto_agents::*;
+pub use shed_proto_events::*;
+pub use shed_proto_flow::flow::{self, Report, ReportParams};
+pub use shed_proto_flow::*;
+pub use shed_proto_machine as machine;
+pub use shed_proto_machine::*;
+pub use shed_proto_terminal as terminal;
+pub use shed_proto_terminal::*;
+
 pub mod envelope;
 pub use envelope::*;
-pub mod events;
-pub use events::*;
-pub mod flow;
-pub use flow::{Report, ReportParams};
-pub mod handover;
-pub use handover::*;
-pub mod input;
-pub use input::*;
-pub mod install;
-pub use install::*;
-pub mod machine;
-pub use machine::*;
+mod machines;
+pub use machines::*;
 pub mod method;
 pub use method::*;
-pub mod sandbox;
-pub use sandbox::*;
-pub mod screen;
-pub use screen::*;
-pub mod script;
-pub use script::*;
-pub mod secret;
-pub use secret::*;
-pub mod slot;
-pub use slot::*;
-pub mod terminal;
-pub use terminal::*;
-pub mod tools;
-pub use tools::{
-    AgentConfig, CheckParams, CheckReply, Cli, Loaded, Missing, ProxyParams, Ref, Refs, Server,
-    Tools, Version, Via, Why,
-};
 
 /// The shed version: the workspace's in shed's own build, this crate's in a packaged one.
 pub const VERSION: &str = env!("SHED_VERSION");
@@ -60,7 +37,7 @@ pub const BUILD: &str = env!("SHED_BUILD");
 pub const LONG_VERSION: &str = concat!(env!("SHED_VERSION"), " (", env!("SHED_BUILD"), ")");
 
 /// The wire protocol version; raise it only to drop or retype a method, field or type (`just protocol`). From 3 a server refuses a request field the method does not document.
-pub const PROTOCOL: u32 = 12;
+pub const PROTOCOL: u32 = 13;
 
 /// The oldest protocol this build still speaks: a server answers a client on it in its shapes, a client accepts a server on it.
 pub const OLDEST_PROTOCOL: u32 = 1;

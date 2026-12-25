@@ -88,3 +88,37 @@ impl JsonSchema for Version {
         String::json_schema(generator)
     }
 }
+
+#[cfg(kani)]
+mod laws {
+    use super::Version;
+    use std::cmp::Ordering;
+
+    fn any_version() -> Version {
+        Version(vec![kani::any(), kani::any()])
+    }
+
+    #[kani::proof]
+    #[kani::unwind(18)]
+    fn version_is_a_strict_total_order_ignoring_trailing_zeros() {
+        let (a, b, c) = (any_version(), any_version(), any_version());
+        let ab = a.cmp(&b);
+        let ba = b.cmp(&a);
+        let bc = b.cmp(&c);
+        let ac = a.cmp(&c);
+        assert_eq!(a.cmp(&a), Ordering::Equal);
+        assert_eq!(ab, ba.reverse());
+        assert_eq!(a == b, ab == Ordering::Equal);
+        assert_eq!(a.partial_cmp(&b), Some(ab));
+        if ab != Ordering::Greater && bc != Ordering::Greater {
+            assert_ne!(ac, Ordering::Greater);
+        }
+        if ab == Ordering::Less && bc != Ordering::Greater {
+            assert_eq!(ac, Ordering::Less);
+        }
+        let padded = Version(vec![a.0[0], a.0[1], 0]);
+        assert_eq!(a, padded);
+        assert_eq!(a.cmp(&padded), Ordering::Equal);
+        assert_eq!(a.cmp(&b), padded.cmp(&b));
+    }
+}

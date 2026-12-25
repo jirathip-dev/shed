@@ -26,55 +26,56 @@ shared = [
     "crates/shed-core/Cargo.toml",
     "crates/shed-core/src/lib.rs",
     "crates/shed-core/src/runner.rs",
-    "crates/shed-core/tests/terminal.rs",
+    "crates/shed-core/tests/it/terminal.rs",
     "crates/shed-proto/tests/protocol_doc/acp.rs",
     "crates/shed-proto/tests/protocol_doc/terminal.rs",
+    "crates/shed-host/src/lib.rs",
     "crates/shed-server/Cargo.toml",
     "crates/shed-server/src/links.rs",
-    "crates/shed-server/src/providers.rs",
-    "crates/shed-server/src/providers/claude.rs",
+    "crates/shed-host/src/providers.rs",
+    "crates/shed-lane/src/providers/claude.rs",
     "crates/shed/tests/acp_bench.rs",
-    "crates/shed/tests/*/main.rs",
+    "crates/shed/tests/it/*/mod.rs",
     "crates/shed/tests/fake_acp.py",
     "crates/shed-core/src/terminal/mod.rs",
     "crates/shed-proto/src/lib.rs",
     "crates/shed-server/src/lib.rs",
     "crates/shed-server/src/registry/mod.rs",
-    "crates/shed-server/src/config/mod.rs",
+    "crates/shed-host/src/config/mod.rs",
     "crates/shed/src/main.rs",
     "crates/shed/src/service.rs",
     ".github/workflows/ci.yml",
     "crates/shed-server/src/dispatch.rs",
-    "crates/shed-server/src/drivers/launch.rs",
-    "crates/shed-server/src/machines.rs",
+    "crates/shed-host/src/lane/launch.rs",
+    "crates/shed-host/src/machines.rs",
     "crates/shed-catalog/tests/records/main.rs",
-    "crates/shed-server/src/drivers/stream.rs",
-    "crates/shed-proto/src/script.rs",
+    "crates/shed-lane/src/drivers/stream.rs",
+    "crates/shed-proto-machine/src/script.rs",
     "crates/shed-proto/tests/protocol_doc/accounts.rs",
     "crates/shed-proto/tests/protocol_doc/machine.rs",
     "crates/shed-proto/tests/protocol_doc/main.rs",
     "crates/shed-accounts/src/choice.rs",
     "crates/shed-accounts/src/store/reading.rs",
-    "crates/shed-proto/src/events.rs",
-    "crates/shed-proto/src/accounts/account.rs",
-    "crates/shed-proto/src/terminal/info.rs",
-    "crates/shed-proto/src/terminal/run.rs",
+    "crates/shed-proto-events/src/events.rs",
+    "crates/shed-proto-accounts/src/account.rs",
+    "crates/shed-proto-terminal/src/info.rs",
+    "crates/shed-proto-terminal/src/run.rs",
     "crates/shed/src/cmd/account.rs",
-    "crates/shed-server/src/lane/mod.rs",
+    "crates/shed-lane/src/lib.rs",
     "crates/shed-server/src/registry/acp.rs",
     "crates/shed-server/src/registry/run/mod.rs",
     ".gatekeeper/config.toml",
-    "crates/shed-proto/src/machine/link.rs",
-    "crates/shed-proto/src/machine/stats.rs",
-    "crates/shed-server/src/events.rs",
+    "crates/shed-proto-machine/src/link.rs",
+    "crates/shed-proto-machine/src/stats.rs",
+    "crates/shed-host/src/events.rs",
     "crates/shed-server/src/registry/io.rs",
     "crates/shed-server/src/registry/load.rs",
     "crates/shed-server/src/serve.rs",
-    "crates/shed/tests/machines/faults.rs",
+    "crates/shed/tests/it/machines/faults.rs",
     "crates/shed-client/src/lib.rs",
     "README.md",
-    "crates/shed-proto/src/acp/mod.rs",
-    "crates/shed-proto/src/acp/session.rs",
+    "crates/shed-proto-acp/src/lib.rs",
+    "crates/shed-proto-acp/src/session.rs",
 ]
 
 [[layer]]
@@ -85,9 +86,24 @@ may_use = []
 
 [[layer]]
 name = "proto"
-paths = ["crates/shed-proto/src/**"]
-mods = ["shed_proto"]
-may_use = ["tools"]
+paths = ["crates/shed-proto*/src/**"]
+mods = [
+    "shed_proto",
+    "shed_proto_accounts",
+    "shed_proto_acp",
+    "shed_proto_agents",
+    "shed_proto_events",
+    "shed_proto_flow",
+    "shed_proto_machine",
+    "shed_proto_terminal",
+]
+may_use = ["record", "tools"]
+
+[[layer]]
+name = "record"
+paths = ["crates/shed-record*/src/**"]
+mods = ["shed_record", "shed_record_derive"]
+may_use = []
 
 [[layer]]
 name = "tools"
@@ -126,10 +142,28 @@ mods = ["shed_script"]
 may_use = ["proto", "pattern"]
 
 [[layer]]
+name = "cloud"
+paths = ["crates/shed-cloud/src/**"]
+mods = ["shed_cloud"]
+may_use = ["core", "proto"]
+
+[[layer]]
+name = "host"
+paths = ["crates/shed-host/src/**"]
+mods = ["shed_host"]
+may_use = ["core", "proto", "client", "catalog", "search", "accounts", "secrets", "cloud"]
+
+[[layer]]
+name = "lane"
+paths = ["crates/shed-lane/src/**"]
+mods = ["shed_lane"]
+may_use = ["core", "proto", "client", "accounts", "host", "cloud"]
+
+[[layer]]
 name = "server"
 paths = ["crates/shed-server/src/**"]
 mods = ["shed_server"]
-may_use = ["core", "proto", "client", "catalog", "pattern", "search", "script", "accounts", "secrets"]
+may_use = ["core", "proto", "client", "pattern", "search", "script", "accounts", "secrets", "host", "cloud"]
 
 [[layer]]
 name = "accounts"
@@ -152,7 +186,7 @@ may_use = []
 [[layer]]
 name = "cli"
 paths = ["crates/shed/src/**"]
-may_use = ["server", "client", "skills"]
+may_use = ["host", "lane", "server", "client", "skills"]
 
 [[ban]]
 pattern = "fs::"
@@ -202,8 +236,8 @@ reason = "sleep through shed_core::clock; tests wait on events through clock::po
 [[ban]]
 pattern = "env::var"
 paths = ["crates/*/src/**"]
-except = ["crates/shed-server/src/config/mod.rs"]
-reason = "read the environment through shed_server::config"
+except = ["crates/shed-host/src/config/mod.rs"]
+reason = "read the environment through shed_host::config"
 
 [[ban]]
 pattern = "SystemTime::now"
@@ -285,20 +319,20 @@ except = [
     "crates/shed-accounts/src/proxy.rs",
     "crates/shed-secrets/src/keychain.rs",
     "crates/shed-secrets/src/files.rs",
-    "crates/shed-server/src/tools/keys.rs",
+    "crates/shed-host/src/tools/keys.rs",
 ]
 reason = "a token leaves its type only into a main-host run's environment or the proxy's upstream header, a secret into its store, or an MCP key to its `shed mcp proxy` (#716)"
 
 [[ban]]
 pattern = "TcpListener"
 paths = ["crates/*/src/**"]
-except = ["crates/shed-accounts/src/relay.rs", "crates/shed-server/src/ops.rs"]
+except = ["crates/shed-accounts/src/relay.rs", "crates/shed-host/src/ops.rs"]
 reason = "shed listens on Unix sockets; the TCP listeners are the relay and the `/status` heartbeat, both on loopback"
 
 [[ban]]
 pattern = "SHED_ACP_"
 paths = ["crates/*/src/**"]
-except = ["crates/shed-server/src/config/**"]
+except = ["crates/shed-host/src/config/**"]
 reason = "a run option is a field of RunParams, which the lane is handed whole (lane/order.rs); a host setting is read in config"
 
 [[ban]]
@@ -316,7 +350,7 @@ reason = "#238: jobs are written, loaded and restarted only by farrier-service"
 [[ban]]
 pattern = "claude"
 paths = ["crates/*/src/**"]
-except = ["crates/*/src/providers/**", "crates/shed-server/src/providers.rs"]
+except = ["crates/*/src/providers/**", "crates/shed-host/src/providers.rs"]
 reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>/"
 comments = true
 ignore_case = true
@@ -324,7 +358,7 @@ ignore_case = true
 [[ban]]
 pattern = "anthropic"
 paths = ["crates/*/src/**"]
-except = ["crates/*/src/providers/**", "crates/shed-server/src/providers.rs"]
+except = ["crates/*/src/providers/**", "crates/shed-host/src/providers.rs"]
 reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>/"
 comments = true
 ignore_case = true
@@ -332,7 +366,7 @@ ignore_case = true
 [[ban]]
 pattern = "codex"
 paths = ["crates/*/src/**"]
-except = ["crates/*/src/providers/**", "crates/shed-server/src/providers.rs"]
+except = ["crates/*/src/providers/**", "crates/shed-host/src/providers.rs"]
 reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>/"
 comments = true
 ignore_case = true
@@ -340,7 +374,7 @@ ignore_case = true
 [[ban]]
 pattern = "openai"
 paths = ["crates/*/src/**"]
-except = ["crates/*/src/providers/**", "crates/shed-server/src/providers.rs"]
+except = ["crates/*/src/providers/**", "crates/shed-host/src/providers.rs"]
 reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>/"
 comments = true
 ignore_case = true
@@ -348,7 +382,7 @@ ignore_case = true
 [[ban]]
 pattern = "gemini"
 paths = ["crates/*/src/**"]
-except = ["crates/*/src/providers/**", "crates/shed-server/src/providers.rs"]
+except = ["crates/*/src/providers/**", "crates/shed-host/src/providers.rs"]
 reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>/"
 comments = true
 ignore_case = true
@@ -356,7 +390,7 @@ ignore_case = true
 [[ban]]
 pattern = "hermes"
 paths = ["crates/*/src/**"]
-except = ["crates/*/src/providers/**", "crates/shed-server/src/providers.rs"]
+except = ["crates/*/src/providers/**", "crates/shed-host/src/providers.rs"]
 reason = "#64: core names no agent or provider; agent specifics are data in crates/shed-catalog/providers/<name>/"
 comments = true
 ignore_case = true
@@ -388,7 +422,7 @@ max_fn_lines = 105
 
 [comments]
 policy = "strict"
-except = ["crates/shed-proto/src/**", "crates/shed-tools/src/**"]
+except = ["crates/shed-proto*/src/**", "crates/shed-tools/src/**"]
 
 [[size]]
 paths = ["crates/*/src/**/*.rs"]
@@ -432,11 +466,11 @@ dir = ".gatekeeper/gates"
 glob = "*.toml"
 
 [[collect]]
-dir = "crates/shed-core/tests"
+dir = "crates/shed-core/tests/it"
 glob = "*.rs"
 
 [[collect]]
-dir = "crates/shed-server/src/providers"
+dir = "crates/shed-lane/src/providers"
 glob = "*.rs"
 
 [[size]]
@@ -448,7 +482,7 @@ paths = ["crates/shed-core/src/lib.rs"]
 max_file_lines = 45
 
 [[size]]
-paths = ["crates/shed-server/src/drivers/launch.rs"]
+paths = ["crates/shed-host/src/lane/launch.rs"]
 max_file_lines = 110
 
 [[size]]
@@ -457,14 +491,14 @@ max_file_lines = 55
 
 [[size]]
 paths = ["Cargo.toml"]
-max_file_lines = 71
+max_file_lines = 85
 
 [[size]]
 paths = ["justfile"]
 max_file_lines = 135
 
 [[size]]
-paths = ["crates/shed-core/tests/terminal.rs"]
+paths = ["crates/shed-core/tests/it/terminal.rs"]
 max_file_lines = 170
 
 [[size]]
@@ -472,7 +506,7 @@ paths = ["crates/shed-core/src/runner.rs"]
 max_file_lines = 200
 
 [[size]]
-paths = ["crates/shed-server/src/providers.rs", "crates/shed-proto/tests/protocol_doc/terminal.rs"]
+paths = ["crates/shed-host/src/providers.rs", "crates/shed-proto/tests/protocol_doc/terminal.rs"]
 max_file_lines = 230
 
 [[size]]
@@ -480,27 +514,23 @@ paths = ["crates/shed-server/src/links.rs", "crates/shed-proto/tests/protocol_do
 max_file_lines = 300
 
 [[size]]
-paths = ["crates/shed-server/src/providers/claude.rs", "crates/shed/tests/acp_bench.rs"]
+paths = ["crates/shed-lane/src/providers/claude.rs", "crates/shed/tests/acp_bench.rs"]
 max_file_lines = 340
 
 [[size]]
 paths = [".drover/arch.toml"]
-max_file_lines = 820
+max_file_lines = 860
 
 [[collect]]
-dir = "crates/shed/tests"
-glob = "*/*.rs"
-
-[[collect]]
-dir = "crates/shed/tests/fake_acp"
-glob = "*.py"
+dir = "crates/shed/tests/it"
+glob = "**/*.rs"
 
 [[size]]
 paths = ["crates/shed/tests/fake_acp.py"]
 max_file_lines = 260
 
 [[size]]
-paths = ["crates/shed/tests/*/main.rs"]
+paths = ["crates/shed/tests/it/*/mod.rs"]
 max_file_lines = 300
 
 [[collect]]
@@ -508,15 +538,15 @@ dir = "crates/shed-proto/methods"
 glob = "*.md"
 
 [[collect]]
-dir = "crates/shed-proto/errors"
+dir = "crates/shed-proto-flow/errors"
 glob = "*.md"
 
 [[collect]]
-dir = "crates/shed-proto/record"
+dir = "crates/shed-proto-agents/record"
 glob = "*.md"
 
 [[collect]]
-dir = "crates/shed-proto/src/agents"
+dir = "crates/shed-proto-agents/src"
 glob = "*.rs"
 
 [[size]]
@@ -532,11 +562,11 @@ dir = "crates/shed-server/src/registry"
 glob = "*.rs"
 
 [[collect]]
-dir = "crates/shed-server/src/config"
+dir = "crates/shed-host/src/config"
 glob = "*.rs"
 
 [[size]]
-paths = ["crates/shed-server/src/config/mod.rs"]
+paths = ["crates/shed-host/src/config/mod.rs"]
 max_file_lines = 40
 
 [[size]]
@@ -598,7 +628,7 @@ except = []
 reason = "a doctor row returns its rows; cmd/doctor.rs prints them"
 
 [[collect]]
-dir = "crates/shed-proto/flows"
+dir = "crates/shed-proto-flow/flows"
 glob = "*.md"
 
 [[collect]]
@@ -608,8 +638,8 @@ glob = "*.rs"
 [[ban]]
 pattern = "Tracker"
 paths = ["crates/*/src/**"]
-except = ["crates/shed-proto/src/flow.rs", "crates/shed-server/src/flows.rs"]
-reason = "only the runner steps a flow: give it a fact"
+except = ["crates/shed-proto-flow/src/flow.rs", "crates/shed-proto-flow/src/flow_laws.rs", "crates/shed-server/src/flows.rs"]
+reason = "only the runner steps a flow: give it a fact; flow_laws.rs is the engine's Kani proof"
 
 [[collect]]
 dir = "docs/releases"
@@ -620,7 +650,7 @@ paths = [".github/workflows/ci.yml"]
 max_file_lines = 40
 
 [[size]]
-paths = ["crates/shed-server/src/drivers/launch.rs"]
+paths = ["crates/shed-host/src/lane/launch.rs"]
 max_file_lines = 170
 
 [[size]]
@@ -628,7 +658,7 @@ paths = ["crates/shed-server/src/dispatch.rs"]
 max_file_lines = 480
 
 [[size]]
-paths = ["crates/shed-server/src/machines.rs"]
+paths = ["crates/shed-host/src/machines.rs"]
 max_file_lines = 610
 
 [[collect]]
@@ -640,7 +670,7 @@ paths = ["crates/shed-catalog/tests/records/main.rs"]
 max_file_lines = 60
 
 [[size]]
-paths = ["crates/shed-server/src/drivers/stream.rs"]
+paths = ["crates/shed-lane/src/drivers/stream.rs"]
 max_file_lines = 510
 
 [[collect]]
@@ -656,7 +686,7 @@ paths = ["crates/shed-proto/tests/protocol_doc/machine.rs"]
 max_file_lines = 150
 
 [[size]]
-paths = ["crates/shed-proto/src/script.rs"]
+paths = ["crates/shed-proto-machine/src/script.rs"]
 max_file_lines = 160
 
 [[size]]
@@ -670,12 +700,12 @@ except = []
 reason = "an example shares a fixture through its area's file, never through another example"
 
 [[collect]]
-dir = "crates/shed-proto/src/events"
+dir = "crates/shed-proto-events/src/events"
 glob = "*/*.rs"
 
 [[size]]
-paths = ["crates/shed-proto/src/events.rs"]
-max_file_lines = 110
+paths = ["crates/shed-proto-events/src/events.rs"]
+max_file_lines = 115
 
 [[collect]]
 dir = "crates/shed-catalog/providers"
@@ -702,23 +732,23 @@ paths = ["crates/shed-accounts/src/choice.rs"]
 max_file_lines = 320
 
 [[collect]]
-dir = "crates/shed-proto/src/accounts"
+dir = "crates/shed-proto-accounts/src"
 glob = "*.rs"
 
 [[collect]]
-dir = "crates/shed-proto/src/terminal"
+dir = "crates/shed-proto-terminal/src"
 glob = "*.rs"
 
 [[size]]
-paths = ["crates/shed-proto/src/terminal/run.rs"]
+paths = ["crates/shed-proto-terminal/src/run.rs"]
 max_file_lines = 150
 
 [[size]]
-paths = ["crates/shed-proto/src/terminal/info.rs"]
+paths = ["crates/shed-proto-terminal/src/info.rs"]
 max_file_lines = 200
 
 [[size]]
-paths = ["crates/shed-proto/src/accounts/account.rs"]
+paths = ["crates/shed-proto-accounts/src/account.rs"]
 max_file_lines = 250
 
 [[collect]]
@@ -734,11 +764,15 @@ dir = "crates/shed-server/src/registry/run"
 glob = "*.rs"
 
 [[collect]]
-dir = "crates/shed-server/src/lane"
+dir = "crates/shed-host/src/lane"
 glob = "*.rs"
 
 [[collect]]
-dir = "crates/shed-server/src/drivers/acp"
+dir = "crates/shed-lane/src"
+glob = "*.rs"
+
+[[collect]]
+dir = "crates/shed-lane/src/drivers/acp"
 glob = "**/*.rs"
 
 [[size]]
@@ -746,11 +780,11 @@ paths = ["crates/shed-server/src/registry/acp.rs", "crates/shed-server/src/regis
 max_file_lines = 120
 
 [[size]]
-paths = ["crates/shed-server/src/lane/mod.rs"]
+paths = ["crates/shed-lane/src/lib.rs"]
 max_file_lines = 360
 
 [[collect]]
-dir = "crates/shed-proto/src/machine"
+dir = "crates/shed-proto-machine/src"
 glob = "*.rs"
 
 [[size]]
@@ -758,11 +792,11 @@ paths = [".gatekeeper/config.toml"]
 max_file_lines = 60
 
 [[size]]
-paths = ["crates/shed-proto/src/machine/link.rs"]
+paths = ["crates/shed-proto-machine/src/link.rs"]
 max_file_lines = 100
 
 [[size]]
-paths = ["crates/shed-proto/src/machine/stats.rs"]
+paths = ["crates/shed-proto-machine/src/stats.rs"]
 max_file_lines = 160
 
 [[size]]
@@ -770,19 +804,19 @@ paths = ["crates/shed-server/src/registry/io.rs"]
 max_file_lines = 220
 
 [[size]]
-paths = ["crates/shed/tests/machines/faults.rs"]
+paths = ["crates/shed/tests/it/machines/faults.rs"]
 max_file_lines = 340
 
 [[size]]
 paths = ["crates/shed-server/src/serve.rs"]
-max_file_lines = 380
+max_file_lines = 390
 
 [[size]]
 paths = ["crates/shed-server/src/registry/load.rs"]
 max_file_lines = 420
 
 [[size]]
-paths = ["crates/shed-server/src/events.rs"]
+paths = ["crates/shed-host/src/events.rs"]
 max_file_lines = 580
 
 [[collect]]
@@ -804,13 +838,13 @@ paths = ["README.md"]
 max_file_lines = 80
 
 [[collect]]
-dir = "crates/shed-proto/src/acp"
+dir = "crates/shed-proto-acp/src"
 glob = "*.rs"
 
 [[size]]
-paths = ["crates/shed-proto/src/acp/mod.rs"]
+paths = ["crates/shed-proto-acp/src/lib.rs"]
 max_file_lines = 40
 
 [[size]]
-paths = ["crates/shed-proto/src/acp/session.rs"]
+paths = ["crates/shed-proto-acp/src/session.rs"]
 max_file_lines = 140

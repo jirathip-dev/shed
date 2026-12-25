@@ -1,0 +1,9 @@
+about = "Kani proof: valid_name accepts only non-empty ASCII [A-Za-z0-9._-]+ terminal names and rejects slashes, NUL, whitespace, and control characters"
+fix = "fix valid_name in crates/shed-server/src/registry/run/name.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-server --lib --exact --harness registry::run::name::laws::valid_terminal_name_is_non_empty_and_ascii_safe"
+setup = ["rust"]
+paths = ["crates/shed-server/src/registry/run/name.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-server/src/registry/run/name.rs"]

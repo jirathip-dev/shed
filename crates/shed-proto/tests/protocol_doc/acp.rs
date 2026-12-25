@@ -76,13 +76,15 @@ pub(crate) fn session_record() -> SessionRecord {
         labels: [("issue".into(), "7".into())].into(),
         source: Some("shed-desktop".into()),
         transcript: Some("/run/shed/sessions/sess_1.jsonl".into()),
+        tools: None,
+        no_default_mcp: false,
     }
 }
 
 fn usage() -> AcpUsage {
     AcpUsage {
-        used: 53_000,
-        size: 200_000,
+        used: Some(53_000),
+        size: Some(200_000),
         cost: Some(json!({"amount": 0.045, "currency": "USD"})),
         turn: Some(Tokens {
             input: 100,

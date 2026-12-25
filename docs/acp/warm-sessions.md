@@ -2,6 +2,8 @@
 
 `shed run --acp … --warm` (the `run` method's `warm`) asks for a ready spare session. The recipe is the run's
 agent, command, folder, policy, MCP servers, meta and size; the name, labels and parent are not part of it.
+A spare also matches only while the run's resolved tools (host registry, project layer and `--tools`) equal
+the spare's, so a server disabled or narrowed after warm-up is never handed out in a spare.
 If a spare of that recipe is ready (its session answered `session/new`), the run takes it: the terminal is
 renamed to the run's name with its labels and parent, its output log moves with it (the transcript is the
 session's, so it stays), its

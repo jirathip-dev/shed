@@ -1,12 +1,11 @@
 use std::fs;
-use std::io::IsTerminal as _;
 
 use anyhow::Context as _;
 use serde_json::json;
 use shed_client::Conn;
-use shed_server::clock;
-use shed_server::proto::BUILD;
-use shed_server::runner::ExitCode;
+use shed_host::clock;
+use shed_host::proto::BUILD;
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 use crate::update::{Unreachable, last, pass};
@@ -60,7 +59,7 @@ pub fn run(
         crate::out::line("another self-update pass runs");
         return Ok(ExitCode::SUCCESS);
     }
-    let exe = std::env::current_exe().and_then(fs::canonicalize);
+    let exe = shed_host::host::exe().and_then(fs::canonicalize);
     let exe = exe.context("this binary's path")?;
     let dry = dry_run;
     if dry {
@@ -73,7 +72,7 @@ pub fn run(
         Err(e) if e.is::<Unreachable>() => (false, format!("unreachable: {e}"), Some(e)),
         Err(e) => (false, format!("rejected: {e:#}; the live binary stays"), None),
     };
-    let new = dry || std::io::stdout().is_terminal() || last(paths).is_none_or(|why| why != line);
+    let new = dry || crate::out::is_terminal() || last(paths).is_none_or(|why| why != line);
     if unreachable.is_none() && new {
         crate::out::line(&line);
     }
@@ -81,6 +80,7 @@ pub fn run(
         let status = json!({"at": clock::unix_now(), "current": BUILD, "ok": ok, "why": line});
         fs::write(dir.join("status.json"), status.to_string())?;
     }
+    lock.unlock()?;
     if let Some(e) = unreachable {
         return Err(e);
     }

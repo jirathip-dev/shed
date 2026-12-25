@@ -1,12 +1,12 @@
 use shed_client::Calls as _;
-use shed_server::proto::{Report, ReportParams};
+use shed_host::proto::{Report, ReportParams};
 
-use shed_server::proto::CheckStatus;
+use shed_host::proto::CheckStatus;
 
 use crate::service::{Checks, Row};
 
 pub(super) fn rows(cx: &Checks<'_>) -> Vec<Row> {
-    let since = Some(shed_server::clock::unix_now().saturating_sub(86_400));
+    let since = Some(shed_host::clock::unix_now().saturating_sub(86_400));
     let params = ReportParams { since, machine: None };
     let report = cx.server.as_ref().map(|c| c.flow_report(&params));
     let count = |r: Report| -> u64 {

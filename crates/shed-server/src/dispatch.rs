@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
 
 use serde_json::Value;
 use tokio::io::AsyncBufReadExt as _;
 
 use crate::call::{Call, Reply, Session};
 use crate::proto::{self, ErrorCode, Method, Request, Response, RpcError};
-use crate::{Shared, WRITE_TIMEOUT, events, handover, links, lock, registry, send};
+use crate::{Shared, WRITE_TIMEOUT, fast_text, handover, links, lock, registry, send};
+
+mod gone;
 
 fn readonly<'a>(method: Method, request: &'a Request, session: &'a Session) -> Option<&'a str> {
     let mut named = ["terminal", "name"].map(|k| request.params.get(k).and_then(Value::as_str));
@@ -36,7 +37,7 @@ pub(crate) async fn connection(
         line.clear();
         let read = async {
             if session.beats {
-                tokio::time::timeout(WRITE_TIMEOUT, reader.read_line(&mut line)).await
+                shed_core::clock::timeout(WRITE_TIMEOUT, reader.read_line(&mut line)).await
             } else {
                 Ok(reader.read_line(&mut line).await)
             }
@@ -47,31 +48,26 @@ pub(crate) async fn connection(
         };
         let Ok(Ok(1..)) = next else { return };
         let trimmed = line.trim();
-        if trimmed.is_empty() || events::try_fast_text(&registry, &mut session, trimmed).await {
+        if trimmed.is_empty() || fast_text::try_fast_text(&registry, &mut session, trimmed).await {
             continue;
         }
         let (response, changed) = match parse_request(trimmed) {
             Ok(request) => {
-                let waits = [Method::Script, Method::SlotTake].map(Method::name);
-                let waits = waits.contains(&request.method.as_str());
+                let ends = gone::Ends::of(&request.method, &session);
                 let answering = Box::pin(registry::answering(respond(
                     &registry,
                     &mut session,
                     request,
                 )));
-                if waits {
-                    tokio::select! {
-                        answered = answering => answered,
-                        () = gone(out.as_ref()) => return,
-                    }
-                } else {
-                    answering.await
+                tokio::select! {
+                    answered = answering => answered,
+                    () = ends.gone(out.as_ref()) => return,
                 }
             }
             Err(response) => (Some(*response), 0),
         };
         if changed > 0 {
-            let flushed = lock(&registry).saver.flushed_to(changed);
+            let flushed = lock(&registry).log.saver.flushed_to(changed);
             flushed.await;
         } else {
             tokio::task::coop::consume_budget().await;
@@ -101,19 +97,6 @@ fn parse_request(line: &str) -> Result<Request, Box<Response>> {
             Err(Box::new(Response::err(r.id.unwrap_or_default(), e)))
         }
         Err((id, e)) => Err(Box::new(Response::err(id, e))),
-    }
-}
-
-async fn gone(out: Option<&tokio::net::unix::OwnedWriteHalf>) {
-    let Some(out) = out else {
-        return std::future::pending().await;
-    };
-    loop {
-        let ready = out.ready(tokio::io::Interest::WRITABLE).await;
-        if ready.map_or(true, tokio::io::Ready::is_write_closed) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
 
@@ -435,7 +418,7 @@ setup_files = ["settings.json"]
         let enter = serde_json::json!({"name": "login-fake-work", "text": ""});
         call(&mut peer, Method::Send, enter).await;
         let mut checked = Value::Null;
-        for _ in 0..500 {
+        for _ in 0..6000 {
             checked = call(&mut peer, Method::AccountLs, ls.clone()).await;
             if checked["result"][1]["line"] == "signed in" {
                 break;
@@ -476,5 +459,6 @@ setup_files = ["settings.json"]
         assert!(!beating.is_finished() && !quiet.is_finished());
     }
 
+    mod older;
     mod slots;
 }

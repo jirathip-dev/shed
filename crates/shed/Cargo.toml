@@ -12,10 +12,24 @@ publish = true
 name = "shed"
 path = "src/main.rs"
 
+[[test]]
+name = "acp_bench"
+test = false
+
+[[test]]
+name = "drain_bench"
+test = false
+
+[[test]]
+name = "idle_bench"
+test = false
+
 [dependencies]
 anyhow.workspace = true
 farrier-service.workspace = true
 shed-client.workspace = true
+shed-host.workspace = true
+shed-lane.workspace = true
 shed-server.workspace = true
 shed-skills.workspace = true
 clap.workspace = true
@@ -24,10 +38,13 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 
 [dev-dependencies]
+sha2.workspace = true
 shed-core.workspace = true
+toml.workspace = true
 
 [package.metadata.gate]
-test_secs = 180
+test_secs = 90
+test_secs_linux = 130
 
 [lints]
 workspace = true

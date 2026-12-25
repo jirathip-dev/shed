@@ -75,7 +75,9 @@ mod tests {
 
     #[test]
     fn unknown_keys_are_errors() {
-        for key in ["", "ctrl+", "ctrl+1", "ctrl+ab", "hyper"] {
+        for key in [
+            "", "ctrl+", "ctrl+1", "ctrl+ab", "ctrl+{", "ctrl+`", "hyper",
+        ] {
             assert!(
                 matches!(encode(key), Err(Error::UnknownKey(k)) if k == key),
                 "{key}"

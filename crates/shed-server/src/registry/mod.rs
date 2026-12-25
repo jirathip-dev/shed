@@ -1,20 +1,15 @@
-use crate::events::Events;
-use crate::flows::Driven;
-use crate::input::Draft;
 use crate::stats::Stats;
 use shed_core::Terminal;
 use shed_proto::flow::FlowReport;
 use shed_proto::flow::terminal::{Action, Terminal as Table};
-use shed_proto::{
-    ErrorCode, EventKind, LsParams, PROTOCOL, Resources, RpcError, SOURCE, TerminalInfo,
-};
-use std::collections::{BTreeMap, BTreeSet};
+use shed_proto::{ErrorCode, LsParams, RpcError, SOURCE, TerminalInfo};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+mod account;
 mod acp;
-mod emit;
 mod exit;
 mod family;
 mod guard;
@@ -22,54 +17,34 @@ mod handover;
 mod io;
 mod life;
 mod load;
+mod log;
 pub(crate) mod procs;
+mod read;
 pub(crate) mod run;
-mod save;
 mod stream;
 mod warm;
 
-use guard::Guard;
+use crate::lane::sessions;
+pub(crate) use account::Moving;
 use handover::Handed;
 use load::history;
-use save::Saver;
-pub(crate) use save::{answering, keep_saved};
+use log::{Change, Entry, Log};
+pub(crate) use log::{answering, keep_saved};
 pub(crate) use stream::Stream;
 
 pub(crate) const GRACE: Duration = Duration::from_secs(2);
 
-struct Entry {
-    info: TerminalInfo,
-    term: Option<Arc<Terminal>>,
-    draft: Arc<Draft>,
-    flow: Driven<Table>,
-    leader: Option<i32>,
-    killing: bool,
-    resources: Option<Resources>,
-    emitted: Option<Resources>,
-    agent: Option<BTreeSet<i32>>,
-    sampled: (Instant, Duration),
-    notes: Vec<String>,
-    started: Option<Instant>,
-    prompted: Option<Instant>,
-    recipe: Option<String>,
-    was: Option<String>,
-    speaks: Option<u32>,
-    guard: Guard,
-    seen_changes: Option<u64>,
-    tools: Option<shed_proto::Tools>,
-}
-
 pub(crate) struct Registry {
     entries: BTreeMap<String, Entry>,
     pub(crate) path: PathBuf,
+    pub(crate) config: PathBuf,
     pub(crate) providers: PathBuf,
     socket: PathBuf,
-    pub(crate) saver: Saver,
-    pub(crate) events: Events,
+    pub(crate) log: Log,
     pub(crate) stats: Stats,
     handed: Option<Handed>,
     pub(crate) control: Option<Arc<crate::handover::Control>>,
-    pub(crate) doctor: Option<(crate::serve::Doctor, crate::Paths)>,
+    pub(crate) hooks: Option<(crate::Hooks, crate::Paths)>,
     pub(crate) life: Arc<Mutex<FlowReport>>,
     acts: Vec<(String, Option<i32>, Action)>,
     runs: u64,
@@ -78,18 +53,27 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
+    pub(crate) fn socket_path(&self) -> &Path {
+        &self.socket
+    }
+
+    pub(crate) fn saved_of(&mut self, name: &str) -> Result<TerminalInfo, RpcError> {
+        let info = self.get(name)?;
+        Ok(self.saved(info))
+    }
+
     fn new(path: &Path, socket: &Path) -> Self {
         Self {
             entries: BTreeMap::new(),
             path: path.to_owned(),
+            config: path.with_file_name("config.toml"),
             providers: path.with_file_name("providers"),
             socket: socket.to_owned(),
-            saver: Saver::default(),
-            events: Events::default(),
+            log: Log::default(),
             stats: Stats::load(&path.with_file_name("stats.json")),
             handed: None,
             control: None,
-            doctor: None,
+            hooks: None,
             life: crate::flows::driven::<Table>(),
             acts: Vec::new(),
             runs: 0,
@@ -108,28 +92,9 @@ fn internal(e: impl std::fmt::Display) -> RpcError {
 }
 
 impl Entry {
-    fn new(info: TerminalInfo, term: Option<Arc<Terminal>>, flow: Driven<Table>) -> Self {
-        Self {
-            leader: term.as_ref().map(|t| t.pid()),
-            term,
-            draft: Arc::default(),
-            flow,
-            killing: false,
-            resources: None,
-            emitted: None,
-            agent: None,
-            sampled: (shed_core::clock::now(), Duration::ZERO),
-            notes: Vec::new(),
-            started: None,
-            prompted: None,
-            recipe: None,
-            was: None,
-            speaks: info.acp.is_some().then_some(PROTOCOL),
-            guard: Guard::default(),
-            seen_changes: None,
-            tools: None,
-            info,
-        }
+    fn session_id(&self) -> Option<&str> {
+        let id = self.info.session.as_ref().map(|s| s.id.as_str());
+        id.filter(|id| !id.is_empty())
     }
 
     fn view(&self) -> TerminalInfo {
@@ -158,6 +123,10 @@ impl Entry {
 }
 
 impl Registry {
+    pub(crate) fn hooks(&self) -> Option<crate::Hooks> {
+        self.hooks.as_ref().map(|(hooks, _)| *hooks)
+    }
+
     pub(crate) fn socket(&self) -> &Path {
         &self.socket
     }
@@ -238,17 +207,29 @@ impl Registry {
             };
         }
         let entry = self.entries.get_mut(name).ok_or_else(|| not_found(name))?;
-        entry.info.labels = labels;
+        self.log.append(entry, Change::Labels(labels));
         let info = entry.view();
-        self.events.emit(&entry.info, EventKind::Labels);
-        self.stamp_session(&info);
+        self.stamp_session(name, sessions::BRIEF);
         Ok(self.saved(info))
     }
 
-    fn stamp_session(&self, info: &TerminalInfo) {
-        if let Some(session) = info.session.as_ref().filter(|_| info.acp.is_some()) {
-            let source = info.source.as_deref();
-            crate::lane::sessions::stamp(&self.path, &session.id, &info.labels, source);
+    fn stamp_session(&mut self, name: &str, within: Duration) {
+        let entry = self.entries.get_mut(name);
+        let Some(entry) = entry.filter(|e| e.info.acp.is_some()) else {
+            return;
+        };
+        let (info, known) = (&entry.info, entry.session_id());
+        let on = (&info.labels, info.source.as_deref());
+        let late = known.is_none_or(|id| !sessions::stamp(&self.path, id, on, within));
+        self.log.append(entry, Change::Unstamped(late));
+    }
+
+    pub(crate) fn stamp_late(&mut self) {
+        let due = |e: &&Entry| e.unstamped && e.session_id().is_some();
+        let due = self.entries.values().filter(due);
+        let due: Vec<String> = due.map(|e| e.info.name.clone()).collect();
+        for name in due {
+            self.stamp_session(&name, Duration::ZERO);
         }
     }
 }
@@ -274,6 +255,15 @@ mod tests {
             .run(serde_json::from_value(run).unwrap(), "test")
             .unwrap();
         Arc::clone(registry.live(name).unwrap())
+    }
+
+    #[test]
+    fn an_exit_code_is_its_own_or_128_past_its_signal() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let code = |raw| exit::exit_code(shed_core::runner::ExitStatus::from_raw(raw));
+        for (raw, want) in [(0, 0), (3 << 8, 3), (255 << 8, 255), (9, 137), (15, 143)] {
+            assert_eq!(code(raw), Some(want), "status {raw:#x}");
+        }
     }
 
     pub(super) fn saved(path: &Path) -> serde_json::Value {

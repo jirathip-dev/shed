@@ -108,7 +108,7 @@ return kept.slice(-20);
  "logs":["2913 lines read, 3 kept"],"calls":1,"acting":[],"ms":1}
 ```
 
-2,913 lines stayed in the server; three came back. `matches` takes shed's own pattern (`wait --output`'s),
+2,913 lines stayed in the server; three came back. `matches` takes `wait --output`'s pattern (#857: the `regex` crate's),
 since the subset has no regex literals.
 
 ```js
@@ -147,7 +147,7 @@ pub(crate) async fn answer(registry: &Shared, outer: &Session, p: ScriptParams) 
         loop {
             let step = {
                 let _stepping = STEPPING.acquire().await;       // the worker threads less one step at once
-                run.step()                                      // at most 10,000 steps, or as much collecting
+                run.step()                                      // at most 10,000 steps, as much collecting, or one pattern
             };
             if let Step::Done(outcome) = step {
                 break outcome;
@@ -405,7 +405,7 @@ impl Program { pub fn parse(code: &str) -> Result<Self, ScriptError>; }
 pub struct Run<'h, H: Host> { /* the machine (heap, tasks, logs, counters) and its calls in flight */ }
 impl<'h, H: Host> Run<'h, H> {
     pub fn new(program: &Program, limits: Limits, host: &'h H) -> Self;
-    pub fn step(&mut self) -> Step;               // one slice: 10,000 steps or units of collecting
+    pub fn step(&mut self) -> Step;               // one slice: 10,000 steps or units of collecting, one pattern compiled
     pub async fn settle(&mut self);               // starts the slice's calls (32 at once), takes the answers
                                                   // that are ready; after `Waiting`, waits for one
     pub fn stopped(&mut self, limit: Limit) -> ScriptError;    // at the main task's position, naming calls in flight
@@ -479,7 +479,7 @@ stateDiagram-v2
     Parsing --> Replied: compiled, check / result null, 0 calls, nothing ran
     Parsing --> Queued: compiled
     Queued --> Stepping: one of 8 run slots is free
-    Stepping --> Stepping: 10,000 steps, or as much collecting, used / hand the thread back, take the answers that are ready
+    Stepping --> Stepping: 10,000 steps, as much collecting, or one pattern compiled / hand the thread back, take the answers that are ready
     Stepping --> Waiting: every task waits on a call
     Waiting --> Stepping: a call settles / the tasks awaiting it are ready
     Stepping --> Draining: the body returned, calls it did not await are in flight
@@ -723,7 +723,7 @@ the real binary over its socket (`crates/shed/tests/script.rs`).
 | `an_inner_call_is_a_socket_call` | a `run` from a script emits `started`, is in the state file before the reply is written, and fails with the same `INVALID_PARAMS` text as over the socket |
 | `an_unawaited_send_is_sent` | the run drains; its failure is the reply's error |
 | `counts_match_the_baseline`, `counts_stay_under_their_ceilings` | the gate of "Measuring and the gate": each fixed script's steps, peak bytes and collections equal `counts.json` and stay under its ceiling, twice in a row and on Linux and macOS |
-| `no_slice_is_over_10000_units` | with `hold.js` and `spin.js`, no `Run::step` does more than 10,000 steps or units of collecting: a collection of 60 MiB is hundreds of slices, never one |
+| `no_slice_is_over_10000_units` | with `hold.js` and `spin.js`, no `Run::step` does more than 10,000 steps or units of collecting: a collection of 60 MiB is hundreds of slices, never one. `a_slice_compiles_one_pattern_at_most`: a pattern `matches` compiles or refuses ends its slice |
 | `scripts_never_hold_every_worker` | while 8 scripts spin, at most the worker threads less one are inside `step` at any moment |
 
 ## Conformance

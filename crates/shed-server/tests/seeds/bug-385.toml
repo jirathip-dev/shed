@@ -1,0 +1,15 @@
+bug = 385
+kind = "stale_lock"
+provider = "claude"
+file = ".oauth_refresh.lock"
+secs = 60
+cases = [
+  { is = "file", age = 0, stale = false },
+  { is = "file", age = 60, stale = false },
+  { is = "file", age = 61, stale = true },
+  { is = "file", age = 86400, stale = true },
+  { is = "file", text = "1", age = 86400, stale = false },
+  { is = "folder", age = 86400, stale = false },
+  { is = "link", age = 86400, stale = false },
+  { is = "missing", age = 86400, stale = false },
+]

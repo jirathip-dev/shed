@@ -1,0 +1,15 @@
+about = "Kani proof: the terminal statechart never starts a run twice, never ends a non-live terminal, holds Free/Exited/Gone authority, and closes every cell"
+fix = "fix crates/shed-proto-flow/flows/terminal.md or crates/shed-proto-flow/src/flow.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-proto-flow --lib --exact --harness flow::laws::terminal_flow_safety_and_authority"
+setup = ["rust"]
+paths = [
+    "crates/shed-proto-flow/flows/terminal.md",
+    "crates/shed-proto-flow/build/flows.rs",
+    "crates/shed-proto-flow/src/flow.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-proto-flow/flows/terminal.md", "crates/shed-proto-flow/src/flow.rs"]

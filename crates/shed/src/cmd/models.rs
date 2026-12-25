@@ -2,8 +2,8 @@ use std::fmt::Write as _;
 
 use clap::Subcommand;
 use shed_client::Calls as _;
-use shed_server::proto::{ModelsParams, SeenModels};
-use shed_server::runner::ExitCode;
+use shed_host::proto::{ModelsParams, SeenModels};
+use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 

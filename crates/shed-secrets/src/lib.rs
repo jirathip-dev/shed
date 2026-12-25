@@ -163,12 +163,38 @@ impl Store {
     }
 
     fn file(&self, name: &str) -> Result<PathBuf, Error> {
-        let ok = |b: u8| b.is_ascii_alphanumeric() || b".-_".contains(&b);
-        let fits = (1..=128).contains(&name.len()) && !name.starts_with('.');
-        if !fits || !name.bytes().all(ok) {
+        if !named(name) {
             return Err(Error::Name(name.to_owned()));
         }
         Ok(self.place.files.join(name))
+    }
+}
+
+fn named(name: &str) -> bool {
+    let ok = |b: u8| b.is_ascii_alphanumeric() || b".-_".contains(&b);
+    let fits = (1..=128).contains(&name.len()) && !name.starts_with('.');
+    fits && name.bytes().all(ok)
+}
+
+#[cfg(kani)]
+mod laws {
+    use super::named;
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn a_secret_name_stays_in_its_folder() {
+        let bytes: [u8; 4] = kani::any();
+        let len = kani::any_where(|n: &usize| *n <= bytes.len());
+        let Ok(name) = core::str::from_utf8(&bytes[..len]) else {
+            return;
+        };
+        let safe =
+            |b: &u8| matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_');
+        let held = len > 0 && bytes[0] != b'.' && bytes[..len].iter().all(safe);
+        assert!(named(name) == held);
+        if held {
+            assert!(!bytes[..len].contains(&b'/') && !bytes[..len].contains(&0) && name != "..");
+        }
     }
 }
 
@@ -231,6 +257,24 @@ pub(crate) mod tests {
         }
         assert!(matches!(Secret::new(String::new()), Err(Error::Size)));
         assert!(matches!(Secret::new("x".repeat(8193)), Err(Error::Size)));
+        assert!(Secret::new("x".repeat(8192)).is_ok());
+        for good in ["a", "A.b_c-9", "-", &"x".repeat(128)] {
+            assert_eq!(s.file(good).unwrap(), d.0.join("secrets").join(good));
+        }
+    }
+
+    trait Hidden<By> {
+        fn hidden() {}
+    }
+    struct Shown;
+    struct Printed;
+    impl<T> Hidden<()> for T {}
+    impl<T: std::fmt::Debug> Hidden<Shown> for T {}
+    impl<T: std::fmt::Display> Hidden<Printed> for T {}
+
+    #[test]
+    fn a_secret_builds_only_while_it_has_no_debug_or_display() {
+        <Secret as Hidden<_>>::hidden();
     }
 
     #[test]

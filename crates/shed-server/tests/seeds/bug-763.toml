@@ -1,0 +1,5 @@
+bug = 763
+kind = "account_backoff"
+base_at = 1700000000
+expected_waits = [60, 60, 120, 240, 480, 960, 1800, 1800, 1800]
+unauthed_at = 500

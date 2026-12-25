@@ -1,16 +1,10 @@
-#![cfg(test)]
-
-#[path = "common/answers.rs"]
-mod answers;
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use shed_script::Program;
 use shed_script::vm::{Counts, Limits, Run, Step};
 
-use common::drive;
+use crate::common::drive;
 
 const RUNS: usize = 5;
 const SLICE: u64 = 10_000;
@@ -75,7 +69,7 @@ fn ceiling(code: &str) -> Option<(u64, usize)> {
 
 fn counts(code: &str, name: &str) -> Counts {
     let program = Program::parse(code).unwrap();
-    let host = answers::fixture(&path(name));
+    let host = crate::common::answers::fixture(&path(name));
     let mut run = Run::new(&program, Limits::default(), &host);
     drive(&mut run, &host).unwrap();
     run.counts()
@@ -142,7 +136,7 @@ struct Timed {
 
 fn timed(code: &str) -> Timed {
     let program = Program::parse(code).unwrap();
-    let host = common::Fixture::default();
+    let host = crate::common::Fixture::default();
     let mut run = Run::new(&program, Limits::default(), &host);
     let (started, mut slice, mut collection, mut longest) = (
         Instant::now(),
@@ -205,7 +199,7 @@ fn speed_report() {
 
 fn per_call_us(name: &str) -> f64 {
     let program = Program::parse(&fixed(name)).unwrap();
-    let host = answers::fixture(&path(name));
+    let host = crate::common::answers::fixture(&path(name));
     let started = Instant::now();
     let mut run = Run::new(&program, Limits::default(), &host);
     drive(&mut run, &host).unwrap();

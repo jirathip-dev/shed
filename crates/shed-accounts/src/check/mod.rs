@@ -17,6 +17,7 @@ use crate::store::Store;
 pub(crate) use day::month_of;
 pub use day::{month, today};
 pub use drift::drift;
+pub(crate) use drift::service as keychain_service;
 pub use limit::limit;
 pub use status::{stale, status};
 pub use usage::{merge_quota, merge_usage};

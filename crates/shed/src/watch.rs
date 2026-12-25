@@ -10,7 +10,7 @@ use anyhow::bail;
 use rustix::termios::{isatty, tcgetwinsize};
 use serde_json::Value;
 use shed_client::{Conn, Streamed};
-use shed_server::proto::{
+use shed_host::proto::{
     Color, Event, EventKind, EventsParams, LsParams, Method, Run, ScreenUpdate, TerminalInfo,
     WatchParams,
 };
@@ -71,7 +71,7 @@ impl Tty for Screen<'_> {
     }
 
     fn now(&self) -> Instant {
-        shed_server::clock::now()
+        shed_host::clock::now()
     }
 
     fn size(&self) -> (u16, u16) {
@@ -111,7 +111,7 @@ pub(crate) fn run(
     };
     let events = connect()?.stream(Method::Events, &params)?;
     let to = tx.clone();
-    std::thread::spawn(move || {
+    shed_host::host::spawn(move || {
         for item in events {
             if let Streamed::Item(event) = item
                 && to.send(Msg::Event(Box::new(event))).is_err()
@@ -186,7 +186,7 @@ fn watch_screen(
     };
     let _: Value = client.call(Method::ScreenWatch, &params)?;
     let (reader, writer) = client.split();
-    std::thread::spawn(move || {
+    shed_host::host::spawn(move || {
         for line in reader.lines().map_while(Result::ok) {
             if let Ok(update) = serde_json::from_str(&line)
                 && tx.send(Msg::Screen(n, update)).is_err()
@@ -537,7 +537,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use serde_json::json;
-    use shed_server::proto::{Hello, Request, Response};
+    use shed_host::proto::{Hello, Request, Response};
 
     use super::*;
 
@@ -648,7 +648,7 @@ mod tests {
     fn watch(fake: Fake, size: (u16, u16), steps: Vec<Step>) -> (FakeTty, Arc<Fake>) {
         let fake = Arc::new(fake);
         let mut tty = FakeTty {
-            start: shed_server::clock::now(),
+            start: shed_host::clock::now(),
             clock: Duration::ZERO,
             steps: steps.into_iter(),
             size,

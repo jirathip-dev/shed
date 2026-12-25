@@ -1,0 +1,14 @@
+about = "Kani proof: account headroom stays in 0..=100 with expired windows counted as 0%, default is never a candidate, and ranking orders default, candidate, preferred, headroom, and runs"
+fix = "fix fullest, headroom, candidate, or key in crates/shed-accounts/src/choice.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-accounts --lib --exact --harness choice::laws::headroom_is_bounded_and_ranking_respects_priority"
+setup = ["rust"]
+paths = [
+    "crates/shed-accounts/src/choice.rs",
+    "crates/shed-accounts/src/choice_laws.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-accounts/src/choice.rs"]

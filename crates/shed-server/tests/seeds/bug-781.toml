@@ -1,0 +1,6 @@
+bug = 781
+kind = "owned"
+owner = "crates/shed-lane/src/drivers/acp/tests/watchdog.rs"
+helper = "read _; sh -c 'read _'; :"
+job = "read _; sleep 900; :"
+job_note = "running: sleep 900 ("

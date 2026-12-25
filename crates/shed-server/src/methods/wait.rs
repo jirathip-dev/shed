@@ -12,6 +12,8 @@ use crate::proto::{
 use crate::registry::Registry;
 use crate::{lane, lock};
 
+const LAST_WORDS: Duration = Duration::from_secs(1);
+
 pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     json(&wait(cx.registry, &cx.params()?).await?)
 }
@@ -57,20 +59,29 @@ async fn wait(registry: &Mutex<Registry>, p: &WaitParams) -> Result<WaitResult, 
                 t.report()
                     .is_some_and(|r| reported(&r.state, r.kind.as_deref()))
                     || pattern.as_ref().is_some_and(|re| {
-                        let (screen, cols) = t.with_screen(|s| (s.text(), s.size().cols));
-                        let screen = if info.redacted {
-                            shed_core::redact(&screen, Some(cols))
-                        } else {
-                            screen
-                        };
+                        let screen = t.with_screen(|s| {
+                            if info.redacted {
+                                s.redacted_text()
+                            } else {
+                                s.text()
+                            }
+                        });
                         screen.lines().any(|l| re.is_match(l))
                     })
             };
-            match term
+            let mut woke = term
                 .wait_until(done, deadline)
                 .await
-                .map_err(|e| RpcError::new(ErrorCode::Internal, e))?
-            {
+                .map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
+            if woke == Wake::Exited && pattern.is_some() {
+                let left = deadline.map(|at| at.saturating_duration_since(shed_core::clock::now()));
+                term.read_out(left.map_or(LAST_WORDS, |left| left.min(LAST_WORDS)))
+                    .await;
+                if done(&term) {
+                    woke = Wake::Matched;
+                }
+            }
+            match woke {
                 Wake::Matched => WaitOutcome::Matched,
                 Wake::Exited => WaitOutcome::Exited,
                 Wake::Timeout => WaitOutcome::Timeout,
@@ -98,7 +109,7 @@ async fn wait_children(
     how: Children,
     deadline: Option<std::time::Instant>,
 ) -> Result<WaitResult, RpcError> {
-    let mut sub = lock(registry).events.subscribe(EventsParams::default());
+    let mut sub = lock(registry).log.events.subscribe(EventsParams::default());
     let news = |e: &Event| {
         e.parent.as_deref() == Some(name)
             && match &e.kind {
@@ -136,7 +147,7 @@ async fn wait_children(
             }
         }
         let changed = match deadline {
-            Some(at) => tokio::time::timeout_at(at.into(), sub.changed()).await,
+            Some(at) => shed_core::clock::timeout_at(at.into(), sub.changed()).await,
             None => Ok(sub.changed().await),
         };
         if !changed.unwrap_or(false) {

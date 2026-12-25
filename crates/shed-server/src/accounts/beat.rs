@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use shed_accounts::{Store, check};
 use shed_core::clock;
+use shed_host::cloud::split_kept;
 
 use super::{flowed, home, listed, records_in};
 use crate::call::blocking;
@@ -46,7 +47,7 @@ pub(crate) async fn noted(registry: &Shared, changes: &Changes) {
 
 pub(crate) async fn beat(registry: Shared, changes: Arc<Changes>) {
     loop {
-        tokio::time::sleep(BEAT).await;
+        shed_core::clock::rest(BEAT).await;
         let (dir, path) = {
             let reg = lock(&registry);
             (reg.providers.clone(), reg.path.clone())
@@ -96,11 +97,12 @@ fn warn_ending(store: &Store, all: &[(Vec<Account>, Provider)], now: u64) {
     }
 }
 
-pub(crate) fn reported(reg: &Registry, info: &TerminalInfo, was: Option<&str>) {
-    drop(record_reported(reg, info, was));
+pub(crate) fn reported(registry: &Shared, reg: &Registry, info: &TerminalInfo, was: Option<&str>) {
+    drop(record_reported(registry, reg, info, was));
 }
 
 fn record_reported(
+    registry: &Shared,
     reg: &Registry,
     info: &TerminalInfo,
     was: Option<&str>,
@@ -128,32 +130,37 @@ fn record_reported(
         store.unauthed(&provider, &name, &info.name, now).ok();
         return None;
     }
-    let note = report.note.clone();
+    let (own, _) = split_kept(report.note.as_deref());
+    let note = own.map(str::to_owned);
     let resets = note.as_deref().and_then(|n| crate::proto::when(n, now));
+    let registry = Arc::clone(registry);
     Some(tokio::spawn(async move {
         let Ok(provider) = blocking(move || {
-            super::cli::discover(&provider.agent, &mut provider.env);
+            shed_host::accounts::cli::discover(&provider.agent, &mut provider.env);
             provider
         })
         .await
         else {
             return;
         };
-        check::limit(&store, &provider, &name, resets, note.as_deref())
-            .await
-            .ok();
+        let limited = check::limit(&store, &provider, &name, resets, note.as_deref()).await;
+        if let Ok(account) = limited {
+            super::flowed(&lock(&registry), &provider, vec![account]);
+        }
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::{Arc, Mutex};
 
     use shed_accounts::Store;
     use shed_proto::flow::account::State;
     use shed_proto::{Reported, TerminalInfo};
 
     use super::{record_reported, reported};
+    use crate::lock;
     use crate::registry::Registry;
 
     #[tokio::test]
@@ -165,7 +172,8 @@ mod tests {
         std::fs::write(providers.join("capped.toml"), record).expect("write");
         let state = dir.join("state.json");
         let reg = Registry::load(&state, Path::new("shed.sock"), Vec::new()).expect("load");
-        let provider = crate::accounts::records_in(&reg.providers)
+        let registry = Arc::new(Mutex::new(reg));
+        let provider = crate::accounts::records_in(&providers)
             .into_iter()
             .find(|r| r.agent == "capped")
             .expect("provider");
@@ -188,10 +196,8 @@ mod tests {
             note: Some("Dec 23 at 8am (UTC+7)".into()),
             ..Reported::default()
         });
-        record_reported(&reg, &info, None)
-            .expect("spawned")
-            .await
-            .expect("join");
+        let noted = record_reported(&registry, &lock(&registry), &info, None);
+        noted.expect("spawned").await.expect("join");
         let account = store.account(&provider, "default").expect("account");
         assert_eq!(account.flow.as_ref().map(|f| f.state), Some(State::AtLimit));
         assert!(account.limited_until.is_some());
@@ -202,7 +208,7 @@ mod tests {
             note: Some(format!("{}Please sign in again", crate::lane::AUTH)),
             ..Reported::default()
         });
-        reported(&reg, &info, Some("rate-limited"));
+        reported(&registry, &lock(&registry), &info, Some("rate-limited"));
         let account = store.account(&provider, "default").expect("account");
         assert_eq!(
             account.flow.as_ref().map(|f| f.state),

@@ -1,0 +1,111 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use super::{var, var_os};
+
+#[derive(Deserialize)]
+struct File {
+    cloud: Option<CloudConfig>,
+}
+
+/// `[cloud]` section of shed's `config.toml` (off by default).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CloudConfig {
+    pub enabled: bool,
+    pub provider: String,
+    pub size: String,
+    pub ttl_mins: u64,
+    pub max_machines: usize,
+    pub fallback_local: bool,
+    pub host_name: Option<String>,
+    pub bin: Option<PathBuf>,
+    pub api_key: Option<String>,
+}
+
+impl Default for CloudConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: shed_cloud::DEFAULT_PROVIDER.to_owned(),
+            size: "default".to_owned(),
+            ttl_mins: 120,
+            max_machines: 2,
+            fallback_local: true,
+            host_name: None,
+            bin: None,
+            api_key: None,
+        }
+    }
+}
+
+impl CloudConfig {
+    /// Converts this config into `shed_cloud::Limits`.
+    #[must_use]
+    pub fn limits(&self) -> shed_cloud::Limits {
+        shed_cloud::Limits {
+            size: self.size.clone(),
+            ttl: Duration::from_mins(self.ttl_mins),
+            max_machines: self.max_machines,
+        }
+    }
+
+    /// Display name used when a cloud-requested lane falls back to running on the host.
+    #[must_use]
+    pub fn host_display_name(&self) -> String {
+        if let Some(name) = self.host_name.as_deref().filter(|s| !s.is_empty()) {
+            return name.to_owned();
+        }
+        if let Some(name) = var("SHED_HOST_NAME").filter(|s| !s.is_empty()) {
+            return name;
+        }
+        if let Some(name) = var("HOSTNAME").filter(|s| !s.is_empty()) {
+            return name;
+        }
+        "host".to_owned()
+    }
+
+    /// Resolves the provider binary path (explicit config, `$SHED_CLOUD_BIN`, or provider name).
+    #[must_use]
+    pub fn provider_bin(&self) -> PathBuf {
+        self.bin
+            .clone()
+            .or_else(|| var_os("SHED_CLOUD_BIN").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from(&self.provider))
+    }
+
+    /// Resolves optional provider API key (config or `$SHED_CLOUD_API_KEY`).
+    #[must_use]
+    pub fn provider_api_key(&self) -> Option<String> {
+        self.api_key
+            .clone()
+            .or_else(|| var("SHED_CLOUD_API_KEY").filter(|s| !s.is_empty()))
+    }
+}
+
+/// Reads `[cloud]` from `config` (missing file or table returns defaults with `enabled = false`).
+pub fn cloud(config: &Path) -> Result<CloudConfig, String> {
+    let at = config.display();
+    let text = match std::fs::read_to_string(config) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        read => read.map_err(|e| format!("{at}: {e}"))?,
+    };
+    let file = toml::from_str::<File>(&text).map_err(|e| format!("{at}: {e}"))?;
+    let cfg = file.cloud.unwrap_or_default();
+    if cfg.enabled {
+        if !shed_cloud::is_supported_provider(&cfg.provider) {
+            return Err(format!(
+                "{at}: [cloud] provider = {:?}: unsupported cloud provider",
+                cfg.provider
+            ));
+        }
+        if cfg.ttl_mins == 0 || cfg.max_machines == 0 {
+            return Err(format!(
+                "{at}: [cloud] ttl_mins and max_machines must be positive"
+            ));
+        }
+    }
+    Ok(cfg)
+}

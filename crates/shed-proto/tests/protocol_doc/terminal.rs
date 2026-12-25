@@ -42,6 +42,7 @@ pub(crate) fn info(state: Life) -> TerminalInfo {
         auto: false,
         sandboxed: false,
         source: Some("orch".into()),
+        cloud: None,
     }
 }
 
@@ -97,6 +98,8 @@ pub(crate) fn run_params() -> Value {
         portable_from: None,
         mcp_servers: Vec::new(),
         tools: None,
+        no_default_mcp: false,
+        trust_project: false,
         meta: None,
         no_hibernate: false,
         warm: false,
@@ -107,6 +110,7 @@ pub(crate) fn run_params() -> Value {
         cols: None,
         account: None,
         sandbox: None,
+        cloud: None,
     })
     .unwrap()
 }

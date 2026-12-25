@@ -166,6 +166,38 @@ impl Keys {
     }
 }
 
+#[cfg(kani)]
+mod laws {
+    use super::*;
+
+    #[kani::proof]
+    fn only_an_issued_or_used_key_is_live() {
+        let states = [State::Issued, State::InUse, State::Ended];
+        let state = states[kani::any_where(|i: &usize| *i < states.len())];
+        let flow = kani::any::<bool>().then(|| Flow {
+            state,
+            since: kani::any(),
+            row: String::new(),
+            stuck: None,
+        });
+        let live = flow.is_some() && state != State::Ended;
+        let key = ProxyKey {
+            id: String::new(),
+            terminal: String::new(),
+            provider: String::new(),
+            account: String::new(),
+            created: kani::any(),
+            run: String::new(),
+            flow,
+        };
+        assert!(is_live(&key) == live);
+        core::mem::forget(key);
+    }
+}
+
+#[cfg(test)]
+mod props;
+
 #[cfg(test)]
 mod tests {
     use shed_proto::flow::{Flow, key::State};

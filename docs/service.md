@@ -17,6 +17,14 @@ other contents is reported, not replaced, unless you pass `shed install --force`
 are farrier's golden copies in [`fixtures/units/`](https://github.com/jirathip-dev/farrier/tree/d34a7bb8388ef183c981dc01483634a87f0d3495/fixtures/units) (`dev.shed.serve.*`,
 `dev.shed.update.*`).
 
+launchd keeps running what it was last given, so a job can run another binary than its plist names. `shed doctor`
+then fails `loaded` (or `update`) with both paths and `fix: launchctl bootout … && launchctl bootstrap …`. Run that
+line outside shed, since it ends the server; `launchctl kickstart` and `shed install` keep the wrong binary.
+
+`$SHED_SERVICE_TOOLS` is an absolute folder whose `launchctl` or `systemctl` shed runs in place of the host's; the
+tests put a fake there. A debug build, or any build cargo runs (`$CARGO_MANIFEST_DIR` is set), never runs the
+host's own: without that folder every service command fails before it writes a job file.
+
 | | Socket (mode 0600) | State file (mode 0600) |
 |---|---|---|
 | macOS | `~/Library/Caches/shed/shed.sock` | `~/Library/Application Support/shed/state.json` |
@@ -57,7 +65,8 @@ Restarts. `shed install --force` rewrites a unit from before this policy and rel
 
 With the job installed, `--autostart` starts the job (`systemctl --user start dev.shed.serve.service`,
 `launchctl kickstart`) and waits for its socket; it never starts a server of its own. `shed doctor`
-flags a server that answers while the job is not loaded: it runs outside the job's restart policy.
+flags a server that answers while the job is not loaded: it runs outside the job's restart policy. When it
+cannot ask the service manager, it reports that error and says nothing about the server.
 
 ## Restarts
 
@@ -69,7 +78,12 @@ ACP terminals (`run --acp`) keep running while the server is down and are taken 
 listed as `exited` with no exit status while shed ends what they left running, then `gone`. `shed hello` exits 1 when the running server is another build.
 
 The file is written compactly at most every 500 ms, so a killed server loses at most the last half second;
-it is written at once on a normal stop, and before `run`, `kill` and `rm` answer. A terminal that is `gone`
+it is written at once on a normal stop, and before `run`, `kill` and `rm` answer. It is a snapshot of the event
+log: the terminals as every change so far left them, and the log's `seq`. After a restart the log goes on 4,096 past
+that `seq`, so a client that asks for events `since` its last one gets a `reset` and then every event of the new
+server; a server killed with more events than that since its last save sends no `reset`. A handover goes on from the exact
+`seq`. A version 1 file is read once and rewritten, and the release before reads the new one. For that release, a
+context window no agent reported is saved as `used` and `size` 0, and a `size` of 0 is read back as none reported. A terminal that is `gone`
 (nothing of it runs) is dropped from the list with its log `$SHED_PRUNE_AFTER` seconds (default a day) after it went.
 
 ## Crash log and `/status` heartbeat

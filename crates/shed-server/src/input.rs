@@ -25,22 +25,22 @@ impl Default for Draft {
 }
 
 impl Draft {
-    async fn cleared(&self, wait: Duration, arrived: Instant) -> bool {
+    async fn cleared(&self, wait: Duration) -> bool {
+        if wait.is_zero() {
+            return true;
+        }
         let mut last_key = self.last_key.subscribe();
         loop {
             let Some(at) = *last_key.borrow_and_update() else {
                 return true;
             };
             let until = at + wait;
-            if arrived >= until {
-                return true;
-            }
             if tokio_now() >= until {
                 return false;
             }
             tokio::select! {
                 _ = last_key.changed() => {}
-                () = tokio::time::sleep_until(until) => {}
+                () = shed_core::clock::rest_until(until) => {}
             }
         }
     }
@@ -85,9 +85,8 @@ impl Input {
                 draft,
                 wait,
             } => {
-                let arrived = tokio_now();
                 let _turn = draft.sends.lock().await;
-                if !draft.cleared(Duration::from_secs(wait), arrived).await {
+                if !draft.cleared(Duration::from_secs(wait)).await {
                     let why = format!(
                         "{name}: a person's unsent line held this send for {wait} s; nothing was written"
                     );
@@ -172,9 +171,12 @@ mod tests {
         let e = held.await.unwrap().unwrap_err();
         assert_eq!(e.code, ErrorCode::DraftHeld.code());
         assert!(e.message.ends_with("for 60 s; nothing was written"), "{e}");
+        let late = send("late").await.unwrap().unwrap_err();
+        assert_eq!(late.code, ErrorCode::DraftHeld.code());
         typed("\r").await.unwrap();
         send("marker").await.unwrap().unwrap();
         shows(&term, "ready\nhalf line\nagent\ndraft\nmarker").await;
         assert!(!term.screen().contains("dropped"), "{}", term.screen());
+        assert!(!term.screen().contains("late"), "{}", term.screen());
     }
 }

@@ -6,6 +6,71 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
+### Added
+
+- `shed mcp` keeps MCP servers in one registry on the host, so a run no longer needs them passed each time. An ACP run
+  now also reads the project's `.mcp.json` and `.agents/tools.toml`. It is refused if a server there runs a command
+  (stdio) or reads a secret or an environment key, unless the run says `--trust-project`, or `--no-default-mcp` to skip
+  the host's and the project's servers. A `--cloud` lane gets neither, unless it falls back to the host (#814).
+- `shed run --cloud` runs an agent lane on a throwaway cloud VM: no real login on it, its calls signed by this host's
+  proxy over a tunnel, its commits brought back by git before it is deleted. Off until `[cloud] enabled = true`
+  (#896, #897, #898). Antigravity gets no answers there yet (#915).
+
+### Changed
+
+- `code grep`, `wait --output` and a script's `text.matches` take the `regex` crate's syntax: `(?i)`, named groups,
+  `[[:alpha:]]` and `\p{L}` work, `\0` is now `\x00`, and a plain `{` is now `\{`. shed's limits on a pattern, and ASCII
+  `\d \w \s \b`, stay. With `-i`, `code grep` also finds the non-ASCII case of a letter (#857, #867).
+- A terminal's state now has one owner, the event log: each change is appended once, and `ls`, the terminal flow and
+  the state file are folds of it. The state file (version 2) keeps the log's `seq`, so events count on past it after a
+  restart and a client that reconnects with an old `since` gets a `reset`, not silence. Version 1 files are read once (#858).
+- `shed-proto` and `shed-server` are now several smaller crates, so shed compiles sooner. The wire format, `shed-proto`'s names and the commands stay the same. A Rust program that used `shed_server::config` and the like finds them in `shed_host`.
+
+### Fixed
+
+- A self-update no longer ends the server when a process shed had just started still held the server's lock.
+- Shed ignores invalid and reserved process IDs during terminal cleanup so a bad ID cannot stop unrelated sessions or services.
+- An ACP turn keeps its reply when the next prompt is sent just before it ends; the reply was empty.
+- `shed account login --token` saves the token when the login ends before its last output is read; it was lost.
+- A label set while an ACP session starts is kept in the saved session's record.
+- `shed account use <provider> --clear`, or a move to another account, holds when a status or limit check of the account is still running; the check put the old preference back.
+- `shed self-update` reads a GitHub repo's releases (`https://github.com/<owner>/<repo>/releases`), and shed's own
+  GitHub releases are the default source: the old default, the GitLab feed, stops at v0.2.5. A rate-limited or missing
+  feed is `unreachable` with its reason. A `source` set in the config file is kept.
+- A session whose agent counts tokens but sent no `usage_update` no longer shows a context window of 0 of 0: its `usage`
+  leaves `used` and `size` out, and `shed top` shows `-`. Protocol 13: `AcpUsage.used` and `AcpUsage.size` are optional
+  (`Option<u64>` in `shed-proto`); a client on an older protocol still gets them as 0, also in `read`'s events. The state
+  file and the transcripts keep the 0s, so the release before still reads them after a rollback, and a window of 0 an
+  older build saved shows as `-`.
+- A debug or test build never runs the host's own `launchctl` or `systemctl`: it uses the one in `$SHED_SERVICE_TOOLS`, or fails before it writes a job file.
+- `shed doctor` reports a job that launchd runs from another binary than its plist names, with the lines that repair it.
+- An ACP lane that is `running` after its turn lists every process the agent left running in `reported.children`, each with its pid, parent pid, age and whole command, and its note counts the others (`+1 more`).
+- `shed wait --output` matches a line the program printed just before it ended; it could answer `exited` with that line still unread.
+- A handover or restart keeps the state it hands over: a save begun just before it could replace the state file with the older one.
+- `screen.watch` with `since` sends only the changed rows when the screen changes just after the call; it could send the whole screen again.
+- A Codex cloud lane starts every time: it ended with `selected workspace missing from routing discovery` unless the
+  account's workspace list was late, because the VM's placeholder login named a workspace no account has.
+- A cloud lane's report names the ref its commits are kept in while they cannot go on the branch, and drops it once they
+  land, also when the lane is closed and the VM still had uncommitted changes.
+- Several lines of plain text sent to an ACP lane with the `send` method (a client or a script) are one prompt; each
+  line was a prompt of its own. `shed send` already did this. Text that starts with `RS` (`\x1e`) but is not whole
+  frames is now `INVALID_PARAMS`. Any send to an ACP lane, also `shed send`, now waits while a person has an unsent line
+  there, and then fails with `DRAFT_HELD`. The `send` method's `draft_wait` sets how long, as on a PTY terminal;
+  `shed send` to an ACP lane always waits the default 60 s and ignores `--draft-wait` (#830).
+- One corrupt line in a transcript no longer stops a session from being continued on another provider; it is skipped (#847).
+- An `exec` that waits for a slot leaves the line when its connection closes; one sent to another `machine` still leaves
+  it only at its `wait_s` (#848).
+- The share of tokens read from the cache, a flow's next deadline and the sum of two costs no longer overflow at very
+  large values (#836, #837, #852).
+
+### Security
+
+- In an account login's terminal, a link the terminal wraps across rows is redacted as one link. The rest of a secret in
+  it, such as a sign-in token, could be shown on the next row. A link the program breaks into rows itself is still not
+  joined (#838).
+
 ## [0.3.4] - 2026-12-23
 
 ### Added

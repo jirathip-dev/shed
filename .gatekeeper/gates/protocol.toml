@@ -1,7 +1,7 @@
 about = "a change that drops or retypes a method, field or type in docs/shed.openrpc.json raises PROTOCOL (scripts/protocol.py, against the base); the fixture proves the check bites"
 fix = "raise PROTOCOL in crates/shed-proto/src/lib.rs, or keep the method, field or type; a field a method returns leaves only once OLDEST_PROTOCOL is past every protocol that had it"
 budget_secs = 10
-paths = ["docs/shed.openrpc.json", "crates/shed-proto/**", "scripts/protocol.py", "ci/fixtures/protocol-dropped/**", "ci/fixtures/protocol-oldest/**"]
+paths = ["docs/shed.openrpc.json", "crates/shed-proto*/**", "crates/shed-record*/**", "scripts/protocol.py", "ci/fixtures/protocol-dropped/**", "ci/fixtures/protocol-oldest/**"]
 run = """
 set -eu
 scripts/protocol.py {--base}

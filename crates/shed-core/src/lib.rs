@@ -1,18 +1,26 @@
 #![forbid(unsafe_code)]
 
+pub mod b64;
 pub mod clock;
 pub mod history;
+pub mod host;
 pub mod keys;
 pub mod proctree;
 pub mod redact;
+pub mod rfc3339;
 pub mod runner;
 pub mod screen;
 pub mod terminal;
 
+#[cfg(test)]
+mod log_tests;
+#[cfg(test)]
+mod temp;
+
 pub use history::History;
 pub use proctree::Usage;
 pub use redact::redact;
-pub use screen::{Color, Pen, Report, Run, STATES, Screen, Size, Snapshot};
+pub use screen::{Child, Color, Pen, Report, Run, STATES, Screen, Size, Snapshot};
 pub use terminal::{Detached, Terminal, Wake};
 
 /// Errors from shed-core.

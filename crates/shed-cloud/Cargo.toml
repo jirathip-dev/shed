@@ -1,0 +1,22 @@
+[package]
+name = "shed-cloud"
+description = "Throwaway cloud VMs for shed lanes: budget ledger, orphan sweep, git/scratch sync, and the commands of its agent and reverse tunnel."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+
+[dependencies]
+shed-core.workspace = true
+shed-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[package.metadata.gate]
+test_secs = 20
+
+[lints]
+workspace = true

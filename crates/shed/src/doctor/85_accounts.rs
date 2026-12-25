@@ -1,8 +1,8 @@
 use std::os::unix::fs::PermissionsExt as _;
 
 use shed_client::Calls as _;
-use shed_server::proto::flow::account::State;
-use shed_server::proto::{Account, Drift};
+use shed_host::proto::flow::account::State;
+use shed_host::proto::{Account, Drift};
 
 use crate::service::{Checks, Row};
 
@@ -34,7 +34,7 @@ pub(super) fn rows(cx: &Checks<'_>) -> Vec<Row> {
     let Ok(accounts) = server.accounts(None) else {
         return Vec::new();
     };
-    let now = shed_server::clock::unix_now();
+    let now = shed_host::clock::unix_now();
     let mut rows = Vec::new();
     for a in &accounts {
         let (p, n) = (&a.provider, &a.name);

@@ -6,10 +6,10 @@ use std::time::UNIX_EPOCH;
 use anyhow::{Context as _, bail};
 use serde_json::{Value, json};
 use shed_client::Conn;
-use shed_server::install::{self, asset};
-use shed_server::proto::{BUILD, Handover, Method, Source, Stage, Swap, VERSION};
-use shed_server::runner;
-use shed_server::{Paths, config};
+use shed_host::install::{self, asset};
+use shed_host::proto::{BUILD, Handover, Method, Source, Stage, Swap, VERSION};
+use shed_host::runner;
+use shed_host::{Paths, config};
 
 const SIGNERS: &str = include_str!("../release/allowed_signers");
 
@@ -59,46 +59,90 @@ fn get(url: &str) -> Result<String, Unreachable> {
     Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
 }
 
-fn gitlab_tags(project: &str) -> Result<Vec<String>, Unreachable> {
-    let (scheme, rest) = project.split_once("://").unwrap_or(("https", project));
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let id = path.replace('/', "%2F");
+fn github_get(url: &str) -> Result<String, Unreachable> {
+    let args = ["-sSL", "--compressed", "-w", "\n%{http_code}", url];
+    let ran = runner::output("curl", args, &[]);
+    let ran = ran.map_err(|e| unreachable(url, &format!("curl: {e}")))?;
+    if !ran.status.success() {
+        let err = String::from_utf8_lossy(&ran.stderr);
+        return Err(unreachable(url, &err.trim()));
+    }
+    let said = String::from_utf8_lossy(&ran.stdout);
+    let (body, code) = said.rsplit_once('\n').unwrap_or(("", &said));
+    if code == "200" {
+        return Ok(body.to_owned());
+    }
+    let body: Value = serde_json::from_str(body).unwrap_or_default();
+    let why = body.get("message").and_then(Value::as_str);
+    let why = why.and_then(|m| m.lines().next()).unwrap_or("no reason");
+    if code == "429" || why.to_ascii_lowercase().contains("rate limit") {
+        let limit = "GitHub limits each address, shared by every host behind it";
+        return Err(unreachable(
+            url,
+            &format!("rate limited (HTTP {code}): {limit}"),
+        ));
+    }
+    Err(unreachable(url, &format!("HTTP {code}: {why}")))
+}
+
+fn tags(
+    feed: &str,
+    get: fn(&str) -> Result<String, Unreachable>,
+    enough: impl Fn(&[String]) -> bool,
+) -> Result<Vec<String>, Unreachable> {
     let mut tags = Vec::new();
     for page in 1..=50 {
         let url = if page == 1 {
-            format!("{scheme}://{host}/api/v4/projects/{id}/releases?per_page=100")
+            format!("{feed}?per_page=100")
         } else {
-            format!("{scheme}://{host}/api/v4/projects/{id}/releases?per_page=100&page={page}")
+            format!("{feed}?per_page=100&page={page}")
         };
         let list: Vec<Value> =
             serde_json::from_str(&get(&url)?).map_err(|e| unreachable(&url, &e))?;
+        let is = |r: &Value, key| r.get(key).and_then(Value::as_bool) == Some(true);
         tags.extend(
             list.iter()
+                .filter(|r| !is(r, "draft") && !is(r, "prerelease"))
                 .filter_map(|r| r.get("tag_name")?.as_str())
                 .map(str::to_owned),
         );
-        if list.len() < 100 {
+        if list.len() < 100 || enough(&tags) {
             break;
         }
     }
     Ok(tags)
 }
 
-fn releases(source: &str) -> Result<Vec<Version>, Unreachable> {
+fn gitlab_tags(project: &str) -> Result<Vec<String>, Unreachable> {
+    let (scheme, rest) = project.split_once("://").unwrap_or(("https", project));
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let id = path.replace('/', "%2F");
+    let feed = format!("{scheme}://{host}/api/v4/projects/{id}/releases");
+    tags(&feed, get, |_| false)
+}
+
+fn newest(names: &[String], pin: Option<Version>) -> Option<Version> {
+    let versions = names
+        .iter()
+        .filter_map(|n| Version::parse(n.strip_prefix('v')?));
+    versions.filter(|v| pin.is_none_or(|pin| *v <= pin)).max()
+}
+
+fn release(source: &str, pin: Option<Version>) -> Result<Option<Version>, Unreachable> {
     let names: Vec<String> = if let Some(dir) = source.strip_prefix("file://") {
         let entries = fs::read_dir(dir).map_err(|e| unreachable(source, &e))?;
         (entries.filter_map(|e| e.ok()?.file_name().into_string().ok())).collect()
     } else if let Some(project) = source.strip_suffix("/-/releases") {
         gitlab_tags(project)?
+    } else if let Some(repo) = install::github(source) {
+        let feed = format!("https://api.github.com/repos/{repo}/releases");
+        tags(&feed, github_get, |tags| newest(tags, pin).is_some())?
     } else {
         let page = get(&format!("{source}/"))?;
         let words = page.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'));
         words.map(str::to_owned).collect()
     };
-    let tags = names
-        .iter()
-        .filter_map(|n| Version::parse(n.strip_prefix('v')?));
-    Ok(tags.collect())
+    Ok(newest(&names, pin))
 }
 
 fn published(to: Version) -> Result<(), String> {
@@ -157,9 +201,7 @@ fn target(paths: &Paths, dry: bool) -> anyhow::Result<Target> {
     });
     let pin = pin.transpose()?;
     let running = Version::parse(VERSION).with_context(|| format!("this build's {VERSION}"))?;
-    let newest = (releases(&update.source)?.into_iter())
-        .filter(|v| pin.is_none_or(|pin| *v <= pin))
-        .max();
+    let newest = release(&update.source, pin)?;
     let held = pin.map(|pin| format!(", pinned to {pin}"));
     match newest.filter(|v| *v > running) {
         Some(to) => Ok(Target::Release(to, update.source)),

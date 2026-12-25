@@ -1,4 +1,4 @@
-use shed_server::runner::ExitCode;
+use shed_host::runner::ExitCode;
 
 use crate::args::label;
 use crate::cx::{Cx, On};

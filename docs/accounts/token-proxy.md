@@ -3,8 +3,8 @@
 A run on another machine never gets an account's token. `run` with `machine` and `account` (a name or `auto`)
 makes a key for that one run, `shk-` and 48 hex digits, and sends the far shed the record's two `[proxy]`
 variables instead: `base_url_var` points at the machine's relay, `key_var` holds the key. The account needs a
-live setup token (`shed account login <provider> <name> --token`, or `account add --token-file`) and its record a
-`[proxy]` table, else the run is `ACCOUNT_LOCAL_ONLY`; a machine whose forward is down, or whose shed is under
+live login (a setup token from `shed account login <provider> <name> --token` or `account add --token-file`, or one
+`[proxy.oauth]` reads) and its record a `[proxy]` table with both variables, else the run is `ACCOUNT_LOCAL_ONLY`; a machine whose forward is down, or whose shed is under
 protocol 5, is `NO_PROXY`.
 
 ## The path of a call
@@ -18,7 +18,8 @@ protocol 5, is `NO_PROXY`.
 - `proxy.sock` (0600, beside `shed.sock`) is the proxy. It finds the key by its sha256 in `proxy-keys.json`
   (0600; the key itself is kept nowhere), checks the path against the record's `paths` before any token file
   opens, drops the caller's `authorization`, `x-api-key` and hop-by-hop headers, adds the record's `auth` and
-  `append` headers and calls `upstream` through `curl`, its config, the token in it, over stdin.
+  `append` headers and calls `upstream` through `curl`, its config, the token in it, over stdin. The answer comes
+  back without its `set-cookie` headers.
 
 ## A key's life
 
@@ -43,4 +44,53 @@ never a key itself.
 ## A refused token
 
 An upstream 401 marks the account's token `rejected` (`account.ls`'s `token.rejected`) once, however many lanes
-use it; the proxy then answers 401 itself, naming the `--token` login, until a new token is saved.
+use it; the proxy then signs with the account's `[proxy.oauth]` login if it has one, else answers 401 itself, naming
+the `--token` login, until a new token is saved.
+
+## Interactive OAuth logins and cloud lanes
+
+Providers declaring `[proxy.oauth]` (Claude, Codex, and Antigravity) also sign calls from the host's
+existing interactive OAuth logins without requiring a `--token` setup token: `proxy.sock` reads the host
+credential file (or macOS Keychain when `keychain = true`), refreshes expired tokens locally on expiry or
+upstream 401, answers configured `synthetic_refresh_path` requests locally, and translates Cloud Code
+gateway calls when `mode = "cloud-code"`. Cloud lanes (`shed run --cloud`) issue a per-run key bound to
+the local lane's run id and reach `proxy.sock` over [the VM's tunnel](../hosts/cloud.md) without a far `shed`.
+Antigravity's cloud lanes [do not work yet](../hosts/cloud.md) (#915).
+
+### `[proxy.oauth]` keys
+
+The login is one JSON file; the pointers below are JSON pointers (`/tokens/access_token`) into it.
+
+| key | what it says |
+|---|---|
+| `file` | the login file, relative to the account's config folder |
+| `keychain` | with `true`, the record's `[credentials]` keychain item is read before `file` |
+| `access_token`, `refresh_token` | pointers to the two tokens; a refresh writes the new ones back to `file` |
+| `expires_at` | pointer to the expiry (unix seconds, milliseconds or RFC 3339); without a value there, the `exp` of a JWT access token |
+| `account_id` | pointer to the account or project id; `mode = "cloud-code"` sends it as the call's project and refuses a call without it |
+| `account_id_header` | the upstream header that carries `account_id`, replacing the caller's own |
+| `token_uri_pointer`, `refresh_url` | where a refresh is posted: the URL the pointer finds in the file, else the fixed one |
+| `client_id_pointer`, `client_id` | the OAuth client id a refresh names: the one the pointer finds in the file, else the fixed one |
+| `client_secret_pointer` | pointer to the client secret, sent with a refresh when the file holds one |
+| `refresh_format` | the body of a refresh: `form` (the default) or `json` |
+
+A call refreshes an access token that has under 60 seconds left, or once after an upstream 401. Refresh tokens work
+once, so:
+
+- One call at a time refreshes a login; the others wait and use what it saved.
+- The new tokens go back to the file they came from, through a link if it is one, and the expiry keeps the form it had
+  (a number in seconds or milliseconds, or an RFC 3339 text with its zone). A login whose file cannot be written is
+  not refreshed.
+- A login read from the keychain is never refreshed: a second program that uses up its refresh token would sign the
+  host's own agent out. The proxy reads the item at every call, so it signs with whatever the host's agent refreshed;
+  past its expiry it answers 401 and says so. A setup token (`--token`) has no such limit.
+
+### Signing in the agent on the VM
+
+`[proxy.vm]` holds the agent's `cmd`, `env` and placeholder `files` on the VM, and `session_effort` for an agent that
+ignores the record's `effort_args`. An agent that takes its endpoint over
+ACP rather than from variables also sets:
+
+- `acp_auth_method`: the method id of the ACP `authenticate` call shed sends right after `initialize`.
+- `acp_auth_meta`: that call's `_meta`, a JSON object as text in which `{port}` is the forwarded port and `{key}` the
+  run's proxy key.

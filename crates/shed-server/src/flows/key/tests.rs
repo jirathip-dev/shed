@@ -42,9 +42,10 @@ fn at(state: &Path, id: &str) -> (State, String) {
 }
 
 fn owes(id: &str) -> bool {
-    let mut owed = lock(&KEYS.owed);
-    let found = owed.contains(&id.to_owned());
-    owed.retain(|o| o != id);
+    let held = held();
+    let mut owed = lock(&held.owed);
+    let found = owed.iter().any(|(o, _)| o == id);
+    owed.retain(|(o, _)| o != id);
     found
 }
 
@@ -98,7 +99,7 @@ fn a_key_ends_only_when_the_shed_there_says_its_run_id_is_gone() {
     let unknown = revoke(&state, "nope").unwrap_err();
     assert_eq!(unknown.code, ErrorCode::InvalidParams.code());
 
-    let report = report();
+    let report = held().report();
     for row in ["K1", "K2", "K4", "K6", "K7"] {
         assert!(report.fired.contains_key(row), "{row}: {report:?}");
     }
@@ -141,7 +142,7 @@ fn a_run_whose_answer_was_lost_is_looked_for_never_revoked_and_is_stuck_after_th
     );
     listed(&state, "box", &[terminal("lane", "r9", "running")]);
     assert_eq!(at(&state, &key.id), (State::InUse, "K1".into()));
-    let report = report();
+    let report = held().report();
     assert_eq!(report.stuck.get("key-unknown"), Some(&1));
     assert!(
         !report.never_seen.iter().any(|f| f == "unknown"),

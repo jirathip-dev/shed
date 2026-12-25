@@ -284,3 +284,7 @@ mod tests {
         assert!(usable(&account("b", Ready, None, 0)).is_ok());
     }
 }
+
+#[cfg(kani)]
+#[path = "choice_laws.rs"]
+mod laws;

@@ -44,7 +44,8 @@ ACP's `usage_update` has no cache counts, so for an agent whose provider record 
 also reads the turn's tokens from each prompt response's `_meta` (for `claude-acp`, `_meta.quota.token_count`):
 `usage.turn` and `usage.total` (the session's sum since the lane started, kept through a hibernation) each
 hold `input`, `cache_read`, `cache_write` and `output`. A response without them, or with a counter that is
-not a number, leaves both out. `shed top`'s `CACHE` is the last turn's cache reads as a share of all its input,
+not a number, leaves both out. An agent that sends token counts but no `usage_update` has a `usage` without
+`used` and `size`, and `-` as its `TOKENS`. `shed top`'s `CACHE` is the last turn's cache reads as a share of all its input,
 `cache_read / (input + cache_read + cache_write)`, and `-` without a count. A low share on a turn that
 follows others means the prompt cache was lost: a model switch, a changed system prompt or tools, or a gap
 past the cache's lifetime (minutes) before a hibernated lane woke. The first turn of a session is always low,
@@ -61,8 +62,8 @@ turns carry token counts. A cancelled or failed turn is not counted. `shed ls` s
 shed owns sessions, whatever the agent offers. Each session shed runs has a record `sessions/<id>.json` (a
 `SessionRecord` in [protocol.md](../protocol.md): `id`, `agent`, `cwd`, `title`, the first prompt's first line,
 `updated`, the last turn's end, `turns`, and its terminal's `labels` and `source`, copied at `run` and
-updated by each `label.set`) and a transcript `sessions/<id>.jsonl`, beside the state file (0600
-in a 0700 folder; in a file name each byte of the id outside `[A-Za-z0-9._-]` is written `%XX`). `read` finds a
+updated by each `label.set`; a `--resume` keeps the ones it has) and a transcript `sessions/<id>.jsonl`, beside
+the state file (0600 in a 0700 folder; in a file name each byte of the id outside `[A-Za-z0-9._-]` is written `%XX`). `read` finds a
 terminal's transcript by its `session.id`, and `session.driver` says how the lane talks to its agent (`acp`, or
 `stream`: [The stream driver](stream-driver.md)).
 `shed agents sessions <id>` lists shed's own sessions of that agent, newest first, from the records alone: it
@@ -79,6 +80,7 @@ with the chosen agent and account. Only use this with a trusted target. The loca
 last 512 KiB of the selected Shed transcript, within 16 KiB of JSON. The first prompt
 carries the snapshot. The stored turn and title contain the new request alone.
 Tools, attachments, provider reasoning records and earlier ancestors are not replayed.
+An unreadable transcript record is skipped, along with any pair it breaks.
 Missing history, an oversized latest pair or a different workspace fails the launch.
 The new session has handoff labels and follows ordinary wake behavior thereafter.
 Use portable continuation again to cross another account boundary.

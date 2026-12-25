@@ -1,0 +1,110 @@
+use std::fs::File;
+use std::future::poll_fn;
+use std::io::Write as _;
+use std::os::fd::OwnedFd;
+use std::path::Path;
+use std::pin::pin;
+use std::sync::{Arc, Mutex, mpsc};
+use std::task::Poll;
+use std::time::Duration;
+
+use shed_core::Wake;
+use shed_core::clock;
+use shed_core::host::{self, Host};
+
+use crate::call::Session;
+use crate::dispatch::dispatch;
+use crate::proto::{self, Method, Request};
+use crate::registry::Registry;
+use crate::runner;
+
+pub(crate) fn ends_before_its_words(
+    program: &str,
+    words: &'static str,
+) -> (Arc<Host>, mpsc::Sender<()>) {
+    let (say, said) = mpsc::channel();
+    let said = Arc::new(Mutex::new(Some(said)));
+    let ends = move |run: runner::Run| {
+        let said = said.lock().unwrap().take().unwrap();
+        let mut tty = File::from(OwnedFd::from(run.line));
+        host::spawn(move || {
+            said.recv().unwrap();
+            tty.write_all(words.as_bytes()).unwrap();
+        });
+        0
+    };
+    let host = Host::new([].into(), ("".into(), "/".into()), None);
+    host::within(Some(Arc::clone(&host)), || {
+        runner::stand_in(program, Arc::new(ends));
+    });
+    (host, say)
+}
+
+async fn ended_before_its_words(test: &str) -> (Arc<Mutex<Registry>>, mpsc::Sender<()>) {
+    let state = crate::temp_dir(test).join("state.json");
+    let mut reg = Registry::load(&state, Path::new("shed.sock"), Vec::new()).unwrap();
+    let (host, say) = ends_before_its_words("fails", "the reason\r\n");
+    let run = serde_json::json!({"name": "t", "cwd": "/", "cmd": ["fails"]});
+    let run = serde_json::from_value(run).unwrap();
+    host::within(Some(host), || reg.run(run, "test")).unwrap();
+    let term = Arc::clone(reg.live("t").unwrap());
+    let patience = Some(clock::now() + clock::PATIENCE);
+    let ended = term.wait_until(|_| false, patience).await.unwrap();
+    assert_eq!(ended, Wake::Exited);
+    (Arc::new(Mutex::new(reg)), say)
+}
+
+async fn waited(reg: &Arc<Mutex<Registry>>, wait: serde_json::Value) -> serde_json::Value {
+    let mut session = Session {
+        protocol: Some(proto::PROTOCOL),
+        ..Session::default()
+    };
+    let request = Request::new(2, Method::Wait, wait);
+    let answer = dispatch(reg, &mut session, &request).await.unwrap();
+    answer["outcome"].clone()
+}
+
+#[tokio::test]
+async fn a_program_that_ends_before_its_last_output_is_read_is_matched_on_it() {
+    let (reg, say) = ended_before_its_words("wait-words").await;
+    let wait = serde_json::json!({"name": "t", "output": "the reason"});
+    let mut waits = pin!(waited(&reg, wait));
+    let early = clock::timeout(Duration::ZERO, &mut waits).await;
+    assert!(early.is_err(), "it waits for the last words");
+    say.send(()).unwrap();
+    assert_eq!(waits.await, "matched");
+}
+
+#[tokio::test]
+async fn a_wait_for_the_last_output_of_a_program_that_ended_keeps_its_own_timeout() {
+    const TIMEOUT: Duration = Duration::from_millis(250);
+
+    let (reg, say) = ended_before_its_words("wait-words-timeout").await;
+    let hands = clock::Hands::default();
+    let host = Host::new([].into(), ("".into(), "/".into()), Some(hands.clone()));
+    let wait = serde_json::json!({
+        "name": "t",
+        "output": "the reason",
+        "timeout": TIMEOUT.as_secs_f64(),
+    });
+    let mut waits = pin!(waited(&reg, wait));
+    let mut timed = pin!(poll_fn(|cx| {
+        host::within(Some(Arc::clone(&host)), || waits.as_mut().poll(cx))
+    }));
+    let early = poll_fn(|cx| Poll::Ready(timed.as_mut().poll(cx).is_ready())).await;
+    let (by, reads) = (hands.now() + TIMEOUT, hands.waits());
+    assert!(!early, "it reads the last words");
+    assert!(reads.len() == 1 && reads[0] <= by, "{reads:?} by {by:?}");
+    assert_eq!(timed.await, "exited");
+    say.send(()).unwrap();
+}
+
+#[tokio::test]
+async fn a_wait_for_a_state_alone_answers_as_soon_as_the_program_ended() {
+    let (reg, say) = ended_before_its_words("wait-words-state").await;
+    let wait = serde_json::json!({"name": "t", "until": ["done"]});
+    let mut waits = pin!(waited(&reg, wait));
+    let first = poll_fn(|cx| Poll::Ready(waits.as_mut().poll(cx))).await;
+    assert_eq!(first, Poll::Ready("exited".into()), "it reads nothing");
+    say.send(()).unwrap();
+}

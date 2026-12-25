@@ -1,0 +1,10 @@
+bug = 811
+kind = "screen_redraw"
+rows = 12
+cols = 60
+chunk_sizes = [1, 2, 3, 7, 13, 64]
+frames = [
+  "\u001b[H\u001b[2Jturn 1\r\nrunning tool\r\n",
+  "\u001b[H\u001b[2Jturn 1\r\nfinal execute line\r\n",
+]
+expected_substring = "final execute line"

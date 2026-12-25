@@ -21,7 +21,8 @@ depend on each other, or filter, inside one trip. So: what does a caller send so
 a filter are one trip, which a model writes correctly the first time, which cannot hurt the server that
 holds every terminal, and which cannot do what the caller's own guarded Bash call could not?
 
-Decided by the owner before this ADR: no third-party engine or search library; the engine is shed's own
+Decided by the owner before this ADR: no third-party engine or search library (for search and patterns
+reopened by #857, ask q7192; for the engine it stands: [the spike](engine-spike.md)); the engine is shed's own
 safe Rust in its own crate; the line cap does not shape the design; each call that acts runs a guard first;
 no guard means those calls are refused.
 
@@ -112,8 +113,8 @@ engine (the wire shapes, the server's method and loop, the guard, the CLI); the 
   socket, which the server can tell apart (below) and asks for once a second while a script runs.
 - **A call starts when called, and a run that returns waits for its calls.** As in JavaScript, and so that
   a forgotten `await` on `shed.send` still sends. A run that fails drops its calls and names them.
-- **Patterns come from `shed-pattern` (#193).** Scripts match with shed's own pattern, the one `wait`
-  uses, and #193 makes it a crate of its own; the engine uses that crate and not shed-proto, so its errors
+- **Patterns come from `shed-pattern` (#193).** Scripts match with the pattern `wait` uses (since #857
+  the `regex` crate's, behind shed's limits), and #193 makes it a crate of its own; the engine uses that crate and not shed-proto, so its errors
   and its host's are its own types and the server maps them to the wire. Nothing moves to shed-proto.
 - **The reply lists what acted.** Every call of a guarded method is in the reply's `acting` list with its
   params and its result or refusal, so a caller learns what a failed or stopped run had already done

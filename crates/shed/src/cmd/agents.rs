@@ -1,7 +1,7 @@
 use clap::Subcommand;
-use shed_server::proto::{AgentInfo, AgentsParams, Method, SessionRecord, SessionsLsParams};
-use shed_server::runner::ExitCode;
-use shed_server::{agents, lane};
+use shed_host::proto::{AgentInfo, AgentsParams, Method, SessionRecord, SessionsLsParams};
+use shed_host::runner::ExitCode;
+use shed_host::{agents, lane};
 
 use crate::cx::{Cx, On};
 use crate::out;
@@ -45,7 +45,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
                     let params = AgentsParams { machine };
                     cx.server.connect(None)?.call(Method::Agents, &params)?
                 }
-                None => shed_server::providers::known(&paths.state, &paths.providers())?,
+                None => shed_host::providers::known(&paths.state, &paths.providers())?,
             };
             cx.print(&list, || {
                 let shown = |i: &AgentInfo| {

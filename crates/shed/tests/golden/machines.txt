@@ -13,7 +13,7 @@ $ shed --on box serve
 $ shed --on box run -- true
 [exit 1] shed: with --on, pass --cwd as an absolute path on box
 $ shed --on box run --name t1 --cwd $DIR/remote -- sh -c echo hello from box; exec sleep 100
-t1
+box/t1
 $ shed --on box wait t1 --output hello from box
 box/t1 output
 $ shed --on box read t1

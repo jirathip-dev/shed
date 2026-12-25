@@ -1,0 +1,44 @@
+[proxy]
+upstream = "https://chatgpt.com"
+paths = [
+    "/backend-api/codex/",
+    "/backend-api/wham/accounts/check",
+    "/backend-api/wham/config/",
+    "/backend-api/wham/usage",
+    "/oauth/token",
+]
+auth = "authorization: Bearer {token}"
+strip = ["chatgpt-account-id"]
+synthetic_refresh_path = "/oauth/token"
+
+[proxy.oauth]
+file = "auth.json"
+access_token = "/tokens/access_token"
+refresh_token = "/tokens/refresh_token"
+account_id = "/tokens/account_id"
+account_id_header = "chatgpt-account-id"
+refresh_url = "https://auth.openai.com/oauth/token"
+client_id_pointer = "/tokens/oauth_provenance/client_id"
+client_id = "app_EMoamEEZ73f0CkXaXp7hrann"
+refresh_format = "json"
+
+[proxy.vm]
+# A clean VM has Node, not the adapter: npx fetches this version, and Codex with it. It ignores `-c`.
+cmd = ["npx", "-y", "@agentclientprotocol/codex-acp@2.13.0"]
+session_effort = true
+env = { CODEX_REFRESH_TOKEN_URL_OVERRIDE = "http://127.0.0.1:{port}/oauth/token" }
+# No `account_id`: Codex looks a selected workspace up in the account's real list, and a placeholder is never there.
+files."auth.json" = "{\"auth_mode\":\"chatgpt\",\"tokens\":{\"id_token\":\"{jwt}\",\"access_token\":\"{jwt}\",\"refresh_token\":\"{key}\"},\"last_refresh\":\"{now_rfc3339}\"}\n"
+files."config.toml" = '''
+model_provider = "shed"
+chatgpt_base_url = "http://127.0.0.1:{port}/backend-api"
+
+[analytics]
+enabled = false
+
+[model_providers.shed]
+name = "shed"
+base_url = "http://127.0.0.1:{port}/backend-api/codex"
+wire_api = "responses"
+requires_openai_auth = true
+'''

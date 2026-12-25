@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use anyhow::{Context as _, bail};
 use serde_json::{Map, Value};
 use shed_client::Calls as _;
-use shed_server::lane::Policy;
-use shed_server::proto::{Parent, RunParams, Sandbox};
-use shed_server::runner::ExitCode;
+use shed_host::lane::Policy;
+use shed_host::proto::{CloudRun, CloudWorkspace, Parent, RunParams, Sandbox};
+use shed_host::runner::ExitCode;
 
 use crate::args::{label, mem, policy, sandbox, size};
 use crate::cx::{Cx, On};
@@ -50,6 +50,10 @@ pub struct Args {
     mcp: Option<PathBuf>,
     #[arg(long, value_name = "FILE", requires = "acp", conflicts_with_all = ["mcp", "warm"])]
     tools: Option<PathBuf>,
+    #[arg(long, requires = "acp")]
+    no_default_mcp: bool,
+    #[arg(long, requires = "acp", conflicts_with = "no_default_mcp")]
+    trust_project: bool,
     #[arg(long, value_name = "JSON", requires = "acp", value_parser = |s: &str| serde_json::from_str::<Map<String, Value>>(s))]
     meta: Option<Map<String, Value>>,
     #[arg(long, requires = "acp")]
@@ -72,6 +76,14 @@ pub struct Args {
     mem_max: Option<u64>,
     #[arg(long, value_name = "JSON", value_parser = sandbox)]
     sandbox: Option<Sandbox>,
+    #[arg(long, requires = "acp", conflicts_with_all = ["warm", "sandbox", "mcp", "tools"])]
+    cloud: bool,
+    #[arg(long, requires = "cloud", value_parser = workspace, default_value = "git")]
+    workspace: CloudWorkspace,
+    #[arg(long, requires = "cloud", conflicts_with = "no_fallback_local")]
+    fallback_local: bool,
+    #[arg(long, requires = "cloud")]
+    no_fallback_local: bool,
     #[arg(last = true, required_unless_present = "acp")]
     cmd: Vec<String>,
 }
@@ -92,7 +104,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     let server = &cx.server;
     let cwd = match (&server.on, args.cwd) {
         (None, cwd) => {
-            let here = std::env::current_dir().context("current directory")?;
+            let here = shed_host::host::cwd().context("current directory")?;
             cwd.map_or_else(|| here.clone(), |d| here.join(d))
         }
         (Some(_), Some(d)) if d.is_absolute() => d,
@@ -133,12 +145,14 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         portable_from: args.portable_from,
         mcp_servers,
         tools,
+        no_default_mcp: args.no_default_mcp,
+        trust_project: args.trust_project,
         meta: args.meta,
         no_hibernate: args.no_hibernate,
         warm: args.warm,
         parent: match (args.parent.no_parent, &server.on) {
             (true, _) => None,
-            (false, None) => (args.parent.parent).or_else(|| shed_server::config::var("SHED")),
+            (false, None) => (args.parent.parent).or_else(|| shed_host::config::var("SHED")),
             (false, Some(_)) => args.parent.parent,
         }
         .map(|name| Parent {
@@ -152,8 +166,27 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         rows: args.size.map(|s| s.0),
         cols: args.size.map(|s| s.1),
         account: args.account,
+        cloud: args.cloud.then_some(CloudRun {
+            workspace: args.workspace,
+            fallback_local: if args.fallback_local {
+                Some(true)
+            } else if args.no_fallback_local {
+                Some(false)
+            } else {
+                None
+            },
+            upstream: None,
+        }),
     };
     let info = server.connect(Some(args.autostart))?.run(&params)?;
     cx.print(&info, || format!("{}\n", info.name))?;
     Ok(ExitCode::SUCCESS)
+}
+
+fn workspace(s: &str) -> Result<CloudWorkspace, String> {
+    match s {
+        "git" => Ok(CloudWorkspace::Git),
+        "scratch" => Ok(CloudWorkspace::Scratch),
+        _ => Err(format!("{s}: expected git or scratch")),
+    }
 }

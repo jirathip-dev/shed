@@ -1,9 +1,9 @@
 about = "Kani proof: the change stream sends one heartbeat line per quiet window, passes each change through as is, and ends right after a lag or a close"
-fix = "fix frame in crates/shed-server/src/changes.rs to satisfy the counterexample Kani printed"
-run = "{tool:kani} kani -p shed-server --lib --exact --harness changes::laws::a_quiet_window_always_beats"
+fix = "fix frame in crates/shed-host/src/changes.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-host --lib --exact --harness changes::laws::a_quiet_window_always_beats"
 setup = ["rust"]
-paths = ["crates/shed-server/src/changes.rs", "Cargo.toml", "Cargo.lock"]
+paths = ["crates/shed-host/src/changes.rs", "Cargo.toml", "Cargo.lock"]
 budget_secs = 300
 
 [law]
-holds = ["crates/shed-server/src/changes.rs"]
+holds = ["crates/shed-host/src/changes.rs"]

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{Cli, Ref, Refs, Server, Source, Tools, Version};
+use crate::{Cli, Ref, Refs, Server, ServerOverride, Source, Tools, Version};
 
 /// Why a `tools.toml` or `.mcp.json` was refused.
 #[derive(Debug, thiserror::Error)]
@@ -28,6 +28,12 @@ pub enum Error {
         ".mcp.json: server {server} {key} holds what looks like a key: name it as ${{VAR}} and list it in tools.toml"
     )]
     Token { server: String, key: String },
+    #[error(
+        ".mcp.json: server {server} {key} holds what looks like a key: pass it in a header or env value named in tools.toml"
+    )]
+    Credential { server: String, key: &'static str },
+    #[error("tools.toml: server {0} is listed twice")]
+    Twice(String),
     #[error(".mcp.json: server {server} {key}: only a whole ${{VAR}} is a reference")]
     Partial { server: String, key: String },
     #[error("tools.toml: cli {0}: {1}")]
@@ -44,26 +50,39 @@ pub struct Listed {
     pub servers: Vec<(Server, Roles)>,
     /// The CLIs, each with its roles.
     pub clis: Vec<(Cli, Roles)>,
+    /// Per-server overrides (e.g. `enabled = false` or narrower `tools` for inherited servers), each with its roles.
+    pub overrides: Vec<(ServerOverride, Roles)>,
 }
 
 impl Listed {
-    /// The servers and CLIs `role` gets, with no key scope.
-    #[must_use]
-    pub fn for_role(&self, role: &str) -> Tools {
-        fn has(roles: &Roles, role: &str) -> bool {
-            (roles.as_ref()).is_none_or(|r| r.iter().any(|r| r == role))
-        }
+    fn select(&self, keep: impl Fn(&Roles) -> bool) -> Tools {
         Tools {
             servers: (self.servers.iter())
-                .filter(|(_, roles)| has(roles, role))
+                .filter(|(_, roles)| keep(roles))
                 .map(|(s, _)| s.clone())
                 .collect(),
             clis: (self.clis.iter())
-                .filter(|(_, roles)| has(roles, role))
+                .filter(|(_, roles)| keep(roles))
                 .map(|(c, _)| c.clone())
                 .collect(),
             keys: None,
+            overrides: (self.overrides.iter())
+                .filter(|(_, roles)| keep(roles))
+                .map(|(o, _)| o.clone())
+                .collect(),
         }
+    }
+
+    /// The servers, CLIs and overrides `role` gets, with no key scope.
+    #[must_use]
+    pub fn for_role(&self, role: &str) -> Tools {
+        self.select(|roles| roles.as_ref().is_none_or(|r| r.iter().any(|r| r == role)))
+    }
+
+    /// The servers, CLIs and overrides with no `roles` restriction, with no key scope.
+    #[must_use]
+    pub fn unrestricted(&self) -> Tools {
+        self.select(Option::is_none)
     }
 }
 
@@ -82,6 +101,7 @@ struct File {
 struct ServerEntry {
     name: String,
     roles: Option<Vec<String>>,
+    enabled: Option<bool>,
     tools: Option<Vec<String>>,
     #[serde(default)]
     env: BTreeMap<String, String>,
@@ -113,9 +133,36 @@ pub fn parse(tools_toml: &str, mcp_json: &str) -> Result<Listed, Error> {
     }
     let defined: McpJson = serde_json::from_str(mcp_json)?;
     let mut listed = Listed::default();
+    let mut seen = std::collections::BTreeSet::new();
     for entry in file.server {
-        let definition =
-            (defined.servers.get(&entry.name)).ok_or(Error::Unknown(entry.name.clone()))?;
+        if !seen.insert(entry.name.clone()) {
+            return Err(Error::Twice(entry.name));
+        }
+        if entry.enabled == Some(false) {
+            listed.overrides.push((
+                ServerOverride {
+                    name: entry.name,
+                    enabled: Some(false),
+                    tools: None,
+                },
+                entry.roles,
+            ));
+            continue;
+        }
+        let Some(definition) = defined.servers.get(&entry.name) else {
+            if entry.tools.is_some() && entry.env.is_empty() && entry.headers.is_empty() {
+                listed.overrides.push((
+                    ServerOverride {
+                        name: entry.name,
+                        enabled: entry.enabled,
+                        tools: entry.tools,
+                    },
+                    entry.roles,
+                ));
+                continue;
+            }
+            return Err(Error::Unknown(entry.name));
+        };
         let mut source = source(&entry.name, definition)?;
         let refs = source.refs_mut();
         for (key, value) in entry.env.into_iter().chain(entry.headers) {
@@ -130,6 +177,7 @@ pub fn parse(tools_toml: &str, mcp_json: &str) -> Result<Listed, Error> {
             name: entry.name,
             source,
             tools: entry.tools,
+            keys: None,
         };
         listed.servers.push((server, entry.roles));
     }
@@ -144,6 +192,40 @@ pub fn parse(tools_toml: &str, mcp_json: &str) -> Result<Listed, Error> {
         listed.clis.push((cli, entry.roles));
     }
     Ok(listed)
+}
+
+/// Parse a standalone `.mcp.json` (with no `.agents/tools.toml`) into servers and host overrides.
+pub fn parse_mcp_json(mcp_json: &str) -> Result<Tools, Error> {
+    let defined: McpJson = serde_json::from_str(mcp_json)?;
+    let mut tools = Tools::default();
+    for (name, definition) in defined.servers {
+        let shape = || Error::Shape(name.clone());
+        let d: Defined = serde_json::from_value(definition.clone()).map_err(|_| shape())?;
+        if d.enabled == Some(false) {
+            tools.overrides.push(ServerOverride {
+                name,
+                enabled: Some(false),
+                tools: None,
+            });
+            continue;
+        }
+        if d.kind.is_none() && d.command.is_none() && d.url.is_none() && d.tools.is_some() {
+            tools.overrides.push(ServerOverride {
+                name,
+                enabled: d.enabled,
+                tools: d.tools,
+            });
+            continue;
+        }
+        let source = source(&name, &definition)?;
+        tools.servers.push(Server {
+            name,
+            source,
+            tools: d.tools,
+            keys: None,
+        });
+    }
+    Ok(tools)
 }
 
 fn reference(value: &str) -> Option<Ref> {
@@ -166,6 +248,8 @@ struct Defined {
     url: Option<String>,
     #[serde(default)]
     headers: BTreeMap<String, String>,
+    enabled: Option<bool>,
+    tools: Option<Vec<String>>,
 }
 
 fn source(name: &str, definition: &Value) -> Result<Source, Error> {
@@ -175,7 +259,7 @@ fn source(name: &str, definition: &Value) -> Result<Source, Error> {
         let one = |(key, value): (String, String)| Ok((key.clone(), plain(name, key, value)?));
         pairs.into_iter().map(one).collect()
     };
-    Ok(match (d.kind.as_deref(), d.command, d.url) {
+    let source = match (d.kind.as_deref(), d.command, d.url) {
         (None | Some("stdio"), Some(command), None) => Source::Stdio {
             command,
             args: d.args,
@@ -190,7 +274,12 @@ fn source(name: &str, definition: &Value) -> Result<Source, Error> {
             headers: refs(d.headers)?,
         },
         _ => return Err(shape()),
-    })
+    };
+    if let Some(key) = source.credential() {
+        let server = name.to_owned();
+        return Err(Error::Credential { server, key });
+    }
+    Ok(source)
 }
 
 fn plain(server: &str, key: String, value: String) -> Result<Ref, Error> {
@@ -208,7 +297,9 @@ fn plain(server: &str, key: String, value: String) -> Result<Ref, Error> {
     Ok(Ref::Plain(value))
 }
 
-fn looks_like_a_key(value: &str) -> bool {
+/// Whether `value` looks like an API key or bearer token that should be stored as a secret or env ref.
+#[must_use]
+pub fn looks_like_a_key(value: &str) -> bool {
     let word = value.strip_prefix("Bearer ").unwrap_or(value);
     let wordlike = word
         .chars()

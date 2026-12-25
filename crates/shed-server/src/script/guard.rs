@@ -133,7 +133,7 @@ impl Held {
         timeout: Duration,
     ) -> Result<(), Refusal> {
         let id = self.asked;
-        let asked = tokio::time::timeout(timeout, async {
+        let asked = shed_core::clock::timeout(timeout, async {
             let alive = match &mut self.alive {
                 Some(alive) => alive,
                 None => self.alive.insert(start(guard)?),

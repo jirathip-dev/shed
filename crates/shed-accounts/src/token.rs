@@ -43,8 +43,16 @@ impl Token {
         (token.len() > prefix.len()).then_some(Self(token))
     }
 
+    pub(crate) fn from_raw(raw: String) -> Self {
+        Self(raw)
+    }
+
     pub(crate) fn expose(&self) -> &str {
         &self.0
+    }
+
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        self.0 == other.0
     }
 
     pub(crate) fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -71,6 +79,20 @@ mod tests {
 
     use super::Token;
     use crate::store::tests::temp;
+
+    trait Hidden<By> {
+        fn hidden() {}
+    }
+    struct Shown;
+    struct Printed;
+    impl<T> Hidden<()> for T {}
+    impl<T: std::fmt::Debug> Hidden<Shown> for T {}
+    impl<T: std::fmt::Display> Hidden<Printed> for T {}
+
+    #[test]
+    fn a_token_builds_only_while_it_has_no_debug_or_display() {
+        <Token as Hidden<_>>::hidden();
+    }
 
     #[test]
     fn a_token_file_wider_than_0600_is_not_read() {

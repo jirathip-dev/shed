@@ -46,8 +46,8 @@ $ shed script -f long.js --timeout 300    # the deadline: 60 s unless raised, at
 
 Each of these is a `SyntaxError` or `ReferenceError` whose message says what to write instead: `var`,
 `class`, `this`, `new` (but `new Error(m)`), generators, `switch`, `do`, `for…in`, `finally`, labels,
-`import`, regex literals (use `text.includes(…)` or `text.matches(pattern)`, the pattern of
-`wait --output`), `==` with anything but `null`, `in`, `instanceof`, `delete`, bitwise operators,
+`import`, regex literals (use `text.includes(…)` or `text.matches(pattern)`, the `regex`
+crate's syntax, as `wait --output`: write a plain `{` as `\\{`), `==` with anything but `null`, `in`, `instanceof`, `delete`, bitwise operators,
 `require`, `fetch`, `process`, `setTimeout`, `Date`, `Math.random`. There is no implicit conversion:
 `"5" * 2` is a `TypeError`, and `+` joins only when one side is a string.
 Three things differ without an error: `sort()` orders numbers as numbers; a string counts code points;

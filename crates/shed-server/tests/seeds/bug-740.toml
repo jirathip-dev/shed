@@ -1,0 +1,9 @@
+bug = 740
+kind = "usage_probe"
+provider = "antigravity-acp"
+required_command_parts = ["User-Agent:", "antigravity/acp/", "v1internal:retrieveUserQuotaSummary"]
+sample_stdout = "5h window: 21% used, resets 2026-12-13T10:33:03Z\n7d window: 52% used, resets 2026-12-19T10:33:03Z\n"
+denied_stdout = "usage: not read (PERMISSION_DENIED)\n"
+now = 1796000000
+expected_ids = ["5h", "7d"]
+expected_pcts = [21, 52]

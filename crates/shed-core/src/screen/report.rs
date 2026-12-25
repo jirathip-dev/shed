@@ -37,6 +37,21 @@ pub struct Report {
     pub msg: Option<String>,
     /// Where the state came from: `reported`, `rule:<id>` or `silence`.
     pub from: Option<String>,
+    /// The live processes an agent left running after its turn.
+    pub children: Vec<Child>,
+}
+
+/// One process of a [`Report`]'s `children`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Child {
+    /// Process id.
+    pub pid: i32,
+    /// Parent process id.
+    pub ppid: i32,
+    /// Seconds since it started, as of the report.
+    pub elapsed_s: u64,
+    /// The whole command line.
+    pub command: String,
 }
 
 pub(super) const PROBE_REPLY: &[u8] =

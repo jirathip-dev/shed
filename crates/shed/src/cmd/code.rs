@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
 use clap::Subcommand;
-use shed_server::proto::{
+use shed_host::proto::{
     FindParams, FindResult, GrepParams, GrepResult, Method, OutlineParams, OutlineResult,
 };
-use shed_server::runner::ExitCode;
-use shed_server::search;
+use shed_host::runner::ExitCode;
+use shed_host::search;
 
 use crate::cx::{Cx, On};
 

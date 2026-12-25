@@ -1,4 +1,4 @@
-use shed_proto::{Kind, Symbol};
+use shed_proto_machine::{Kind, Symbol};
 
 use super::Row;
 

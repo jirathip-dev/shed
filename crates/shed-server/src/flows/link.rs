@@ -55,7 +55,7 @@ impl Pace {
 
 pub(crate) fn act(held: &Arc<Held>, action: Action) {
     let held = Arc::clone(held);
-    std::thread::spawn(move || match action {
+    shed_core::host::spawn(move || match action {
         Action::Dial => dial(&held),
         Action::Learn => learn(&held),
         Action::Fresh => fresh(&held),
@@ -88,8 +88,9 @@ fn dial(held: &Arc<Held>) {
         return;
     };
     let (machine, control) = (&held.machine, &held.control);
+    let host = shed_core::host::given();
     let (calls_res, events_res) = std::thread::scope(|s| {
-        let first = s.spawn(|| machines::line(machine, control));
+        let first = s.spawn(|| shed_core::host::within(host, || machines::line(machine, control)));
         let second = machines::line(machine, control);
         let first = first
             .join()
@@ -126,7 +127,7 @@ fn dial(held: &Arc<Held>) {
     *lock(&held.calls) = Some(calls);
     lock(&held.link).error = None;
     let reader = Arc::clone(held);
-    std::thread::spawn(move || read(&reader, events, &said, dial));
+    shed_core::host::spawn(move || read(&reader, events, &said, dial));
     held.fact(Fact::Dialed, unix_now());
 }
 
@@ -148,7 +149,7 @@ fn learn(held: &Arc<Held>) {
     let relay = conn.call(Method::ProxyRelay, &serde_json::json!({})).ok();
     drop(calls);
     let (to, local) = (Arc::clone(held), crate::proxy::socket(&held.control));
-    std::thread::spawn(move || crate::proxy::forward(&to, &to.machine, &local, relay, dial));
+    shed_core::host::spawn(move || crate::proxy::forward(&to, &to.machine, &local, relay, dial));
 }
 
 fn fresh(held: &Arc<Held>) {
@@ -170,7 +171,7 @@ fn fresh(held: &Arc<Held>) {
 
 fn read(held: &Arc<Held>, events: Conn, said: &Said, dial: u64) {
     let (mut reader, writer) = events.split();
-    std::thread::spawn(move || beat(&writer));
+    shed_core::host::spawn(move || beat(&writer));
     let mut text = String::new();
     let current = || held.dials.load(Ordering::Relaxed) == dial;
     loop {
@@ -205,7 +206,7 @@ fn event(held: &Held, line: &str) {
     if matches!(e.kind, EventKind::Flow { .. } | EventKind::State(_)) {
         held.watched.send(e.clone()).ok();
     }
-    lock(&held.registry).events.push_linked(e);
+    lock(&held.registry).log.events.push(e, true);
 }
 
 fn beat(mut writer: &UnixStream) {
