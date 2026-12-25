@@ -14,6 +14,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     let named = AccountName {
         provider: args.provider,
         name: args.name,
+        file_at: None,
         machine: cx.server.machine(),
     };
     let account: Account = shed.call(Method::AccountStatus, &named)?;

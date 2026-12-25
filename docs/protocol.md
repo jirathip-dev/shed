@@ -62,7 +62,7 @@ The answer to the account's running remote login (`account.login` with `remote`)
 
 ### `account.login`
 
-The record's `login` in a redacted terminal `login-<provider>-<name>` with the account's folder set; a second call while it runs returns the same terminal. shed kills it after 600 s; when it ends shed runs `account.status`. With `token`, the record's `token.command` runs instead, and shed saves the setup token it prints, read off the unredacted screen, to the account's 0600 token file. With `remote`, the record's `remote_login.command` (else `login`) runs with `open`, `xdg-open` and `BROWSER` shadowed so no browser opens on the host, and the call waits up to 30 s for the sign-in link: the result carries it and the one-time code unredacted, and `answer` says how `account.answer` finishes it; the terminal stays redacted. `machine` runs the login on that machine, over its held link: its terminal comes back as `<machine>/login-<provider>-<name>`, a `remote` link comes back to the caller, `account.answer` with the same `machine` finishes it there, and a saved token or credential stays on that machine.
+The record's `login` in a redacted terminal `login-<provider>-<name>` with the account's folder set; a second call while it runs returns the same terminal. shed kills it after 600 s; when it ends shed runs `account.status`. `file_at` is when the credentials file was last written before it, the same for a call that joins it; `account.status` with it tells whether the login wrote only that file. With `token`, the record's `token.command` runs instead, and shed saves the setup token it prints, read off the unredacted screen, to the account's 0600 token file. With `remote`, the record's `remote_login.command` (else `login`) runs with `open`, `xdg-open` and `BROWSER` shadowed so no browser opens on the host, and the call waits up to 30 s for the sign-in link: the result carries it and the one-time code unredacted, and `answer` says how `account.answer` finishes it; the terminal stays redacted. `machine` runs the login on that machine, over its held link: its terminal comes back as `<machine>/login-<provider>-<name>`, a `remote` link comes back to the caller, `account.answer` with the same `machine` finishes it there, and a saved token or credential stays on that machine.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"account.login","params":{"name":"work","provider":"claude","remote":true}}
@@ -71,7 +71,7 @@ The record's `login` in a redacted terminal `login-<provider>-<name>` with the a
 
 ### `account.ls`
 
-The accounts, per provider `default` first, then in the order `auto` picks: what shed last read of each, its token's dates (never the token), the setup files its folder holds and the terminals on it. A reading older than the record's `usage.fresh` (without a usage or balance probe, or signed out: half an hour) is read again in the background, as the server does by itself every minute. A session's login error sets `retry_at` too. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.
+The accounts, per provider `default` first, then in the order `auto` picks: what shed last read of each, its token's dates (never the token), the setup files its folder holds and the terminals on it. A reading older than the record's `usage.fresh` (without a usage or balance probe, or signed out and not drifted: half an hour) is read again in the background, as the server does by itself every minute. A session's login error sets `retry_at` too. While its keychain item and credentials file differ (`drift` is `drifted`), `flow.state` says whether it needs a login. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"account.ls","params":{"machine":"box","provider":"claude"}}
@@ -98,7 +98,7 @@ Set a named account's end date (`ends`, `YYYY-MM-DD` in UTC; without it the date
 
 ### `account.status`
 
-Run the record's status command and usage probe for the account now, and keep what they say. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.
+Run the record's status command and usage probe for the account now, and keep what they say. With `file_at` (a login's, once it ended) it fails with `ACCOUNT_SIGNED_OUT` when that login wrote only the credentials file and the keychain item still differs, with the command that writes both. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"account.status","params":{"name":"work","provider":"claude"}}

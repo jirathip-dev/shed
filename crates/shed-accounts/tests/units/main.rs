@@ -3,6 +3,7 @@
 mod again;
 mod balance;
 mod choice;
+mod drift;
 mod live_session;
 mod proxy;
 mod proxy_oauth;

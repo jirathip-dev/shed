@@ -17,12 +17,18 @@ pub(super) fn fell(was: Option<&Balance>, now: Option<&Balance>) -> Option<Money
     })
 }
 
+pub(super) enum Asked {
+    Read(Balance),
+    Refused,
+    Failed,
+}
+
 pub(super) async fn balance(
     store: &Store,
     provider: &Provider,
     name: &str,
     now: u64,
-) -> Option<Balance> {
+) -> Option<Asked> {
     let probe = provider.balance.as_ref()?;
     let account = store.account(provider, name).ok()?;
     account.token.filter(|t| !t.rejected)?;
@@ -40,10 +46,13 @@ pub(super) async fn balance(
         LIMIT,
     )
     .await;
-    let out = String::from_utf8_lossy(&ran.ok()?.1).into_owned();
-    let (body, code) = out.rsplit_once('\n')?;
+    let out = ran.map(|(_, out, _)| out).unwrap_or_default();
+    let out = String::from_utf8_lossy(&out).into_owned();
+    let (body, code) = out.rsplit_once('\n').unwrap_or_default();
     if code == "401" {
         store.reject(provider, name).ok();
+        return Some(Asked::Refused);
     }
-    provider.read_balance(body, now)
+    let read = provider.read_balance(body, now);
+    Some(read.map_or(Asked::Failed, Asked::Read))
 }

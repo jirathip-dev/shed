@@ -80,6 +80,7 @@ impl Held {
             speaks: info.acp.is_some().then_some(PROTOCOL),
             tools,
             unstamped: false,
+            file_at: None,
             info,
         }
     }
@@ -103,6 +104,7 @@ pub(super) enum Change {
     Note(String),
     Told,
     Unstamped(bool),
+    FileAt(Option<u64>),
     Emit(EventKind, bool),
 }
 
@@ -176,6 +178,7 @@ impl Log {
             Change::Told => held.notes.clear(),
             Change::Unstamped(late) if held.unstamped == late => return None,
             Change::Unstamped(late) => held.unstamped = late,
+            Change::FileAt(at) => held.file_at = at,
         }
         if let Some(kind) = told {
             self.events.emit(&entry.info, kind);

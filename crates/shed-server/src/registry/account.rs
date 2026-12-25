@@ -106,6 +106,16 @@ impl Registry {
         self.get(name)
     }
 
+    pub(crate) fn login_began(&mut self, terminal: &str, file_at: Option<u64>) {
+        if let Some(entry) = self.entries.get_mut(terminal) {
+            self.log.append(entry, Change::FileAt(file_at));
+        }
+    }
+
+    pub(crate) fn login_file_at(&self, terminal: &str) -> Option<u64> {
+        self.entries.get(terminal)?.file_at
+    }
+
     pub(crate) fn account_moved(&mut self, name: &str, was: &str, to: &str) -> bool {
         let Some(entry) = self.entries.get_mut(name) else {
             return false;
@@ -152,4 +162,26 @@ fn go_on(info: &TerminalInfo, term: &Arc<Terminal>) -> Option<Input> {
     let limited = info.reported.as_ref().map(|r| r.state.as_str()) == Some("rate-limited");
     let text = shed_proto::frame(&shed_proto::Input::Prompt(crate::lane::GO_ON.to_owned()));
     limited.then(|| Input::Now(Arc::clone(term), text.into_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::registry::tests::{dir, sleeper};
+    use crate::registry::{GRACE, Registry};
+
+    #[test]
+    fn a_login_s_file_time_outlives_a_restart_of_the_server() {
+        let path = dir("login-file-at").join("state.json");
+        let load = || Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
+        let mut reg = load();
+        let term = sleeper(&mut reg, "login");
+        assert_eq!(reg.login_file_at("login"), None);
+        reg.login_began("login", Some(5));
+        reg.save_now().unwrap();
+        assert_eq!(load().login_file_at("login"), Some(5));
+        assert_eq!(reg.login_file_at("other"), None);
+        term.kill(GRACE).unwrap();
+    }
 }

@@ -64,6 +64,7 @@ fn account(provider: &str, name: &str) -> AccountName {
     AccountName {
         provider,
         name,
+        file_at: None,
         machine: None,
     }
 }

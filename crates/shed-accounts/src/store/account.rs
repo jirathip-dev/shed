@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use shed_proto::flow::{Flow, account::State};
-use shed_proto::{Account, Drift, Provider, RpcError, Spend, TokenInfo};
+use shed_proto::{Account, AuthError, Drift, Provider, RpcError, Spend, TokenInfo};
 
 use super::{DEFAULT, Store, valid};
 use crate::token;
@@ -41,25 +41,11 @@ fn holds(ignore: &[String], folder: &Path, rel: &str) -> bool {
     })
 }
 
-fn line(
-    provider: &Provider,
-    folder: Option<&Path>,
-    drift: Option<Drift>,
-    status: String,
-) -> String {
-    let file = (provider.credentials.as_ref()).map_or("", |c| c.file.as_str());
-    let login = provider.login.as_deref().unwrap_or_default();
-    let set = match (&provider.config_dir_var, folder) {
-        (Some(var), Some(f)) => format!("{var}='{}' ", f.display()),
-        _ => String::new(),
-    };
-    match drift {
-        Some(Drift::Drifted) => format!(
-            "keychain and {file} disagree: run {set}{login} in a Terminal on this Mac's desktop session"
-        ),
-        Some(Drift::Unknown) => "keychain not readable: drift unknown".to_owned(),
-        _ => status,
-    }
+fn works(provider: &Provider, reading: &super::Reading) -> bool {
+    let read_at = reading.usage.as_ref().map(|u| u.read_at);
+    provider.usage.is_some()
+        && reading.signed_in
+        && read_at.is_some_and(|t| Some(t) >= reading.checked_at)
 }
 
 impl Store {
@@ -93,13 +79,15 @@ impl Store {
         });
         let limited_until = (reading.limited_until).filter(|t| *t > now);
         let ends = (reading.ends.as_ref()).and_then(|e| e.shown(token.as_ref(), now));
-        let drifted = reading.drift == Some(Drift::Drifted);
+        let differ =
+            (provider.credentials.as_ref()).filter(|_| reading.drift == Some(Drift::Drifted));
         let unauthed =
             (reading.unauthed.as_ref()).filter(|u| !u.cleared(provider, &reading, token.as_ref()));
+        let drifted = differ.filter(|_| unauthed.is_some() || !works(provider, &reading));
         let retry_at = (unauthed.and_then(|u| u.retry_at(&reading)))
             .or(reading.unanswered.map(super::Unanswered::retry_at));
         let signed = reading.signed_in || token.is_some_and(|t| !t.rejected);
-        let state = if !signed || drifted || unauthed.is_some() {
+        let state = if !signed || drifted.is_some() || unauthed.is_some() {
             State::SignedOut
         } else if limited_until.is_some() {
             State::AtLimit
@@ -112,15 +100,30 @@ impl Store {
             row: String::new(),
             stuck: None,
         });
+        let failed = unauthed.is_some();
         let status = match (unauthed, limited_until, reading.limit_note.as_deref()) {
-            (Some(u), ..) => format!("auth required (session {}, at {})", u.session, u.at),
+            (Some(u), ..) => {
+                let (session, at) = (u.session.clone(), u.at);
+                AuthError { session, at }.to_string()
+            }
             (None, Some(_), Some(note)) if reading.line.is_empty() => format!("resets {note}"),
             (None, Some(_), Some(note)) if !reading.line.contains(note) => {
                 format!("{} · resets {note}", reading.line)
             }
             _ => reading.line,
         };
-        let line = line(provider, folder.as_deref(), reading.drift, status);
+        let line = match (drifted, differ, reading.drift) {
+            (Some(record), ..) => crate::check::fix(provider, record, folder.as_deref()),
+            (None, Some(record), _) => {
+                let note = format!("{} holds another login; the one in use works", record.file);
+                let said = [status, note].into_iter().filter(|s| !s.is_empty());
+                said.collect::<Vec<_>>().join(" · ")
+            }
+            (.., Some(Drift::Unknown)) if !failed => {
+                "keychain not readable: drift unknown".to_owned()
+            }
+            _ => status,
+        };
         Ok(Account {
             provider: provider.agent.clone(),
             name: name.to_owned(),

@@ -20,6 +20,12 @@ All notable changes to this project are documented here. The format follows
   login comes back into use: a minute after a session's login error, backing off to half an hour, and every half hour
   when the status command says signed out. Where the record has a usage probe, only a usage reading ends a session's
   login error. A check that a later one overtook no longer writes its old answer back.
+- `shed account ls` says how old each row is, for every provider: a `CHECKED` column with the age of the last completed
+  check, no usage window whose reset has passed, and a session's login error with its time and age. A balance probe that
+  does not answer no longer counts as a check (#930).
+- An account whose keychain item and credentials file differ reads `signed_in`, with a note about the file, while a usage
+  reading shows its login works; it was `drifted`, out of use, and told to log in again. It still reads `drifted` when
+  the login is not shown to work, and a `shed account login` that wrote only the file still fails (#930).
 - A lane started with `--effort` now runs at that effort and shows it. The Claude and Codex adapters do not read the
   effort from their command line, so a lane ran at the agent's default whatever was asked, and `shed get`, `shed ls` and
   the `session` event showed `default` or another level. shed now also sets the effort in the ACP session, for every

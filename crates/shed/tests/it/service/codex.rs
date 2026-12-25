@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{shed, text};
+use super::{shed, text, unaged};
 use crate::common::{Server, temp_dir};
 
 const FAKE: &str = "#!/bin/sh\n\
@@ -57,20 +57,21 @@ fn codex_reads_its_windows_from_the_app_server_in_the_account_s_folder() {
         )
         .replacen(
             r#""secondary":null"#,
-            r#""secondary":{"usedPercent":4,"windowDurationMins":10080,"resetsAt":1798100000}"#,
+            r#""secondary":{"usedPercent":4,"windowDurationMins":10080,"resetsAt":4101116400}"#,
             1,
-        );
+        )
+        .replacen("1798015615", "4100605200", 1);
     std::fs::write(&answer, plus).expect("answer");
     assert_eq!(
         windows(&home),
         json!([
-            {"id": "5h", "used_pct": 83, "resets_at": 1_798_015_615_u64},
-            {"id": "7d", "used_pct": 4, "resets_at": 1_798_100_000_u64}
+            {"id": "5h", "used_pct": 83, "resets_at": 4_100_605_200_u64},
+            {"id": "7d", "used_pct": 4, "resets_at": 4_101_116_400_u64}
         ])
     );
-    let ls = run(&home, &["account", "ls"]);
+    let ls = unaged(&run(&home, &["account", "ls"]));
     assert!(
-        ls.contains("codex/work  signed_in  -  5h 83%,7d 4%"),
+        ls.contains("codex/work  signed_in  ago  -  5h 83%,7d 4%"),
         "{ls}"
     );
 

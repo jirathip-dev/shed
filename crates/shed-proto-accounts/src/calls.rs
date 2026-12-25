@@ -79,6 +79,9 @@ pub struct AccountName {
     pub provider: String,
     /// The account.
     pub name: String,
+    /// `account.status` after a login: its `file_at`. It fails when that login wrote only the credentials file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_at: Option<u64>,
     /// Run it on this machine, over its held link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
@@ -161,6 +164,10 @@ pub struct Login {
     /// `remote`: how the answer comes back (`account.answer`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<LoginAnswer>,
+    /// When the credentials file was last written before the login, in unix milliseconds, 0 without a file; none
+    /// without `[credentials]`. For `account.status` once the login ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_at: Option<u64>,
 }
 
 /// `account.login` params.

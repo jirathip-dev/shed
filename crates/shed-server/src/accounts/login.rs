@@ -12,8 +12,8 @@ use crate::Shared;
 use crate::call::{Call, blocking};
 use crate::lock;
 use crate::proto::{
-    AccountAnswer, AccountLogin, ErrorCode, Login, LoginAnswer, Provider, RemoteLogin, RpcError,
-    RunParams, SendParams,
+    Account, AccountAnswer, AccountLogin, ErrorCode, Login, LoginAnswer, Provider, RemoteLogin,
+    RpcError, RunParams, SendParams,
 };
 
 const LOGIN: Duration = Duration::from_mins(10);
@@ -42,11 +42,12 @@ pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcEr
         Some(_) => no_browser(&registry, provider.env.get("PATH").map(String::as_str)).await?,
         None => BTreeMap::new(),
     };
-    let (terminal, term, fresh) = {
+    let (terminal, term, file_at, fresh) = {
         let mut reg = cx.reg()?;
         if let Some(terminal) = login_running(&reg, &p.provider, &p.name) {
             let term = reg.live(&terminal).ok().map(Arc::clone);
-            (terminal, term, false)
+            let file_at = reg.login_file_at(&terminal);
+            (terminal, term, file_at, false)
         } else {
             let terminal = store::login_terminal(&p.provider, &p.name);
             if reg.get(&terminal).is_ok() {
@@ -59,6 +60,7 @@ pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcEr
                 cmd.push("sh".to_owned());
                 cmd.extend(agent.cmd);
             }
+            let file_at = check::file_at(&provider, folder.as_deref(), &home());
             let cwd = folder.unwrap_or_else(|| PathBuf::from("/"));
             let run = RunParams {
                 name: Some(terminal.clone()),
@@ -68,17 +70,27 @@ pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcEr
                 ..RunParams::default()
             };
             reg.run_redacted(run, &cx.session.source)?;
+            reg.login_began(&terminal, file_at);
             let term = reg.fresh(&terminal);
-            (terminal, term, true)
+            (terminal, term, file_at, true)
         }
     };
     if let Some(term) = term.as_ref().filter(|_| fresh) {
         crate::serve::watch(cx.registry, Arc::clone(term));
         let (registry, name) = (Arc::clone(cx.registry), terminal.clone());
         let account = (store, provider, p.name);
-        tokio::spawn(checked(registry, name, Arc::clone(term), account, prefix));
+        let before = file_at.filter(|_| prefix.is_none());
+        tokio::spawn(checked(
+            registry,
+            name,
+            Arc::clone(term),
+            account,
+            prefix,
+            before,
+        ));
     }
-    Ok(linked(terminal, term, remote.as_ref()).await)
+    let login = linked(terminal, term, remote.as_ref()).await;
+    Ok(Login { file_at, ..login })
 }
 
 async fn linked(
@@ -91,6 +103,7 @@ async fn linked(
         link: None,
         code: None,
         answer: remote.map(|r| r.answer),
+        file_at: None,
     };
     let (Some(term), Some(remote)) = (term, remote) else {
         return login;
@@ -206,6 +219,7 @@ async fn checked(
     term: Arc<shed_core::Terminal>,
     (store, provider, name): (Store, Provider, String),
     prefix: Option<String>,
+    file_at: Option<u64>,
 ) {
     let ended = term.wait_until(|_| false, Some(clock::now() + LOGIN)).await;
     if !matches!(ended, Ok(Wake::Exited)) {
@@ -219,9 +233,12 @@ async fn checked(
         store.save_token(&provider, &name, &token).ok();
     }
     let read = check::status(&store, &provider, &name, &home()).await;
+    let landed =
+        |a: &Account| file_at.is_none_or(|t| check::landed(&provider, a, &home(), t).is_ok());
     if read.is_ok_and(|a| {
-        a.flow
-            .is_some_and(|f| f.state == shed_proto::flow::account::State::SignedIn)
+        landed(&a)
+            && a.flow
+                .is_some_and(|f| f.state == shed_proto::flow::account::State::SignedIn)
     }) {
         store.signed_in(&provider, &name, clock::unix_now()).ok();
     }
@@ -265,7 +282,7 @@ mod tests {
         let ended = term.wait_until(|_| false, patience).await;
         assert!(matches!(ended, Ok(Wake::Exited)), "{ended:?}");
         let (reg, on) = (Arc::new(Mutex::new(reg)), (store, provider, "work".into()));
-        let login = checked(reg, "login".into(), term, on, Some("sk-test-".into()));
+        let login = checked(reg, "login".into(), term, on, Some("sk-test-".into()), None);
         let mut login = std::pin::pin!(login);
         let early = clock::timeout(Duration::ZERO, &mut login).await;
         assert!(early.is_err(), "it waits for the last words");

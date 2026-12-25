@@ -11,17 +11,17 @@ use shed_proto::{Account, AccountAdd, BalanceProbe, Provider, UsageProbe, Window
 use crate::support::Temp;
 
 const STATUS: &str = "test -f \"$FAKE_HOME/in\" && echo in";
-const USED: &str = "Session: 40% used, resets in 2h";
+pub(crate) const USED: &str = "Session: 40% used, resets in 2h";
 
-struct World {
+pub(crate) struct World {
     _dir: Temp,
-    store: Store,
-    provider: Provider,
-    folder: PathBuf,
+    pub(crate) store: Store,
+    pub(crate) provider: Provider,
+    pub(crate) folder: PathBuf,
     hands: Hands,
 }
 
-fn on_a_clock(name: &str, provider: Provider, test: impl AsyncFnOnce(World)) {
+pub(crate) fn on_a_clock(name: &str, provider: Provider, test: impl AsyncFnOnce(World)) {
     let hands = Hands::default();
     let path = std::env::var_os("PATH").expect("PATH");
     let vars = [("PATH".into(), path)].into();
@@ -47,7 +47,7 @@ fn on_a_clock(name: &str, provider: Provider, test: impl AsyncFnOnce(World)) {
     });
 }
 
-fn only_status() -> Provider {
+pub(crate) fn only_status() -> Provider {
     Provider {
         agent: "fake".into(),
         config_dir_var: Some("FAKE_HOME".into()),
@@ -56,7 +56,7 @@ fn only_status() -> Provider {
     }
 }
 
-fn with_usage() -> Provider {
+pub(crate) fn with_usage() -> Provider {
     Provider {
         usage: Some(UsageProbe {
             command: "echo x >> \"$FAKE_HOME/probed\"; cat \"$FAKE_HOME/usage\"".into(),
@@ -76,7 +76,7 @@ fn with_usage() -> Provider {
     }
 }
 
-fn with_balance() -> Provider {
+pub(crate) fn with_balance() -> Provider {
     Provider {
         balance: Some(Box::new(BalanceProbe {
             url: "file:///nowhere".into(),
@@ -97,46 +97,46 @@ fn records() -> [(&'static str, Provider); 3] {
     ]
 }
 
-fn state(account: &Account) -> Option<State> {
+pub(crate) fn state(account: &Account) -> Option<State> {
     account.flow.as_ref().map(|f| f.state)
 }
 
 impl World {
-    fn set(&self, file: &str, text: &str) {
+    pub(crate) fn set(&self, file: &str, text: &str) {
         std::fs::write(self.folder.join(file), text).expect("write");
     }
 
-    fn unset(&self, file: &str) {
+    pub(crate) fn unset(&self, file: &str) {
         std::fs::remove_file(self.folder.join(file)).expect("rm");
     }
 
-    fn account(&self) -> Account {
+    pub(crate) fn account(&self) -> Account {
         self.store.account(&self.provider, "work").expect("account")
     }
 
-    async fn check(&self) -> Account {
+    pub(crate) async fn check(&self) -> Account {
         let home = Path::new("/");
         let read = check::status(&self.store, &self.provider, "work", home).await;
         read.expect("status")
     }
 
-    fn session_fails(&self) -> u64 {
+    pub(crate) fn session_fails(&self) -> u64 {
         let now = clock::unix_now();
         let marked = self.store.unauthed(&self.provider, "work", "s", now);
         marked.expect("marked");
         now
     }
 
-    fn later(&self, secs: u64) {
+    pub(crate) fn later(&self, secs: u64) {
         self.hands.jump(Duration::from_secs(secs));
     }
 
-    fn picked(&self) -> bool {
+    pub(crate) fn picked(&self) -> bool {
         let all = self.store.ls(&self.provider);
         choice::pick(&all, None, clock::unix_now()).is_ok_and(|n| n == "work")
     }
 
-    fn waits_until(&self, at: u64) {
+    pub(crate) fn waits_until(&self, at: u64) {
         let account = self.account();
         assert!(
             !check::stale(&self.provider, &account, at - 1),

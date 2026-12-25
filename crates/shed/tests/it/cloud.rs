@@ -557,12 +557,8 @@ fn cloud_git_multi_turn_lifecycle_sync_and_delete_on_close() {
     git_in(&vm_repo, &["commit", "-q", "-m", "from cloud"]);
     turn(&dir, "cg", "turn two");
     eventually("git sync back on turn end", || {
-        repo.join("vm_out.txt").is_file()
+        fs::read_to_string(repo.join("vm_out.txt")).is_ok_and(|text| text == "synced\n")
     });
-    assert_eq!(
-        fs::read_to_string(repo.join("vm_out.txt")).expect("read"),
-        "synced\n"
-    );
 
     run_cli(&dir, &["kill", "cg"], true);
     run_cli(&dir, &["rm", "cg"], true);

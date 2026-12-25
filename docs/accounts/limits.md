@@ -12,20 +12,23 @@ A reading (`usage` in `account.ls` and `account.status`: its `windows`, each `id
 extra usage now, when the source says: a probe's `extra` line (Claude's: extra usage is on and a window is
 full), or the lane's report. A lane on an account also fills it: a `quota` event (Claude's `rate_limit_event`,
 its `unifiedWindows` and `isUsingOverage`) becomes the account's reading. A probe that reads no window (no data,
-or a CLI that skipped the fetch) leaves no reading, never the old one.
+or a CLI that skipped the fetch) leaves no reading, never the old one. `shed account ls` leaves out a window whose
+`resets_at` has passed, and shows `-` when nothing is left; `--json` keeps it.
 
 ## When an account is checked again
 
 Every minute shed checks again each account whose last check is too old, with or without a run on it; `account.ls`
-does the same in the background, so the next call shows it. `checked_at` is when it was last read. The interval
+does the same in the background, so the next call shows it. `checked_at` is when a check last
+completed, and `shed account ls` shows its age as `CHECKED`. The interval
 comes from the record and what the last check said:
 
 | the account | is checked again |
 |---|---|
 | signed in, the record has `[usage]` or `[balance]` | after the shorter `fresh` of the two (a lane's `quota` counts as a usage reading) |
 | signed in, the record has only `status` | after half an hour |
-| the status command said signed out | after half an hour, so a login made outside shed is noticed |
-| the status check did not complete (timed out, did not start) | at `retry_at`: a minute after the first such check, doubling up to half an hour; its state and `checked_at` stay |
+| the status command said signed out, and it is not `drifted` | after half an hour, so a login made outside shed is noticed |
+| its two copies of the login differ and it is `drifted` ([drift.md](drift.md)), whatever the status command said | at the pace of a signed in one |
+| the status check did not complete (timed out, did not start), or without a `status` the probe did not answer | at `retry_at`: a minute after the first such check, doubling up to half an hour; its state and `checked_at` stay |
 | a session reported a login error | at `retry_at`, on the same schedule, counted from the error |
 
 A record without a `status` command has only its probes: they run while the account is signed in. An account with a
@@ -41,6 +44,10 @@ mark is what shows the login works again:
 
 `status` of some records only tests that a login file is there, so for those a signed-in reading does not show that the
 login works.
+
+The account's `line` has the session and the time (unix seconds) of the error that holds; `shed account ls` shows that
+time in UTC and its age. While the account's two copies of the login also differ, the `line` says which login to run
+instead ([drift.md](drift.md)), and the error and its time are not shown.
 
 ## Limits
 

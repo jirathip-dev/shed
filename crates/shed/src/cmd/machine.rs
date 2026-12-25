@@ -80,7 +80,7 @@ fn table(list: &[MachineInfo], now: u64) -> String {
             Machine::Removed | Machine::KeyChanged => m.by.as_ref().map(|b| format!("by {b}")),
             _ => link.and_then(|l| l.error.clone()),
         };
-        let since = age(now.saturating_sub(m.flow.since));
+        let since = crate::out::age(now.saturating_sub(m.flow.since));
         let note = note.unwrap_or_default();
         let row = format!(
             "{:<name$}  {:<target$}  {state:<11}  {link_state:<12}  {since:<5}  {note}",
@@ -94,15 +94,6 @@ fn table(list: &[MachineInfo], now: u64) -> String {
 fn wire(state: impl Serialize) -> String {
     let value = serde_json::to_value(state).unwrap_or_default();
     value.as_str().unwrap_or_default().to_owned()
-}
-
-fn age(secs: u64) -> String {
-    match secs {
-        s @ 0..60 => format!("{s}s"),
-        s @ 60..3600 => format!("{}m", s / 60),
-        s @ 3600..86_400 => format!("{}h", s / 3600),
-        s => format!("{}d", s / 86_400),
-    }
 }
 
 fn stats(cx: &Cx<'_>, since: Option<u64>) -> anyhow::Result<ExitCode> {

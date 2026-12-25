@@ -252,10 +252,11 @@ fn an_acp_terminals_bridge_starts_its_agent_inside_the_sandbox() {
     let rules = json!({"write": [&lab.work], "read": [&tests]}).to_string();
     let seen = lab.work.join("seen");
     let agent = format!(
-        "ls {} > {} 2>&1; exec python3 {}",
+        "ls {} > {new} 2>&1; mv {new} {}; exec python3 {}",
         lab.home.join(".ssh").display(),
         seen.display(),
-        tests.join("fake_acp.py").display()
+        tests.join("fake_acp.py").display(),
+        new = seen.with_extension("new").display()
     );
     let cwd = lab.work.to_str().expect("utf-8");
     let run = [

@@ -3,6 +3,7 @@
 
 mod account;
 mod calls;
+mod drift;
 mod money;
 mod proxy;
 mod record;
@@ -10,7 +11,8 @@ mod time;
 
 pub use account::*;
 pub use calls::*;
+pub use drift::*;
 pub use money::*;
 pub use proxy::*;
 pub use record::*;
-pub use time::when;
+pub use time::{stamp, when};

@@ -63,3 +63,8 @@ fn uid() -> String {
     let uid = Command::new("id").arg("-u").output().expect("id -u").stdout;
     String::from_utf8_lossy(&uid).trim().to_owned()
 }
+
+fn unaged(ls: &str) -> String {
+    let field = |f| if str::ends_with(f, " ago") { "ago" } else { f };
+    ls.split("  ").map(field).collect::<Vec<_>>().join("  ")
+}

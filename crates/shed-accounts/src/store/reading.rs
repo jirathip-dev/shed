@@ -34,7 +34,7 @@ pub struct Reading {
     pub who: Option<String>,
     /// The status line, redacted.
     pub line: String,
-    /// When the status command ran.
+    /// When a check last completed.
     pub checked_at: Option<u64>,
     /// The last usage reading.
     pub usage: Option<Usage>,
@@ -71,7 +71,7 @@ pub struct Reading {
     /// Its end date; only `set_ends`, `signed_in` and `ending` write it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends: Option<Ends>,
-    /// Its last status checks that did not complete; only `status` writes it.
+    /// Its last checks that did not complete; only `status` writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unanswered: Option<Unanswered>,
 }
