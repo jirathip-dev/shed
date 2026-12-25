@@ -232,6 +232,8 @@ for line in sys.stdin:
         result = {"configOptions": options()}
     elif method == "session/prompt":
         word = params["prompt"][0]["text"].split()[0]
+        if word == "leave":
+            sys.exit(0)
         if word == "hang":
             until("never")
         if word == "busy":
@@ -1150,6 +1152,118 @@ fn a_lane_whose_calls_keep_getting_429_says_so_until_one_goes_through() {
     fs::write(home.join("end"), "").expect("ended");
     eventually("the turn ends", || state() == "done");
     run_cli(&dir, &["kill", "cb"], true);
+}
+
+fn vm_commit(vm_repo: &Path, file: &str) -> String {
+    fs::write(vm_repo.join(file), "from the vm\n").expect("vm write");
+    git_in(vm_repo, &["add", file]);
+    git_in(vm_repo, &["commit", "-q", "-m", file]);
+    let head = git_in(vm_repo, &["rev-parse", "HEAD"]);
+    format!("refs/shed-cloud/{head}")
+}
+
+#[test]
+fn a_lane_reports_the_ref_its_commit_is_kept_in_until_the_branch_has_it() {
+    let (dir, root, server) = setup_cloud_lab("cloud-kept", true, false);
+    let repo = repo(&dir);
+    let state = |lane: &str| json_of(&dir, &["get", "--json", lane])["reported"]["state"].clone();
+    for lane in ["one", "two"] {
+        let on = ["--name", lane, "--account", "work"];
+        run_lane(&dir, &repo, "git", &on, true);
+    }
+    let vm = |n: u32| root.join(format!("fake-vm-{n}"));
+    vm_commit(&vm(1).join("repo"), "one.txt");
+    let kept = vm_commit(&vm(2).join("repo"), "two.txt");
+    turn(&dir, "one", "hello");
+    eventually("the first commit lands", || repo.join("one.txt").is_file());
+    turn(&dir, "two", "hello");
+    eventually("the second lane names the kept ref", || {
+        let said = note(&dir, "two");
+        said.starts_with("end_turn; cloud sync: ") && said.contains(&kept)
+    });
+    assert_eq!(state("two"), "done");
+    assert_eq!(note(&dir, "one"), "end_turn");
+
+    let quota = "quota is out";
+    let busy = || {
+        run_cli(&dir, &["send", "two", "busy"], true);
+        eventually("the refusal comes first, the kept ref after it", || {
+            let said = note(&dir, "two");
+            (said.find(quota), said.find(&kept)) > (Some(0), Some(0))
+                && said.find(quota) < said.find(&kept)
+        });
+        assert_eq!(state("two"), "working");
+    };
+    let (open, end) = (vm(2).join("open"), vm(2).join("end"));
+    busy();
+    fs::write(&open, "").expect("opened");
+    eventually("only the refusal goes", || {
+        let said = note(&dir, "two");
+        said.starts_with("cloud sync: ") && said.contains(&kept)
+    });
+    assert_eq!(state("two"), "working");
+    fs::write(&end, "").expect("ended");
+    eventually("the turn ends", || state("two") == "done");
+    assert!(note(&dir, "two").contains(&kept), "{}", note(&dir, "two"));
+
+    for file in [&open, &end] {
+        fs::remove_file(file).expect("closed");
+    }
+    busy();
+    git_in(&repo, &["merge", "-q", "--no-edit", &kept]);
+    server.1.advance(std::time::Duration::from_mins(5));
+    eventually("only the kept ref goes", || {
+        let said = note(&dir, "two");
+        said.contains(quota) && !said.contains(&kept)
+    });
+    for file in [&open, &end] {
+        fs::write(file, "").expect("opened");
+    }
+    eventually("the turn ends as any other", || {
+        note(&dir, "two") == "end_turn"
+    });
+
+    let kept = vm_commit(&vm(1).join("repo"), "more.txt");
+    turn(&dir, "one", "hello");
+    eventually("the first lane's next commit is kept", || {
+        note(&dir, "one").contains(&kept)
+    });
+    git_in(&repo, &["merge", "-q", "--no-edit", &kept]);
+    let killed = json_of(&dir, &["kill", "--json", "one"]);
+    assert_eq!(killed["reported"]["note"], "end_turn", "{killed}");
+    assert_eq!(git_in(&repo, &["for-each-ref", "refs/shed-cloud/"]), "");
+    run_cli(&dir, &["kill", "two"], true);
+}
+
+#[test]
+fn a_lane_closed_after_its_commits_landed_names_no_kept_ref_though_it_lost_changes() {
+    let (dir, root, _server) = setup_cloud_lab("cloud-landed", true, false);
+    let repo = repo(&dir);
+    for (n, lane) in [(1, "killed"), (2, "left")] {
+        let on = ["--name", lane, "--account", "work"];
+        run_lane(&dir, &repo, "git", &on, true);
+        let vm_repo = root.join(format!("fake-vm-{n}/repo"));
+        let (file, draft) = (format!("{lane}.txt"), vm_repo.join("draft.txt"));
+        let kept = vm_commit(&vm_repo, &file);
+        fs::write(repo.join(&file), "mine\n").expect("in the way");
+        turn(&dir, lane, "hello");
+        eventually("the commit is kept", || note(&dir, lane).contains(&kept));
+        fs::remove_file(repo.join(&file)).expect("out of the way");
+        fs::write(&draft, "draft\n").expect("a draft");
+        if lane == "killed" {
+            run_cli(&dir, &["kill", lane], true);
+        } else {
+            run_cli(&dir, &["send", lane, "leave"], true);
+        }
+        eventually("the lane tells what it lost", || {
+            note(&dir, lane).contains("uncommitted changes, which are lost")
+        });
+        let said = note(&dir, lane);
+        assert!(!said.contains("refs/shed-cloud/"), "{lane}: {said}");
+        assert!(repo.join(&file).is_file(), "{lane}: the commit landed");
+        assert_eq!(git_in(&repo, &["for-each-ref", "refs/shed-cloud/"]), "");
+    }
+    assert_eq!(cloud_vm_count(&root), 0);
 }
 
 fn restarted_by_a_cancel(dir: &Path, server: &Server, name: &str) -> Value {

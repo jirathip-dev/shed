@@ -1,5 +1,7 @@
 use super::*;
+use crate::bridge::still_kept;
 use serde_json::json;
+use shed_host::cloud::{Closed, with_kept};
 use shed_proto::{AcpStats, Capabilities, Quota};
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -567,4 +569,44 @@ fn a_change_of_the_processes_left_running_is_told_once_even_under_the_same_note(
     assert_eq!(told(below), None, "one below them can wait for the minute");
     let done = Some(("done".to_owned(), "end_turn".to_owned(), Vec::new()));
     assert_eq!(told(Vec::new()), done);
+}
+
+#[test]
+fn a_lane_that_ends_by_itself_names_a_kept_ref_only_when_its_commits_did_not_land() {
+    let kept = "cloud sync: kept at refs/shed-cloud/abc";
+    let lost = "cloud: vm had uncommitted changes, which are lost";
+    let gone = "cloud: vm vanished";
+    let end = |ran: Result<i32, Error>, told: Option<&str>, landed| {
+        let (mut lane, _, _, mut outs) = harness("", Vec::new(), Provider::default(), false);
+        let told = told.map(str::to_owned);
+        let ran = lane.closed(ran, Closed { told, landed });
+        drop(lane);
+        let (mut still, mut said) = (Some(kept), None);
+        while let Ok(out) = outs.try_recv() {
+            match out {
+                Out::Kept(None) => still = None,
+                Out::State(r) => said = with_kept(r.note, still),
+                _ => {}
+            }
+        }
+        ran.map_or_else(|e| Some(still_kept(e, still).to_string()), |_| said)
+    };
+    let died = || Err(Error::Acp("it died".to_owned()));
+    let both = |a: &str, b: &str| Some(format!("{a}; {b}"));
+    assert_eq!(end(Ok(0), Some(lost), true).as_deref(), Some(lost));
+    assert_eq!(end(Ok(0), Some(gone), false), both(gone, kept));
+    assert_eq!(end(Ok(0), None, true), None);
+    let failed = |told, landed| {
+        let said = end(died(), told, landed).expect("an error");
+        said.trim_start_matches("acp: ").to_owned()
+    };
+    assert_eq!(failed(None, true), "it died");
+    assert_eq!(Some(failed(Some(lost), true)), both("it died", lost));
+    let gone_and_kept = format!("{gone}; {kept}");
+    assert_eq!(
+        Some(failed(Some(gone), false)),
+        both("it died", &gone_and_kept)
+    );
+    let refused = "cloud: kept at refs/shed-cloud/def";
+    assert_eq!(Some(failed(Some(refused), false)), both("it died", refused));
 }

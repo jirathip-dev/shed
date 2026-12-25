@@ -205,6 +205,11 @@ impl Registry {
         self.log.saver.changed(true);
         self.log.saver.flushed()
     }
+
+    pub(crate) fn stop_saving(&self) {
+        let last = self.log.saver.file.lock();
+        *last.unwrap_or_else(PoisonError::into_inner) = u64::MAX;
+    }
 }
 
 #[cfg(test)]

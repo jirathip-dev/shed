@@ -257,6 +257,7 @@ impl<P: Provider> Cloud<P> {
                 worktree: Some(source.root.clone()),
                 refused: false,
                 note: None,
+                landed: false,
             });
             Ok((name, hold))
         })
@@ -500,6 +501,13 @@ impl<P: Provider> Cloud<P> {
         Err(CloudError::Other(told.join("; ")))
     }
 
+    /// Whether the branch got all the commits of `key`'s latest VM when it was closed; `false` until then.
+    pub fn landed(&self, key: &str) -> Result<bool, CloudError> {
+        let records = self.ledger.read()?;
+        let latest = records.iter().rfind(|r| r.key == key);
+        Ok(latest.is_some_and(|r| r.landed))
+    }
+
     fn of(&self, key: &str) -> Result<Vec<String>, CloudError> {
         let records = self.ledger.read()?.into_iter();
         let left = records.filter(|r| r.key == key && r.state != State::Gone);
@@ -512,36 +520,42 @@ impl<P: Provider> Cloud<P> {
         let Some(record) = records.into_iter().find(|r| r.name == name) else {
             return Ok(None);
         };
-        let note = match self.rescue(&record) {
-            Ok(note) => note,
-            Err(e) if last => Some(format!("{name} reached its TTL and its work is lost: {e}")),
+        let (note, landed) = match self.rescue(&record) {
+            Ok(rescued) => rescued,
+            Err(e) if last => {
+                let why = format!("{name} reached its TTL and its work is lost: {e}");
+                (Some(why), false)
+            }
             Err(e) => {
                 return Err(CloudError::Other(format!(
                     "{name} stays up until its TTL, its commits could not be copied: {e}"
                 )));
             }
         };
-        if note.is_some() {
-            self.save(name, |r| r.note.clone_from(&note))?;
+        if note.is_some() || landed != record.landed {
+            self.save(name, |r| {
+                r.note = note.clone().or(r.note.take());
+                r.landed = landed;
+            })?;
         }
         self.doom(name).map(|()| note.or(record.note))
     }
 
-    fn rescue(&self, record: &Record) -> Result<Option<String>, CloudError> {
+    fn rescue(&self, record: &Record) -> Result<(Option<String>, bool), CloudError> {
         let (State::Up, Some(id)) = (record.state, &record.id) else {
-            return Ok(None);
+            return Ok((None, record.landed));
         };
         match self.bring(record, id, &[]) {
-            Ok(b) if b.unsaved => Ok(Some(format!(
-                "{} had uncommitted changes, which are lost",
-                record.name
-            ))),
-            Ok(_) => Ok(None),
+            Ok(b) => {
+                let lost = || format!("{} had uncommitted changes, which are lost", record.name);
+                Ok((b.unsaved.then(lost), true))
+            }
             Err(e @ CloudError::Kept { unsaved: true, .. }) => {
-                Ok(Some(format!("{e}; its uncommitted changes are lost")))
+                let lost = format!("{e}; its uncommitted changes are lost");
+                Ok((Some(lost), false))
             }
             Err(e @ (CloudError::Kept { .. } | CloudError::Vanished { .. })) => {
-                Ok(Some(e.to_string()))
+                Ok((Some(e.to_string()), false))
             }
             Err(e) => Err(e),
         }

@@ -106,7 +106,11 @@ async fn serve(
 }
 
 async fn kill(registry: &Shared) {
-    let running = lock(registry).running();
+    let running = {
+        let registry = lock(registry);
+        registry.stop_saving();
+        registry.running()
+    };
     for (_, term) in &running {
         shed_core::proctree::kill_group(term.pid());
     }

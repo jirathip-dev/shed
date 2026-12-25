@@ -46,6 +46,8 @@ All notable changes to this project are documented here. The format follows
 - `screen.watch` with `since` sends only the changed rows when the screen changes just after the call; it could send the whole screen again.
 - A Codex cloud lane starts every time: it ended with `selected workspace missing from routing discovery` unless the
   account's workspace list was late, because the VM's placeholder login named a workspace no account has.
+- A cloud lane's report names the ref its commits are kept in while they cannot go on the branch, and drops it once they
+  land, also when the lane is closed and the VM still had uncommitted changes.
 
 ## [0.3.4] - 2026-12-23
 

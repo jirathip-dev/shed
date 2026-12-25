@@ -8,6 +8,7 @@ use shed_accounts::env::Injected;
 use shed_client::Conn;
 use shed_core::proctree;
 use shed_core::runner::{Killed, Outlet, Piped, Run};
+use shed_host::cloud::{Closed, with_kept};
 use shed_host::lane::order::Order;
 use shed_host::lane::transcript::Preview;
 use shed_host::lane::{order, pty_socket};
@@ -47,6 +48,29 @@ impl Lane {
         lane.auto = auto.then(|| (account, order.socket.clone()));
         lane
     }
+
+    pub(super) fn closed(&mut self, ran: Result<i32, Error>, vm: Closed) -> Result<i32, Error> {
+        if vm.landed {
+            self.send(Out::Kept(None)).ok();
+        }
+        match (ran, vm.told) {
+            (Err(e), Some(note)) => Err(Error::Acp(format!("{e}; {note}"))),
+            (Ok(code), Some(note)) => {
+                self.state("error", Some(note));
+                Ok(code)
+            }
+            (ran, None) => ran,
+        }
+    }
+}
+
+pub(super) fn still_kept(e: Error, kept: Option<&str>) -> Error {
+    let why = match e {
+        e if kept.is_none() => return e,
+        Error::Acp(why) => why,
+        e => e.to_string(),
+    };
+    Error::Acp(with_kept(Some(why), kept).unwrap_or_default())
 }
 
 pub(super) fn hibernate_after(
@@ -231,12 +255,12 @@ pub(super) fn run(
     let (out, outs) = unbounded_channel();
     let syncer = order.cloud.as_ref().and_then(|vm| {
         let out = out.downgrade();
-        let say = move |line| {
+        let tell = move |said| {
             if let Some(out) = out.upgrade() {
-                out.send(Out::Say(line)).ok();
+                out.send(said).ok();
             }
         };
-        Syncer::new(vm, say)
+        Syncer::new(vm, tell)
     });
     let writer = make_writer(order, (name, cwd), tty, reported, syncer.clone());
     let (typed, mut inputs) = unbounded_channel();
@@ -262,22 +286,15 @@ pub(super) fn run(
             Ok(vm) => turns(&mut lane, agent, &mut inputs, (order, cwd), Some(&vm)).await,
             Err(why) => Err(Error::Acp(why)),
         };
-        match (ran, cloud::finish(cloud, hold).await) {
-            (Err(e), Some(note)) => Err(Error::Acp(format!("{e}; {note}"))),
-            (Ok(code), Some(note)) => {
-                lane.state("error", Some(note));
-                Ok(code)
-            }
-            (ran, None) => ran,
-        }
+        lane.closed(ran, cloud::finish(cloud, hold).await)
     };
     let result = runtime.block_on(async {
         tokio::select! {
             result = work => {
-                writer.await.ok();
-                result
+                let kept = writer.await.ok().flatten();
+                result.map_err(|e| still_kept(e, kept.as_deref()))
             }
-            () = killed.told() => Err(Error::Acp("killed".to_owned())),
+            () = killed.told() => Ok(1),
         }
     });
     runtime.shutdown_background();
@@ -369,6 +386,8 @@ fn make_writer(
         record: session_record(order, cwd),
         tty,
         reported,
+        own: None,
+        kept: None,
         server: None,
         socket: order.socket.clone(),
         name: name.to_owned(),

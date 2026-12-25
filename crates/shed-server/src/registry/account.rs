@@ -1,10 +1,11 @@
-use super::{Change, Registry};
+use super::{Change, Registry, io::to_children};
 use crate::input::Input;
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
 use shed_accounts::store::DEFAULT;
 use shed_core::{Report, Terminal};
-use shed_proto::{EventKind, Provider, Reported, RpcError, StateParams, TerminalInfo};
+use shed_host::cloud::{Closed, split_kept, with_kept};
+use shed_proto::{EventKind, Provider, Reported, RpcError, TerminalInfo};
 use std::sync::Arc;
 
 const REFUSED: &str = "the provider keeps refusing this lane's calls: ";
@@ -57,19 +58,18 @@ impl Registry {
     pub(crate) fn left_behind(
         &mut self,
         name: &str,
-        note: String,
+        closed: Closed,
     ) -> Result<TerminalInfo, RpcError> {
         if let Some(entry) = self.entries.get_mut(name) {
-            let lost = crate::cloud::lost(note);
-            if let Some(term) = &entry.term {
-                term.set_report(Report {
-                    state: lost.state.clone(),
-                    note: lost.note.clone(),
-                    ..Report::default()
-                });
+            let was = entry.info.reported.clone();
+            let last = crate::cloud::last(was.clone(), closed);
+            if last != was {
+                if let (Some(term), Some(last)) = (&entry.term, last.clone()) {
+                    term.set_report(to_report(last));
+                }
+                let reported = Change::Reported(last, entry.info.records.clone());
+                self.log.append(entry, reported);
             }
-            let reported = Change::Reported(Some(lost), entry.info.records.clone());
-            self.log.append(entry, reported);
         }
         self.saved_of(name)
     }
@@ -86,13 +86,24 @@ impl Registry {
         else {
             return;
         };
-        let told = was.note.as_ref().is_some_and(|n| n.starts_with(REFUSED));
+        let (own, kept) = split_kept(was.note.as_deref());
+        let told = own.is_some_and(|n| n.starts_with(REFUSED));
         let note = why.map(|why| format!("{REFUSED}{why}"));
-        if was.state != "working" || note == was.note || (note.is_none() && !told) {
+        if was.state != "working" || note.as_deref() == own || (note.is_none() && !told) {
             return;
         }
-        let report = Reported { note, ..was };
-        self.state(StateParams { name, report }).ok();
+        let note = with_kept(note, kept);
+        self.report(&name, Reported { note, ..was }).ok();
+    }
+
+    pub(super) fn report(
+        &mut self,
+        name: &str,
+        report: Reported,
+    ) -> Result<TerminalInfo, RpcError> {
+        self.live(name)?.set_report(to_report(report));
+        self.refresh()?;
+        self.get(name)
     }
 
     pub(crate) fn account_moved(&mut self, name: &str, was: &str, to: &str) -> bool {
@@ -105,6 +116,28 @@ impl Registry {
 }
 
 pub(crate) type Moving = Result<Option<Input>, String>;
+
+fn to_report(r: Reported) -> Report {
+    Report {
+        state: r.state,
+        note: r.note,
+        children: to_children(r.children),
+        ..Report::default()
+    }
+}
+
+pub(super) fn still_refused(was: Option<Report>, now: Reported) -> Reported {
+    let was = was.filter(|w| w.state == "working" && now.state == "working");
+    let was = was.and_then(|w| w.note);
+    let (own, _) = split_kept(was.as_deref());
+    match own.filter(|n| n.starts_with(REFUSED)) {
+        Some(own) => Reported {
+            note: with_kept(Some(own.to_owned()), split_kept(now.note.as_deref()).1),
+            ..now
+        },
+        None => now,
+    }
+}
 
 fn moved_to(was: &str, to: &str, why: &str) -> Change {
     let kind = EventKind::Account {

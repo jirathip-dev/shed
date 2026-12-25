@@ -15,6 +15,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::Input;
 use shed_client::Conn;
+use shed_host::cloud::with_kept;
 use shed_host::lane::sessions;
 use shed_host::lane::transcript::{Preview, stdout_style};
 use shed_host::older;
@@ -26,6 +27,7 @@ pub(crate) enum Out {
     Session(String, bool),
     State(Reported),
     Say(String),
+    Kept(Option<String>),
     Name(String),
 }
 
@@ -155,6 +157,8 @@ pub(super) struct Writer {
     pub(super) record: SessionRecord,
     pub(super) tty: Option<File>,
     pub(super) reported: Arc<Mutex<Option<Reported>>>,
+    pub(super) own: Option<Reported>,
+    pub(super) kept: Option<String>,
     pub(super) server: Option<tokio::net::UnixStream>,
     pub(super) socket: PathBuf,
     pub(super) name: String,
@@ -182,7 +186,7 @@ fn push_emit(out: &mut Vec<u8>, name: &str, kind_json: &[u8], replay: bool) {
 }
 
 impl Writer {
-    pub(super) async fn run(mut self, mut outs: UnboundedReceiver<Out>) {
+    pub(super) async fn run(mut self, mut outs: UnboundedReceiver<Out>) -> Option<String> {
         let mut tty = self.tty.take().and_then(Tty::new);
         let mut batch = Vec::new();
         let mut calls = Vec::new();
@@ -195,7 +199,7 @@ impl Writer {
                     if let Some(tty) = tty.as_mut() {
                         tty.drain(&self.preview).await;
                     }
-                    return;
+                    return self.kept;
                 },
                 () = &mut beat => {
                     beat.set(shed_core::clock::rest(shed_host::HEARTBEAT));
@@ -226,22 +230,20 @@ impl Writer {
                         redraw = true;
                         self.open(&id, resumed, &mut calls);
                     }
-                    Out::Session(..) => {}
                     Out::State(report) => {
                         if report.state == "done"
                             && let Some(syncer) = &self.syncer
                         {
                             tokio::spawn(syncer.clone().sync());
                         }
-                        *crate::lock(&self.reported) = Some(report.clone());
-                        let params = StateParams {
-                            name: self.name.clone(),
-                            report,
-                        };
-                        calls.extend_from_slice(br#"{"jsonrpc":"2.0","method":"state","params":"#);
-                        serde_json::to_writer(&mut calls, &params).ok();
-                        calls.extend_from_slice(b"}\n");
+                        self.own = Some(report);
+                        self.report(&mut calls);
                     }
+                    Out::Kept(kept) if kept != self.kept => {
+                        self.kept = kept;
+                        self.report(&mut calls);
+                    }
+                    Out::Session(..) | Out::Kept(_) => {}
                     Out::Name(name) => self.name = name,
                     Out::Say(line) => {
                         self.preview.say(line);
@@ -259,6 +261,21 @@ impl Writer {
                 tty = None;
             }
         }
+    }
+
+    fn report(&self, calls: &mut Vec<u8>) {
+        let Some(mut report) = self.own.clone() else {
+            return;
+        };
+        report.note = with_kept(report.note.take(), self.kept.as_deref());
+        *crate::lock(&self.reported) = Some(report.clone());
+        let params = StateParams {
+            name: self.name.clone(),
+            report,
+        };
+        calls.extend_from_slice(br#"{"jsonrpc":"2.0","method":"state","params":"#);
+        serde_json::to_writer(&mut *calls, &params).ok();
+        calls.extend_from_slice(b"}\n");
     }
 
     fn keep(&mut self, mut kind: EventKind, scratch: &mut Vec<u8>) -> bool {
@@ -430,6 +447,8 @@ mod tests {
             record: SessionRecord::default(),
             tty,
             reported: Arc::default(),
+            own: None,
+            kept: None,
             server: None,
             socket: PathBuf::from("/nonexistent/shed-test.sock"),
             name: "t".to_owned(),
@@ -451,13 +470,9 @@ mod tests {
         assert_eq!((&two.labels, two.source.as_deref()), on);
     }
 
-    fn spawn_writer(
-        tty_file: File,
-    ) -> (
-        UnboundedSender<Out>,
-        Arc<Mutex<Option<Reported>>>,
-        tokio::task::JoinHandle<()>,
-    ) {
+    type Task = tokio::task::JoinHandle<Option<String>>;
+
+    fn spawn_writer(tty_file: File) -> (UnboundedSender<Out>, Arc<Mutex<Option<Reported>>>, Task) {
         let (tx, rx) = unbounded_channel();
         let writer = writer(PathBuf::new(), Some(tty_file));
         let reported = Arc::clone(&writer.reported);
@@ -517,6 +532,59 @@ mod tests {
         let mut heard = String::new();
         server.read_to_string(&mut heard).unwrap();
         assert!(heard.contains(window), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_kept_ref_stays_in_every_report_until_a_sync_succeeds() {
+        let dir = crate::temp_dir("writer-kept");
+        let (mut server, lane) = UnixStream::pair().unwrap();
+        lane.set_nonblocking(true).unwrap();
+        let mut writer = writer(dir.join("state.json"), None);
+        writer.server = Some(tokio::net::UnixStream::from_std(lane).unwrap());
+        let reported = Arc::clone(&writer.reported);
+        let (tx, rx) = unbounded_channel();
+        let state = |state: &str, note: Option<&str>| {
+            Out::State(Reported {
+                state: state.to_owned(),
+                note: note.map(str::to_owned),
+                ..Reported::default()
+            })
+        };
+        let kept = || Out::Kept(Some("cloud sync: kept".to_owned()));
+        for out in [
+            Out::Kept(None),
+            state("done", Some("end_turn")),
+            kept(),
+            kept(),
+            state("working", None),
+            state("done", Some("end_turn")),
+            Out::Kept(None),
+        ] {
+            tx.send(out).unwrap();
+        }
+        drop(tx);
+        writer.run(rx).await;
+        let mut heard = String::new();
+        server.read_to_string(&mut heard).unwrap();
+        let states = heard.lines().filter_map(|line| {
+            let call: serde_json::Value = serde_json::from_str(line).unwrap();
+            (call["method"] == "state").then(|| {
+                let of = |key: &str| call["params"][key].as_str().unwrap_or("-").to_owned();
+                format!("{}: {}", of("state"), of("note"))
+            })
+        });
+        assert_eq!(
+            states.collect::<Vec<_>>(),
+            [
+                "done: end_turn",
+                "done: end_turn; cloud sync: kept",
+                "working: cloud sync: kept",
+                "done: end_turn; cloud sync: kept",
+                "done: end_turn",
+            ]
+        );
+        let last = crate::lock(&reported).clone().unwrap();
+        assert_eq!(last.note.as_deref(), Some("end_turn"));
     }
 
     #[tokio::test(start_paused = true)]

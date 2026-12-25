@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use shed_accounts::{Store, check};
 use shed_core::clock;
+use shed_host::cloud::split_kept;
 
 use super::{flowed, home, listed, records_in};
 use crate::call::blocking;
@@ -129,7 +130,8 @@ fn record_reported(
         store.unauthed(&provider, &name, &info.name, now).ok();
         return None;
     }
-    let note = report.note.clone();
+    let (own, _) = split_kept(report.note.as_deref());
+    let note = own.map(str::to_owned);
     let resets = note.as_deref().and_then(|n| crate::proto::when(n, now));
     let registry = Arc::clone(registry);
     Some(tokio::spawn(async move {

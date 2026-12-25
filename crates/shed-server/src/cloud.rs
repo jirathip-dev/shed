@@ -13,7 +13,7 @@ use shed_proto::{
 };
 
 pub(crate) use shed_host::cloud::on_vm;
-use shed_host::cloud::{CloudOrder, TOLD, told, vm_key};
+use shed_host::cloud::{Closed, CloudOrder, TOLD, close, split_kept, vm_key, with_kept};
 use tokio::sync::OwnedMutexGuard;
 
 use crate::call::blocking;
@@ -105,11 +105,20 @@ fn tell(what: &str) {
     writeln!(io::stderr(), "shed serve: cloud: {what}").ok();
 }
 
-pub(crate) fn lost(note: String) -> Reported {
-    Reported {
-        state: "error".to_owned(),
-        note: Some(note),
-        ..Reported::default()
+pub(crate) fn last(was: Option<Reported>, closed: Closed) -> Option<Reported> {
+    let note = was.as_ref().and_then(|r| r.note.clone());
+    let (own, kept) = split_kept(note.as_deref());
+    let kept = kept.filter(|_| !closed.landed);
+    match closed.told {
+        Some(told) => Some(Reported {
+            state: "error".to_owned(),
+            note: with_kept(Some(told), kept),
+            ..Reported::default()
+        }),
+        None => was.map(|r| Reported {
+            note: with_kept(own.map(str::to_owned), kept),
+            ..r
+        }),
     }
 }
 
@@ -321,9 +330,9 @@ pub(crate) async fn prepare_run(
     }
 }
 
-pub(crate) async fn end(registry: &Shared, info: &TerminalInfo) -> Option<String> {
+pub(crate) async fn end(registry: &Shared, info: &TerminalInfo) -> Closed {
     if !on_vm(info) {
-        return None;
+        return Closed::default();
     }
     let (config, state) = {
         let reg = lock(registry);
@@ -334,18 +343,18 @@ pub(crate) async fn end(registry: &Shared, info: &TerminalInfo) -> Option<String
         crate::flows::key::end_local(&state, &run);
         let cloud = match config::cloud(&config) {
             Ok(cfg) => open_from_config(&state, &cfg),
-            Err(e) => return Some(e),
+            Err(e) => return Closed::failed(e),
         };
         match cloud {
-            Ok(cloud) => told(cloud.close(&vm_key(&run))),
-            Err(e) => Some(e.message),
+            Ok(cloud) => close(Ok(cloud), &vm_key(&run)),
+            Err(e) => Closed::failed(e.message),
         }
     });
-    let note = ended.await.unwrap_or_else(|e| Some(e.message));
-    if let Some(note) = &note {
+    let closed = ended.await.unwrap_or_else(|e| Closed::failed(e.message));
+    if let Some(note) = &closed.told {
         tell(&format!("{}: {note}", info.name));
     }
-    note
+    closed
 }
 
 pub(crate) fn spawn_sweeper(registry: &Shared) {
@@ -375,7 +384,7 @@ async fn end_lanes_without(registry: &Shared, swept: &Swept) {
         let note = ended.ok().and_then(|info| info.reported?.note);
         if live && !note.is_some_and(|n| n.contains(TOLD)) {
             let why = format!("{TOLD}its VM reached ttl_mins and was deleted");
-            lock(registry).left_behind(&name, why).ok();
+            lock(registry).left_behind(&name, Closed::failed(why)).ok();
         }
     }
 }
@@ -401,4 +410,47 @@ fn sweep(registry: &Shared) -> Swept {
         left: vec![("sweep".to_owned(), e)],
         ..Swept::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Closed, last};
+    use shed_proto::Reported;
+
+    #[test]
+    fn a_closed_vm_leaves_no_kept_ref_the_branch_took_and_none_said_twice() {
+        let said = |state: &str, note: Option<&str>| {
+            Some(Reported {
+                state: state.to_owned(),
+                note: note.map(str::to_owned),
+                ..Reported::default()
+            })
+        };
+        let kept = "cloud sync: kept at refs/shed-cloud/abc";
+        let was = || said("done", Some(&format!("end_turn; {kept}")));
+        let closed = |told: Option<&str>, landed| Closed {
+            told: told.map(str::to_owned),
+            landed,
+        };
+        let landed = || closed(None, true);
+        assert_eq!(last(was(), landed()), said("done", Some("end_turn")));
+        assert_eq!(last(said("done", Some(kept)), landed()), said("done", None));
+        assert_eq!(last(None, landed()), None);
+        assert_eq!(last(was(), Closed::default()), was());
+        let unsaved = "cloud: vm had uncommitted changes, which are lost";
+        assert_eq!(
+            last(was(), closed(Some(unsaved), true)),
+            said("error", Some(unsaved))
+        );
+        let other = "cloud: kept at refs/shed-cloud/def";
+        assert_eq!(
+            last(was(), closed(Some(other), false)),
+            said("error", Some(other))
+        );
+        let stuck = last(was(), closed(Some("cloud: it stays up"), false));
+        assert_eq!(
+            stuck,
+            said("error", Some(&format!("cloud: it stays up; {kept}")))
+        );
+    }
 }

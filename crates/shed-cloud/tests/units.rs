@@ -553,6 +553,7 @@ fn crash_recovery_sweep_deletes_unrecorded_starting_vm_by_label() {
                 worktree: None,
                 refused: false,
                 note: None,
+                landed: false,
             });
             Ok(())
         })
@@ -768,10 +769,12 @@ fn git_lab_in(tag: &str, inside: &str) -> (GitLab, shed_cloud::Machine, String) 
 #[test]
 fn closing_a_vm_brings_its_commits_back_before_it_is_deleted() {
     let (lab, machine, work) = git_lab("close-clean");
+    assert!(!lab.cloud.landed("lane").expect("open"));
     assert_eq!(lab.cloud.close("lane").expect("closed"), [""; 0]);
     assert_eq!(git_in(&lab.repo, &["rev-parse", "HEAD"]), work);
     assert!(!lab.provider.exists(&machine.id).expect("exists"));
     assert_eq!(lab.cloud.close("lane").expect("closed twice"), [""; 0]);
+    assert!(lab.cloud.landed("lane").expect("closed"));
 }
 
 #[test]
@@ -782,6 +785,7 @@ fn closing_a_vm_over_a_dirty_worktree_keeps_its_commits_in_a_named_ref() {
     let notes = lab.cloud.close("lane").expect("closed");
     let kept = format!("refs/shed-cloud/{work}");
     assert!(notes.len() == 1 && notes[0].contains(&kept), "{notes:?}");
+    assert!(!lab.cloud.landed("lane").expect("closed"));
     assert_eq!(git_in(&lab.repo, &["rev-parse", &kept]), work);
     let mine = fs::read_to_string(lab.repo.join("hello.txt")).expect("read");
     assert_eq!(mine, "local-edit\n");
@@ -790,8 +794,8 @@ fn closing_a_vm_over_a_dirty_worktree_keeps_its_commits_in_a_named_ref() {
 }
 
 #[test]
-fn uncommitted_work_on_a_closed_vm_is_told() {
-    let (lab, machine, _) = git_lab("close-unsaved");
+fn uncommitted_work_on_a_closed_vm_is_told_though_its_commits_landed() {
+    let (lab, machine, work) = git_lab("close-unsaved");
     let vm_repo = lab.provider.vm_home(&machine.id).join("repo");
     fs::write(vm_repo.join("draft.txt"), "draft\n").expect("write");
     let notes = lab.cloud.close("lane").expect("closed");
@@ -799,6 +803,9 @@ fn uncommitted_work_on_a_closed_vm_is_told() {
         notes.len() == 1 && notes[0].contains("uncommitted"),
         "{notes:?}"
     );
+    assert_eq!(git_in(&lab.repo, &["rev-parse", "HEAD"]), work);
+    assert_eq!(lab.cloud.close("lane").expect("closed twice"), notes);
+    assert!(lab.cloud.landed("lane").expect("closed"));
 }
 
 #[test]
@@ -821,6 +828,7 @@ fn a_vm_whose_commits_cannot_be_copied_stays_until_its_ttl() {
     let late = Cloud::open(&ledger, lab.provider.clone(), expired, test_clock).expect("open");
     let swept = late.sweep(|_| true).expect("swept at its TTL");
     assert!(swept.notes.len() == 1 && swept.left.is_empty(), "{swept:?}");
+    assert!(!lab.cloud.landed("lane").expect("lost"));
     assert!(!lab.provider.exists(&id).expect("exists"));
     assert_ne!(git_in(&lab.repo, &["rev-parse", "HEAD"]), work);
 }
@@ -1063,6 +1071,7 @@ fn a_git_vm_that_vanished_is_told_and_a_scratch_one_is_not() {
     let told =
         notes.len() == 1 && notes[0].contains(&machine.name) && notes[0].contains(&base[..12]);
     assert!(told, "{notes:?}");
+    assert!(!lab.cloud.landed("lane").expect("vanished"));
 
     let scratch = lab
         .cloud

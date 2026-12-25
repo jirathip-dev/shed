@@ -46,10 +46,8 @@ pub(crate) async fn kill(registry: &Shared, name: &str) -> Result<TerminalInfo, 
         lock(registry).ended(name, &term, status);
     }
     let info = lock(registry).saved_of(name)?;
-    match crate::cloud::end(registry, &info).await {
-        Some(note) => lock(registry).left_behind(name, note),
-        None => Ok(info),
-    }
+    let closed = crate::cloud::end(registry, &info).await;
+    lock(registry).left_behind(name, closed)
 }
 
 async fn sample(registry: Shared, every: Duration) {

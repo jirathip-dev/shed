@@ -14,9 +14,11 @@ use shed_proto::{CloudWorkspace, Provider};
 use tokio::task::JoinHandle;
 
 use shed_host::call::blocking;
-use shed_host::cloud::{CloudOrder, told};
+use shed_host::cloud::{self, Closed, CloudOrder, kept_note};
 use shed_host::lock;
 use tunnel::Tunnel;
+
+use crate::writer::Out;
 
 const SYNC_EVERY: Duration = Duration::from_mins(5);
 const LOOK: Duration = Duration::from_secs(30);
@@ -25,18 +27,18 @@ const LOOK: Duration = Duration::from_secs(30);
 pub(crate) struct Syncer {
     order: CloudOrder,
     said: Arc<Mutex<String>>,
-    say: Arc<dyn Fn(String) + Send + Sync>,
+    tell: Arc<dyn Fn(Out) + Send + Sync>,
 }
 
 impl Syncer {
     pub(crate) fn new(
         order: &CloudOrder,
-        say: impl Fn(String) + Send + Sync + 'static,
+        tell: impl Fn(Out) + Send + Sync + 'static,
     ) -> Option<Self> {
         (order.workspace == CloudWorkspace::Git).then(|| Self {
             order: order.clone(),
             said: Arc::default(),
-            say: Arc::new(say),
+            tell: Arc::new(tell),
         })
     }
 
@@ -49,13 +51,17 @@ impl Syncer {
         let Ok((this, brought)) = brought.await else {
             return;
         };
+        let kept = brought.as_ref().map_or_else(kept_note, |_| None);
+        if brought.is_ok() || kept.is_some() {
+            (this.tell)(Out::Kept(kept));
+        }
         let why = match brought {
             Ok(_) | Err(CloudError::Lost) => String::new(),
             Err(e) => format!("shed: cloud sync: {e}"),
         };
         let was = std::mem::replace(&mut *lock(&this.said), why.clone());
         if !why.is_empty() && was != why {
-            (this.say)(why);
+            (this.tell)(Out::Say(why));
         }
     }
 
@@ -159,12 +165,12 @@ pub(crate) fn hold(order: &CloudOrder) -> Option<File> {
     None
 }
 
-pub(crate) async fn finish(order: &CloudOrder, hold: Option<File>) -> Option<String> {
+pub(crate) async fn finish(order: &CloudOrder, hold: Option<File>) -> Closed {
     let order = order.clone();
     let closed = blocking(move || {
-        let closed = order.open_cloud().and_then(|c| c.close(&order.vm_key));
+        let closed = cloud::close(order.open_cloud(), &order.vm_key);
         drop(hold);
-        told(closed)
+        closed
     });
-    closed.await.unwrap_or_else(|e| Some(e.message))
+    closed.await.unwrap_or_else(|e| Closed::failed(e.message))
 }

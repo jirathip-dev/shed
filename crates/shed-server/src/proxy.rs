@@ -11,6 +11,7 @@ use shed_accounts::keys::Keys;
 use shed_accounts::proxy::Proxy;
 use shed_accounts::relay::Relay;
 use shed_accounts::{Store, check, store::DEFAULT};
+use shed_host::cloud::split_kept;
 use tokio::sync::OnceCell;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -187,7 +188,8 @@ async fn watch(registry: Shared, mut watched: UnboundedReceiver<Event>) {
             EventKind::State(r) => {
                 let was = last.insert(e.name.clone(), r.state.clone());
                 if r.state == "rate-limited" && was.as_deref() != Some("rate-limited") {
-                    limited(&registry, &e.name, r.note.as_deref()).await;
+                    let (own, _) = split_kept(r.note.as_deref());
+                    limited(&registry, &e.name, own).await;
                 }
             }
             _ => {}

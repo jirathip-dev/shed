@@ -48,6 +48,9 @@ pub struct Record {
     /// What it held that did not reach the branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Whether the last copy before its deletion left the branch with all its commits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub landed: bool,
 }
 
 impl Record {

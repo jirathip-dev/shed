@@ -63,11 +63,72 @@ pub fn vm_key(id: &str) -> String {
 /// What a lane's last report starts with when it is about its VM.
 pub const TOLD: &str = "cloud: ";
 
-/// What a closed VM leaves to tell its owner.
-#[must_use]
-pub fn told(closed: Result<Vec<String>, CloudError>) -> Option<String> {
+/// What a closed VM leaves: a note for its owner, and whether the branch has all its commits.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Closed {
+    pub told: Option<String>,
+    pub landed: bool,
+}
+
+impl Closed {
+    /// One that did not tell whether its commits landed.
+    #[must_use]
+    pub fn failed(why: String) -> Self {
+        Self {
+            told: Some(why),
+            landed: false,
+        }
+    }
+}
+
+/// Closes the VM of `key`: its commits come back first.
+pub fn close<P: CloudProvider>(cloud: Result<Cloud<P>, CloudError>, key: &str) -> Closed {
+    let closed = cloud.map(|c| (c.close(key), c.landed(key).unwrap_or_default()));
+    let (notes, landed) = closed.unwrap_or_else(|e| (Err(e), false));
+    Closed {
+        told: told(notes),
+        landed,
+    }
+}
+
+fn told(closed: Result<Vec<String>, CloudError>) -> Option<String> {
     let notes = closed.unwrap_or_else(|e| vec![e.to_string()]);
     (!notes.is_empty()).then(|| format!("{TOLD}{}", notes.join("; ")))
+}
+
+const SYNC: &str = "cloud sync: ";
+
+/// The part of a lane's note that names the ref a sync kept its commits in, when `why` says it did.
+#[must_use]
+pub fn kept_note(why: &CloudError) -> Option<String> {
+    matches!(why, CloudError::Kept { .. }).then(|| format!("{SYNC}{why}"))
+}
+
+/// `note`, then what is `kept` off the branch, unless `note` names a kept ref itself.
+#[must_use]
+pub fn with_kept(note: Option<String>, kept: Option<&str>) -> Option<String> {
+    let Some(kept) = kept else { return note };
+    match note {
+        Some(note) if note.contains(&shed_cloud::workspace::kept("")) => Some(note),
+        Some(note) => Some(format!("{note}; {kept}")),
+        None => Some(kept.to_owned()),
+    }
+}
+
+/// The two parts [`with_kept`] joined.
+#[must_use]
+pub fn split_kept(note: Option<&str>) -> (Option<&str>, Option<&str>) {
+    let Some(note) = note else {
+        return (None, None);
+    };
+    if note.starts_with(SYNC) {
+        return (None, Some(note));
+    }
+    let at = note.find(&format!("; {SYNC}"));
+    match at.and_then(|at| note.split_at_checked(at)) {
+        Some((own, kept)) => (Some(own), kept.strip_prefix("; ")),
+        None => (Some(note), None),
+    }
 }
 
 /// The record of a cloud run's agent; an effort is the error when the agent takes none.
@@ -99,7 +160,35 @@ pub fn on_vm(info: &TerminalInfo) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::vm_key;
+    use super::{kept_note, split_kept, told, vm_key, with_kept};
+    use shed_cloud::CloudError;
+
+    #[test]
+    fn a_kept_ref_follows_the_lane_s_own_note_and_comes_off_again() {
+        let why = || CloudError::Kept {
+            reference: "refs/shed-cloud/abc".to_owned(),
+            why: "a.txt; b.txt is in the way".to_owned(),
+            unsaved: false,
+        };
+        assert_eq!(kept_note(&CloudError::DirtyWorktree), None);
+        let kept = kept_note(&why());
+        for own in [None, Some("end_turn"), Some("3pm; or later")] {
+            let both = with_kept(own.map(str::to_owned), kept.as_deref());
+            assert!(
+                both.as_ref()
+                    .is_some_and(|n| n.contains("refs/shed-cloud/abc"))
+            );
+            assert!(
+                both.as_ref()
+                    .is_some_and(|n| n.starts_with(own.unwrap_or_default()))
+            );
+            assert_eq!(split_kept(both.as_deref()), (own, kept.as_deref()));
+            assert_eq!(split_kept(own), (own, None));
+        }
+        let last = told(Err(why()));
+        assert_eq!(with_kept(last.clone(), kept.as_deref()), last);
+        assert_eq!(split_kept(last.as_deref()), (last.as_deref(), None));
+    }
 
     #[test]
     fn each_run_id_has_a_vm_key_of_its_own() {

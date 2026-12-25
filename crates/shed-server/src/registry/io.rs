@@ -1,5 +1,5 @@
 use super::read::{last_lines, read_screen};
-use super::{Registry, internal, load::history, run::size};
+use super::{Registry, account::still_refused, internal, load::history, run::size};
 use crate::input::{DRAFT_WAIT, Input};
 use crate::lane::sessions;
 use shed_core::{Child, Report, STATES, Size, Terminal};
@@ -207,13 +207,7 @@ impl Registry {
                 "state must be working, blocked, done or error",
             ));
         }
-        self.live(&p.name)?.set_report(Report {
-            state: p.report.state,
-            note: p.report.note,
-            children: to_children(p.report.children),
-            ..Report::default()
-        });
-        self.refresh()?;
-        self.get(&p.name)
+        let was = self.live(&p.name)?.report();
+        self.report(&p.name, still_refused(was, p.report))
     }
 }

@@ -94,9 +94,16 @@ runs the VM's own `agy acp`.
   files git does not track, ignored ones such as `.env` included. The upstream ref (`cloud.upstream` of `run`) keeps
   its full name on the VM (`main`, `origin/main`); a name that is no ref is refused before a VM is started.
   Commits the branch cannot take (the worktree is dirty, a local file is in the way, or its branch moved, also while
-  they were being copied) are fetched all the same and kept in `refs/shed-cloud/<commit>`; the lane says so, and the next sync that succeeds drops the
-  ref. Lanes of one worktree move its branch one at a time. When the VM drops a commit that was synced, the branch follows at the VM's next new commit. Changes nobody
+  they were being copied) are fetched all the same and kept in `refs/shed-cloud/<commit>`, and the next sync that succeeds drops the ref.
+  Lanes of one worktree move its branch one at a time. When the VM drops a commit that was synced, the branch follows at the VM's next new commit. Changes nobody
   committed on the VM are not copied.
+  While commits are kept, the lane's report (`reported.note` in `ls`, `get` and the `state` event) ends with
+  `cloud sync: the cloud lane's commits are kept at refs/shed-cloud/<commit>, not on the branch: <why>`, after the note
+  it has anyway (`end_turn; cloud sync: …`), in every state and across turns. The state does not change: a finished
+  turn is `done`. The sync starts when the turn ends, so the note comes in a second `done` report, once the
+  commits are copied. It goes with the next sync that succeeds, the last one when the lane closes included, also
+  when that one tells of lost uncommitted changes. The lane's terminal has the same line, and also says
+  when a sync failed for another reason, which the report does not.
   A lane started in a subfolder sends and syncs the whole worktree, and its agent works in the same subfolder of
   `~/repo`; a folder git does not track starts empty there.
 - **`scratch`:** creates a clean empty `~/workspace` directory on the VM with no local git sync.
