@@ -20,6 +20,6 @@ serde_json = "the JSON-RPC wire format, the state file and shed-skills' lock (#6
 sha2 = "#265, #295: sha256 of proxy keys and of an account's token file to detect keychain drift; #671: the hashes in shed-skills' lock: a hash is never written in-house"
 thiserror = "typed library errors with their messages"
 tokio = "the async runtime, sockets, timers and child processes of serve and the client"
-toml = "parse the providers catalog, the config and shed-skills' library index (#671): a parser of files from outside"
+toml = "parse the providers catalog, the config, shed-skills' library index (#671) and a cloud lane's Cargo.lock (#924): a parser of files from outside"
 unicode-width = "the column width of each character in the screen model"
 vte = "the terminal escape-sequence parser: a parser of hostile output, never written in-house"

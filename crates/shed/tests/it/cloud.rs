@@ -831,6 +831,47 @@ fn a_refused_run_starts_no_vm_and_an_unnamed_lane_s_key_has_its_name() {
 }
 
 #[test]
+fn a_run_that_needs_an_unlisted_repo_is_refused_though_it_may_fall_back() {
+    let (dir, root, _server) = setup_cloud_lab("cloud-shared", true, false);
+    let engine = dir.join("engine.git");
+    fs::rename(repo(&dir), &engine).expect("moved");
+    let engine = fs::canonicalize(engine).expect("a real path");
+    let sha = git_in(&engine, &["rev-parse", "HEAD"]);
+    let app = repo(&dir);
+    let lock = format!(
+        "[[package]]\nname = \"engine\"\nsource = \"git+ssh://my-host{}#{sha}\"\n",
+        engine.display()
+    );
+    fs::write(app.join("Cargo.lock"), lock).expect("write");
+    git_in(&app, &["add", "Cargo.lock"]);
+    git_in(&app, &["commit", "-q", "-m", "lock"]);
+    let app = app.to_str().expect("utf8");
+    let mut run = vec!["run", "--json", "--cwd", app, "--acp", "cloudtest"];
+    run.extend(["--cloud", "--fallback-local", "--account", "work"]);
+    let (refused, _) = run_cli(&dir, &run, false);
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && said.contains(engine.to_str().expect("utf8")),
+        "{said}"
+    );
+    assert!(said.contains("[cloud] shared_repos"), "{said}");
+    assert_eq!(cloud_vm_count(&root), 0);
+    let config = Paths::in_dir(&dir).config;
+    let was = fs::read_to_string(&config).expect("config");
+    let listed = format!("{was}shared_repos = [\"{}\"]\n", engine.display());
+    fs::write(&config, listed).expect("write config");
+    let (_, info) = run_cli(&dir, &run, true);
+    let info: Value = serde_json::from_str(&info).expect("json");
+    assert_eq!(info["cloud"]["place"], "cloud");
+    assert!(root.join("fake-vm-1/.shed-repos/0.git").is_dir());
+    run_cli(
+        &dir,
+        &["kill", info["name"].as_str().expect("a name")],
+        true,
+    );
+}
+
+#[test]
 fn a_lane_with_no_way_to_the_proxy_ends_with_its_reason_and_its_vm() {
     let no_tunnel = [("FAKE_CLOUD_NO_TUNNEL", "1")];
     let (dir, root, server) = cloud_lab("cloud-no-tunnel", true, &no_tunnel);

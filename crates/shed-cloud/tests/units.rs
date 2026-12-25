@@ -15,6 +15,7 @@ use shed_core::clock::{PATIENCE, poll};
 use shed_core::runner::sync::run_timeout;
 use shed_proto::{CloudWorkspace, Provider as ProviderRecord, ProxyRecord, ProxyVm};
 
+const STEP: Duration = Duration::from_secs(30);
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 static NOW_CLOCK: AtomicU64 = AtomicU64::new(1_750_000_000);
 
@@ -1100,4 +1101,208 @@ fn what_a_sweep_could_not_bring_back_is_still_told_when_the_lane_closes() {
         "{note}"
     );
     assert_eq!(lab.cloud.close("lane").expect("closed"), [note.as_str()]);
+}
+
+struct SharedLab {
+    tmp: TempDir,
+    provider: FakeProvider,
+    app: PathBuf,
+    engine: PathBuf,
+    gears: PathBuf,
+}
+
+fn cargo_crate(repo: &Path, name: &str, version: &str, needs: &str, code: &str) -> String {
+    let manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \"2021\"\n\n[dependencies]\n{needs}"
+    );
+    write(repo, "src/lib.rs", code);
+    git_in(repo, &["add", "-A"]);
+    commit(repo, "Cargo.toml", &manifest)
+}
+
+fn shared_lab(tag: &str) -> SharedLab {
+    let tmp = TempDir::new(tag);
+    let root = fs::canonicalize(tmp.path()).expect("a real path");
+    let [app, engine, gears] = ["app", "engine it's.git", "gears"].map(|name| root.join(name));
+    for repo in [&app, &engine, &gears] {
+        fs::create_dir_all(repo).expect("mkdir");
+        init_repo(repo);
+    }
+    let engine_at = format!("ssh://gone.invalid{}/engine%20it's.git", root.display());
+    let gears_at = format!("ssh://me@gone.invalid:22{}/gears", root.display());
+    let one = "pub fn n() -> u32 { 1 }\n";
+    let old = cargo_crate(&engine, "engine", "0.1.0", "", one);
+    git_in(&engine, &["checkout", "-q", "-b", "private"]);
+    commit(&engine, "secret.txt", "not for a VM\n");
+    git_in(&engine, &["checkout", "-q", "feature"]);
+    let turning = cargo_crate(&gears, "gears", "0.1.0", "", "pub fn n() -> u32 { 40 }\n");
+    commit(&gears, "later.txt", "after the lock\n");
+    let gears_dep = format!("gears = {{ git = \"{gears_at}\", branch = \"feature\" }}\n");
+    let two = "pub fn n() -> u32 { gears::n() + 1 }\n";
+    let new = cargo_crate(&engine, "engine", "0.2.0", &gears_dep, two);
+    let needs = format!(
+        "old = {{ package = \"engine\", git = \"{engine_at}\", rev = \"{old}\" }}\n\
+         new = {{ package = \"engine\", git = \"{engine_at}\", rev = \"{new}\" }}\n"
+    );
+    let from = |rev: &str| format!("source = \"git+{engine_at}?rev={rev}#{rev}\"\n");
+    let lock = format!(
+        "version = 4\n\n\
+         [[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"engine 0.1.0\",\n \"engine 0.2.0\",\n]\n\n\
+         [[package]]\nname = \"engine\"\nversion = \"0.1.0\"\n{}\n\
+         [[package]]\nname = \"engine\"\nversion = \"0.2.0\"\n{}dependencies = [\n \"gears\",\n]\n\n\
+         [[package]]\nname = \"gears\"\nversion = \"0.1.0\"\nsource = \"git+{gears_at}?branch=feature#{turning}\"\n",
+        from(&old),
+        from(&new),
+    );
+    write(&app, "Cargo.lock", &lock);
+    let main = "fn main() { println!(\"sum {}\", old::n() + new::n()); }\n";
+    write(&app, "src/main.rs", main);
+    cargo_crate(&app, "app", "0.1.0", &needs, "");
+    let provider = FakeProvider::new(&root.join("vms"));
+    SharedLab {
+        tmp,
+        provider,
+        app,
+        engine,
+        gears,
+    }
+}
+
+impl SharedLab {
+    fn start(&self, listed: &[&Path]) -> (Cloud<FakeProvider>, Start) {
+        let at = self.tmp.path().join("ledger");
+        let cloud = Cloud::open(&at, self.provider.clone(), default_limits(), test_clock);
+        let listed = listed.iter().map(|p| (*p).to_owned()).collect();
+        let cloud = cloud.expect("open").sharing(listed);
+        let started = cloud.start("lane", CloudWorkspace::Git, &self.app, None, &[]);
+        (cloud, started)
+    }
+
+    fn refused(&self, listed: &[&Path]) -> String {
+        let why = match self.start(listed).1 {
+            Start::Fallback(CloudError::Shared(why)) => why,
+            Start::Fallback(e) => panic!("failed for another reason: {e}"),
+            Start::Ready(_) => panic!("a VM started"),
+        };
+        let asked = self.provider.state.lock().expect("lock").next_id;
+        assert_eq!(asked, 0, "a VM was asked for");
+        why
+    }
+}
+
+fn cargo_on_vm(machine: &shed_cloud::Machine, args: &[&str]) -> String {
+    let cargo = Path::new(env!("CARGO"));
+    let rustc = cargo.with_file_name("rustc");
+    let target = machine.workdir.with_file_name("target");
+    let set = [
+        format!("RUSTC={}", rustc.display()),
+        format!("CARGO_TARGET_DIR={}", target.display()),
+        "RUSTC_WRAPPER=".to_owned(),
+        "CARGO_HOME=".to_owned() + &machine.workdir.with_file_name(".cargo").to_string_lossy(),
+    ];
+    let cmd = ["env".to_owned()].into_iter().chain(set);
+    let cmd = cmd.chain([cargo.to_string_lossy().into_owned()]);
+    let cfg = BridgeConfig {
+        machine_id: machine.id.clone(),
+        workdir: machine.workdir.clone(),
+        port: 1,
+        proxy_secret: "shk-1".into(),
+        provider: ProviderRecord {
+            proxy: Some(ProxyRecord::default()),
+            ..ProviderRecord::default()
+        },
+        remote_cmd: cmd.chain(args.iter().map(|a| (*a).to_owned())).collect(),
+        picks: Vec::new(),
+    };
+    render_remote_script(&cfg).expect("script")
+}
+
+#[test]
+fn a_vm_builds_with_only_the_shared_commits_its_lock_needs() {
+    let lab = shared_lab("shared-build");
+    let (cloud, started) = lab.start(&[&lab.engine, &lab.gears]);
+    let machine = match started {
+        Start::Ready(machine) => machine,
+        Start::Fallback(e) => panic!("no VM: {e}"),
+    };
+    for repo in [&lab.engine, &lab.gears] {
+        assert!(git_in(repo, &["for-each-ref", "refs/heads/shed-sent-*"]).is_empty());
+        fs::rename(repo, repo.with_extension("away")).expect("moved away");
+    }
+    let run = cargo_on_vm(&machine, &["run", "-q", "--locked"]);
+    let run = format!("exec 2>&1\n{run}");
+    let ran = lab.provider.exec(&machine.id, &run, Duration::from_mins(1));
+    let (code, said) = ran.expect("ran");
+    assert_eq!((code, said.trim()), (0, "sum 42"));
+    let (_, left) = lab
+        .provider
+        .exec(
+            &machine.id,
+            "cd ~/repo && git status --porcelain; ls ~",
+            STEP,
+        )
+        .expect("looked");
+    assert_eq!(left, "repo\ntarget\n", "changes, or a bundle left behind");
+    let copies = lab.provider.vm_home(&machine.id).join(".shed-repos");
+    for (nth, unsent) in [("0", "private"), ("1", "feature")] {
+        let copy = copies.join(format!("{nth}.git"));
+        let had = git_in(&copy, &["log", "--all", "--format=", "--name-only"]);
+        assert!(had.contains("Cargo.toml"), "{had}");
+        assert!(!had.contains("secret.txt"), "{unsent} was sent: {had}");
+        assert!(!had.contains("later.txt"), "{unsent} was sent: {had}");
+    }
+    let ledger = fs::read_dir(lab.tmp.path().join("ledger")).expect("ledger");
+    let left: Vec<_> = ledger
+        .map(|f| f.expect("entry").path())
+        .filter(|f| f.extension().is_some_and(|e| e == "bundle" || e == "repo"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    drop(machine);
+    cloud.discard("lane").expect("discard");
+}
+
+#[test]
+fn a_shared_repo_that_is_not_listed_is_refused_before_a_vm_starts() {
+    let lab = shared_lab("shared-refused");
+    let why = lab.refused(&[&lab.engine]);
+    let gears = lab.gears.to_str().expect("utf8");
+    assert!(why.contains(gears) && why.contains("shared_repos"), "{why}");
+    assert!(!why.contains("engine it's"), "{why}");
+    let why = lab.refused(&[]);
+    assert!(why.contains(gears) && why.contains("engine it's"), "{why}");
+    let listed: [&Path; 2] = [&lab.engine, &lab.gears];
+    fs::remove_dir_all(lab.gears.join(".git/objects")).expect("removed");
+    fs::create_dir_all(lab.gears.join(".git/objects")).expect("mkdir");
+    let why = lab.refused(&listed);
+    assert!(why.contains("does not give commit"), "{why}");
+    fs::remove_dir_all(&lab.gears).expect("removed");
+    let why = lab.refused(&listed);
+    assert!(why.contains("is no git repository"), "{why}");
+}
+
+#[test]
+fn a_lock_with_nothing_of_this_host_sends_nothing_more() {
+    let tmp = TempDir::new("shared-none");
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(&repo).expect("mkdir");
+    init_repo(&repo);
+    let sha = "a".repeat(40);
+    let lock = format!(
+        "[[package]]\nname = \"a\"\nsource = \"git+https://example.com/a?tag=v1#{sha}\"\n\
+         [[package]]\nname = \"b\"\nsource = \"git+ssh://other/no/such/b.git#{sha}\"\n\
+         [[package]]\nname = \"c\"\nsource = \"registry+https://example.com/index\"\n"
+    );
+    write(&repo, "fixtures/Cargo.lock", "<<<<<<< no lock\n");
+    commit(&repo, "Cargo.lock", &lock);
+    let provider = FakeProvider::new(&tmp.path().join("vms"));
+    let ledger = tmp.path().join("ledger");
+    let cloud = Cloud::open(&ledger, provider.clone(), default_limits(), test_clock);
+    let cloud = cloud.expect("open");
+    let Start::Ready(machine) = cloud.start("lane", CloudWorkspace::Git, &repo, None, &[]) else {
+        panic!("no VM");
+    };
+    let home = provider.vm_home(&machine.id);
+    assert!(!home.join(".shed-repos").exists());
+    let config = fs::read_to_string(home.join(".gitconfig")).expect("read");
+    assert!(!config.contains("insteadOf"), "{config}");
 }

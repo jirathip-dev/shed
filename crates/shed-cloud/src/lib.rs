@@ -5,6 +5,7 @@ pub mod bridge;
 pub mod error;
 pub mod ledger;
 pub mod provider;
+mod shared;
 pub mod workspace;
 
 use std::fs::{self, File};
@@ -19,6 +20,7 @@ pub use bridge::{
 pub use error::CloudError;
 pub use ledger::{Ledger, Record, State};
 pub use provider::{CreateOrder, Provider, SpawnSpec, TunnelSpec};
+use shared::Shared;
 pub use workspace::{Tree, prepare_script};
 
 /// Default compute provider name.
@@ -75,6 +77,7 @@ struct Source {
     inside: String,
     upstream: Option<String>,
     base: Option<String>,
+    shared: Vec<Shared>,
 }
 
 impl Source {
@@ -82,6 +85,7 @@ impl Source {
         workspace: CloudWorkspace,
         folder: &Path,
         upstream: Option<&str>,
+        shared_repos: &[PathBuf],
     ) -> Result<Self, CloudError> {
         if workspace == CloudWorkspace::Scratch {
             return Ok(Self {
@@ -89,6 +93,7 @@ impl Source {
                 inside: String::new(),
                 upstream: None,
                 base: None,
+                shared: Vec::new(),
             });
         }
         let (root, inside) = workspace::locate(folder)?;
@@ -96,11 +101,13 @@ impl Source {
         let upstream = tree.upstream(upstream)?;
         tree.ensure_clean()?;
         let base = Some(tree.head()?);
+        let shared = shared::find(&tree, shared_repos)?;
         Ok(Self {
             root,
             inside,
             upstream,
             base,
+            shared,
         })
     }
 }
@@ -155,6 +162,7 @@ pub struct Cloud<P: Provider> {
     limits: Limits,
     ledger: Ledger,
     clock: fn() -> u64,
+    shared_repos: Vec<PathBuf>,
 }
 
 impl<P: Provider> Cloud<P> {
@@ -170,7 +178,15 @@ impl<P: Provider> Cloud<P> {
             limits,
             ledger: Ledger::open(dir)?,
             clock,
+            shared_repos: Vec::new(),
         })
+    }
+
+    /// Lets a `git` VM get copies of those of `repos`, paths of git repositories on this host, that its project's `Cargo.lock` needs.
+    #[must_use]
+    pub fn sharing(mut self, repos: Vec<PathBuf>) -> Self {
+        self.shared_repos = repos;
+        self
     }
 
     /// Reference to the underlying compute provider.
@@ -188,10 +204,11 @@ impl<P: Provider> Cloud<P> {
         upstream: Option<&str>,
         forbid_paths: &[String],
     ) -> Start {
-        let reserved = Source::of(workspace, worktree, upstream).and_then(|source| {
-            let (name, hold) = self.reserve(key, workspace, &source)?;
-            Ok((source, name, hold))
-        });
+        let reserved =
+            Source::of(workspace, worktree, upstream, &self.shared_repos).and_then(|source| {
+                let (name, hold) = self.reserve(key, workspace, &source)?;
+                Ok((source, name, hold))
+            });
         let (source, name, hold) = match reserved {
             Ok(reserved) => reserved,
             Err(e) => return Start::Fallback(e),
@@ -305,6 +322,7 @@ impl<P: Provider> Cloud<P> {
                 let script = workspace::unpack_script(&tree, base, upstream)?;
                 self.provider
                     .exec_ok(&id, &script, STEP, "unpacking git workspace")?;
+                self.share(name, &id, &source.shared)?;
                 "repo"
             }
             CloudWorkspace::Scratch => "workspace",
@@ -331,6 +349,23 @@ impl<P: Provider> Cloud<P> {
             workdir: workdir.trim_end_matches('\n').into(),
             hold,
         })
+    }
+
+    fn share(&self, name: &str, id: &str, shared: &[Shared]) -> Result<(), CloudError> {
+        let bundle = self.ledger.scratch(name);
+        let folder = bundle.with_extension("repo");
+        for (nth, repo) in shared.iter().enumerate() {
+            let packed = repo.pack(&folder, &bundle);
+            drop(fs::remove_dir_all(&folder));
+            packed?;
+            let sent = format!("shared-{nth}.bundle");
+            let from = workspace::path_str(&bundle)?;
+            self.provider.scp(from, &format!("{id}:{sent}"), COPY)?;
+            let script = repo.unpack_script(nth, &sent);
+            self.provider
+                .exec_ok(id, &script, STEP, "unpacking a shared repository")?;
+        }
+        Ok(())
     }
 
     fn not_made(&self, name: &str, why: &CloudError) -> Result<(), CloudError> {

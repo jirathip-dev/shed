@@ -23,6 +23,8 @@ pub struct CloudConfig {
     pub host_name: Option<String>,
     pub bin: Option<PathBuf>,
     pub api_key: Option<String>,
+    /// The git repositories of this host, by path, that a VM may get copies of.
+    pub shared_repos: Vec<PathBuf>,
 }
 
 impl Default for CloudConfig {
@@ -37,6 +39,7 @@ impl Default for CloudConfig {
             host_name: None,
             bin: None,
             api_key: None,
+            shared_repos: Vec::new(),
         }
     }
 }
@@ -104,6 +107,12 @@ pub fn cloud(config: &Path) -> Result<CloudConfig, String> {
         if cfg.ttl_mins == 0 || cfg.max_machines == 0 {
             return Err(format!(
                 "{at}: [cloud] ttl_mins and max_machines must be positive"
+            ));
+        }
+        if let Some(path) = cfg.shared_repos.iter().find(|p| !p.is_absolute()) {
+            return Err(format!(
+                "{at}: [cloud] shared_repos: {} is not an absolute path",
+                path.display()
             ));
         }
     }
