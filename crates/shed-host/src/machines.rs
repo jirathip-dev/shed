@@ -3,15 +3,15 @@ use std::fs;
 use std::io::{self, BufRead as _};
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::DirBuilderExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::Error;
@@ -33,6 +33,34 @@ pub struct Machine {
     pub name: String,
     /// The `ssh` target, `[user@]host`.
     pub target: String,
+    /// The `ssh` config file it is reached with (`ssh -F`), in place of the user's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_config: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Row {
+    target: String,
+    ssh_config: PathBuf,
+}
+
+impl Machine {
+    /// The `ssh` arguments that pick its config file: none, or `-F` and a file only this user can change.
+    pub fn picks(&self) -> Result<Vec<String>, Error> {
+        let Some(path) = &self.ssh_config else {
+            return Ok(Vec::new());
+        };
+        let bad = |why: &str| Error::Config(format!("ssh config {}: {why}", path.display()));
+        let meta = fs::metadata(path).map_err(|e| bad(&e.to_string()))?;
+        if !meta.is_file() {
+            return Err(bad("not a file"));
+        }
+        if meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o022 != 0 {
+            return Err(bad("must be yours, and no one else may write to it"));
+        }
+        Ok(vec!["-F".to_owned(), path.display().to_string()])
+    }
 }
 
 fn bad_name(name: &str) -> bool {
@@ -48,6 +76,23 @@ fn bad_target(target: &str) -> bool {
         || target
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '\\')
+}
+
+fn bad_config(path: &Path) -> bool {
+    let plain = |p: &str| !p.contains(|c: char| c.is_control() || c == '"' || c == '\\');
+    !path.is_absolute() || !path.to_str().is_some_and(plain)
+}
+
+fn row(name: &str, value: &str) -> Option<Machine> {
+    let (target, ssh_config) = if value.starts_with('{') {
+        let table: toml::Table = toml::from_str(&format!("row = {value}")).ok()?;
+        let row: Row = table.get("row")?.clone().try_into().ok()?;
+        (row.target, Some(row.ssh_config))
+    } else {
+        let target = value.strip_prefix('"')?.strip_suffix('"')?;
+        (target.to_owned(), None)
+    };
+    check(name, &target, ssh_config).ok()
 }
 
 pub fn load(path: &Path) -> Result<Vec<Machine>, Error> {
@@ -89,14 +134,10 @@ pub fn load(path: &Path) -> Result<Vec<Machine>, Error> {
                 "unknown key {name}; put machines under [machines]"
             )));
         }
-        let target = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
-        match target {
-            Some(target) if !bad_name(name) && !bad_target(target) => machines.push(Machine {
-                name: name.to_owned(),
-                target: target.to_owned(),
-            }),
-            _ => return Err(fail("expected name = \"ssh-target\"")),
-        }
+        let machine = row(name, value).ok_or_else(|| {
+            fail("expected name = \"ssh-target\", or name = { target = \"..\", ssh_config = \"/..\" }")
+        })?;
+        machines.push(machine);
     }
     Ok(machines)
 }
@@ -104,7 +145,16 @@ pub fn load(path: &Path) -> Result<Vec<Machine>, Error> {
 pub fn save(path: &Path, machines: &[Machine]) -> Result<(), Error> {
     let mut text = String::from("# shed machines; edit with `shed machine add|rm`.\n[machines]\n");
     for m in machines {
-        writeln!(text, "{} = \"{}\"", m.name, m.target).ok();
+        let (name, target) = (&m.name, &m.target);
+        match &m.ssh_config {
+            Some(c) => writeln!(
+                text,
+                "{name} = {{ target = \"{target}\", ssh_config = \"{}\" }}",
+                c.display()
+            ),
+            None => writeln!(text, "{name} = \"{target}\""),
+        }
+        .ok();
     }
     let old = fs::read_to_string(path).unwrap_or_default();
     let mut kept = false;
@@ -130,7 +180,7 @@ pub fn save(path: &Path, machines: &[Machine]) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn check(name: &str, target: &str) -> Result<Machine, Error> {
+pub fn check(name: &str, target: &str, ssh_config: Option<PathBuf>) -> Result<Machine, Error> {
     if bad_name(name) {
         return Err(Error::Config(format!(
             "machine name {name:?}: use letters, digits, - and _"
@@ -141,9 +191,16 @@ pub fn check(name: &str, target: &str) -> Result<Machine, Error> {
             "ssh target {target:?}: use [user@]host, no spaces or quotes"
         )));
     }
+    if let Some(path) = ssh_config.as_deref().filter(|p| bad_config(p)) {
+        return Err(Error::Config(format!(
+            "ssh config {}: use an absolute path, no quotes",
+            path.display()
+        )));
+    }
     Ok(Machine {
         name: name.to_owned(),
         target: target.to_owned(),
+        ssh_config,
     })
 }
 
@@ -278,12 +335,16 @@ fn dial(
     let line = ours.try_clone()?;
     let late = line.try_clone()?;
     let hello = clock::alarm(HELLO_TIMEOUT, move || drop(late.shutdown(Shutdown::Both)));
-    let mut args = vec![];
+    let mut args = machine.picks()?;
+    let shared = match machine.ssh_config {
+        Some(_) => "none".to_owned(),
+        None => control_dir.join("ssh-%C").display().to_string(),
+    };
     for option in [
         "BatchMode=yes".to_owned(),
         format!("ConnectTimeout={CONNECT_TIMEOUT}"),
         "ControlMaster=auto".to_owned(),
-        format!("ControlPath={}", control_dir.join("ssh-%C").display()),
+        format!("ControlPath={shared}"),
         "ControlPersist=60".to_owned(),
     ] {
         args.extend(["-o".to_owned(), option]);
@@ -400,7 +461,7 @@ mod tests {
             format!("[machines]\nbox = \"box.example\"\n{script}"),
         )
         .unwrap();
-        put(&path, &check("b2", "b2.example").unwrap()).unwrap();
+        put(&path, &check("b2", "b2.example", None).unwrap()).unwrap();
         let names: Vec<String> = load(&path).unwrap().into_iter().map(|m| m.name).collect();
         assert_eq!(names, ["box", "b2"]);
         assert!(fs::read_to_string(&path).unwrap().ends_with(script));
@@ -410,7 +471,7 @@ mod tests {
     fn put_ls_take_round_trip_through_the_file() {
         let path = dir("round").join("config.toml");
         assert_eq!(load(&path).unwrap(), vec![]);
-        let m = |name, target| check(name, target).unwrap();
+        let m = |name, target| check(name, target, None).unwrap();
         put(&path, &m("box", "user@box.example")).unwrap();
         put(&path, &m("b2", "b2.example")).unwrap();
         let text = fs::read_to_string(&path).unwrap();
@@ -441,6 +502,7 @@ mod tests {
                         let m = Machine {
                             name: format!("m{t}"),
                             target: format!("h{n}.example"),
+                            ssh_config: None,
                         };
                         save(path, &[m]).unwrap();
                     }
@@ -480,7 +542,7 @@ mod tests {
             ("a", "h\""),
             ("a", "h x"),
         ] {
-            assert!(matches!(check(name, target), Err(Error::Config(_))));
+            assert!(matches!(check(name, target, None), Err(Error::Config(_))));
         }
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         for (text, hint) in [
@@ -501,7 +563,7 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let initial = "[update]\nenabled = false\n[models]\ndays = 7\n[usage]\ndays = 30\n";
         fs::write(&path, initial).unwrap();
-        put(&path, &check("box", "user@box.example").unwrap()).unwrap();
+        put(&path, &check("box", "user@box.example", None).unwrap()).unwrap();
         let after = fs::read_to_string(&path).unwrap();
         assert!(after.contains("[update]"), "{after}");
         assert!(after.contains("enabled = false"), "{after}");

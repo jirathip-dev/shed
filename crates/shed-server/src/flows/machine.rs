@@ -20,13 +20,15 @@ const FILE: &str = "file";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Kept {
     target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ssh_config: Option<PathBuf>,
     flow: Flow<State>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     by: Option<String>,
 }
 
 struct Entry {
-    target: String,
+    machine: machines::Machine,
     flow: Driven<Machine>,
     by: Option<String>,
     fed: Option<Fact>,
@@ -74,11 +76,15 @@ pub(crate) fn start(links: &Links, registry: &Shared, state: &Path) {
         .unwrap_or_default();
     let resumed = kept.iter().map(|(name, k)| {
         let flow = Driven::resume(&m.report, &k.flow);
-        let (target, by) = (k.target.clone(), k.by.clone());
+        let machine = machines::Machine {
+            name: name.clone(),
+            target: k.target.clone(),
+            ssh_config: k.ssh_config.clone(),
+        };
         let entry = Entry {
-            target,
+            machine,
             flow,
-            by,
+            by: k.by.clone(),
             fed: None,
         };
         (name.clone(), entry)
@@ -89,9 +95,9 @@ pub(crate) fn start(links: &Links, registry: &Shared, state: &Path) {
     tick(links, registry, unix_now(), true);
 }
 
-fn entry(m: &Machines, target: &str, now: u64) -> Entry {
+fn entry(m: &Machines, machine: &machines::Machine, now: u64) -> Entry {
     Entry {
-        target: target.to_owned(),
+        machine: machine.clone(),
         flow: Driven::new(&m.report, now),
         by: None,
         fed: None,
@@ -111,20 +117,17 @@ fn act(
     e: &mut Entry,
     action: Action,
 ) -> Result<(), Error> {
-    let machine = machines::Machine {
-        name: name.to_owned(),
-        target: e.target.clone(),
-    };
+    let machine = &e.machine;
     e.fed = None;
     match action {
         Action::Link => {
-            machines::put(&links.config, &machine)?;
-            links.link_to(registry, &machine);
+            machines::put(&links.config, machine)?;
+            links.link_to(registry, machine);
         }
         Action::Relink => {
-            machines::put(&links.config, &machine)?;
+            machines::put(&links.config, machine)?;
             links.unlink(name);
-            links.link_to(registry, &machine);
+            links.link_to(registry, machine);
         }
         Action::Unlink => {
             links.unlink(name);
@@ -142,8 +145,8 @@ fn listed(links: &Links, registry: &Shared, all: &mut BTreeMap<String, Entry>, n
     for m in &file {
         let e = all
             .entry(m.name.clone())
-            .or_insert_with(|| entry(&links.machines, &m.target, now));
-        e.target.clone_from(&m.target);
+            .or_insert_with(|| entry(&links.machines, m, now));
+        e.machine.clone_from(m);
         if e.flow.kept().state == State::Removed {
             e.by = Some(FILE.to_owned());
             step(links, registry, &m.name, e, Fact::Listed, now);
@@ -182,9 +185,7 @@ pub(crate) fn tick(links: &Links, registry: &Shared, now: u64, minute: bool) {
     let held = links.report();
     for (name, e) in all.iter_mut() {
         if !matches!(e.flow.kept().state, State::Removed | State::KeyChanged) {
-            let target = e.target.clone();
-            let name = name.clone();
-            links.link_to(registry, &machines::Machine { name, target });
+            links.link_to(registry, &e.machine);
         }
         if let Some(fact) = link_fact(held.get(name)).filter(|f| e.fed != Some(*f)) {
             step(links, registry, name, e, fact, now);
@@ -205,8 +206,13 @@ fn save(m: &Machines, all: &BTreeMap<String, Entry>) {
     let kept: BTreeMap<String, Kept> = all
         .iter()
         .map(|(name, e)| {
-            let (target, flow, by) = (e.target.clone(), e.flow.kept(), e.by.clone());
-            (name.clone(), Kept { target, flow, by })
+            let kept = Kept {
+                target: e.machine.target.clone(),
+                ssh_config: e.machine.ssh_config.clone(),
+                flow: e.flow.kept(),
+                by: e.by.clone(),
+            };
+            (name.clone(), kept)
         })
         .collect();
     let mut saved = lock(&m.saved);
@@ -230,14 +236,14 @@ pub(crate) fn add(
     listed(links, registry, &mut all, now);
     let e = all
         .entry(machine.name.clone())
-        .or_insert_with(|| entry(&links.machines, &machine.target, now));
+        .or_insert_with(|| entry(&links.machines, machine, now));
     let removed = e.flow.kept().state == State::Removed;
-    let fact = if !removed && e.target != machine.target {
+    let fact = if !removed && e.machine != *machine {
         Fact::Change
     } else {
         Fact::Add
     };
-    e.target.clone_from(&machine.target);
+    e.machine.clone_from(machine);
     e.by = Some(by.to_owned());
     let done = match e.flow.on(fact, now) {
         Some(action) => act(links, registry, &machine.name, e, action),
@@ -273,7 +279,8 @@ pub(crate) fn ls(links: &Links) -> Vec<MachineInfo> {
         let linked = !matches!(flow.state, State::Removed | State::KeyChanged);
         MachineInfo {
             name: name.clone(),
-            target: e.target.clone(),
+            target: e.machine.target.clone(),
+            ssh_config: e.machine.ssh_config.clone(),
             link: held.get(name).filter(|_| linked).cloned(),
             flow,
             by: e.by.clone(),

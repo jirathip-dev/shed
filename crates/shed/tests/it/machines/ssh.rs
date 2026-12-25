@@ -104,15 +104,15 @@ impl Ssh {
         self.state().sent.clone()
     }
 
-    /// Runs as `ssh [-o K=V]... [-R remote:local] [--] TARGET CMD...`.
+    /// Runs as `ssh [-F file] [-o K=V]... [-R remote:local] [--] TARGET CMD...`.
     pub fn run(&self, run: Run) {
         let mut args = run.args.iter().map(String::as_str).peekable();
         let (mut options, mut spec) = (BTreeMap::new(), None);
-        while let Some(flag) = args.next_if(|a| ["-o", "-R"].contains(a)) {
+        while let Some(flag) = args.next_if(|a| ["-F", "-o", "-R"].contains(a)) {
             let value = args.next().unwrap_or_default();
             if flag == "-R" {
                 spec = value.split_once(':');
-            } else {
+            } else if flag == "-o" {
                 options.extend(value.split_once('='));
             }
         }
