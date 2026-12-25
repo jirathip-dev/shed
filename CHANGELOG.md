@@ -10,9 +10,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `shed mcp` keeps MCP servers in one registry on the host, so a run no longer needs them passed each time. An ACP run
+  now also reads the project's `.mcp.json` and `.agents/tools.toml`. It is refused if a server there runs a command
+  (stdio) or reads a secret or an environment key, unless the run says `--trust-project`, or `--no-default-mcp` to skip
+  the host's and the project's servers. A `--cloud` lane gets neither, unless it falls back to the host (#814).
 - `shed run --cloud` runs an agent lane on a throwaway cloud VM: no real login on it, its calls signed by this host's
   proxy over a tunnel, its commits brought back by git before it is deleted. Off until `[cloud] enabled = true`
-  (#896, #897, #898).
+  (#896, #897, #898). Antigravity gets no answers there yet (#915).
 
 ### Changed
 
@@ -50,6 +54,22 @@ All notable changes to this project are documented here. The format follows
   account's workspace list was late, because the VM's placeholder login named a workspace no account has.
 - A cloud lane's report names the ref its commits are kept in while they cannot go on the branch, and drops it once they
   land, also when the lane is closed and the VM still had uncommitted changes.
+- Several lines of plain text sent to an ACP lane with the `send` method (a client or a script) are one prompt; each
+  line was a prompt of its own. `shed send` already did this. Text that starts with `RS` (`\x1e`) but is not whole
+  frames is now `INVALID_PARAMS`. Any send to an ACP lane, also `shed send`, now waits while a person has an unsent line
+  there, and then fails with `DRAFT_HELD`. The `send` method's `draft_wait` sets how long, as on a PTY terminal;
+  `shed send` to an ACP lane always waits the default 60 s and ignores `--draft-wait` (#830).
+- One corrupt line in a transcript no longer stops a session from being continued on another provider; it is skipped (#847).
+- An `exec` that waits for a slot leaves the line when its connection closes; one sent to another `machine` still leaves
+  it only at its `wait_s` (#848).
+- The share of tokens read from the cache, a flow's next deadline and the sum of two costs no longer overflow at very
+  large values (#836, #837, #852).
+
+### Security
+
+- In an account login's terminal, a link the terminal wraps across rows is redacted as one link. The rest of a secret in
+  it, such as a sign-in token, could be shown on the next row. A link the program breaks into rows itself is still not
+  joined (#838).
 
 ## [0.3.4] - 2026-12-23
 
