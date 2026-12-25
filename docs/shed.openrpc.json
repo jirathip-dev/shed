@@ -3158,7 +3158,7 @@
               "string",
               "null"
             ],
-            "description": "ACP: continue this session: shed's transcript of it is replayed, then\nthe agent loads it (`session/load`)."
+            "description": "ACP: continue this session: replayed, then loaded (`session/load`)."
           }
         },
         {
@@ -3169,7 +3169,7 @@
               "string",
               "null"
             ],
-            "description": "Fork this ACP session at its current tip on a fresh local launch. Requires\n`session/fork` support and excludes `resume`, `replace`, `warm` and `machine`."
+            "description": "Fork this ACP session on a fresh local launch (`session/fork`); excludes `resume`, `replace`, `warm`, `machine`."
           }
         },
         {
@@ -3342,6 +3342,21 @@
               }
             ],
             "description": "Run it inside `srt` with these rules (ACP: the agent, not its bridge); no `srt` there is `SANDBOX_MISSING`."
+          }
+        },
+        {
+          "name": "cloud",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloudRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ACP: run on a throwaway cloud VM, talking back via `proxy.sock`; takes no `tools` or `mcp_servers`, and loads no default ones."
           }
         }
       ],
@@ -5429,7 +5444,7 @@
                 "type": "null"
               }
             ],
-            "description": "the upstream, the allowed `paths`, the variables a run gets (`base_url_var`, `key_var`), the `auth` header and headers to `append`",
+            "description": "the upstream, allowed `paths`, run variables (`base_url_var`, `key_var`), `auth` header, `append`/`strip` headers, `mode`, `[proxy.oauth]` interactive OAuth refresh, and `[proxy.vm]` throwaway VM bootstrap",
             "default": null
           },
           "quota": {
@@ -5984,11 +5999,13 @@
           },
           "base_url_var": {
             "type": "string",
-            "description": "The variable that points the agent at the proxy."
+            "description": "The variable that points the agent at the proxy; without it a run on another machine is refused.",
+            "default": ""
           },
           "key_var": {
             "type": "string",
-            "description": "The variable that carries the run's key."
+            "description": "The variable that carries the run's key; without it a run on another machine is refused.",
+            "default": ""
           },
           "auth": {
             "type": "string",
@@ -6001,16 +6018,216 @@
             },
             "description": "Values added to a header's list when the request lacks them.",
             "default": {}
+          },
+          "strip": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra caller headers stripped before forwarding upstream."
+          },
+          "synthetic_refresh_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Local path answered synthetically with a fresh dummy JWT so remote clients never sign out."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ProxyMode",
+            "description": "Optional request/response translation mode.",
+            "default": "passthrough"
+          },
+          "oauth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProxyOAuth"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Interactive OAuth token source and local refresh config on the host."
+          },
+          "vm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProxyVm"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the agent on a throwaway VM is set up to reach the proxy."
           }
         },
         "required": [
           "upstream",
           "paths",
-          "base_url_var",
-          "key_var",
           "auth"
         ],
         "description": "The token proxy: where a run on another machine's calls go, and how they are signed."
+      },
+      "ProxyMode": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "passthrough",
+            "description": "Forward allowed HTTP paths directly to `upstream`."
+          },
+          {
+            "type": "string",
+            "const": "cloud-code",
+            "description": "Translate standard REST model-list and SSE generation calls to Cloud Code envelope endpoints."
+          }
+        ],
+        "description": "Proxy translation mode."
+      },
+      "ProxyOAuth": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Relative path to the login JSON file inside the account folder (or default folder)."
+          },
+          "access_token": {
+            "type": "string",
+            "description": "JSON pointer to the access token inside the file."
+          },
+          "refresh_token": {
+            "type": "string",
+            "description": "JSON pointer to the refresh token inside the file."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional JSON pointer to the token expiry (unix seconds, unix ms, or RFC3339)."
+          },
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional JSON pointer to an account or project identifier."
+          },
+          "account_id_header": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional upstream header name populated with `account_id`."
+          },
+          "token_uri_pointer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional JSON pointer to the token refresh URL inside the file."
+          },
+          "refresh_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default token refresh URL when `token_uri_pointer` is unset or missing."
+          },
+          "client_id_pointer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional JSON pointer to `client_id` inside the file."
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Static OAuth `client_id` used when `client_id_pointer` is unset or missing."
+          },
+          "client_secret_pointer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional JSON pointer to `client_secret` inside the file."
+          },
+          "refresh_format": {
+            "$ref": "#/components/schemas/OAuthRefreshFormat",
+            "description": "Encoding of the OAuth refresh POST body (`form` or `json`).",
+            "default": "form"
+          },
+          "keychain": {
+            "type": "boolean",
+            "description": "Read the `[credentials]` keychain item before `file`; a login found there is never refreshed."
+          }
+        },
+        "required": [
+          "file",
+          "access_token",
+          "refresh_token"
+        ],
+        "description": "Interactive OAuth credential source and local refresh specification on the host."
+      },
+      "OAuthRefreshFormat": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "form",
+            "description": "`application/x-www-form-urlencoded` fields."
+          },
+          {
+            "type": "string",
+            "const": "json",
+            "description": "`application/json` object."
+          }
+        ],
+        "description": "Refresh request body format for interactive OAuth tokens."
+      },
+      "ProxyVm": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "cmd": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Remote command to run the ACP agent on the VM when no explicit command is given."
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Extra environment variables on the VM (`{port}`, `{key}`, `{config_dir}` are expanded)."
+          },
+          "files": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Placeholder files written into the VM's clean config directory (`{port}`, `{key}`, `{config_dir}`, `{jwt}`, `{now_rfc3339}`)."
+          },
+          "acp_auth_method": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ACP `authenticate` method id sent right after `initialize` (e.g. `gateway`)."
+          },
+          "acp_auth_meta": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "JSON object template for ACP `authenticate` `_meta` (`{port}` and `{key}` expanded)."
+          }
+        },
+        "description": "How a throwaway remote VM configures the agent to reach the forwarded loopback proxy."
       },
       "Quota": {
         "type": "object",
@@ -6988,6 +7205,17 @@
               "null"
             ],
             "description": "The client that ran it, as the server stamped it from that connection's `hello`; no client sets or changes it."
+          },
+          "cloud": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloudInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cloud VM metadata when running on a throwaway cloud VM (`run`'s `cloud`)."
           }
         },
         "required": [
@@ -7532,6 +7760,79 @@
           "name"
         ],
         "description": "A child's link to the terminal that started it."
+      },
+      "CloudInfo": {
+        "type": "object",
+        "properties": {
+          "place": {
+            "$ref": "#/components/schemas/CloudPlace",
+            "description": "Where the lane is running (`cloud` or `host` after fallback)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name of the cloud machine or host."
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Generic compute provider name (present when `place` is `cloud`)."
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloudWorkspace"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Workspace mode (`git` or `scratch`)."
+          },
+          "key_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ephemeral proxy key id bound to this cloud run."
+          }
+        },
+        "required": [
+          "place",
+          "name"
+        ],
+        "description": "Cloud location metadata exposed on a terminal (`place` and display `name`)."
+      },
+      "CloudPlace": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "host",
+            "description": "Running locally on the host (for example after fallback from cloud)."
+          },
+          {
+            "type": "string",
+            "const": "cloud",
+            "description": "Running on a throwaway cloud VM."
+          }
+        ],
+        "description": "Where a cloud-requested lane is running (`host` or `cloud`)."
+      },
+      "CloudWorkspace": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "git",
+            "description": "Bundle the local git branch and upstream ref out, and pull verified fast-forward commits back."
+          },
+          {
+            "type": "string",
+            "const": "scratch",
+            "description": "Start with a clean empty workspace on the VM with no local sync."
+          }
+        ],
+        "description": "Workspace synchronization mode for a cloud run."
       },
       "Matched": {
         "type": "object",
@@ -11127,6 +11428,31 @@
           "name"
         ],
         "description": "An override applied to an inherited MCP server (disable it or narrow its allowed tools)."
+      },
+      "CloudRun": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "$ref": "#/components/schemas/CloudWorkspace",
+            "description": "Workspace mode (`git` or `scratch`, default `git`).",
+            "default": "git"
+          },
+          "fallback_local": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Override whether a cloud start failure falls back to running locally in the same lane."
+          },
+          "upstream": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional git ref sent alongside `HEAD` in `git` mode, under its own name (default: `HEAD` alone)."
+          }
+        },
+        "description": "Cloud execution options on `run`."
       },
       "ScreenUpdate": {
         "type": "object",

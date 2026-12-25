@@ -86,6 +86,7 @@ Other hosts over SSH, installs, secrets and the sandbox.
 
 <!-- pages: hosts/machines.md hosts/*.md -->
 - [Remote machines](hosts/machines.md)
+- [Cloud lanes: throwaway VMs with zero credentials on the machine](hosts/cloud.md)
 - [Installs (#345)](hosts/installs.md)
 - [The sandbox: `run`'s and `exec`'s `sandbox`](hosts/sandbox.md)
 - [Secrets: the shed-secrets crate and shed's own](hosts/secrets.md)

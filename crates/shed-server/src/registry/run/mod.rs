@@ -1,5 +1,6 @@
 mod account;
 mod check;
+mod cloud;
 mod env;
 mod info;
 mod name;
@@ -8,6 +9,7 @@ mod spawn;
 pub(crate) mod tools;
 
 use super::{Change, Entry, Registry, log::Held, warm::recipe};
+use crate::cloud::PreparedCloud;
 use crate::lane::launch;
 use shed_proto::{RpcError, RunParams, SOURCE, TerminalInfo};
 pub(super) use spawn::{size, spawn};
@@ -37,7 +39,7 @@ impl Registry {
     }
 
     pub(crate) fn run(&mut self, p: RunParams, source: &str) -> Result<TerminalInfo, RpcError> {
-        self.start(p, source, false)
+        self.run_cloud(p, None, source, false)
     }
 
     pub(crate) fn run_redacted(
@@ -45,12 +47,13 @@ impl Registry {
         p: RunParams,
         source: &str,
     ) -> Result<TerminalInfo, RpcError> {
-        self.start(p, source, true)
+        self.run_cloud(p, None, source, true)
     }
 
-    fn start(
+    pub(crate) fn run_cloud(
         &mut self,
         mut p: RunParams,
+        cloud: Option<PreparedCloud>,
         source: &str,
         redacted: bool,
     ) -> Result<TerminalInfo, RpcError> {
@@ -59,7 +62,10 @@ impl Registry {
         if let Some(info) = self.same_run(&p) {
             return Ok(info);
         }
-        let (account, auto) = self.account(&mut p)?;
+        let (account, auto) = match &cloud {
+            Some(PreparedCloud::Cloud(ready)) => (None, ready.auto),
+            _ => self.account(&mut p)?,
+        };
         let recipe = p.warm.then(|| recipe(&p));
         let lane = |p: &mut RunParams| launch::lane(p, &self.path, &self.providers);
         let driver = p.acp.is_some().then(|| lane(&mut p)).transpose()?;
@@ -84,15 +90,18 @@ impl Registry {
         let history = spawn::history(&self.path, &name, redacted);
         let mut env = self.env(&p, &name, account);
         let (sandboxed, wrap) = self.wrapped(&name, &mut p, &mut env.vars)?;
-        let order = driver.map(|driver| {
-            let mut order = self.order(&p, driver, (auto, wrap), source);
-            order.history = context;
-            order
+        let mut order = driver.map(|d| {
+            let mut o = self.order(&p, d, (auto, wrap), source);
+            o.history = context;
+            o
         });
+        let at = (self.path.as_path(), name.as_str(), id.as_str());
+        let (cloud_info, _hold) = cloud::place(cloud, order.as_mut(), at)?;
         let mem_max_mb = p.mem_max_mb.or_else(crate::config::mem_max);
         let term = spawn::start(&p, &name, &history, &env, order.as_ref(), mem_max_mb)?;
         let flags = (redacted, auto, sandboxed);
-        let info = info::running(p, (name.clone(), id), flow, mem_max_mb, flags, source);
+        let mut info = info::running(p, (name.clone(), id), flow, mem_max_mb, flags, source);
+        info.cloud = cloud_info;
         self.started(Held::new(info, tools), term);
         if let (Some(entry), Some(cleared)) = (self.entries.get_mut(&name), env.cleared) {
             self.log.append(entry, Change::Emit(cleared, false));

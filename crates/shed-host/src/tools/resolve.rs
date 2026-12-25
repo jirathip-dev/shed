@@ -137,7 +137,7 @@ pub fn resolve(
 }
 
 pub fn for_run(state: &Path, p: &RunParams) -> Result<Tools, RpcError> {
-    if p.no_default_mcp {
+    if p.no_default_mcp || p.cloud.is_some() {
         return Ok(fold_layers([p.tools.clone()]));
     }
     if let Some(id) = p.resume.as_deref().or(p.fork.as_deref())

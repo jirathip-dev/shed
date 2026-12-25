@@ -159,6 +159,7 @@ pub(super) struct Writer {
     pub(super) socket: PathBuf,
     pub(super) name: String,
     pub(super) preview: Preview,
+    pub(super) syncer: Option<crate::cloud::Syncer>,
 }
 
 fn push_emit(out: &mut Vec<u8>, name: &str, kind_json: &[u8], replay: bool) {
@@ -227,6 +228,11 @@ impl Writer {
                     }
                     Out::Session(..) => {}
                     Out::State(report) => {
+                        if report.state == "done"
+                            && let Some(syncer) = &self.syncer
+                        {
+                            tokio::spawn(syncer.clone().sync());
+                        }
                         *crate::lock(&self.reported) = Some(report.clone());
                         let params = StateParams {
                             name: self.name.clone(),
@@ -428,6 +434,7 @@ mod tests {
             socket: PathBuf::from("/nonexistent/shed-test.sock"),
             name: "t".to_owned(),
             preview: Preview::default(),
+            syncer: None,
         }
     }
 

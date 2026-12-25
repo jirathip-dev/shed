@@ -3,6 +3,7 @@
 mod account;
 mod bridge;
 mod children;
+mod cloud;
 mod driver;
 mod drivers;
 mod hear;

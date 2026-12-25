@@ -2,6 +2,7 @@
 
 mod accounts;
 mod call;
+mod cloud;
 mod code;
 mod dispatch;
 mod fast_text;

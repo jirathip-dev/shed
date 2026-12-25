@@ -18,6 +18,7 @@ mod over;
 mod piped;
 pub(crate) mod stand;
 mod start;
+pub mod sync;
 
 pub use over::{Over, over};
 pub use piped::{Input, Output as Outlet, Piped, piped};

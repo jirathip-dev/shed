@@ -82,6 +82,36 @@ pub(crate) fn answered(state: &Path, key: &ProxyKey, answer: &Result<Value, RpcE
     step(&Keys::beside(state), key, fact, terminal);
 }
 
+pub(crate) fn issue_local(
+    state: &Path,
+    (name, run): (&str, &str),
+    who: (&str, &str),
+    auto: bool,
+) -> Result<(String, ProxyKey), RpcError> {
+    let keys = Keys::beside(state);
+    let (secret, key) = keys.mint((name, run), who, auto)?;
+    step(&keys, &key, Fact::Started, Some(name));
+    Ok((secret, key))
+}
+
+pub(crate) fn end_local(state: &Path, id_or_run: &str) {
+    let keys = Keys::beside(state);
+    for k in keys.ls() {
+        if is_live(&k) && !k.terminal.contains('/') && (k.id == id_or_run || k.run == id_or_run) {
+            step(&keys, &k, Fact::Gone, None);
+        }
+    }
+}
+
+pub(crate) fn end_lost(state: &Path, running: impl Fn(&str) -> bool) {
+    let keys = Keys::beside(state);
+    for k in keys.ls() {
+        if is_live(&k) && !k.terminal.contains('/') && !running(&k.run) {
+            step(&keys, &k, Fact::Gone, None);
+        }
+    }
+}
+
 pub(crate) fn revoke(state: &Path, id: &str) -> Result<(), RpcError> {
     let keys = Keys::beside(state);
     let Some(key) = keys.ls().into_iter().find(|k| k.id == id) else {

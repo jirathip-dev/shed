@@ -18,7 +18,8 @@ use crate::call::{io_error, json};
 use crate::links::{Held, Links};
 use crate::machines::Machine;
 use crate::proto::{
-    Account, ErrorCode, Event, EventKind, Input, Method, Provider, ProxyKey, RpcError, RunParams,
+    Account, ErrorCode, Event, EventKind, Input, Method, Provider, ProxyKey, ProxyRecord, RpcError,
+    RunParams,
 };
 use crate::{Shared, accounts, lock, providers};
 
@@ -43,7 +44,9 @@ pub(crate) fn start(
     listener: tokio::net::UnixListener,
 ) {
     let held = Arc::clone(registry);
-    let proxy = Proxy::beside(&state(registry), Box::new(move |a| record(&held, a)));
+    let home = crate::accounts::home();
+    let proxy =
+        Proxy::beside_with_home(&state(registry), &home, Box::new(move |a| record(&held, a)));
     tokio::spawn(Arc::new(proxy).serve(listener));
     tokio::spawn(watch(Arc::clone(registry), watched));
 }
@@ -60,7 +63,7 @@ pub(crate) async fn relay(registry: &Shared) -> Result<crate::proto::Relay, RpcE
 
 fn local_only(provider: &Provider, name: &str) -> RpcError {
     let why = format!(
-        "{}/{name} has no live setup token or the record no [proxy]: it runs on the main host only; \
+        "{}/{name} has no live login or the record no [proxy] with its variables: it runs on the main host only; \
          `shed account login {} {name} --token`",
         provider.agent, provider.agent
     );
@@ -73,18 +76,32 @@ pub(crate) fn pick(
     provider: &Provider,
     except: Option<&str>,
 ) -> Result<String, RpcError> {
-    let signs = |a: &Account| a.name != DEFAULT && a.token.is_some_and(|t| !t.rejected);
-    let all: Vec<Account> = store.ls(provider).into_iter().filter(signs).collect();
-    let all = accounts::flowed(&lock(registry), provider, all);
-    if all.is_empty() {
-        return Err(local_only(provider, "auto"));
+    let home = crate::accounts::home();
+    let has_auth =
+        |a: &Account| shed_accounts::oauth::has_credentials(store, provider, &a.name, &home);
+    let named_all: Vec<Account> = store
+        .ls(provider)
+        .into_iter()
+        .filter(|a| a.name != DEFAULT && has_auth(a))
+        .collect();
+    let named_flowed = accounts::flowed(&lock(registry), provider, named_all);
+    if !named_flowed.is_empty() {
+        return choice::pick(&named_flowed, except, shed_core::clock::unix_now());
     }
-    choice::pick(&all, except, shed_core::clock::unix_now())
+    let default_ok = except != Some(DEFAULT)
+        && provider.proxy.as_ref().is_some_and(|p| p.oauth.is_some())
+        && shed_accounts::oauth::has_credentials(store, provider, DEFAULT, &home);
+    if default_ok {
+        return Ok(DEFAULT.to_owned());
+    }
+    Err(local_only(provider, "auto"))
 }
 
-fn named(store: &Store, provider: &Provider, name: &str) -> Result<(), RpcError> {
+pub(crate) fn named(store: &Store, provider: &Provider, name: &str) -> Result<(), RpcError> {
     let account = store.account(provider, name)?;
-    if account.token.is_none_or(|t| t.rejected) || provider.proxy.is_none() {
+    let home = crate::accounts::home();
+    let has_auth = shed_accounts::oauth::has_credentials(store, provider, name, &home);
+    if !has_auth || provider.proxy.is_none() {
         return Err(local_only(provider, name));
     }
     let limited = |at| {
@@ -117,7 +134,8 @@ pub(crate) async fn run_on(
     let provider = provider
         .cloned()
         .ok_or_else(|| RpcError::new(ErrorCode::NoAccount, why))?;
-    let Some(proxy) = provider.proxy.clone() else {
+    let signs = |p: &ProxyRecord| !p.base_url_var.is_empty() && !p.key_var.is_empty();
+    let Some(proxy) = provider.proxy.clone().filter(signs) else {
         return Err(local_only(&provider, &asked));
     };
     let store = Store::beside(&state(registry));
@@ -194,8 +212,18 @@ async fn limited(registry: &Shared, terminal: &str, note: Option<&str>) {
     }
 }
 
-pub(crate) async fn go_on(links: &Links, terminal: &str) {
+pub(crate) async fn go_on(registry: &Shared, links: &Links, terminal: &str) {
     let Some((machine, name)) = terminal.split_once('/') else {
+        let text = crate::proto::frame(&Input::Prompt(crate::lane::GO_ON.to_owned()));
+        let send = crate::proto::SendParams {
+            name: terminal.to_owned(),
+            text,
+            ..crate::proto::SendParams::default()
+        };
+        let input = lock(registry).send(send);
+        if let Ok(input) = input {
+            input.write().await.ok();
+        }
         return;
     };
     let text = crate::proto::frame(&Input::Prompt(crate::lane::GO_ON.to_owned()));
@@ -271,21 +299,39 @@ mod tests {
     use super::*;
     use crate::registry::Registry;
 
-    #[tokio::test]
-    async fn a_key_only_provider_with_a_balance_probe_is_known_to_a_run_on_a_machine() {
-        let dir = crate::temp_dir("proxy-key-only");
+    async fn refused(name: &str, record: &str) -> RpcError {
+        let dir = crate::temp_dir(name);
         let providers = dir.join("providers");
         std::fs::create_dir_all(&providers).unwrap();
-        let record = "id = \"keyonly\"\nagent = \"keyonly\"\n[balance]\nurl = \"http://127.0.0.1:9/b\"\n\
-                      auth = \"Authorization: Bearer {token}\"\ncurrency = [\"c\"]\ntotal = [\"t\"]\nfresh = 600\n";
         std::fs::write(providers.join("keyonly.toml"), record).unwrap();
         let reg = Registry::load(&dir.join("state.json"), Path::new("shed.sock"), Vec::new());
         let registry = Arc::new(Mutex::new(reg.unwrap()));
         let params =
             serde_json::json!({"cwd": "/", "cmd": ["true"], "acp": "keyonly", "account": "work"});
-        let err = run_on(&registry, &Links::default(), "box", params)
+        run_on(&registry, &Links::default(), "box", params)
             .await
-            .unwrap_err();
+            .unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn a_key_only_provider_with_a_balance_probe_is_known_to_a_run_on_a_machine() {
+        let record = "id = \"keyonly\"\nagent = \"keyonly\"\n[balance]\nurl = \"http://127.0.0.1:9/b\"\n\
+                      auth = \"Authorization: Bearer {token}\"\ncurrency = [\"c\"]\ntotal = [\"t\"]\nfresh = 600\n";
+        let err = refused("proxy-key-only", record).await;
         assert_eq!(err.code, ErrorCode::AccountLocalOnly.code(), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_proxy_that_no_environment_variable_reaches_refuses_a_run_on_a_machine() {
+        for (n, vars) in [("", ""), ("K_URL", ""), ("", "K_KEY")].iter().enumerate() {
+            let record = format!(
+                "id = \"keyonly\"\nagent = \"keyonly\"\nconfig_dir_var = \"K_HOME\"\n[proxy]\n\
+                 upstream = \"http://127.0.0.1:9\"\npaths = [\"/v1/\"]\nbase_url_var = \"{}\"\n\
+                 key_var = \"{}\"\nauth = \"authorization: Bearer {{token}}\"\n",
+                vars.0, vars.1
+            );
+            let err = refused(&format!("proxy-no-vars-{n}"), &record).await;
+            assert_eq!(err.code, ErrorCode::AccountLocalOnly.code(), "{err}");
+        }
     }
 }

@@ -7,6 +7,7 @@ mod acp;
 mod agent;
 mod backpressure;
 mod cli;
+mod cloud;
 mod common;
 #[path = "../common/ctl.rs"]
 mod ctl;

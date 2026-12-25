@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::net::{TcpListener, TcpStream, UnixStream};
+use tokio::task::JoinHandle;
 
 use crate::keys::random_hex;
 
@@ -18,6 +19,39 @@ async fn pass(mut tcp: TcpStream, socket: PathBuf) -> io::Result<()> {
     let mut up = UnixStream::connect(socket).await?;
     tokio::io::copy_bidirectional(&mut tcp, &mut up).await?;
     Ok(())
+}
+
+async fn accept(listener: TcpListener, to: impl Fn() -> PathBuf) {
+    while let Ok((tcp, _)) = listener.accept().await {
+        tokio::spawn(pass(tcp, to()));
+    }
+}
+
+/// A loopback port that reaches one Unix socket, until it is dropped.
+pub struct Front {
+    port: u16,
+    task: JoinHandle<()>,
+}
+
+impl Front {
+    pub async fn to(socket: &Path) -> io::Result<Self> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let port = listener.local_addr()?.port();
+        let socket = socket.to_owned();
+        let task = tokio::spawn(accept(listener, move || socket.clone()));
+        Ok(Self { port, task })
+    }
+
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl Drop for Front {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 impl Relay {
@@ -35,15 +69,10 @@ impl Relay {
         std::fs::write(&kept, addr.port().to_string())?;
         let socket = Arc::new(Mutex::new(PathBuf::new()));
         let current = Arc::clone(&socket);
-        tokio::spawn(async move {
-            while let Ok((tcp, _)) = listener.accept().await {
-                let to = current
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone();
-                tokio::spawn(pass(tcp, to));
-            }
-        });
+        tokio::spawn(accept(listener, move || {
+            let current = current.lock().unwrap_or_else(PoisonError::into_inner);
+            current.clone()
+        }));
         Ok(Self {
             addr,
             dir: dir.to_owned(),

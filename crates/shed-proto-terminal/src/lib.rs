@@ -1,6 +1,7 @@
 //! The terminal methods' params and results, and a terminal as it is listed.
 #![forbid(unsafe_code)]
 
+mod cloud;
 mod history;
 mod info;
 mod io;
@@ -9,6 +10,7 @@ mod run;
 pub mod tools;
 mod wait;
 
+pub use cloud::*;
 pub use history::*;
 pub use info::*;
 pub use io::*;

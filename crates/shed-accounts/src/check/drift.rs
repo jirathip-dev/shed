@@ -13,7 +13,7 @@ use crate::store::{Reading, Store};
 
 const KEYCHAIN: Duration = Duration::from_secs(10);
 
-fn service(record: &CredentialsRecord, folder: Option<&Path>) -> String {
+pub(crate) fn service(record: &CredentialsRecord, folder: Option<&Path>) -> String {
     let Some(folder) = folder else {
         return record.service.clone();
     };

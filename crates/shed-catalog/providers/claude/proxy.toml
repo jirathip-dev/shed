@@ -5,3 +5,17 @@ base_url_var = "ANTHROPIC_BASE_URL"
 key_var = "ANTHROPIC_AUTH_TOKEN"
 auth = "authorization: Bearer {token}"
 append = { "anthropic-beta" = "oauth-2025-04-20" }
+
+[proxy.oauth]
+file = ".credentials.json"
+access_token = "/claudeAiOauth/accessToken"
+refresh_token = "/claudeAiOauth/refreshToken"
+expires_at = "/claudeAiOauth/expiresAt"
+refresh_url = "https://console.anthropic.com/v1/oauth/token"
+client_id = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+refresh_format = "json"
+keychain = true
+
+[proxy.vm]
+cmd = ["claude-agent-acp"]
+files = { "settings.json" = "{\"includeCoAuthoredBy\":false,\"attribution\":{\"commit\":\"\",\"pr\":\"\"}}\n" }

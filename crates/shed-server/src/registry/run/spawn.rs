@@ -105,6 +105,7 @@ impl Registry {
             auto,
             wrap,
             source: Some(source.to_owned()),
+            cloud: None,
         }
     }
 }

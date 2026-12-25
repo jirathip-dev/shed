@@ -1,0 +1,151 @@
+mod tunnel;
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Map, Value};
+use shed_accounts::env::Injected;
+use shed_cloud::{BridgeConfig, CloudError};
+use shed_core::clock;
+use shed_proto::{CloudWorkspace, Provider};
+use tokio::task::JoinHandle;
+
+use shed_host::call::blocking;
+use shed_host::cloud::{CloudOrder, told};
+use shed_host::lock;
+use tunnel::Tunnel;
+
+const SYNC_EVERY: Duration = Duration::from_mins(5);
+
+#[derive(Clone)]
+pub(crate) struct Syncer {
+    order: CloudOrder,
+    said: Arc<Mutex<String>>,
+    say: Arc<dyn Fn(String) + Send + Sync>,
+}
+
+impl Syncer {
+    pub(crate) fn new(
+        order: &CloudOrder,
+        say: impl Fn(String) + Send + Sync + 'static,
+    ) -> Option<Self> {
+        (order.workspace == CloudWorkspace::Git).then(|| Self {
+            order: order.clone(),
+            said: Arc::default(),
+            say: Arc::new(say),
+        })
+    }
+
+    pub(crate) async fn sync(self) {
+        let brought = blocking(move || {
+            let cloud = self.order.open_cloud();
+            let brought = cloud.and_then(|c| c.bring_back(&self.order.vm_key, &[]));
+            (self, brought)
+        });
+        let Ok((this, brought)) = brought.await else {
+            return;
+        };
+        let why = match brought {
+            Ok(_) | Err(CloudError::Lost) => String::new(),
+            Err(e) => format!("shed: cloud sync: {e}"),
+        };
+        let was = std::mem::replace(&mut *lock(&this.said), why.clone());
+        if !why.is_empty() && was != why {
+            (this.say)(why);
+        }
+    }
+
+    async fn repeat(self) {
+        loop {
+            clock::rest(SYNC_EVERY).await;
+            self.clone().sync().await;
+        }
+    }
+}
+
+pub(crate) struct Vm {
+    order: CloudOrder,
+    cfg: BridgeConfig,
+    _tunnel: Tunnel,
+    syncing: Option<JoinHandle<()>>,
+}
+
+impl Drop for Vm {
+    fn drop(&mut self) {
+        if let Some(task) = &self.syncing {
+            task.abort();
+        }
+    }
+}
+
+impl Vm {
+    pub(crate) async fn open(
+        order: &CloudOrder,
+        rules: &Provider,
+        syncer: Option<Syncer>,
+    ) -> Result<Self, String> {
+        let cfg = BridgeConfig {
+            machine_id: order.machine_id.clone(),
+            workdir: order.workdir.clone(),
+            remote_port: order.remote_port,
+            proxy_secret: order.proxy_secret.clone(),
+            provider: rules.clone(),
+            remote_cmd: Vec::new(),
+        };
+        Ok(Self {
+            order: order.clone(),
+            cfg,
+            _tunnel: tunnel::open(order).await?,
+            syncing: syncer.map(|s| tokio::spawn(s.repeat())),
+        })
+    }
+
+    pub(crate) fn agent(&self, cmd: &[String]) -> Result<(Vec<String>, Injected, String), String> {
+        let cfg = BridgeConfig {
+            remote_cmd: cmd.to_vec(),
+            ..self.cfg.clone()
+        };
+        let cloud = self.order.open_cloud().map_err(|e| e.to_string())?;
+        let ((program, args, set), first) = shed_cloud::agent_command(cloud.provider(), &cfg)
+            .map_err(|e| format!("the VM's agent: {e}"))?;
+        let line = [vec![program], args].concat();
+        let set: BTreeMap<String, String> = set;
+        Ok((line, Injected { set, unset: vec![] }, first))
+    }
+
+    pub(crate) fn auth(&self) -> Option<(String, Option<Map<String, Value>>)> {
+        shed_cloud::acp_authenticate(&self.cfg)
+    }
+
+    pub(crate) fn workdir(&self) -> &Path {
+        &self.order.workdir
+    }
+
+    pub(crate) fn local_dir(&self) -> &Path {
+        &self.order.ledger_dir
+    }
+}
+
+pub(crate) fn hold(order: &CloudOrder) -> Option<File> {
+    let cloud = order.open_cloud().ok()?;
+    for _ in 0..50 {
+        if let Ok(Some(file)) = cloud.acquire_hold(&order.vm_name) {
+            return Some(file);
+        }
+        clock::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
+pub(crate) async fn finish(order: &CloudOrder, hold: Option<File>) -> Option<String> {
+    let order = order.clone();
+    let closed = blocking(move || {
+        let closed = order.open_cloud().and_then(|c| c.close(&order.vm_key));
+        drop(hold);
+        told(closed)
+    });
+    closed.await.unwrap_or_else(|e| Some(e.message))
+}

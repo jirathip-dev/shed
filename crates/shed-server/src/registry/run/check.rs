@@ -34,6 +34,23 @@ pub(super) fn options(p: &RunParams) -> Result<(), RpcError> {
     if p.no_default_mcp && p.acp.is_none() {
         return Err(bad("no_default_mcp needs acp"));
     }
+    if p.cloud.is_some()
+        && (p.acp.is_none()
+            || p.warm
+            || p.fork.is_some()
+            || p.resume.is_some()
+            || p.sandbox.is_some()
+            || p.machine.is_some())
+    {
+        return Err(bad(
+            "cloud needs acp without warm, fork, resume, sandbox or machine",
+        ));
+    }
+    if p.cloud.is_some() && (p.tools.is_some() || !p.mcp_servers.is_empty()) {
+        return Err(bad(
+            "cloud takes no tools or mcp_servers: they need this host's programs and keys, which no VM gets",
+        ));
+    }
     Ok(())
 }
 

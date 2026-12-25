@@ -35,7 +35,7 @@ optional. The accounts' design is [docs/architecture/accounts/](../architecture/
 | `models` | the models a start may name, `[id, name]` pairs |
 | `name` | the name a client shows for the agent, over the registry's |
 | `[price]` | the price per million tokens (`currency`, `input`, `cache_read`, `cache_write`, `output`), for an API-key account's cost when the agent reports none; see [Spend](../accounts/spend.md) |
-| `[proxy]` | the upstream, the allowed `paths`, the variables a run gets (`base_url_var`, `key_var`), the `auth` header and headers to `append` |
+| `[proxy]` | the upstream, allowed `paths`, run variables (`base_url_var`, `key_var`), `auth` header, `append`/`strip` headers, `mode`, `[proxy.oauth]` interactive OAuth refresh, and `[proxy.vm]` throwaway VM bootstrap |
 | `[quota]` | `path`, the keys from a prompt response's `_meta` down to the turn's counters, and the `input`, `cache_read`, `cache_write` and `output` keys in it; see [Run one](run.md) |
 | `[remote_login]` | the login finished on another device: its `command` (the record's `login` when unset), the text the sign-in `link` starts with, the `code` text on the line above a one-time code the link's page asks for, and the `answer`: `paste` (typed into the login), `callback` (a localhost address, fetched on the host) or `none` (the login finishes by itself). See [Remote login](../accounts/remote-login.md) |
 | `resets` | markers in a limit line that the reset time follows |

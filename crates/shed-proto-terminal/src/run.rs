@@ -59,12 +59,10 @@ pub struct RunParams {
     /// ACP, `policy` `judge`: seconds the judge may take before the request is denied (default 30).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge_secs: Option<u64>,
-    /// ACP: continue this session: shed's transcript of it is replayed, then
-    /// the agent loads it (`session/load`).
+    /// ACP: continue this session: replayed, then loaded (`session/load`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<String>,
-    /// Fork this ACP session at its current tip on a fresh local launch. Requires
-    /// `session/fork` support and excludes `resume`, `replace`, `warm` and `machine`.
+    /// Fork this ACP session on a fresh local launch (`session/fork`); excludes `resume`, `replace`, `warm`, `machine`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork: Option<String>,
     /// Start fresh with recent completed text turns from this local Shed session in the
@@ -116,6 +114,9 @@ pub struct RunParams {
     /// Run it inside `srt` with these rules (ACP: the agent, not its bridge); no `srt` there is `SANDBOX_MISSING`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<shed_proto_acp::Sandbox>,
+    /// ACP: run on a throwaway cloud VM, talking back via `proxy.sock`; takes no `tools` or `mcp_servers`, and loads no default ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<crate::CloudRun>,
 }
 
 /// A child's link to the terminal that started it.

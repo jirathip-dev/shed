@@ -2,6 +2,7 @@ use super::judge::Judge;
 use super::writer::{Out, Writer};
 use super::{Lane, Start, turn_idle_timeout, writer};
 use crate::Error;
+use crate::cloud::{self, Syncer, Vm};
 use crate::drivers::{acp, stream};
 use shed_accounts::env::Injected;
 use shed_client::Conn;
@@ -22,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::net::unix::pipe;
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 impl Lane {
     pub(super) fn bridged(
@@ -34,7 +35,7 @@ impl Lane {
         let policy = order.run.policy.unwrap_or_default();
         let mut lane = Self::new(out, policy, rules, turn_idle_timeout());
         lane.portable = order.run.portable_from.clone().zip(order.history.clone());
-        lane.hibernate_set = if order.run.no_hibernate {
+        lane.hibernate_set = if order.run.no_hibernate || order.cloud.is_some() {
             Some("0".to_owned())
         } else {
             shed_host::config::hibernate_after()
@@ -42,7 +43,8 @@ impl Lane {
         lane.judge = Judge::of(&order.run, name, cwd);
         (lane.shown.effort, lane.shown.policy) = (order.run.effort.clone(), Some(policy));
         let account = order.run.account.clone().unwrap_or_default();
-        lane.auto = order.auto.then(|| (account, order.socket.clone()));
+        let auto = order.auto && order.cloud.is_none();
+        lane.auto = auto.then(|| (account, order.socket.clone()));
         lane
     }
 }
@@ -220,24 +222,21 @@ pub(super) fn run(
     (name, mut launch, rules): (&str, Launch, Provider),
     (tty, typing, killed): Io<impl FnOnce() -> io::Result<Outlet>>,
 ) -> Result<i32, Error> {
-    let (socket, state) = (order.socket.as_path(), order.state.as_path());
+    let lent = pty_socket(&order.socket, name);
     let reported = Arc::default();
-    let lent = pty_socket(socket, name);
     let _lent = writer::lend(master, &lent, Arc::clone(&reported))?;
     let (out, outs) = unbounded_channel();
-    let writer = Writer {
-        transcript: None,
-        state: state.to_owned(),
-        record: session_record(order, cwd),
-        tty,
-        reported,
-        server: None,
-        socket: socket.to_owned(),
-        name: name.to_owned(),
-        preview: Preview::default(),
-    };
+    let syncer = order.cloud.as_ref().and_then(|vm| {
+        let out = out.downgrade();
+        let say = move |line| {
+            if let Some(out) = out.upgrade() {
+                out.send(Out::Say(line)).ok();
+            }
+        };
+        Syncer::new(vm, say)
+    });
+    let writer = make_writer(order, (name, cwd), tty, reported, syncer.clone());
     let (typed, mut inputs) = unbounded_channel();
-    let resume = order.run.resume.clone();
     let runtime = runtime()?;
     let writer = runtime.spawn(writer.run(outs));
     let input = {
@@ -251,58 +250,22 @@ pub(super) fn run(
     }
     let mut cmd = cmd.to_vec();
     let work = async move {
-        let mut start = Start {
-            resumed: resume.is_some(),
-            session: resume.unwrap_or_default(),
-            deliver: None,
+        let agent = (&mut launch, &mut cmd);
+        let Some(cloud) = &order.cloud else {
+            return turns(&mut lane, agent, &mut inputs, (order, cwd), None).await;
         };
-        loop {
-            let (mut child, slept) = match &mut launch {
-                Launch::Acp(launch) => {
-                    let drive =
-                        async |d: &mut acp::Acp| lane.drive(d, &mut inputs, cwd, start).await;
-                    acp::run(&cmd, cwd, launch, drive).await?
-                }
-                Launch::Stream(launch) => {
-                    let drive =
-                        async |d: &mut stream::Agent| lane.drive(d, &mut inputs, cwd, start).await;
-                    stream::run(launch, drive).await?
-                }
-            };
-            if !slept {
-                return Ok(child.wait().await?.code().unwrap_or(1));
+        let hold = cloud::hold(cloud);
+        let ran = match Vm::open(cloud, &lane.rules, syncer).await {
+            Ok(vm) => turns(&mut lane, agent, &mut inputs, (order, cwd), Some(&vm)).await,
+            Err(why) => Err(Error::Acp(why)),
+        };
+        match (ran, cloud::finish(cloud, hold).await) {
+            (Err(e), Some(note)) => Err(Error::Acp(format!("{e}; {note}"))),
+            (Ok(code), Some(note)) => {
+                lane.state("error", Some(note));
+                Ok(code)
             }
-            stop(child);
-            let mut deliver = None;
-            if let Some(to) = lane.relaunch.take() {
-                lane.restart = false;
-                lane.relaunched(to, launch.cmd(&mut cmd));
-            } else if lane.switch.is_none() {
-                match lane.asleep(&mut inputs).await {
-                    Some(Input::Account(to)) => lane.moving(to),
-                    Some(input) => deliver = Some(input),
-                    None => return Ok(0),
-                }
-            }
-            if let Some(sw) = lane.switch.take() {
-                deliver = match lane.switched(&sw, (socket, state)) {
-                    Ok(account) => {
-                        launch.set_account(account);
-                        sw.deliver
-                    }
-                    Err(why) => {
-                        let was = lane.last.0.clone();
-                        lane.state(&was, Some(why));
-                        None
-                    }
-                };
-            }
-            let session = lane.shown.id.clone();
-            start = Start {
-                session,
-                resumed: true,
-                deliver,
-            };
+            (ran, None) => ran,
         }
     };
     let result = runtime.block_on(async {
@@ -316,4 +279,97 @@ pub(super) fn run(
     });
     runtime.shutdown_background();
     result
+}
+
+async fn turns(
+    lane: &mut Lane,
+    (launch, cmd): (&mut Launch, &mut Vec<String>),
+    inputs: &mut UnboundedReceiver<Input>,
+    (order, cwd): (&Order, &Path),
+    vm: Option<&Vm>,
+) -> Result<i32, Error> {
+    let resume = order.run.resume.clone();
+    let mut start = Start {
+        resumed: resume.is_some(),
+        session: resume.unwrap_or_default(),
+        deliver: None,
+    };
+    loop {
+        let (mut child, slept) = match (&mut *launch, vm) {
+            (Launch::Acp(launch), None) => {
+                let drive = async |d: &mut acp::Acp| lane.drive(d, inputs, cwd, start).await;
+                acp::run(cmd, cwd, launch, drive).await?
+            }
+            (Launch::Acp(launch), Some(vm)) => {
+                let (ssh, env, first) = vm.agent(cmd).map_err(Error::Acp)?;
+                (launch.account, launch.auth, launch.first) = (env, vm.auth(), first);
+                let at = vm.workdir();
+                let drive = async |d: &mut acp::Acp| lane.drive(d, inputs, at, start).await;
+                acp::run(&ssh, vm.local_dir(), launch, drive).await?
+            }
+            (Launch::Stream(launch), None) => {
+                let drive = async |d: &mut stream::Agent| lane.drive(d, inputs, cwd, start).await;
+                stream::run(launch, drive).await?
+            }
+            (Launch::Stream(_), Some(_)) => {
+                return Err(Error::Acp("a cloud lane runs over ACP".to_owned()));
+            }
+        };
+        if !slept {
+            return Ok(child.wait().await?.code().unwrap_or(1));
+        }
+        stop(child);
+        let mut deliver = None;
+        if let Some(to) = lane.relaunch.take() {
+            lane.restart = false;
+            lane.relaunched(to, launch.cmd(cmd));
+        } else if lane.switch.is_none() {
+            match lane.asleep(inputs).await {
+                Some(Input::Account(to)) => lane.moving(to),
+                Some(input) => deliver = Some(input),
+                None => return Ok(0),
+            }
+        }
+        if let Some(sw) = lane.switch.take() {
+            let at = (order.socket.as_path(), order.state.as_path());
+            deliver = match lane.switched(&sw, at) {
+                Ok(account) => {
+                    launch.set_account(account);
+                    sw.deliver
+                }
+                Err(why) => {
+                    let was = lane.last.0.clone();
+                    lane.state(&was, Some(why));
+                    None
+                }
+            };
+        }
+        let session = lane.shown.id.clone();
+        start = Start {
+            session,
+            resumed: true,
+            deliver,
+        };
+    }
+}
+
+fn make_writer(
+    order: &Order,
+    (name, cwd): (&str, &Path),
+    tty: Option<File>,
+    reported: Arc<std::sync::Mutex<Option<Reported>>>,
+    syncer: Option<Syncer>,
+) -> Writer {
+    Writer {
+        transcript: None,
+        state: order.state.clone(),
+        record: session_record(order, cwd),
+        tty,
+        reported,
+        server: None,
+        socket: order.socket.clone(),
+        name: name.to_owned(),
+        preview: Preview::default(),
+        syncer,
+    }
 }

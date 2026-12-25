@@ -1,9 +1,6 @@
-use super::{Change, Registry};
+use super::Registry;
 use crate::input::Input;
-use shed_accounts::store::DEFAULT;
-use shed_proto::{
-    Applied, ErrorCode, ModeParams, ModelParams, Provider, RpcError, SetParams, Setting,
-};
+use shed_proto::{Applied, ErrorCode, ModeParams, ModelParams, RpcError, SetParams, Setting};
 use std::sync::Arc;
 
 impl Registry {
@@ -83,34 +80,5 @@ impl Registry {
             Applied::Live
         };
         Ok((applied, Some(input)))
-    }
-
-    pub(crate) fn use_account(
-        &mut self,
-        provider: &Provider,
-        to: &str,
-    ) -> Vec<(String, Result<Input, String>)> {
-        let text = shed_proto::frame(&shed_proto::Input::Account(to.to_owned()));
-        let mut told = Vec::new();
-        for entry in self.entries.values_mut() {
-            let info = &entry.info;
-            let lane = info.acp.as_deref() == Some(provider.id.as_str());
-            let on = info.account.clone().unwrap_or_else(|| DEFAULT.to_owned());
-            let why = match &entry.term {
-                _ if !info.live() || !lane => continue,
-                _ if provider.session_files.is_empty() => "no session files to copy".to_owned(),
-                _ if on == to => format!("already on {to}"),
-                _ if on != DEFAULT && !info.auto => format!("on named account {on}"),
-                None => continue,
-                Some(term) => {
-                    let input = Input::Now(Arc::clone(term), text.clone().into_bytes());
-                    told.push((info.name.clone(), Ok(input)));
-                    self.log.append(entry, Change::Auto);
-                    continue;
-                }
-            };
-            told.push((info.name.clone(), Err(why)));
-        }
-        told
     }
 }

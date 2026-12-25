@@ -1,9 +1,11 @@
 use std::ffi::OsString;
 
+pub mod cloud;
 pub mod sessions;
 pub mod terminal;
 pub mod update;
 
+pub use cloud::*;
 pub use sessions::*;
 pub use terminal::*;
 pub use update::*;

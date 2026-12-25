@@ -37,6 +37,8 @@ pub(crate) struct Launch {
     pub(super) wrap: Vec<String>,
     pub(super) seen: Option<std::path::PathBuf>,
     pub(crate) account: shed_accounts::env::Injected,
+    pub(crate) auth: Option<(String, Option<Meta>)>,
+    pub(crate) first: String,
 }
 
 impl Launch {
@@ -59,7 +61,7 @@ impl Launch {
     }
 }
 
-pub(crate) async fn talk<T>(
+pub(super) async fn talk<T>(
     stdin: impl AsyncWrite + Send + Unpin + 'static,
     stdout: impl AsyncRead + Send + Unpin + 'static,
     stderr: impl AsyncRead + Send + Unpin + 'static,
@@ -95,7 +97,8 @@ pub(crate) async fn run<T>(
     launch: &mut Launch,
     main: impl AsyncFnOnce(&mut Acp) -> Result<T, String>,
 ) -> Result<(Piped, T), Error> {
-    let (child, stdin, stdout, stderr) = start(cmd, cwd, (&launch.account, &launch.wrap))?;
+    let (child, mut stdin, stdout, stderr) = start(cmd, cwd, (&launch.account, &launch.wrap))?;
+    stdin.write_all(launch.first.as_bytes()).await.ok();
     let pid = child.id().and_then(|p| i32::try_from(p).ok());
     let done = Box::pin(talk(stdin, stdout, stderr, pid, launch, main)).await?;
     Ok((child, done))
@@ -185,7 +188,7 @@ pub(super) fn oneshot<T>(
         let none = shed_accounts::env::Injected::default();
         let (child, stdin, stdout, stderr) = start(cmd, cwd, (&none, &[]))?;
         let talk = connect(stdin, stdout, stderr, async |cx, _, _, _| {
-            let can = handshake(&cx).await?;
+            let can = handshake(&cx, None).await?;
             act(cx, can).await
         });
         let done = shed_core::clock::timeout(Duration::from_secs(30), talk).await;
@@ -197,7 +200,7 @@ pub(super) fn oneshot<T>(
 /// Closes the ACP session of the gone terminal `info`, when its agent can.
 pub fn close(info: &TerminalInfo) -> Result<(), Error> {
     let id = (info.session.as_ref())
-        .filter(|s| s.driver != "stream")
+        .filter(|s| s.driver != "stream" && !shed_host::cloud::on_vm(info))
         .map(|s| s.id.clone());
     let Some(id) = id.filter(|id| !id.is_empty() && info.acp.is_some()) else {
         return Ok(());

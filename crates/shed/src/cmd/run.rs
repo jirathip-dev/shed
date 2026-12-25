@@ -4,7 +4,7 @@ use anyhow::{Context as _, bail};
 use serde_json::{Map, Value};
 use shed_client::Calls as _;
 use shed_host::lane::Policy;
-use shed_host::proto::{Parent, RunParams, Sandbox};
+use shed_host::proto::{CloudRun, CloudWorkspace, Parent, RunParams, Sandbox};
 use shed_host::runner::ExitCode;
 
 use crate::args::{label, mem, policy, sandbox, size};
@@ -76,6 +76,14 @@ pub struct Args {
     mem_max: Option<u64>,
     #[arg(long, value_name = "JSON", value_parser = sandbox)]
     sandbox: Option<Sandbox>,
+    #[arg(long, requires = "acp", conflicts_with_all = ["warm", "sandbox", "mcp", "tools"])]
+    cloud: bool,
+    #[arg(long, requires = "cloud", value_parser = workspace, default_value = "git")]
+    workspace: CloudWorkspace,
+    #[arg(long, requires = "cloud", conflicts_with = "no_fallback_local")]
+    fallback_local: bool,
+    #[arg(long, requires = "cloud")]
+    no_fallback_local: bool,
     #[arg(last = true, required_unless_present = "acp")]
     cmd: Vec<String>,
 }
@@ -158,8 +166,27 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         rows: args.size.map(|s| s.0),
         cols: args.size.map(|s| s.1),
         account: args.account,
+        cloud: args.cloud.then_some(CloudRun {
+            workspace: args.workspace,
+            fallback_local: if args.fallback_local {
+                Some(true)
+            } else if args.no_fallback_local {
+                Some(false)
+            } else {
+                None
+            },
+            upstream: None,
+        }),
     };
     let info = server.connect(Some(args.autostart))?.run(&params)?;
     cx.print(&info, || format!("{}\n", info.name))?;
     Ok(ExitCode::SUCCESS)
+}
+
+fn workspace(s: &str) -> Result<CloudWorkspace, String> {
+    match s {
+        "git" => Ok(CloudWorkspace::Git),
+        "scratch" => Ok(CloudWorkspace::Scratch),
+        _ => Err(format!("{s}: expected git or scratch")),
+    }
 }

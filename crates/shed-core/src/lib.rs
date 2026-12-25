@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
+pub mod b64;
 pub mod clock;
 pub mod history;
 pub mod host;
 pub mod keys;
 pub mod proctree;
 pub mod redact;
+pub mod rfc3339;
 pub mod runner;
 pub mod screen;
 pub mod terminal;

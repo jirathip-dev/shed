@@ -145,8 +145,97 @@ impl RemoteLogin {
     }
 }
 
+/// Refresh request body format for interactive OAuth tokens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Record)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum OAuthRefreshFormat {
+    /// `application/x-www-form-urlencoded` fields.
+    #[default]
+    Form,
+    /// `application/json` object.
+    Json,
+}
+
+/// Interactive OAuth credential source and local refresh specification on the host.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ProxyOAuth {
+    /// Relative path to the login JSON file inside the account folder (or default folder).
+    pub file: String,
+    /// JSON pointer to the access token inside the file.
+    pub access_token: String,
+    /// JSON pointer to the refresh token inside the file.
+    pub refresh_token: String,
+    /// Optional JSON pointer to the token expiry (unix seconds, unix ms, or RFC3339).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    /// Optional JSON pointer to an account or project identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+    /// Optional upstream header name populated with `account_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id_header: Option<String>,
+    /// Optional JSON pointer to the token refresh URL inside the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_uri_pointer: Option<String>,
+    /// Default token refresh URL when `token_uri_pointer` is unset or missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_url: Option<String>,
+    /// Optional JSON pointer to `client_id` inside the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id_pointer: Option<String>,
+    /// Static OAuth `client_id` used when `client_id_pointer` is unset or missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    /// Optional JSON pointer to `client_secret` inside the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret_pointer: Option<String>,
+    /// Encoding of the OAuth refresh POST body (`form` or `json`).
+    #[serde(default)]
+    pub refresh_format: OAuthRefreshFormat,
+    /// Read the `[credentials]` keychain item before `file`; a login found there is never refreshed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keychain: bool,
+}
+
+/// Proxy translation mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Record)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum ProxyMode {
+    /// Forward allowed HTTP paths directly to `upstream`.
+    #[default]
+    Passthrough,
+    /// Translate standard REST model-list and SSE generation calls to Cloud Code envelope endpoints.
+    CloudCode,
+}
+
+/// How a throwaway remote VM configures the agent to reach the forwarded loopback proxy.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ProxyVm {
+    /// Remote command to run the ACP agent on the VM when no explicit command is given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cmd: Vec<String>,
+    /// Extra environment variables on the VM (`{port}`, `{key}`, `{config_dir}` are expanded).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+    /// Placeholder files written into the VM's clean config directory (`{port}`, `{key}`, `{config_dir}`, `{jwt}`, `{now_rfc3339}`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub files: BTreeMap<String, String>,
+    /// ACP `authenticate` method id sent right after `initialize` (e.g. `gateway`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_auth_method: Option<String>,
+    /// JSON object template for ACP `authenticate` `_meta` (`{port}` and `{key}` expanded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_auth_meta: Option<String>,
+}
+
 /// The token proxy: where a run on another machine's calls go, and how they are signed.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProxyRecord {
@@ -154,15 +243,32 @@ pub struct ProxyRecord {
     pub upstream: String,
     /// The path prefixes it signs; a request outside them is refused.
     pub paths: Vec<String>,
-    /// The variable that points the agent at the proxy.
+    /// The variable that points the agent at the proxy; without it a run on another machine is refused.
+    #[serde(default)]
     pub base_url_var: String,
-    /// The variable that carries the run's key.
+    /// The variable that carries the run's key; without it a run on another machine is refused.
+    #[serde(default)]
     pub key_var: String,
     /// The header that carries the token, `{token}` standing for it.
     pub auth: String,
     /// Values added to a header's list when the request lacks them.
     #[serde(default)]
     pub append: BTreeMap<String, String>,
+    /// Extra caller headers stripped before forwarding upstream.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strip: Vec<String>,
+    /// Local path answered synthetically with a fresh dummy JWT so remote clients never sign out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synthetic_refresh_path: Option<String>,
+    /// Optional request/response translation mode.
+    #[serde(default)]
+    pub mode: ProxyMode,
+    /// Interactive OAuth token source and local refresh config on the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<ProxyOAuth>,
+    /// How the agent on a throwaway VM is set up to reach the proxy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vm: Option<ProxyVm>,
 }
 
 /// Where a login lives besides its status command: a file in the config folder and a keychain item, whose

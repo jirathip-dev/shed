@@ -37,6 +37,7 @@ pub(super) fn running(
         account: p.account,
         sandboxed,
         source: Some(source.to_owned()),
+        cloud: None,
     }
 }
 

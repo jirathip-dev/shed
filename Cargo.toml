@@ -21,6 +21,7 @@ shed-proto-terminal = { path = "crates/shed-proto-terminal", version = "0.3.4" }
 shed-client = { path = "crates/shed-client", version = "0.3.4" }
 shed-catalog = { path = "crates/shed-catalog", version = "0.3.4" }
 shed-accounts = { path = "crates/shed-accounts", version = "0.3.4" }
+shed-cloud = { path = "crates/shed-cloud", version = "0.3.4" }
 shed-core = { path = "crates/shed-core", version = "0.3.4" }
 shed-pattern = { path = "crates/shed-pattern", version = "0.3.4" }
 shed-search = { path = "crates/shed-search", version = "0.3.4" }
@@ -71,7 +72,6 @@ print_stderr = "deny"
 let_underscore_must_use = "deny"
 too_many_lines = "allow"
 missing_errors_doc = "allow"
-
 [profile.release]
 lto = "fat"
 codegen-units = 1

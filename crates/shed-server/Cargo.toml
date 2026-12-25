@@ -12,6 +12,7 @@ publish = true
 shed-host.workspace = true
 futures.workspace = true
 shed-accounts.workspace = true
+shed-cloud.workspace = true
 shed-core.workspace = true
 shed-pattern.workspace = true
 shed-client.workspace = true

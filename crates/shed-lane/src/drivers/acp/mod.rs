@@ -139,7 +139,9 @@ impl Driver for Acp {
                 format!("agent refused: {e}")
             }
         };
-        let agent = handshake(&cx).await.map_err(refused)?;
+        let agent = handshake(&cx, self.launch.auth.as_ref())
+            .await
+            .map_err(refused)?;
         self.can = agent.prompt_capabilities.clone();
         let can = &agent.mcp_capabilities;
         if let Some(file) = &self.launch.seen {

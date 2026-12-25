@@ -66,6 +66,10 @@ async fn switch(registry: &Shared, links: &Links, id: &str) {
             return;
         };
         keys.repoint(&terminal, &to);
+        if lock(registry).account_moved(&terminal, name, &to) {
+            crate::proxy::go_on(registry, links, &terminal).await;
+            continue;
+        }
         let kind = EventKind::Account {
             account: to,
             was: Some(name.to_owned()),
@@ -82,7 +86,7 @@ async fn switch(registry: &Shared, links: &Links, id: &str) {
             },
             false,
         );
-        crate::proxy::go_on(links, &terminal).await;
+        crate::proxy::go_on(registry, links, &terminal).await;
     }
 }
 

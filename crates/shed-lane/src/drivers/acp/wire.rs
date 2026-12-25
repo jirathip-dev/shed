@@ -3,12 +3,13 @@ use crate::{Ask, Heard, Tool};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    AgentCapabilities, AvailableCommandInput, ContentBlock, ContentChunk, Implementation,
-    InitializeRequest, PromptResponse, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SelectedPermissionOutcome, SessionConfigKind as Kind,
-    SessionConfigOption, SessionConfigOptionCategory as Category, SessionConfigSelect,
-    SessionConfigSelectOption, SessionConfigSelectOptions as Choices, SessionMode,
-    SessionModeState, SessionNotification, SessionUpdate, ToolCallUpdate, Usage as PromptUsage,
+    AgentCapabilities, AuthenticateRequest, AvailableCommandInput, ContentBlock, ContentChunk,
+    Implementation, InitializeRequest, Meta, PromptResponse, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
+    SessionConfigKind as Kind, SessionConfigOption, SessionConfigOptionCategory as Category,
+    SessionConfigSelect, SessionConfigSelectOption, SessionConfigSelectOptions as Choices,
+    SessionMode, SessionModeState, SessionNotification, SessionUpdate, ToolCallUpdate,
+    Usage as PromptUsage,
 };
 use agent_client_protocol::{Agent, JsonRpcMessage as _};
 use serde::Serialize;
@@ -75,10 +76,21 @@ pub(super) fn wire<T: Serialize>(value: &T) -> String {
         .to_owned()
 }
 
-pub(super) async fn handshake(cx: &ConnectionTo<Agent>) -> AcpResult<AgentCapabilities> {
+pub(super) async fn handshake(
+    cx: &ConnectionTo<Agent>,
+    auth: Option<&(String, Option<Meta>)>,
+) -> AcpResult<AgentCapabilities> {
     let init = InitializeRequest::new(ProtocolVersion::V1)
         .client_info(Implementation::new("shed", shed_proto::VERSION));
-    Ok(cx.send_request(init).block_task().await?.agent_capabilities)
+    let caps = cx.send_request(init).block_task().await?.agent_capabilities;
+    if let Some((method_id, meta)) = auth {
+        let mut req = AuthenticateRequest::new(method_id.clone());
+        if let Some(meta) = meta {
+            req = req.meta(meta.clone());
+        }
+        cx.send_request(req).block_task().await?;
+    }
+    Ok(caps)
 }
 
 pub(super) fn answer(asked: Asked, id: Option<&str>) -> Result<(), String> {

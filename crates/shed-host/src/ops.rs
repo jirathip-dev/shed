@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::Serialize;
+use shed_core::rfc3339;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
@@ -95,7 +96,7 @@ fn panic_record(info: &PanicHookInfo<'_>) -> CrashRecord {
     );
     CrashRecord {
         kind: "panic",
-        at: rfc3339(unix_now()),
+        at: rfc3339::utc(unix_now()),
         version: VERSION,
         fingerprint,
         title: cut(title, 500),
@@ -113,7 +114,7 @@ fn fatal_record(err: &Error) -> CrashRecord {
     };
     CrashRecord {
         kind: "fatal",
-        at: rfc3339(unix_now()),
+        at: rfc3339::utc(unix_now()),
         version: VERSION,
         fingerprint: cut(&fatal_fingerprint(err), 128),
         title: cut(title, 500),
@@ -173,21 +174,8 @@ fn cut(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
-fn rfc3339(secs: u64) -> String {
-    let (days, rest) = (secs / 86_400 + 719_468, secs % 86_400);
-    let (era, doe) = (days / 146_097, days % 146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + u64::from(month <= 2);
-    let (h, m, s) = (rest / 3600, rest / 60 % 60, rest % 60);
-    format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}Z")
-}
-
 pub fn heartbeat(port: u16) {
-    let started_at = rfc3339(unix_now());
+    let started_at = rfc3339::utc(unix_now());
     tokio::spawn(async move {
         let listener = bind(port).await;
         loop {
@@ -271,18 +259,9 @@ mod tests {
     use serde_json::Value;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-    use super::{
-        CrashRecord, MAX_RECORD, answer, append_record, fatal_record, rfc3339, serialize_record,
-    };
+    use super::{CrashRecord, MAX_RECORD, answer, append_record, fatal_record, serialize_record};
     use crate::Error;
     use crate::proto::VERSION;
-
-    #[test]
-    fn rfc3339_is_utc_calendar_time() {
-        assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
-        assert_eq!(rfc3339(951_782_400), "2000-02-29T00:00:00Z");
-        assert_eq!(rfc3339(1_797_239_523), "2026-12-14T09:12:03Z");
-    }
 
     #[test]
     fn crash_record_serializes_as_one_jsonl_line_with_expected_fields() {

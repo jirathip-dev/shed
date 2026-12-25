@@ -45,9 +45,11 @@ pub(crate) async fn kill(registry: &Shared, name: &str) -> Result<TerminalInfo, 
         let status = status.map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
         lock(registry).ended(name, &term, status);
     }
-    let mut reg = lock(registry);
-    let info = reg.get(name)?;
-    Ok(reg.saved(info))
+    let info = lock(registry).saved_of(name)?;
+    match crate::cloud::end(registry, &info).await {
+        Some(note) => lock(registry).left_behind(name, note),
+        None => Ok(info),
+    }
 }
 
 async fn sample(registry: Shared, every: Duration) {
@@ -171,10 +173,9 @@ async fn listen(
     if let Some(port) = status {
         crate::ops::heartbeat(port);
     }
-    let (listener, masters, early) = match inherited {
-        Some(i) => (Some(i.listener), i.masters, i.early),
-        None => (None, Vec::new(), Vec::new()),
-    };
+    let (listener, masters, early) = inherited.map_or((None, Vec::new(), Vec::new()), |i| {
+        (Some(i.listener), i.masters, i.early)
+    });
     let (registry, mut handovers) = load(paths, masters, again, hooks)?;
     let links = start(&registry, paths, sample_every).await?;
     let listener = open(paths, listener, early, &registry, &links)?;
@@ -197,7 +198,7 @@ pub(crate) fn load(
     hooks: Hooks,
 ) -> io::Result<(Shared, UnboundedReceiver<()>)> {
     let mut loaded = Registry::load(&paths.state, &paths.socket, masters)?;
-    loaded.providers = paths.providers();
+    (loaded.config, loaded.providers) = (paths.config.clone(), paths.providers());
     loaded.hooks = Some((hooks, paths.clone()));
     let (asked, handovers) = tokio::sync::mpsc::unbounded_channel();
     loaded.control = Some(Arc::new(handover::Control { again, asked }));
@@ -241,6 +242,7 @@ pub(crate) async fn start(
     crate::flows::machine::start(&links, registry, &paths.state);
     tokio::spawn(crate::flows::run(Arc::clone(registry), Arc::clone(&links)));
     crate::proxy::start(registry, watched, bind(&crate::proxy::socket(control))?);
+    crate::cloud::spawn_sweeper(registry);
     if let Err(e) = crate::inside::listen(registry, &links, &paths.state) {
         writeln!(io::stderr(), "shed serve: no inside socket: {e}").ok();
     }
@@ -260,11 +262,11 @@ pub(crate) fn open(
     };
     let early = early.into_iter().map(tokio::net::UnixStream::from_std);
     let early = early.collect::<io::Result<Vec<_>>>()?;
-    for early in early {
+    for s in early {
         tokio::spawn(connection(
             Arc::clone(registry),
             Arc::clone(links),
-            early,
+            s,
             false,
         ));
     }

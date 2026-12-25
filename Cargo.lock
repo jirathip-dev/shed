@@ -1323,6 +1323,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "shed-cloud"
+version = "0.3.4"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shed-core",
+ "shed-proto",
+ "thiserror",
+]
+
+[[package]]
 name = "shed-core"
 version = "0.3.4"
 dependencies = [
@@ -1349,6 +1360,7 @@ dependencies = [
  "shed-accounts",
  "shed-catalog",
  "shed-client",
+ "shed-cloud",
  "shed-core",
  "shed-proto",
  "shed-search",
@@ -1370,6 +1382,7 @@ dependencies = [
  "serde_json",
  "shed-accounts",
  "shed-client",
+ "shed-cloud",
  "shed-core",
  "shed-host",
  "shed-proto",
@@ -1538,6 +1551,7 @@ dependencies = [
  "shed-accounts",
  "shed-catalog",
  "shed-client",
+ "shed-cloud",
  "shed-core",
  "shed-host",
  "shed-pattern",

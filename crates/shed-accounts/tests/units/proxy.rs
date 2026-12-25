@@ -45,7 +45,7 @@ fn upstream(status: &'static str) -> (u16, Seen) {
                 .push(head + &String::from_utf8_lossy(&body));
             let reply = "event: message_stop\n";
             let answer = format!(
-                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nx-up: yes\r\n\r\n{reply}",
+                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nx-up: yes\r\nSet-Cookie: sid=up\r\n\r\n{reply}",
                 reply.len()
             );
             conn.write_all(answer.as_bytes()).expect("answered");
@@ -65,6 +65,7 @@ fn record(port: u16) -> Provider {
             key_var: "FAKE_KEY".into(),
             auth: "authorization: Bearer {token}".into(),
             append: BTreeMap::from([("anthropic-beta".into(), "oauth-2025-04-20".into())]),
+            ..ProxyRecord::default()
         }),
         ..Provider::default()
     }
@@ -182,7 +183,7 @@ async fn a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_re
     let (status, body) = call(&socket, &live, "/v1/messages").await;
     assert!(status.contains("200"), "{status} {body}");
     assert!(
-        body.contains("x-up: yes") && body.contains("message_stop"),
+        body.contains("x-up: yes") && body.contains("message_stop") && !body.contains("sid=up"),
         "{body}"
     );
     let up = seen.lock().expect("seen").clone();

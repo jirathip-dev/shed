@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod account;
 mod acp;
 mod exit;
 mod family;
@@ -24,6 +25,7 @@ mod stream;
 mod warm;
 
 use crate::lane::sessions;
+pub(crate) use account::Moving;
 use handover::Handed;
 use load::history;
 use log::{Change, Entry, Log};
@@ -35,6 +37,7 @@ pub(crate) const GRACE: Duration = Duration::from_secs(2);
 pub(crate) struct Registry {
     entries: BTreeMap<String, Entry>,
     pub(crate) path: PathBuf,
+    pub(crate) config: PathBuf,
     pub(crate) providers: PathBuf,
     socket: PathBuf,
     pub(crate) log: Log,
@@ -50,10 +53,20 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
+    pub(crate) fn socket_path(&self) -> &Path {
+        &self.socket
+    }
+
+    pub(crate) fn saved_of(&mut self, name: &str) -> Result<TerminalInfo, RpcError> {
+        let info = self.get(name)?;
+        Ok(self.saved(info))
+    }
+
     fn new(path: &Path, socket: &Path) -> Self {
         Self {
             entries: BTreeMap::new(),
             path: path.to_owned(),
+            config: path.with_file_name("config.toml"),
             providers: path.with_file_name("providers"),
             socket: socket.to_owned(),
             log: Log::default(),

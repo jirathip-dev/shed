@@ -173,6 +173,9 @@ pub struct TerminalInfo {
     /// The client that ran it, as the server stamped it from that connection's `hello`; no client sets or changes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Cloud VM metadata when running on a throwaway cloud VM (`run`'s `cloud`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<crate::CloudInfo>,
 }
 
 /// The label key no client may set: a terminal's `source` is the server's stamp.

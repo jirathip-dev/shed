@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod agents;
 pub mod call;
 pub mod changes;
+pub mod cloud;
 pub mod config;
 pub mod events;
 #[cfg(test)]

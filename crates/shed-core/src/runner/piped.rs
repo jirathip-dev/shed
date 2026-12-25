@@ -7,7 +7,8 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 
-use tokio::io::{AsyncRead, AsyncWrite};
+use rustix::process::Signal;
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite};
 use tokio::sync::watch;
 
 use super::stand;
@@ -48,6 +49,34 @@ impl Piped {
             Of::Process(child) => child.try_wait(),
             Of::Thread(_, exit) => Ok(*exit.borrow()),
         }
+    }
+
+    /// Kills it, without waiting for its end.
+    pub fn kill(&mut self) {
+        match &mut self.of {
+            Of::Process(child) => {
+                child.start_kill().ok();
+            }
+            Of::Thread(pid, _) => stand::signal(*pid, false, Signal::KILL),
+        }
+    }
+
+    /// Closes its input, reads its outputs to their end and waits for its own.
+    pub async fn output(mut self) -> io::Result<std::process::Output> {
+        async fn all(from: Option<Output>) -> io::Result<Vec<u8>> {
+            let mut bytes = Vec::new();
+            if let Some(mut from) = from {
+                from.read_to_end(&mut bytes).await?;
+            }
+            Ok(bytes)
+        }
+        let (out, err) = (self.stdout.take(), self.stderr.take());
+        let (status, stdout, stderr) = tokio::try_join!(self.wait(), all(out), all(err))?;
+        Ok(std::process::Output {
+            status,
+            stdout,
+            stderr,
+        })
     }
 
     /// Closes its input and waits for its end.
@@ -124,4 +153,54 @@ pub fn piped<A: AsRef<OsStr>>(
         of: Of::Process(child),
         _kept: kept,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read as _, Write as _};
+    use std::sync::Arc;
+
+    use super::super::{Run, stand_in};
+    use super::*;
+    use crate::host::{self, Host};
+
+    fn sh(script: &str) -> io::Result<Piped> {
+        piped("sh", ["-c", script], Path::new("/"), (&[], &[].into()))
+    }
+
+    #[tokio::test]
+    async fn a_process_gives_both_outputs_and_a_kill_ends_it() {
+        let out = sh("cat; echo out; echo err >&2; exit 3").unwrap();
+        let out = out.output().await.unwrap();
+        assert_eq!((out.stdout, out.stderr), (b"out\n".into(), b"err\n".into()));
+        assert_eq!(out.status.code(), Some(3));
+        let mut held = sh("exec cat").unwrap();
+        held.kill();
+        assert!(held.wait().await.unwrap().code().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_stand_in_gives_its_output_and_a_kill_ends_it() {
+        let host = Host::new([].into(), ("".into(), "/".into()), None);
+        let (out, mut held) = host::within(Some(host), || {
+            let run = |mut run: Run| {
+                if run.args == ["say"] {
+                    run.line.write_all(b"said").unwrap();
+                } else {
+                    run.line.read_to_end(&mut Vec::new()).unwrap();
+                    assert!(run.killed.get());
+                }
+                0
+            };
+            stand_in("no-such-program", Arc::new(run));
+            let start = |arg: &str| {
+                let at = (Path::new("/"), (&[][..], &BTreeMap::new()));
+                piped("no-such-program", [arg], at.0, at.1).unwrap()
+            };
+            (start("say"), start("hold"))
+        });
+        assert_eq!(out.output().await.unwrap().stdout, b"said");
+        held.kill();
+        assert!(held.wait().await.unwrap().code().is_none());
+    }
 }

@@ -24,8 +24,8 @@ pub fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<Driver,
         .map(|a| a.cmd.as_slice());
     let catalog = crate::providers::Catalog::load(providers).0;
     let record = catalog.by_id(id).cloned().unwrap_or_default();
-    let chosen = if p.fork.is_some() {
-        Err("native fork requires ACP".to_owned())
+    let chosen = if p.fork.is_some() || p.cloud.is_some() {
+        Err("ACP required".to_owned())
     } else {
         super::choose::choose(&record, policy, &cmd, adapter, p.meta.as_ref())
     };
@@ -50,6 +50,7 @@ pub fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<Driver,
     let cmd = match (chosen, adapter) {
         (Ok(stream), _) => stream,
         (Err(_), _) if !cmd.is_empty() => cmd,
+        (Err(_), _) if p.cloud.is_some() => crate::cloud::vm_agent(&record),
         (Err(_), Some(adapter)) => adapter.to_vec(),
         (Err(_), None) => {
             let ids: Vec<_> = installed.iter().map(|a| a.id.as_str()).collect();
