@@ -5,6 +5,8 @@ mod moves;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
+use tokio::task::JoinHandle;
+
 use shed_accounts::{Store, check, choice, store};
 use shed_core::clock;
 
@@ -59,21 +61,30 @@ pub(crate) fn listed(reg: &Registry, provider: &Provider, accounts: Vec<Account>
             ..account
         })
         .collect();
+    choice::rank(&mut shown, clock::unix_now());
+    drop(refresh(reg, provider, &shown));
+    shown
+}
+
+fn refresh(reg: &Registry, provider: &Provider, accounts: &[Account]) -> Vec<JoinHandle<()>> {
     let (now, probing) = (clock::unix_now(), shed_core::host::own::<Probing>());
-    choice::rank(&mut shown, now);
-    for a in shown.iter().filter(|a| check::stale(provider, a, now)) {
+    let mut checks = Vec::new();
+    let stale = accounts.iter().filter(|a| {
+        check::stale(provider, a, now) && login_running(reg, &a.provider, &a.name).is_none()
+    });
+    for a in stale {
         let key = format!("{}/{}", a.provider, a.name);
         if !lock(&probing.0).insert(key.clone()) {
             continue;
         }
         let (store, provider, name) = (Store::beside(&reg.path), provider.clone(), a.name.clone());
         let probing = std::sync::Arc::clone(&probing);
-        tokio::spawn(async move {
+        checks.push(tokio::spawn(async move {
             check::status(&store, &provider, &name, &home()).await.ok();
             lock(&probing.0).remove(&key);
-        });
+        }));
     }
-    shown
+    checks
 }
 
 pub(crate) fn login_running(reg: &Registry, provider: &str, name: &str) -> Option<String> {

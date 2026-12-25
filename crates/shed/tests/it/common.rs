@@ -70,7 +70,8 @@ impl Server {
     pub fn of(exe: &Path, dir: &Path, secs: &str, env: &[(&str, &str)], lab: Option<&Lab>) -> Self {
         let mut vars = vars();
         vars.remove(OsStr::new("ENV"));
-        let set = [("SHELL", "/bin/sh"), ("PS1", "$ ")];
+        let home = dir.to_str().expect("utf-8");
+        let set = [("HOME", home), ("SHELL", "/bin/sh"), ("PS1", "$ ")];
         vars.extend(set.iter().chain(env).map(|(k, v)| (k.into(), v.into())));
         let own = Lab::default();
         let lab = lab.unwrap_or(&own);

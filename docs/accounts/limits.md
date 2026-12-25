@@ -14,11 +14,35 @@ full), or the lane's report. A lane on an account also fills it: a `quota` event
 its `unifiedWindows` and `isUsingOverage`) becomes the account's reading. A probe that reads no window (no data,
 or a CLI that skipped the fetch) leaves no reading, never the old one.
 
-A reading stands for `usage.fresh` seconds. Every minute shed reads again each signed-in account that has a
-run and a reading older than that (a lane's `quota` counts as one); `account.ls` reads a stale account again in the background, so the next
-call shows it. `checked_at` is when it last read one. A status check that did not complete (timed out, did not
-start) keeps the account's state and `checked_at` and sets `retry_at`: the account is read again then, whatever its
-state, a minute after the first such check and doubling up to half an hour.
+## When an account is checked again
+
+Every minute shed checks again each account whose last check is too old, with or without a run on it; `account.ls`
+does the same in the background, so the next call shows it. `checked_at` is when it was last read. The interval
+comes from the record and what the last check said:
+
+| the account | is checked again |
+|---|---|
+| signed in, the record has `[usage]` or `[balance]` | after the shorter `fresh` of the two (a lane's `quota` counts as a usage reading) |
+| signed in, the record has only `status` | after half an hour |
+| the status command said signed out | after half an hour, so a login made outside shed is noticed |
+| the status check did not complete (timed out, did not start) | at `retry_at`: a minute after the first such check, doubling up to half an hour; its state and `checked_at` stay |
+| a session reported a login error | at `retry_at`, on the same schedule, counted from the error |
+
+A record without a `status` command has only its probes: they run while the account is signed in. An account with a
+login running is left alone until that login ends.
+
+A session's login error (the record's `auth_failures`) marks the account signed out, and `auto` skips it. What ends the
+mark is what shows the login works again:
+
+- a record with `[usage]`: a later usage reading. The status command alone is not enough, as it may only read the
+  saved login;
+- a record without: a later status check that says signed in;
+- either: a newer saved token.
+
+`status` of some records only tests that a login file is there, so for those a signed-in reading does not show that the
+login works.
+
+## Limits
 
 An account becomes `limited` when a lane on it reports `rate-limited`. It stays limited until
 `limited_until`: the reset the lane's limit line carries (read by `when`), else the reset of the fullest

@@ -94,7 +94,10 @@ impl Store {
         let limited_until = (reading.limited_until).filter(|t| *t > now);
         let ends = (reading.ends.as_ref()).and_then(|e| e.shown(token.as_ref(), now));
         let drifted = reading.drift == Some(Drift::Drifted);
-        let unauthed = (reading.unauthed.as_ref()).filter(|u| !u.cleared(&reading, token.as_ref()));
+        let unauthed =
+            (reading.unauthed.as_ref()).filter(|u| !u.cleared(provider, &reading, token.as_ref()));
+        let retry_at = (unauthed.and_then(|u| u.retry_at(&reading)))
+            .or(reading.unanswered.map(super::Unanswered::retry_at));
         let signed = reading.signed_in || token.is_some_and(|t| !t.rejected);
         let state = if !signed || drifted || unauthed.is_some() {
             State::SignedOut
@@ -132,7 +135,7 @@ impl Store {
             line,
             drift: reading.drift,
             checked_at: reading.checked_at,
-            retry_at: reading.unanswered.map(crate::store::Unanswered::retry_at),
+            retry_at,
             limited_until,
             usage: reading.usage,
             balance: reading.balance,

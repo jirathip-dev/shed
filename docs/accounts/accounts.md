@@ -70,6 +70,7 @@ switch is the token proxy's (#265).
 (for `claude-acp`, e.g. `auth: Failed to authenticate: OAuth session expired and could not be refreshed`),
 and the `reply` event carries that text with `stop_reason` `auth_error`. To recover, check
 `shed account status <provider> <name>`, log in again (`shed account login <provider> <name>`), then
-`send` the prompt again; the session needs no restart. The known lines are each agent's `auth_failures` in
+`send` the prompt again; the session needs no restart. shed also checks the account again by itself, so one passing
+error does not keep it signed out ([limits.md](limits.md#when-an-account-is-checked-again)). The known lines are each agent's `auth_failures` in
 its [provider record](../acp/provider-records.md); another agent's expired login ends
 by the idle timeout instead.

@@ -80,7 +80,7 @@ environment, the request it sends, and the proxy's memory for the length of one 
 
 | method | params → result | |
 |---|---|---|
-| `account.ls` | `{provider?}` → `[Account]` | what shed last read: per provider `default` first, then the order `auto` picks; a reading older than the record's `usage.fresh` is read again in the background |
+| `account.ls` | `{provider?}` → `[Account]` | what shed last read: per provider `default` first, then the order `auto` picks; a reading older than the record's `usage.fresh` (without a probe, or signed out: half an hour) is read again in the background |
 | `account.add` | `{provider, name, folder?, token_file?}` → `Account` | makes the empty folder; `folder` adopts an existing one by link; `token_file` (a path on this host, 0600) is copied in; the same call twice is one account |
 | `account.login` | `{provider, name, token?}` → `{terminal}` | the record's `login` (with `token`: its `token.command`) in a redacted terminal with the account's folder set |
 | `account.status` | `{provider, name}` → `Account` | runs the status command and the usage probe now |

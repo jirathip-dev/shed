@@ -84,7 +84,7 @@ fn a_lane_on_auto_moves_to_the_next_account_on_a_limit_and_goes_on() {
     assert!(read.contains("on b, session file: yes"), "{read}");
     assert_eq!(json_of(&dir, &["get", "l"])["account"], json!("b"));
     let want = [
-        (json!("default"), json!("signed_out"), json!(0)),
+        (json!("default"), json!("signed_in"), json!(0)),
         (json!("b"), json!("signed_in"), json!(1)),
         (json!("a"), json!("switched"), json!(0)),
     ];
@@ -132,7 +132,7 @@ fn a_session_s_auth_error_marks_its_account_signed_out_and_auto_skips_it() {
     let providers = Paths::in_dir(&dir).providers();
     std::fs::create_dir_all(&providers).expect("providers dir");
     std::fs::write(providers.join("fake.toml"), RECORD).expect("write the record");
-    let _server = Server::start(&dir);
+    let server = Server::start(&dir);
     for name in ["a", "b"] {
         ok(&dir, &["account", "add", "fake", name]);
         ok(&dir, &["account", "status", "fake", name]);
@@ -163,4 +163,16 @@ fn a_session_s_auth_error_marks_its_account_signed_out_and_auto_skips_it() {
         (&json!("a"), &json!("running"))
     );
     assert_ne!(x["reported"]["state"], json!("error"), "{x}");
+    let kept = || {
+        let text = std::fs::read_to_string(dir.join("accounts/accounts.json"));
+        serde_json::from_str::<Value>(&text.expect("read")).expect("JSON")
+    };
+    assert!(kept()["fake/a"]["unauthed"].is_object(), "{}", kept());
+    server.1.advance(std::time::Duration::from_mins(2));
+    crate::common::eventually("a checked again with no call to the server", || {
+        kept()["fake/a"]["unauthed"].is_null()
+    });
+    assert_eq!(a()["flow"]["state"], "signed_in");
+    start(&dir, "n", "auto");
+    assert_eq!(json_of(&dir, &["get", "n"])["account"], json!("a"));
 }

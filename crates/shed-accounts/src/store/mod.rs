@@ -3,6 +3,7 @@ mod auth;
 mod days;
 mod ends;
 mod home;
+mod keep;
 mod reading;
 mod spend;
 
@@ -14,10 +15,11 @@ use std::path::{Path, PathBuf};
 use shed_proto::{Account, AccountAdd, ErrorCode, Provider, RpcError};
 
 pub use account::setup;
-pub use auth::{Unanswered, Unauthed};
+pub use auth::{SLOWEST, Unanswered, Unauthed};
 pub use days::Used;
 pub use ends::Ends;
 pub use home::owners;
+pub(crate) use keep::Check;
 pub use reading::Reading;
 
 use crate::token::Token;

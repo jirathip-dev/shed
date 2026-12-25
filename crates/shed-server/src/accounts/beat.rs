@@ -5,8 +5,9 @@ use std::time::Duration;
 use shed_accounts::{Store, check};
 use shed_core::clock;
 use shed_host::cloud::split_kept;
+use tokio::task::JoinHandle;
 
-use super::{flowed, home, listed, records_in};
+use super::{flowed, home, records_in, refresh};
 use crate::call::blocking;
 use crate::changes::Changes;
 use crate::proto::{Account, Provider, TerminalInfo};
@@ -48,43 +49,40 @@ pub(crate) async fn noted(registry: &Shared, changes: &Changes) {
 pub(crate) async fn beat(registry: Shared, changes: Arc<Changes>) {
     loop {
         shed_core::clock::rest(BEAT).await;
-        let (dir, path) = {
-            let reg = lock(&registry);
-            (reg.providers.clone(), reg.path.clone())
-        };
-        let store = Store::beside(&path);
-        let read = move || {
-            let store = Store::beside(&path);
-            let all: Vec<_> = (records_in(&dir).into_iter())
-                .map(|r| (store.ls(&r), r))
-                .collect();
-            warn_ending(&store, &all, clock::unix_now());
-            all
-        };
-        let Ok(all) = blocking(read).await else {
-            continue;
-        };
-        let home = home();
-        for (accounts, record) in &all {
-            for a in accounts {
-                check::drift(&store, record, &a.name, &home).await.ok();
-            }
-        }
-        {
-            let reg = lock(&registry);
-            for (accounts, record) in all {
-                let runs = reg.run_counts(&record.id);
-                let active: Vec<_> = accounts
-                    .into_iter()
-                    .filter(|a| runs.get(a.name.as_str()).copied().unwrap_or(0) > 0)
-                    .collect();
-                if !active.is_empty() {
-                    listed(&reg, &record, active);
-                }
-            }
-        }
-        noted(&registry, &changes).await;
+        drop(round(&registry, &changes).await);
     }
+}
+
+async fn round(registry: &Shared, changes: &Changes) -> Vec<JoinHandle<()>> {
+    let (dir, path) = {
+        let reg = lock(registry);
+        (reg.providers.clone(), reg.path.clone())
+    };
+    let store = Store::beside(&path);
+    let read = move || {
+        let store = Store::beside(&path);
+        let all: Vec<_> = (records_in(&dir).into_iter())
+            .map(|r| (store.ls(&r), r))
+            .collect();
+        warn_ending(&store, &all, clock::unix_now());
+        all
+    };
+    let Ok(all) = blocking(read).await else {
+        return Vec::new();
+    };
+    let home = home();
+    for (accounts, record) in &all {
+        for a in accounts {
+            check::drift(&store, record, &a.name, &home).await.ok();
+        }
+    }
+    let checks = {
+        let reg = lock(registry);
+        let stale = all.iter().flat_map(|(a, r)| refresh(&reg, r, a));
+        stale.collect()
+    };
+    noted(registry, changes).await;
+    checks
 }
 
 fn warn_ending(store: &Store, all: &[(Vec<Account>, Provider)], now: u64) {
@@ -106,7 +104,7 @@ fn record_reported(
     reg: &Registry,
     info: &TerminalInfo,
     was: Option<&str>,
-) -> Option<tokio::task::JoinHandle<()>> {
+) -> Option<JoinHandle<()>> {
     let report = info.reported.as_ref();
     let report = report.filter(|r| was != Some(r.state.as_str()))?;
     let unauthed = report.state == "error"
@@ -152,14 +150,19 @@ fn record_reported(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::PermissionsExt as _;
     use std::path::Path;
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use shed_accounts::Store;
+    use shed_core::clock::Hands;
+    use shed_core::host::{self, Host};
     use shed_proto::flow::account::State;
     use shed_proto::{Reported, TerminalInfo};
 
-    use super::{record_reported, reported};
+    use super::{record_reported, reported, round};
     use crate::lock;
     use crate::registry::Registry;
 
@@ -219,5 +222,104 @@ mod tests {
             "{}",
             account.line
         );
+    }
+
+    const USAGE: &str = "[usage]\ncommand = 'echo Session: 40% used'\nfresh = 300\nhold = 3600\n\
+                         [[usage.windows]]\nid = \"5h\"\nline = \"Session:\"\nused = \"% used\"\n\
+                         resets = \"resets \"\n";
+    const BALANCE: &str = "[balance]\nurl = \"file:///nowhere\"\nauth = \"A: {token}\"\n\
+                           currency = [\"c\"]\ntotal = [\"t\"]\nfresh = 600\n";
+
+    fn records(dir: &Path, bin: &Path) -> Vec<shed_proto::Provider> {
+        std::fs::create_dir_all(dir).expect("providers");
+        std::fs::create_dir_all(bin).expect("bin");
+        for (id, probe) in [
+            ("by-usage", USAGE),
+            ("by-balance", BALANCE),
+            ("by-status", ""),
+        ] {
+            let text = format!(
+                "id = \"{id}\"\nagent = \"{id}\"\nconfig_dir_var = \"BY_HOME\"\n\
+                 status = 'echo x >> \"$BY_HOME/checks\"; test -f \"$BY_HOME/in\"'\n{probe}"
+            );
+            std::fs::write(dir.join(format!("{id}.toml")), text).expect("record");
+        }
+        let (ours, others): (Vec<_>, Vec<_>) = (crate::accounts::records_in(dir).into_iter())
+            .partition(|r| r.agent.starts_with("by-"));
+        for other in others {
+            let stub = bin.join(&other.agent);
+            std::fs::write(&stub, "#!/bin/sh\nexit 1\n").expect("stub");
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(&stub, mode).expect("chmod");
+        }
+        ours
+    }
+
+    #[test]
+    fn the_beat_checks_a_signed_out_account_with_no_session_and_no_call() {
+        let dir = crate::temp_dir("beat-again");
+        let (home, bin, hands) = (dir.join("home"), dir.join("bin"), Hands::default());
+        std::fs::create_dir_all(&home).expect("home");
+        let vars = BTreeMap::from([
+            ("HOME".into(), home.into()),
+            (
+                "PATH".into(),
+                format!("{}:/usr/bin:/bin", bin.display()).into(),
+            ),
+        ]);
+        let host = Host::new(vars, ("".into(), "/".into()), Some(hands.clone()));
+        host::within(Some(host), || {
+            let mut runtime = tokio::runtime::Builder::new_current_thread();
+            let runtime = host::share(runtime.enable_all()).build().expect("runtime");
+            runtime.block_on(async {
+                let state = dir.join("state.json");
+                let reg = Registry::load(&state, Path::new("shed.sock"), Vec::new()).expect("load");
+                let records = records(&reg.providers, &bin);
+                assert_eq!(records.len(), 3);
+                let (registry, store) = (Arc::new(Mutex::new(reg)), Store::beside(&state));
+                let folders: Vec<_> = (records.iter())
+                    .map(|p| {
+                        let add = shed_proto::AccountAdd {
+                            provider: p.agent.clone(),
+                            name: "work".into(),
+                            ..shed_proto::AccountAdd::default()
+                        };
+                        store.add(p, &add).expect("added").folder.expect("folder")
+                    })
+                    .collect();
+                let changes = crate::changes::Changes::default();
+                let beat = async |after: u64| {
+                    hands.jump(Duration::from_secs(after));
+                    for check in round(&registry, &changes).await {
+                        check.await.expect("checked");
+                    }
+                };
+                let are = |want: State, checks: usize| {
+                    for (p, folder) in records.iter().zip(&folders) {
+                        let a = store.account(p, "work").expect("account");
+                        assert_eq!(a.flow.map(|f| f.state), Some(want), "{}", p.agent);
+                        let ran = std::fs::read_to_string(folder.join("checks")).expect("checks");
+                        assert_eq!(ran.lines().count(), checks, "{}", p.agent);
+                    }
+                };
+                beat(60).await;
+                are(State::SignedOut, 1);
+                beat(60).await;
+                are(State::SignedOut, 1);
+                for folder in &folders {
+                    std::fs::write(folder.join("in"), "").expect("a login elsewhere");
+                }
+                beat(1800).await;
+                are(State::SignedIn, 2);
+                for p in &records {
+                    let now = shed_core::clock::unix_now();
+                    store.unauthed(p, "work", "s", now).expect("marked");
+                }
+                beat(30).await;
+                are(State::SignedOut, 2);
+                beat(30).await;
+                are(State::SignedIn, 3);
+            });
+        });
     }
 }

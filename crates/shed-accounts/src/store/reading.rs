@@ -65,7 +65,7 @@ pub struct Reading {
     /// Its tokens and cost by day (`YYYY-MM-DD`), then ACP agent id; only `spent` and `age` write it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub daily: BTreeMap<String, BTreeMap<String, Used>>,
-    /// A session's auth failure; only `unauthed` writes it.
+    /// A session's auth failure; only `unauthed` writes it, and a check counts its try or drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unauthed: Option<Unauthed>,
     /// Its end date; only `set_ends`, `signed_in` and `ending` write it.
@@ -97,26 +97,6 @@ impl Store {
         let json = serde_json::to_vec(&all).map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
         Self::made(&self.root)?;
         write_private(&file, &json).map_err(io(&file))
-    }
-
-    pub fn keep(&self, provider: &Provider, name: &str, reading: Reading) -> Result<(), RpcError> {
-        let key = format!("{}/{name}", provider.agent);
-        self.update(|all| {
-            let was = all.remove(&key).unwrap_or_default();
-            all.insert(
-                key,
-                Reading {
-                    rejected: was.rejected,
-                    preferred: was.preferred,
-                    spend: was.spend,
-                    fell: was.fell,
-                    daily: was.daily,
-                    unauthed: was.unauthed,
-                    ends: was.ends,
-                    ..reading
-                },
-            );
-        })
     }
 
     pub fn reject(&self, provider: &Provider, name: &str) -> Result<bool, RpcError> {

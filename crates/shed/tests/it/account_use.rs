@@ -100,7 +100,7 @@ fn account_use_moves_the_auto_and_default_lanes_and_leaves_a_named_one() {
     let providers = Paths::in_dir(&dir).providers();
     std::fs::create_dir_all(&providers).expect("providers dir");
     let record = format!(
-        "id = \"fake\"\nagent = \"fake\"\nconfig_dir_var = \"FAKE_HOME\"\nstatus = \"echo in\"\n\
+        "id = \"fake\"\nagent = \"fake\"\nconfig_dir_var = \"FAKE_HOME\"\nstatus = 'test \"${{FAKE_HOME##*/}}\" != d && echo in'\n\
          limit = [\"hit your limit\"]\nresets = [\"resets \"]\n\
          session_files = [\"projects/*/{{session}}.jsonl\"]\ndefault_folder = {:?}\n",
         home.to_str().expect("utf-8")

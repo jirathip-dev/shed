@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- An account marked signed out is checked again by itself, for every provider and with no session on it, so a working
+  login comes back into use: a minute after a session's login error, backing off to half an hour, and every half hour
+  when the status command says signed out. Where the record has a usage probe, only a usage reading ends a session's
+  login error. A check that a later one overtook no longer writes its old answer back.
 - A lane started with `--effort` now runs at that effort and shows it. The Claude and Codex adapters do not read the
   effort from their command line, so a lane ran at the agent's default whatever was asked, and `shed get`, `shed ls` and
   the `session` event showed `default` or another level. shed now also sets the effort in the ACP session, for every

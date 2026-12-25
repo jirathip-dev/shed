@@ -71,7 +71,7 @@ The record's `login` in a redacted terminal `login-<provider>-<name>` with the a
 
 ### `account.ls`
 
-The accounts, per provider `default` first, then in the order `auto` picks: what shed last read of each, its token's dates (never the token), the setup files its folder holds and the terminals on it. A reading older than the record's `usage.fresh` is read again in the background. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.
+The accounts, per provider `default` first, then in the order `auto` picks: what shed last read of each, its token's dates (never the token), the setup files its folder holds and the terminals on it. A reading older than the record's `usage.fresh` (without a usage or balance probe, or signed out: half an hour) is read again in the background, as the server does by itself every minute. A session's login error sets `retry_at` too. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"account.ls","params":{"machine":"box","provider":"claude"}}
