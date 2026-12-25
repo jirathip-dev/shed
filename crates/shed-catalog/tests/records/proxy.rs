@@ -32,6 +32,12 @@ fn claude_codex_and_antigravity_each_declare_proxy_oauth_and_vm_rules() {
         Some("chatgpt-account-id")
     );
     let vm = codex.vm.expect("codex vm");
+    let auth: serde_json::Value = vm.files["auth.json"].parse().expect("JSON");
+    assert!(auth["tokens"]["refresh_token"].is_string());
+    assert!(
+        auth["tokens"].get("account_id").is_none(),
+        "Codex would look for it among the account's real workspaces"
+    );
     let config: toml::Table = vm.files["config.toml"]
         .replace("{port}", "18765")
         .parse()

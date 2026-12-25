@@ -81,6 +81,10 @@ runs the VM's own `agy acp`.
 - A lane whose model calls (`POST`s; a usage or models `GET` does not count) the provider answers with HTTP 429 three
   times in a row stays `working`, and its report's note says so with the provider's message. The note goes as soon as
   the provider accepts a model call, before its answer has ended.
+- Codex's placeholder `auth.json` names no `account_id`. Codex looks for that id in the account's real workspace list
+  (`/backend-api/wham/accounts/check`) and refuses the session when a list without it arrives, so a placeholder id let a
+  lane start only when the list was late or failed. Without one Codex does not ask, and the proxy adds the real id to
+  each call it signs.
 
 ## Workspace modes (`--workspace git|scratch`)
 

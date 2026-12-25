@@ -44,6 +44,8 @@ All notable changes to this project are documented here. The format follows
 - `shed wait --output` matches a line the program printed just before it ended; it could answer `exited` with that line still unread.
 - A handover or restart keeps the state it hands over: a save begun just before it could replace the state file with the older one.
 - `screen.watch` with `since` sends only the changed rows when the screen changes just after the call; it could send the whole screen again.
+- A Codex cloud lane starts every time: it ended with `selected workspace missing from routing discovery` unless the
+  account's workspace list was late, because the VM's placeholder login named a workspace no account has.
 
 ## [0.3.4] - 2026-12-23
 

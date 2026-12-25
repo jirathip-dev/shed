@@ -9,6 +9,7 @@ use crate::common::{Server, Shed, eventually, shed, temp_dir};
 use serde_json::Value;
 use shed_client::Conn;
 use shed_host::proto::{EventsParams, Method};
+use shed_host::providers::Catalog;
 use shed_host::{Paths, clock};
 
 const FAKE_PROVIDER: &str = r#"#!/usr/bin/env python3
@@ -187,14 +188,24 @@ def until(name):
 def send(msg):
     print(json.dumps({"jsonrpc": "2.0", **msg}), flush=True)
 
-def call(path, body=None):
+def call(path, body=None, wait=30):
     url = f"{at}:{port}/v1/{path}"
     signed = {"Authorization": f"Bearer {os.environ['CLOUDTEST_KEY']}"}
     try:
-        with web.open(urllib.request.Request(url, data=body, headers=signed), timeout=30) as got:
+        with web.open(urllib.request.Request(url, data=body, headers=signed), timeout=wait) as got:
             return got.read().decode()
     except urllib.error.HTTPError as e:
         return f"{e.code} {e.read().decode()}"
+
+def unlisted():
+    login = pathlib.Path(os.environ["CLOUDTEST_HOME"]) / "auth.json"
+    picked = json.loads(login.read_text())["tokens"].get("account_id") if login.exists() else None
+    if picked is None:
+        return False
+    try:
+        return picked not in [a["id"] for a in json.loads(call(os.environ["CLOUDTEST_LIST"], wait=1))["accounts"]]
+    except OSError:
+        return False
 
 for line in sys.stdin:
     msg = json.loads(line)
@@ -202,6 +213,10 @@ for line in sys.stdin:
     if method == "initialize":
         result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}, "authMethods": []}
     elif method == "session/new":
+        if unlisted():
+            why = {"details": "selected workspace missing from routing discovery"}
+            send({"id": msg["id"], "error": {"code": -32603, "message": "Internal error", "data": why}})
+            continue
         kept.write_text("s-1")
         how["cwd"], result = params["cwd"], {"sessionId": "s-1", "configOptions": options()}
         how["mcp"] = params["mcpServers"]
@@ -237,6 +252,7 @@ fn upstream() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     std::thread::spawn(move || {
+        let mut unanswered = Vec::new();
         for mut stream in listener.incoming().flatten() {
             let mut head = Vec::new();
             let mut byte = [0];
@@ -253,8 +269,14 @@ fn upstream() -> u16 {
                 .lines()
                 .find_map(|l| l.strip_prefix("authorization: bearer "));
             let token = token.unwrap_or("nothing");
+            if head.starts_with("get /v1/late-list ") {
+                unanswered.push(stream);
+                continue;
+            }
             let said = if head.starts_with("get /v1/limit ") && token == "tok-work" {
                 "You've hit your limit · resets 3pm".to_owned()
+            } else if head.starts_with("get /v1/list ") {
+                r#"{"accounts": [{"id": "ws-real"}]}"#.to_owned()
             } else {
                 format!("signed with {token}")
             };
@@ -1186,4 +1208,42 @@ fn a_restart_sets_only_the_picks_the_agent_took_and_outlives_one_it_dropped() {
     }
     assert_eq!(cloud_vm_count(&root), 1);
     run_cli(&dir, &["kill", "rp"], true);
+}
+
+fn signed_in_lab(name: &str, list: &str, account_id: Option<&str>) -> (PathBuf, PathBuf, Server) {
+    let catalog = Catalog::built_in();
+    let codex = catalog.by_agent("codex").expect("the codex record");
+    let vm = codex.proxy.as_ref().and_then(|p| p.vm.as_ref());
+    let mut login: Value = vm.expect("a vm").files["auth.json"].parse().expect("JSON");
+    if let Some(id) = account_id {
+        login["tokens"]["account_id"] = id.into();
+    }
+    let vm = format!("env = {{ CLOUDTEST_LIST = \"{list}\" }}\nfiles.\"auth.json\" = '{login}'");
+    record_lab(name, true, &[], ("", &vm))
+}
+
+#[test]
+fn the_shipped_login_starts_a_lane_when_the_workspace_list_lacks_it_and_when_it_is_late() {
+    for list in ["list", "late-list"] {
+        let (dir, _root, _server) = signed_in_lab(&format!("cloud-{list}"), list, None);
+        on_scratch(&dir, "ws", &[], true);
+        let said = turn(&dir, "ws", "hello");
+        assert!(said.contains("signed with tok-work"), "{list}: {said}");
+        run_cli(&dir, &["kill", "ws"], true);
+    }
+}
+
+#[test]
+fn a_login_that_names_an_unlisted_workspace_ends_the_lane_with_that_reason() {
+    let (dir, root, _server) = signed_in_lab("cloud-unlisted", "list", Some("ws-dummy"));
+    on_scratch(&dir, "ul", &[], true);
+    eventually("the lane gives up", || {
+        json_of(&dir, &["get", "--json", "ul"])["flow"]["state"] == "gone"
+    });
+    let why = note(&dir, "ul");
+    assert!(
+        why.contains("selected workspace missing from routing discovery"),
+        "{why}"
+    );
+    assert_eq!(cloud_vm_count(&root), 0);
 }

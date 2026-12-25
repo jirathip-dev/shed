@@ -27,7 +27,8 @@ refresh_format = "json"
 cmd = ["npx", "-y", "@agentclientprotocol/codex-acp@2.13.0"]
 session_effort = true
 env = { CODEX_REFRESH_TOKEN_URL_OVERRIDE = "http://127.0.0.1:{port}/oauth/token" }
-files."auth.json" = "{\"auth_mode\":\"chatgpt\",\"tokens\":{\"id_token\":\"{jwt}\",\"access_token\":\"{jwt}\",\"refresh_token\":\"{key}\",\"account_id\":\"acct-dummy\"},\"last_refresh\":\"{now_rfc3339}\"}\n"
+# No `account_id`: Codex looks a selected workspace up in the account's real list, and a placeholder is never there.
+files."auth.json" = "{\"auth_mode\":\"chatgpt\",\"tokens\":{\"id_token\":\"{jwt}\",\"access_token\":\"{jwt}\",\"refresh_token\":\"{key}\"},\"last_refresh\":\"{now_rfc3339}\"}\n"
 files."config.toml" = '''
 model_provider = "shed"
 chatgpt_base_url = "http://127.0.0.1:{port}/backend-api"

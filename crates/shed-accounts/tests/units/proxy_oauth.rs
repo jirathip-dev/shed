@@ -283,14 +283,16 @@ async fn synthetic_refresh_and_dummy_jwt_strip_account_header_and_inject_real_au
     );
     assert!(seen.lock().expect("seen").is_empty());
     let jwt = dummy_jwt(&key);
-    let api_req = format!(
-        "GET /backend-api/check HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {jwt}\r\nx-acct-id: acct-dummy\r\n\r\n"
-    );
-    let (status, resp) = send_raw(&socket, &api_req).await;
-    assert!(
-        status.contains("200") && resp.contains(r#"{"checked":true}"#),
-        "{status} {resp}"
-    );
+    for sent in ["x-acct-id: acct-dummy\r\n", ""] {
+        let api_req = format!(
+            "GET /backend-api/check HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {jwt}\r\n{sent}\r\n"
+        );
+        let (status, resp) = send_raw(&socket, &api_req).await;
+        assert!(
+            status.contains("200") && resp.contains(r#"{"checked":true}"#),
+            "{sent:?}: {status} {resp}"
+        );
+    }
     let bad_req = format!(
         "GET /admin/secret HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {jwt}\r\n\r\n"
     );
