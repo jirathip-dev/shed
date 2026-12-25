@@ -1,12 +1,13 @@
 use std::fmt::Write as _;
+use std::path::PathBuf;
 
 use clap::Subcommand;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use shed_client::Calls as _;
 use shed_host::clock;
 use shed_host::proto::flow::Machine;
-use shed_host::proto::{MachineInfo, MachineStats, StatsParams};
+use shed_host::proto::{MachineInfo, MachineParams, MachineStats, Method, StatsParams};
 use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
@@ -22,6 +23,8 @@ enum Action {
     Add {
         name: String,
         target: String,
+        #[arg(long, value_name = "FILE", help = "An ssh config file for this machine, in place of your own: an absolute path")]
+        ssh_config: Option<PathBuf>,
     },
     Ls,
     Rm {
@@ -43,10 +46,18 @@ pub fn on(args: &Args) -> On {
 pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     let server = || crate::cx::connect(cx.paths, cx.dir, Some(true), None);
     match args.command {
-        Action::Add { name, target } => {
-            server()?.machine_add(&name, &target)?;
-            let added = json!({"name": name, "target": target});
-            cx.print(&added, || format!("{name} added\n"))
+        Action::Add {
+            name,
+            target,
+            ssh_config,
+        } => {
+            let added = MachineParams {
+                name,
+                target,
+                ssh_config,
+            };
+            let _: Value = server()?.call(Method::MachineAdd, &added)?;
+            cx.print(&added, || format!("{} added\n", added.name))
         }
         Action::Ls => {
             let list = server()?.machines()?;
@@ -63,13 +74,21 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn target(m: &MachineInfo) -> String {
+    let config = m.ssh_config.as_ref();
+    config.map_or_else(
+        || m.target.clone(),
+        |c| format!("{} (-F {})", m.target, c.display()),
+    )
+}
+
 fn table(list: &[MachineInfo], now: u64) -> String {
     let width = |f: fn(&MachineInfo) -> usize, min: usize| {
         list.iter().map(f).max().unwrap_or(0).max(min)
     };
-    let (name, target) = (width(|m| m.name.len(), 4), width(|m| m.target.len(), 6));
+    let (name, wide) = (width(|m| m.name.len(), 4), width(|m| target(m).len(), 6));
     let mut out = format!(
-        "{:<name$}  {:<target$}  MACHINE      LINK          SINCE  NOTE\n",
+        "{:<name$}  {:<wide$}  MACHINE      LINK          SINCE  NOTE\n",
         "NAME", "TARGET"
     );
     for m in list {
@@ -83,8 +102,9 @@ fn table(list: &[MachineInfo], now: u64) -> String {
         let since = crate::out::age(now.saturating_sub(m.flow.since));
         let note = note.unwrap_or_default();
         let row = format!(
-            "{:<name$}  {:<target$}  {state:<11}  {link_state:<12}  {since:<5}  {note}",
-            m.name, m.target
+            "{:<name$}  {:<wide$}  {state:<11}  {link_state:<12}  {since:<5}  {note}",
+            m.name,
+            target(m)
         );
         writeln!(out, "{}", row.trim_end()).ok();
     }

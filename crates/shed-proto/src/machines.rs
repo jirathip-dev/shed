@@ -43,6 +43,9 @@ pub struct MachineInfo {
     pub name: String,
     /// Its `ssh` target, `[user@]host`.
     pub target: String,
+    /// The `ssh` config file it is reached with, when it has its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_config: Option<std::path::PathBuf>,
     /// Its place in the machine flow: added, up, offline, draining, `key_changed` or removed.
     pub flow: crate::flow::Flow<crate::flow::Machine>,
     /// Who last added or removed it: a caller's name, or `file` for a hand edit.

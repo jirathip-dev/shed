@@ -2,7 +2,7 @@
   "openrpc": "1.3.2",
   "info": {
     "title": "shed",
-    "version": "0.5.0",
+    "version": "0.5.1",
     "x-protocol": 13,
     "x-oldest": 1
   },
@@ -2542,7 +2542,7 @@
     },
     {
       "name": "machine.add",
-      "description": "Add a machine to the list, as `shed machine add` does: the server writes its line in the config file and starts holding its link. The same name and target again is the same machine; another target under a taken name replaces its line and links it again. `machine.ls` shows the caller as `by`.",
+      "description": "Add a machine to the list, as `shed machine add` does: the server writes its line in the config file and starts holding its link. The same name and target again is the same machine; another target or `ssh_config` under a taken name replaces its line and links it again. `ssh_config` is a file given to `ssh -F` for every connection to the machine; one that is not an absolute path to a file only the server's user may write is refused. `machine.ls` shows the caller as `by`.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2560,6 +2560,17 @@
             "type": "string",
             "description": "Its `ssh` target, `[user@]host`."
           }
+        },
+        {
+          "name": "ssh_config",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `ssh` config file it is reached with (`ssh -F`), in place of the user's own: an absolute path to a file only that user can change."
+          }
         }
       ],
       "result": {
@@ -2571,7 +2582,7 @@
     },
     {
       "name": "machine.ls",
-      "description": "Every machine in the list, and those removed in the last 24 h: its target, its place in the machine flow (`added`, `up`, `offline`, `draining`, `key_changed`, `removed`; since when, by which row), `by`, who last added or removed it (a caller's name, or `file` for a hand edit of the config file), and its held link's `flow`, `last_up`, `error` and, once up, the shed there (`hello`), `os`, `arch`, `home` and `proxy`. The server is the list's one writer: `machine.add` and `machine.rm` write the config file, and the file and the held links are compared each minute, and at once when the file's modified time moves, so a hand edit is seen and logged `by: file`.",
+      "description": "Every machine in the list, and those removed in the last 24 h: its target and its own `ssh_config` if it has one, its place in the machine flow (`added`, `up`, `offline`, `draining`, `key_changed`, `removed`; since when, by which row), `by`, who last added or removed it (a caller's name, or `file` for a hand edit of the config file), and its held link's `flow`, `last_up`, `error` and, once up, the shed there (`hello`), `os`, `arch`, `home` and `proxy`. The server is the list's one writer: `machine.add` and `machine.rm` write the config file, and the file and the held links are compared each minute, and at once when the file's modified time moves, so a hand edit is seen and logged `by: file`.",
       "paramStructure": "by-name",
       "params": [],
       "result": {
@@ -10315,6 +10326,13 @@
           "target": {
             "type": "string",
             "description": "Its `ssh` target, `[user@]host`."
+          },
+          "ssh_config": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `ssh` config file it is reached with, when it has its own."
           },
           "flow": {
             "$ref": "#/components/schemas/Flow3",

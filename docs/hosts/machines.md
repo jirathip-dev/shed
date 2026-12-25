@@ -14,6 +14,15 @@ shed --on box run --acp claude-acp --name fix --cwd ~/src/app
 shed machine stats --on box             # load, memory pressure, swap, disk, terminals by state
 ```
 
+## A machine with its own SSH settings
+
+`shed machine add box user@box --ssh-config /path/to/ssh_config` reaches the machine with `ssh -F` and that file, in
+place of `~/.ssh/config`. The held link, `--on` and the reverse tunnel of the account proxy all use it. The file can set
+anything SSH can: an identity file, a known-hosts file, or a `ProxyCommand` for a machine that has no network, such as a
+container. shed never changes the file. It must be an absolute path to a file that is yours and that no one else may
+write to, because it can start programs; else the machine is not added or not dialled. Its connections are not shared
+(`ControlPath=none`), so two machines with the same target and different files never mix.
+
 ## The held link
 
 The local server keeps one link to each machine (`ssh <target> shed connect`, the protocol over

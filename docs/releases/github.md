@@ -13,12 +13,12 @@ main and pushed to the mirror) and `runner` (the macOS arm64 runner label, defau
 | job | runner | what |
 |---|---|---|
 | `macos` | `runner` | `scripts/release-version.sh` must print `tag` (the `Cargo.toml` version, on main); `cargo build --release --locked -p shed-cli` to `shed-aarch64-apple-darwin`, whose `--version` names the tag's sha7; `scripts/release-sign.sh` signs and notarizes it with the five Apple [secrets](secrets.md). Keeps it with `shed-fake-link.py`. |
-| `linux` | `ubuntu-latest` | the same version check and build, to `shed-x86_64-unknown-linux-gnu`. |
+| `linux` | `ubuntu-latest` and `ubuntu-24.04-arm` | the same version check and build on each, to `shed-x86_64-unknown-linux-gnu` and `shed-aarch64-unknown-linux-gnu`. |
 | `github-release` | `ubuntu-latest` | `scripts/release-sums.sh` writes `SHA256SUMS` over the files and signs it into `SHA256SUMS.sig` with `SHED_RELEASE_KEY`, then makes the tag's GitHub Release (notes: the version's `CHANGELOG.md` section) and uploads every file, replacing one of the same name. |
 | `crates` | `ubuntu-latest` | publishes every workspace crate to crates.io by trusted publishing ([crates.md](crates.md)). |
 
-The release's files are `shed-aarch64-apple-darwin`, `shed-x86_64-unknown-linux-gnu`, `shed-fake-link.py`,
-`SHA256SUMS` and `SHA256SUMS.sig`. A failed job stops the jobs after it; dispatching the same tag again is safe: the
+The release's files are `shed-aarch64-apple-darwin`, `shed-x86_64-unknown-linux-gnu`,
+`shed-aarch64-unknown-linux-gnu`, `shed-fake-link.py`, `SHA256SUMS` and `SHA256SUMS.sig`. A failed job stops the jobs after it; dispatching the same tag again is safe: the
 release is kept, its files are replaced and crates already on crates.io are skipped.
 
 ## nightly.yml

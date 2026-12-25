@@ -146,7 +146,7 @@ def main():
     args = sys.argv[1:]
     line = " ".join(args) + "\n"
     options, spec = {}, None
-    while args[:1] in (["-o"], ["-R"]):
+    while args[:1] in (["-F"], ["-o"], ["-R"]):
         flag, value, args = args[0], args[1], args[2:]
         if flag == "-o":
             key, _, options[key] = value.partition("=")

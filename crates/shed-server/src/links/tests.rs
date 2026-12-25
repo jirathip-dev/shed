@@ -12,6 +12,7 @@ pub(crate) fn held(links: &Links, name: &str, now: u64) -> Arc<Held> {
     let machine = Machine {
         name: "box".into(),
         target: "box.example".into(),
+        ssh_config: None,
     };
     let held = Arc::new(Held::new(
         links,
@@ -172,6 +173,7 @@ fn link_changes_tell_added_and_removed_machines_and_no_state_of_an_unknown_one()
     let machine = |name: &str| Machine {
         name: name.into(),
         target: "box.example".into(),
+        ssh_config: None,
     };
     changes.link("box", State::Up);
     assert!(sent(&mut rx).is_empty(), "no such machine yet");

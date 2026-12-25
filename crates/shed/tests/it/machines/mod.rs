@@ -1,6 +1,7 @@
 mod accounts;
 mod acp;
 mod changes;
+mod config;
 mod connect;
 mod doctor;
 mod exec;

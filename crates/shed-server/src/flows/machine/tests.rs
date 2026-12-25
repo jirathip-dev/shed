@@ -63,7 +63,7 @@ fn a_changed_host_key_holds_the_machine_and_a_drain_moves_it_to_draining_and_bac
         stuck: None,
     };
     let mut e = Entry {
-        target: "user@box.example".to_owned(),
+        machine: machines::check("box", "user@box.example", None).unwrap(),
         flow: Driven::resume(&links.machines.report, &up),
         by: None,
         fed: None,

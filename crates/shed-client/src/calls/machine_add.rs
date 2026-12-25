@@ -3,6 +3,10 @@ fn machine_add(&self, name: &str, target: &str) -> Result<(), Error> {
     unit(
         self,
         Method::MachineAdd,
-        &proto::MachineParams { name, target },
+        &proto::MachineParams {
+            name,
+            target,
+            ssh_config: None,
+        },
     )
 }

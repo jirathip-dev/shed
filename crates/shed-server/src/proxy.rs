@@ -247,7 +247,9 @@ pub(crate) fn forward(
     let current = || held.up() && held.dials.load(std::sync::atomic::Ordering::Relaxed) == dial;
     while let Some(r) = relay.take().filter(|_| current()) {
         let spec = format!("{}:{}", r.socket.display(), local.display());
-        let mut args = vec![];
+        let Ok(mut args) = machine.picks() else {
+            return;
+        };
         for option in [
             "BatchMode=yes",
             "ControlPath=none",
@@ -255,9 +257,9 @@ pub(crate) fn forward(
             "ServerAliveInterval=15",
             "StreamLocalBindMask=0177",
         ] {
-            args.extend(["-o", option]);
+            args.extend(["-o", option].map(str::to_owned));
         }
-        args.extend(["-R", &spec, "--", &machine.target, "cat"]);
+        args.extend(["-R", &spec, "--", &machine.target, "cat"].map(str::to_owned));
         let Ok((ours, theirs)) = UnixStream::pair() else {
             return;
         };

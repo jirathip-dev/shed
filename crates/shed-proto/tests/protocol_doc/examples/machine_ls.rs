@@ -16,6 +16,7 @@ pub(crate) fn example() -> (Value, Value) {
     let up = MachineInfo {
         name: "box".into(),
         target: "user@box.example".into(),
+        ssh_config: Some("/home/user/box/ssh_config".into()),
         flow: flow(Machine::Up, "M4"),
         by: Some("drover".into()),
         link: Some(LinkInfo {
@@ -35,6 +36,7 @@ pub(crate) fn example() -> (Value, Value) {
     let removed = MachineInfo {
         name: "old".into(),
         target: "user@old.example".into(),
+        ssh_config: None,
         flow: flow(Machine::Removed, "M9"),
         by: Some("file".into()),
         link: None,
