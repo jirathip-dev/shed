@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
 ### Added
 
 - A cloud lane can build a project whose `Cargo.lock` needs other git repos of this host: the commits it needs go to the
