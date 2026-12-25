@@ -1,0 +1,3 @@
+# How a command's output comes (docs/acp/command-output.md): in pieces while it runs, under either key.
+[command_output]
+pieces = ["terminal_output_delta", "terminal_output"]

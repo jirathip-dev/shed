@@ -4,6 +4,9 @@ use shed_proto::{AcpUsage, Provider, Stream, Usage, Window};
 use crate::drivers::stream::Wire;
 use crate::{Heard, Tool};
 
+#[path = "claude/output.rs"]
+mod output;
+
 pub(crate) fn wire() -> Box<dyn Wire> {
     Box::new(Claude::default())
 }
@@ -32,7 +35,7 @@ impl Wire for Claude {
             (Some("user"), _) if line["isReplay"] == true => {
                 main.then_some(Heard::Prompted).into_iter().collect()
             }
-            (Some("user"), _) => results(line),
+            (Some("user"), _) => output::results(line, provider),
             (Some("stream_event"), _) => started(&line["event"], record),
             (Some("assistant"), _) => self.calls(&line["message"], record, main),
             (Some("rate_limit_event"), _) => limit(&line["rate_limit_info"]),
@@ -99,7 +102,8 @@ impl Claude {
         if main {
             self.used = tokens.iter().filter_map(|k| usage[k].as_u64()).sum();
         }
-        let mut heard = Vec::new();
+        let model = message["model"].as_str().filter(|_| main);
+        let mut heard: Vec<_> = model.map(|m| Heard::Answered(m.to_owned())).into_iter().collect();
         let calls = message["content"].as_array().into_iter().flatten();
         for call in calls.filter(|c| c["type"] == "tool_use") {
             let (name, input) = (call["name"].as_str().unwrap_or("tool"), &call["input"]);
@@ -115,6 +119,7 @@ impl Claude {
                 raw_input: Some(input.clone()),
                 parent: None,
                 exit_code: None,
+                output: None,
             }));
             if let Some([plan, key]) = &record.plan
                 && plan == name
@@ -149,7 +154,7 @@ impl Claude {
         let error = (line["is_error"] == true).then(|| {
             let errors = line["errors"].as_array().into_iter().flatten();
             let errors: Vec<_> = errors.filter_map(Value::as_str).collect();
-            (line["result"].as_str()).map_or_else(|| errors.join("; "), str::to_owned)
+            (line["result"].as_str()).map_or_else(|| errors.join("; "), str::to_owned).into()
         });
         let stop = line["stop_reason"].as_str().unwrap_or("end_turn").to_owned();
         let meta = meta.as_object().cloned();
@@ -168,23 +173,8 @@ fn tool(id: &Value, status: &str) -> Tool {
         raw_input: None,
         parent: None,
         exit_code: None,
+        output: None,
     }
-}
-
-fn results(line: &Value) -> Vec<Heard> {
-    let content = line.pointer("/message/content").and_then(Value::as_array).into_iter().flatten();
-    let results = content.filter(|c| c["type"] == "tool_result");
-    let shell = &line["tool_use_result"];
-    let ran = shell["stdout"].is_string() && shell["interrupted"] != true;
-    let heard = |c: &Value| {
-        let failed = c["is_error"] == true;
-        let mut call = tool(&c["tool_use_id"], if failed { "failed" } else { "completed" });
-        let first = c["content"].as_str().and_then(|t| t.lines().next());
-        let code = first.and_then(|l| l.strip_prefix("Exit code ")?.parse().ok());
-        call.exit_code = if failed { code } else { ran.then_some(0) };
-        Heard::Tool(call)
-    };
-    results.map(heard).collect()
 }
 
 fn started(event: &Value, record: &Stream) -> Vec<Heard> {

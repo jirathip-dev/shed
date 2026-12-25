@@ -15,6 +15,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         machine: cx.server.machine(),
     };
     let list: Vec<Account> = shed.call(Method::AccountLs, &params)?;
-    cx.print(&list, || crate::account::table(&list))?;
+    let now = shed_host::clock::unix_now();
+    cx.print(&list, || crate::account::table(&list, now))?;
     Ok(ExitCode::SUCCESS)
 }

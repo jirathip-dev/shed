@@ -1,4 +1,5 @@
 use super::judge::Decision;
+use super::output::Tail;
 use super::writer::Out;
 use super::{Ask, Driver, Heard, Lane, Policy, Tool};
 use serde_json::{Map, Value};
@@ -11,6 +12,9 @@ impl Lane {
         heard: Heard,
         driver: &mut impl Driver,
     ) -> Result<(), String> {
+        let Some(heard) = self.steers.hold(heard) else {
+            return Ok(());
+        };
         self.clock(false);
         if matches!(
             heard,
@@ -29,8 +33,8 @@ impl Lane {
                 });
                 if self.turns > 0 && !self.rules.auth_failures.is_empty() {
                     let tail = self.reply.get(self.auth_checked..).unwrap_or_default();
-                    if self.auth(tail).is_some() {
-                        return self.fail(self.reply.clone(), driver);
+                    if self.rules.auth_failure(tail).is_some() {
+                        return self.fail(self.reply.clone().into(), driver);
                     }
                     self.auth_checked = self.reply.rfind('\n').map_or(0, |i| i + 1);
                 }
@@ -52,7 +56,9 @@ impl Lane {
                 (self.shown.mode, self.shown.modes) = (Some(mode), modes);
                 self.emit(EventKind::Session(Box::new(self.shown.clone())));
             }
-            Heard::Effort(effort) => {
+            Heard::Effort(effort)
+                if !self.shown.effort_live || self.shown.effort.as_ref() != Some(&effort) =>
+            {
                 (self.shown.effort, self.shown.effort_live) = (Some(effort), true);
                 self.emit(EventKind::Session(Box::new(self.shown.clone())));
             }
@@ -61,6 +67,7 @@ impl Lane {
                 models,
                 commands,
             } => return self.session(model, models, commands),
+            Heard::Answered(model) => self.answered(model),
             Heard::Usage(usage) => {
                 self.shown.usage = usage;
                 self.show_usage();
@@ -68,6 +75,8 @@ impl Lane {
             Heard::Quota(usage) => self.emit(EventKind::Quota(usage)),
             Heard::Limit(resets) => self.limited(resets),
             Heard::Ask(ask) => return self.ask(ask, driver).await,
+            Heard::Question(question) => self.question(question),
+            Heard::Withdrawn(id) => self.taken_back(&id),
             Heard::TurnEnd {
                 stop,
                 error,
@@ -79,11 +88,15 @@ impl Lane {
                     self.cancel_by = None;
                 }
                 self.awaits = self.awaits.filter(|p| *p == Phase::Ready);
-                match error {
-                    Some(why) => return self.fail(why, driver),
-                    None => self.turn_end(stop, tokens, meta.as_ref()),
+                if let Some(failed) = error {
+                    return self.fail(failed, driver);
                 }
+                if self.turns == 0 {
+                    self.unask(driver)?;
+                }
+                self.turn_end(stop, tokens, meta.as_ref());
             }
+            Heard::Steered(n, answer) => return self.steered((n, answer), driver).await,
             Heard::Skipped(why) => {
                 return self.say(clean(&format!("shed: skipped a session/update: {why}")));
             }
@@ -93,7 +106,7 @@ impl Lane {
                 self.phase(Phase::Ready);
             }
             Heard::Prompted => self.phase(Phase::Prompted),
-            Heard::Ready | Heard::Mode(_) => {}
+            Heard::Ready | Heard::Mode(_) | Heard::Effort(_) => {}
         }
         Ok(())
     }
@@ -142,7 +155,9 @@ impl Lane {
         let raw_input = tool.raw_input.filter(raw_input_fits);
         let ended = ["completed", "failed"].contains(&status.as_str());
         let command = kind.as_deref() == Some("execute");
-        let exit_code = tool.exit_code.filter(|_| given && ended && command);
+        let done = given && ended && command;
+        let exit_code = tool.exit_code.filter(|_| done);
+        let output = tool.output.filter(|_| done).and_then(Tail::shown);
         self.emit(EventKind::ToolCall {
             id,
             title,
@@ -152,6 +167,7 @@ impl Lane {
             raw_input,
             parent_call: tool.parent,
             exit_code,
+            output,
         });
         if given {
             self.settle();
@@ -179,6 +195,15 @@ impl Lane {
         self.send(Out::Emit(shown))
     }
 
+    fn answered(&mut self, model: String) {
+        let record = self.rules.model_used.as_ref();
+        let counts = record.map_or(!model.is_empty(), |r| r.is_model(&model));
+        if counts && self.shown.model_used.as_ref() != Some(&model) {
+            self.shown.model_used = Some(model);
+            self.emit(EventKind::Session(Box::new(self.shown.clone())));
+        }
+    }
+
     pub(super) async fn ask(&mut self, ask: Ask, driver: &mut impl Driver) -> Result<(), String> {
         let tool = (ask.title.clone())
             .or_else(|| (self.titles.get(&ask.tool_call)).map(|t| t.0.clone()))
@@ -192,8 +217,8 @@ impl Lane {
         });
         let (allow, judged) = match self.policy {
             Policy::Ask => {
-                self.asks.push_back((ask.id, ask.options));
-                self.state("waiting-approval", Some(tool));
+                self.asks.push_back((ask.id, ask.options, tool.clone()));
+                self.state_under("waiting-approval", Some(tool));
                 return Ok(());
             }
             Policy::Allow => (true, None),
@@ -232,12 +257,12 @@ impl Lane {
         typing: bool,
         resumed: bool,
     ) -> Option<tokio::time::Instant> {
-        let mut at = self.cancel_by;
+        let mut at = self.cancel_by.into_iter().chain(self.steers.by).min();
         let mut soon = |t: tokio::time::Instant| at = Some(at.map_or(t, |cur| cur.min(t)));
         if self.ended.is_some() && self.pid.is_some() {
             soon(polled + std::time::Duration::from_secs(5));
         }
-        if self.asks.is_empty() {
+        if !self.waiting() {
             if self.turns > 0 && self.open.is_empty() {
                 soon(self.heard + self.idle);
             } else if self.turns == 0

@@ -14,10 +14,6 @@ fn a_host_file_sets_its_keys_over_the_built_in_record_and_a_bad_one_is_skipped()
         claude.auth_failure("OAuth session expired"),
         Some("OAuth session expired")
     );
-    assert_eq!(
-        claude.auth_failure("Authentication required"),
-        Some("Authentication required")
-    );
     let codex = catalog.by_id("codex-acp").map(|p| p.limit.clone());
     assert_eq!(codex, Some(words(&["hit your usage limit"])));
     let file = host().join("fake.toml").display().to_string();

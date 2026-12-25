@@ -1,6 +1,10 @@
+use crate::output::Tail;
+use crate::steer::Steered;
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use shed_proto::{AcpUsage, ApprovalOption, Capabilities, Input, Tokens, Usage};
+use shed_proto::{
+    AcpUsage, AnswerAction, ApprovalOption, Capabilities, Input, Question, Tokens, Usage,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -13,6 +17,7 @@ pub(crate) enum Heard {
         models: Option<Vec<[String; 2]>>,
         commands: Option<Vec<[String; 3]>>,
     },
+    Answered(String),
     Ready,
     Prompted,
     Text {
@@ -36,15 +41,45 @@ pub(crate) enum Heard {
     Quota(Usage),
     Limit(Option<String>),
     Ask(Ask),
+    Question(Question),
+    Withdrawn(String),
     TurnEnd {
         stop: String,
-        error: Option<String>,
+        error: Option<Failed>,
         #[serde(default)]
         tokens: Option<Tokens>,
         meta: Option<Map<String, Value>>,
     },
+    Steered(u64, Steered),
     Skipped(String),
     Note(String),
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+pub(crate) struct Failed {
+    pub why: String,
+    pub said: String,
+    pub login: bool,
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<Failed> for shed_host::Error {
+    fn from(failed: Failed) -> Self {
+        if failed.login {
+            Self::Auth(failed.why)
+        } else {
+            Self::Acp(failed.why)
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -60,6 +95,8 @@ pub(crate) struct Tool {
     pub parent: Option<String>,
     #[serde(default)]
     pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub output: Option<Tail>,
 }
 
 #[derive(Deserialize)]
@@ -97,14 +134,26 @@ pub(crate) struct Opened {
 
 pub(crate) trait Driver {
     const NAME: &'static str;
-    async fn open(&mut self, cwd: &Path, start: &Start) -> Result<Opened, String>;
+    async fn open(&mut self, cwd: &Path, start: &Start) -> Result<Opened, Failed>;
     async fn heard(&mut self) -> Option<Heard>;
     fn gone(&self) -> impl Future<Output = ()> + 'static;
     fn prompt(&mut self, text: &str, files: &[PathBuf]) -> Result<(), String>;
+    fn steer(&mut self, _: u64, _: &str, _: &[PathBuf]) -> Result<(), String> {
+        Err(format!(
+            "the {} driver takes no message into a running turn",
+            Self::NAME
+        ))
+    }
     fn cancel(&mut self) -> Result<Stop, String>;
     fn model(&mut self, model: &str) -> Result<Stop, String>;
     fn mode(&mut self, mode: &str) -> Result<(), String>;
     fn effort(&mut self, effort: &str) -> Result<(), String>;
     fn approve(&mut self, request: &str, option: Option<&str>) -> Result<(), String>;
+    fn answer(
+        &mut self,
+        request: &str,
+        action: AnswerAction,
+        content: Map<String, Value>,
+    ) -> Result<(), String>;
     fn forget(&mut self);
 }

@@ -10,6 +10,8 @@ use std::time::Duration;
 
 mod account;
 mod acp;
+mod adopt;
+mod answer;
 mod exit;
 mod family;
 mod guard;
@@ -21,6 +23,7 @@ mod log;
 pub(crate) mod procs;
 mod read;
 pub(crate) mod run;
+mod send;
 mod stream;
 mod warm;
 

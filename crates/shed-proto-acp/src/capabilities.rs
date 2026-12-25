@@ -26,7 +26,7 @@ pub struct Capabilities {
     /// `rm` closes the session at the agent (ACP `sessionCapabilities.close`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub close: Option<bool>,
-    /// A message sent during a turn joins the running turn.
+    /// `send`'s `steer`: a message sent during a turn joins the running turn (ACP `_meta.steering.supported`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steer: Option<bool>,
     /// The session has modes to switch between (ACP `modes` in the session's answer).

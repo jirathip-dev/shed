@@ -39,6 +39,7 @@ ttl_mins = 120
 max_machines = 2
 fallback_local = true
 host_name = "my-host"
+shared_repos = ["/path/to/engine.git"]
 ```
 
 - `max_machines`: maximum concurrently active VMs across all lanes (enforced by the record-before-create
@@ -52,6 +53,8 @@ host_name = "my-host"
 - `bin`: path of the provider's CLI. Unset, it is `$SHED_CLOUD_BIN`, else the `provider` name found on `PATH`.
 - `api_key`: the provider's API key, handed to that CLI in its environment and never sent to the VM. Unset, it is
   `$SHED_CLOUD_API_KEY`; with neither, the CLI uses its own login on the host.
+- `shared_repos`: the git repositories of this host that a VM may get copies of, as absolute paths on this host. Empty by
+  default ([below](#dependencies-from-other-repos-of-this-host)).
 
 ## The tunnel
 
@@ -73,7 +76,7 @@ runs the VM's own `agy acp`.
 - `--model` and `--effort` reach the agent as they do on the host ([session picks](../acp/session-picks.md)): the
   record's `model_env` is set on the VM, arguments follow `cmd`, and the rest is set in the ACP session, again after a
   restart. The adapters of Claude and Codex ignore an effort in their arguments, so with `session_effort = true` in
-  `[proxy.vm]` the session sets it.
+  `[proxy.vm]` only the session sets it, and one it does not take ends a new lane.
 - An effort the record does not list, an effort for an agent that takes none, and a model missing from the list kept for
   the run's account are refused before a VM is started. What only the agent knows, such as a model with no effort levels,
   ends a new lane with the agent's answer as its reason. After a restart it is a line on the lane's terminal, and the
@@ -107,6 +110,25 @@ runs the VM's own `agy acp`.
   A lane started in a subfolder sends and syncs the whole worktree, and its agent works in the same subfolder of
   `~/repo`; a folder git does not track starts empty there.
 - **`scratch`:** creates a clean empty `~/workspace` directory on the VM with no local git sync.
+
+## Dependencies from other repos of this host
+
+A Cargo project can depend on another git repo of this host, such as
+`engine = { git = "ssh://my-host/path/to/engine.git", rev = "…" }`. The VM has no way to log in to the host, so a
+`git` lane sends copies of such repos with the project's code:
+
+- shed reads every committed `Cargo.lock` of the worktree, which also names what the dependencies bring in. A `ssh://`
+  or `file://` address counts as this host's when its path is a git repository here.
+- A copy holds the commits the lock files need and their history, no other branch. It is only read from the host's repo.
+- Sending code is your choice: a needed repo that `shared_repos` does not list, or that lacks a needed commit, refuses
+  the run before a VM is started. The error names it. Such a run does not fall back to the host either.
+- On the VM the copies are in `~/.shed-repos`. `url.<copy>.insteadOf` in `~/.gitconfig` points the original addresses
+  at them, and the agent runs with `CARGO_NET_GIT_FETCH_WITH_CLI=true`, so Cargo fetches with git. The project's files
+  do not change, and no key or login goes to the VM.
+
+Not covered: a project with no committed `Cargo.lock`, `http://` addresses, `ssh://` addresses with a path from the home
+folder (`/~/`), git submodules, other package managers, and moving a dependency to a commit that was not sent. Commits
+the agent makes in a copy do not come back.
 
 ## Lane location metadata, lifecycle, and fallback
 

@@ -15,6 +15,7 @@ pub(crate) fn example() -> (Value, Value) {
             link: Some("https://claude.ai/oauth/authorize?code=true&state=abc".into()),
             code: None,
             answer: Some(LoginAnswer::Paste),
+            file_at: None,
         })
         .unwrap(),
     )

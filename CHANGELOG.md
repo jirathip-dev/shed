@@ -6,6 +6,68 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
+### Added
+
+- A cloud lane can build a project whose `Cargo.lock` needs other git repos of this host: the commits it needs go to the
+  VM with the code, and Cargo finds them at their usual address. List the repos in `[cloud] shared_repos`. A run that
+  needs one that is not listed is refused, with its path, before a VM starts, also when it may fall back to the host
+  (#924).
+- A session now shows `model_used`, the exact model id of the agent's latest reply, beside `model`, the one that was
+  picked. It is in the `session` event, `shed get` and `shed ls --json`, changes when another model answers, and is
+  absent while it is not known: it is never filled in from the picked model. Claude says it, on ACP and on the stream
+  driver; Codex, Gemini, Antigravity, Copilot 365, OpenCode and Pi do not, so they leave it out. A provider record adds
+  an agent with a `[model_used]` table (#932).
+- A command's (`execute`) `completed` or `failed` `tool_call` event now has its `output`: the last 8 KiB of what the
+  command printed, as `text`, with `cut`, the bytes left out before it, when it was longer. It means the same on ACP and
+  on the stream driver, and is absent when the command printed nothing or the agent gives nothing. It is only sent live:
+  the server's event log in memory has it for a client that reconnects with `since`, a transcript never does. A provider
+  record's `[command_output]` table says how an agent gives it. A failed Claude command on ACP now has its `exit_code`
+  too, and Codex's pieces of a running command's output are no longer empty `tool_call` events (#942).
+- An agent can ask a person a question, with choices and free text. `shed run --acp <agent> --questions` (`questions`
+  of the `run` method, off by default) declares ACP's `elicitation.form`; each form is a `question` event and stays in
+  `session.questions` while it is open, the lane is `blocked` with kind `question`, and `shed answer` (`acp.answer`)
+  accepts it with values, declines or cancels it, by id when several are open. A `question_closed` event says how it
+  ended, also when the agent, its turn or the lane withdrew it. The answered values go to the agent only: events,
+  transcripts and logs name the fields. A lane without the flag declares nothing and behaves as before (#943).
+- `shed send --steer` puts a message into the turn an ACP agent is running, so Codex, like Claude, reads it while it
+  works; without the flag, `send` is as before. A client sets `steer` on `send` and gets a `steer` event that says what
+  became of the message: `joined` the turn, `new_turn` when none could take it, or `failed` with the reason. shed never
+  sends it twice. A session's `capabilities.steer` is now `true` for each agent that announces it (`_session/steering`);
+  for any other the send is refused. Update the server with the client (#944).
+
+### Fixed
+
+- `shed send --draft-wait` now works on an ACP lane as on a PTY terminal: it sets how long a person's unsent line may
+  hold the send, and `0` sends at once. It was ignored there, so the send always waited the default 60 s. A prompt sent
+  over an unsent line is now a turn of its own, and the line stays as the person left it. A send that is refused leaves
+  the lane's `reported` and `flow` as they were, so a sleeping lane is not called stuck: the server moves both only as
+  it writes the prompt. Update the server with the client: a 0.4.0 server does not report `working` itself, so
+  `shed wait --until done` right after a send to one can, rarely, match the turn before (#927).
+- An account marked signed out is checked again by itself, for every provider and with no session on it, so a working
+  login comes back into use: a minute after a session's login error, backing off to half an hour, and every half hour
+  when the status command says signed out. Where the record has a usage probe, only a usage reading ends a session's
+  login error. A check that a later one overtook no longer writes its old answer back.
+- `shed account ls` says how old each row is, for every provider: a `CHECKED` column with the age of the last completed
+  check, no usage window whose reset has passed, and a session's login error with its time and age. A balance probe that
+  does not answer no longer counts as a check (#930).
+- An account whose keychain item and credentials file differ reads `signed_in`, with a note about the file, while a usage
+  reading shows its login works; it was `drifted`, out of use, and told to log in again. It still reads `drifted` when
+  the login is not shown to work, and a `shed account login` that wrote only the file still fails (#930).
+- A lane started with `--effort` now runs at that effort and shows it. The Claude and Codex adapters do not read the
+  effort from their command line, so a lane ran at the agent's default whatever was asked, and `shed get`, `shed ls` and
+  the `session` event showed `default` or another level. shed now also sets the effort in the ACP session, for every
+  agent that offers it there, and again when the session is loaded after a sleep or a restart (#931).
+- An expired login is noticed for every provider, not only Claude: ACP's login-required error ends the turn, or a session
+  that cannot start or load, with an `auth:` note and marks the account signed out, so `auto` stops picking it. That
+  includes an account that is only a key, which a later balance reading brings back. The Codex, Gemini and OpenCode
+  records also know the text those agents gave for a refused login or key, in the new `auth_errors`: it counts only in
+  an error, never in a reply that quotes it. An MCP server's login error no longer marks a Claude account (#933).
+- A lane whose move to another account fails while it stopped a turn is `error` with the reason as its note; it stayed
+  `working` with no turn open. A restart or a move also drops an approval still waiting, so the lane no longer waits for
+  one whose agent is gone (#943).
+
 ## [0.4.0] - 2026-12-25
 
 ### Added

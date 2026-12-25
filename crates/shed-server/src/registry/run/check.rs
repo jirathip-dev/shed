@@ -28,6 +28,9 @@ pub(super) fn options(p: &RunParams) -> Result<(), RpcError> {
     if p.acp.is_none() && (p.model.is_some() || p.effort.is_some()) {
         return Err(bad("model and effort need acp"));
     }
+    if p.questions && p.acp.is_none() {
+        return Err(bad("questions need acp"));
+    }
     if p.tools.is_some() && (p.acp.is_none() || p.warm || !p.mcp_servers.is_empty()) {
         return Err(bad("tools need acp and take no warm or mcp_servers"));
     }
@@ -111,6 +114,20 @@ mod tests {
                 assert_eq!(options(&p).is_ok(), want, "{p:?}");
             }
         }
+    }
+
+    #[test]
+    fn questions_need_an_acp_agent() {
+        let mut p = RunParams {
+            questions: true,
+            ..RunParams::default()
+        };
+        assert_eq!(
+            options(&p).unwrap_err().message,
+            "INVALID_PARAMS: questions need acp"
+        );
+        p.acp = Some("agent".into());
+        assert!(options(&p).is_ok());
     }
 
     #[test]

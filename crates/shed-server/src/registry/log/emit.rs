@@ -126,6 +126,18 @@ fn ms(since: Instant, now: Instant) -> u64 {
     u64::try_from(took).unwrap_or(u64::MAX)
 }
 
+pub(super) fn known(entry: &Entry, kind: &EventKind) -> bool {
+    let open = |id: &str| {
+        let session = entry.info.session.as_ref();
+        session.is_some_and(|s| s.questions.iter().any(|q| q.id == id))
+    };
+    match kind {
+        EventKind::Question(q) => open(&q.id) || entry.closed.contains(&q.id),
+        EventKind::QuestionClosed { id, .. } => !open(id),
+        _ => false,
+    }
+}
+
 pub(super) fn note(entry: &mut Entry, kind: &mut EventKind, replay: bool, now: Instant) -> Noted {
     match kind {
         EventKind::Turn { agent, .. } => turn(entry, std::mem::take(agent), replay, now),
@@ -141,6 +153,17 @@ pub(super) fn note(entry: &mut Entry, kind: &mut EventKind, replay: bool, now: I
         EventKind::Usage(u) => usage(entry, u, replay),
         EventKind::Quota(u) => quota(entry, u, replay),
         EventKind::Text { .. } if !replay => text(entry, now),
+        EventKind::Question(question) if !replay => {
+            let session = entry.held.info.session.get_or_insert_default();
+            session.questions.push((**question).clone());
+            (true, None)
+        }
+        EventKind::QuestionClosed { id, .. } if !replay => {
+            let session = entry.held.info.session.get_or_insert_default();
+            session.questions.retain(|q| q.id != *id);
+            entry.closed.insert(id.clone());
+            (true, None)
+        }
         _ => (false, None),
     }
 }

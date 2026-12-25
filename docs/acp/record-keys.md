@@ -8,13 +8,15 @@ optional. The accounts' design is [docs/architecture/accounts/](../architecture/
 | key | what it says |
 |---|---|
 | `agent` | the agent program's own name; a record whose `agent` is another record's runs on that record's accounts |
-| `auth_failures` | text in a line that says the login expired |
+| `auth_errors` | text in a line of a turn's or a session's error that says the login expired; not looked for in a reply, which may only quote it |
+| `auth_failures` | text in a line that says the login expired, in a reply as well as in an error: only for an agent that reports the failure as its reply |
 | `[balance]` | the balance probe: the API's `url`, the `auth` header (`{token}` stands for the key), the keys and indexes down to the answer's `currency` and `total`, and how long a reading is `fresh`. See [Balance](../accounts/balance.md) |
 | `[cache]` | `plan` and `api`, the prompt cache's lifetime in seconds on each login, and `api_vars`, the variables that mean an API key; see [Prompt cache](prompt-cache.md) |
 | `caller` | with `caller = true` a lane's adapter or stream driver starts with `caller_var` set to `shed`, or to the record's `env` value for it, a run's own `--env` winning over both; off, shed sets nothing and the adapter's own value stands |
 | `caller_var` | the variable that names the program calling the agent |
 | `[calls]` | how its tool calls read: the title of an MCP call (`mcp`, as `<before>{server}<between>{tool}`), whether a command is its title (`run_title`) and whether its calls name their subject reliably (`subjects`); see [Session setup](session-setup.md) |
 | `[capabilities]` | what a session of the agent can do where its driver does not say: each flag of a session's `capabilities` in [the protocol](../protocol.md#events), `true` or `false`, a flag left out unknown; a stream session takes them as they are, an ACP session's handshake overrides each it states |
+| `[command_output]` | how the agent gives what a command printed: the `_meta` keys whose `data` is the next of the `pieces` or the `whole` so far, whether its `content` text is `fenced` as Markdown code, and the words of the `exit_line` it puts above a failed command's output itself. Without it, the output is the `content` text of the call's last update; see [A command's output](command-output.md) |
 | `config_dir_var` | the variable that points the agent at its config folder, where its login lives |
 | `[credentials]` | the drift check: the credentials `file` in the config folder, the `default_dir` under the home folder, the keychain `service` for `default` and the `folder_hash` digits of the folder path's sha256 a named folder's service ends in, the `keychain` command that prints an item (`{service}`) and the exit status it gives when the item is `missing`. Without it, no drift check; see [Drift](../accounts/drift.md) |
 | `default_folder` | the CLI's own config folder, `~/` for home: where `default`'s sessions are copied from, never to; see [Persona folders](persona-folders.md) |
@@ -32,6 +34,7 @@ optional. The accounts' design is [docs/architecture/accounts/](../architecture/
 | `logout` | the agent's own command to sign out |
 | `model_args` | the adapter's arguments that set the model, `{model}` standing for the pick |
 | `model_env` | the variable that sets the model, where the adapter takes one |
+| `[model_used]` | where the agent names the model that wrote a reply: the `update` kind (`sessionUpdate`) and the `path` of keys from its `_meta` down to the id, the `subagent` path only a subagent's update has, and the ids to `ignore`, which sign what the agent program writes itself. Without it, a session has no `model_used`; see [The model that answered](model-used.md) |
 | `models` | the models a start may name, `[id, name]` pairs |
 | `name` | the name a client shows for the agent, over the registry's |
 | `[price]` | the price per million tokens (`currency`, `input`, `cache_read`, `cache_write`, `output`), for an API-key account's cost when the agent reports none; see [Spend](../accounts/spend.md) |

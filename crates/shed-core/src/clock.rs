@@ -73,15 +73,20 @@ impl Hands {
         self.0.face().naps.values().copied().collect()
     }
 
+    /// Moves the clock on by `d` at once.
+    pub fn jump(&self, d: Duration) {
+        self.0.face().ahead += d;
+        self.0.told.send_replace(());
+        self.0.moved.notify_all();
+    }
+
     /// Moves the clock on by `d`, a second at a time, each with a moment of real time for what it sets off.
     pub fn advance(&self, d: Duration) {
         let mut left = d;
         while !left.is_zero() {
             let step = left.min(Self::STEP);
             left -= step;
-            self.0.face().ahead += step;
-            self.0.told.send_replace(());
-            self.0.moved.notify_all();
+            self.jump(step);
             let due = Instant::now() + Self::STEP;
             let mut face = self.0.face();
             while Instant::now() < due

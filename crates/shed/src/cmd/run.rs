@@ -42,6 +42,8 @@ pub struct Args {
     judge: Option<String>,
     #[arg(long, value_name = "S", requires = "judge")]
     judge_secs: Option<u64>,
+    #[arg(long, requires = "acp")]
+    questions: bool,
     #[arg(long, value_name = "ID", requires = "acp")]
     resume: Option<String>,
     #[arg(long, value_name = "ID", requires = "acp", conflicts_with_all = ["resume", "warm", "replace"])]
@@ -140,6 +142,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             .flat_map(|j| j.split_whitespace().map(str::to_owned))
             .collect(),
         judge_secs: args.judge_secs,
+        questions: args.questions,
         resume: args.resume,
         fork: None,
         portable_from: args.portable_from,

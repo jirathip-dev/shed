@@ -1,18 +1,19 @@
-use super::wire::{FromAgent, current, handshake, update};
+use super::form::Form;
+use super::wire::{FromAgent, answered, current, handshake, update};
 use super::{Acp, AcpResult};
-use crate::Error;
+use crate::{Error, Failed};
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     AgentCapabilities, CloseSessionRequest, McpServer, Meta, PromptCapabilities,
     RequestPermissionRequest, SessionConfigOption, SessionConfigOptionCategory as Category,
     SessionId, SessionNotification,
 };
-use agent_client_protocol::{Agent, ErrorCode, JsonRpcMessage as _, Lines, UntypedMessage};
+use agent_client_protocol::{Agent, JsonRpcMessage as _, Lines, UntypedMessage};
 use futures::{sink, stream};
 use shed_core::runner::{Input, Outlet, Piped};
 use shed_host::lane::order::Order;
 use shed_host::mcp::mcp_servers;
-use shed_proto::{DriverKind, Provider, TerminalInfo};
+use shed_proto::{CommandOutput, DriverKind, ModelUsed, Provider, TerminalInfo};
 use std::collections::{BTreeSet, VecDeque};
 use std::io;
 use std::path::Path;
@@ -21,10 +22,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-
-pub(super) fn acp_error(why: impl Into<String>) -> agent_client_protocol::Error {
-    agent_client_protocol::Error::new(ErrorCode::INTERNAL_ERROR, why)
-}
 
 #[derive(Default)]
 pub(crate) struct Launch {
@@ -35,12 +32,17 @@ pub(crate) struct Launch {
     pub(super) effort: Option<String>,
     pub(super) session_model: Option<String>,
     pub(super) session_effort: Option<String>,
+    pub(super) effort_in_args: bool,
+    pub(super) model_used: Option<ModelUsed>,
+    pub(super) command_output: CommandOutput,
     pub(crate) picks: Vec<(String, String)>,
     pub(super) wrap: Vec<String>,
     pub(super) seen: Option<std::path::PathBuf>,
     pub(crate) account: shed_accounts::env::Injected,
     pub(crate) auth: Option<(String, Option<Meta>)>,
     pub(crate) first: String,
+    pub(super) questions: bool,
+    pub(super) asked: u64,
 }
 
 impl Launch {
@@ -53,10 +55,14 @@ impl Launch {
             fork: order.run.fork.clone(),
             session_model: picked.session_model,
             session_effort: picked.session_effort,
+            effort_in_args: !rules.effort_args.is_empty(),
+            model_used: rules.model_used.clone(),
+            command_output: rules.command_output.clone().unwrap_or_default(),
             picks: picked.env,
             mcp: mcp_servers(&order.run.mcp_servers).map_err(Error::Acp)?,
             meta: order.run.meta.clone(),
             wrap: order.wrap.clone(),
+            questions: order.run.questions,
             seen: (order.run.acp.as_deref())
                 .and_then(|id| crate::tools::handshake(&order.state, id)),
             ..Self::default()
@@ -67,13 +73,32 @@ impl Launch {
         !self.first.is_empty()
     }
 
-    pub(super) fn confirmed(&mut self, set: &Category, options: &[SessionConfigOption]) {
+    pub(crate) fn restarted(&mut self, effort: Option<&String>) {
+        if self.effort_in_args {
+            self.session_effort = effort.cloned();
+        }
+    }
+
+    pub(super) fn moved(&mut self, options: &[SessionConfigOption]) {
         let effort = current(options, &Category::ThoughtLevel);
+        self.session_effort = self.session_effort.take().and(effort);
+    }
+
+    pub(super) fn refused(&mut self, pick: &Category, options: &[SessionConfigOption]) {
+        let kept = if *pick == Category::ThoughtLevel {
+            &mut self.session_effort
+        } else {
+            &mut self.session_model
+        };
+        *kept = current(options, pick);
+    }
+
+    pub(super) fn confirmed(&mut self, set: &Category, options: &[SessionConfigOption]) {
         if *set == Category::ThoughtLevel {
-            self.session_effort = effort;
+            self.session_effort = current(options, &Category::ThoughtLevel);
             return;
         }
-        self.session_effort = self.session_effort.take().and(effort);
+        self.moved(options);
         let Some(model) = current(options, &Category::Model) else {
             return;
         };
@@ -93,35 +118,47 @@ pub(super) async fn talk<T>(
     stderr: impl AsyncRead + Send + Unpin + 'static,
     pid: Option<i32>,
     launch: &mut Launch,
-    main: impl AsyncFnOnce(&mut Acp) -> Result<T, String>,
+    main: impl AsyncFnOnce(&mut Acp) -> Result<T, Failed>,
 ) -> Result<T, Error> {
-    connect(stdin, stdout, stderr, async |cx, back, from, stirred| {
-        let mut acp = Acp {
-            cx,
-            back,
-            from,
-            stirred,
-            pid,
-            id: SessionId::new(""),
-            launch: std::mem::take(launch),
-            can: PromptCapabilities::default(),
-            prompts: BTreeSet::new(),
-            next: 0,
-            asks: VecDeque::new(),
-            notes: VecDeque::new(),
-        };
-        let done = main(&mut acp).await;
-        *launch = acp.launch;
-        done.map_err(acp_error)
-    })
-    .await
+    let used = launch.model_used.clone();
+    let takes = Arc::<AtomicBool>::default();
+    connect(
+        stdin,
+        stdout,
+        stderr,
+        (used, Arc::clone(&takes)),
+        async |cx, back, from, stirred| {
+            let mut acp = Acp {
+                cx,
+                back,
+                from,
+                stirred,
+                pid,
+                id: SessionId::new(""),
+                launch: std::mem::take(launch),
+                can: PromptCapabilities::default(),
+                prompts: BTreeSet::new(),
+                next: 0,
+                asks: VecDeque::new(),
+                forms: Vec::new(),
+                takes,
+                notes: VecDeque::new(),
+                outputs: VecDeque::new(),
+            };
+            let done = main(&mut acp).await;
+            *launch = acp.launch;
+            Ok(done)
+        },
+    )
+    .await?
+    .map_err(Error::from)
 }
 
 pub(crate) async fn run<T>(
     cmd: &[String],
     cwd: &Path,
     launch: &mut Launch,
-    main: impl AsyncFnOnce(&mut Acp) -> Result<T, String>,
+    main: impl AsyncFnOnce(&mut Acp) -> Result<T, Failed>,
 ) -> Result<(Piped, T), Error> {
     let (child, mut stdin, stdout, stderr) = start(cmd, cwd, (&launch.account, &launch.wrap))?;
     stdin.write_all(launch.first.as_bytes()).await.ok();
@@ -134,6 +171,7 @@ pub(super) async fn connect<T>(
     stdin: impl AsyncWrite + Send + Unpin + 'static,
     stdout: impl AsyncRead + Send + Unpin + 'static,
     stderr: impl AsyncRead + Send + Unpin + 'static,
+    (used, takes): (Option<ModelUsed>, Arc<AtomicBool>),
     main: impl AsyncFnOnce(
         ConnectionTo<Agent>,
         UnboundedSender<FromAgent>,
@@ -156,13 +194,17 @@ pub(super) async fn connect<T>(
         Ok::<_, io::Error>(stdin)
     });
     let (back, from_agent) = unbounded_channel();
-    let (updates, asks) = (back.clone(), back.clone());
+    let (updates, asks, forms) = (back.clone(), back.clone(), back.clone());
     agent_client_protocol::Client
         .v1()
         .name("shed")
         .on_receive_notification(
             async move |n: UntypedMessage, _| {
                 if SessionNotification::matches_method(n.method()) {
+                    let model = used.as_ref().and_then(|r| answered(r, n.params()));
+                    if let Some(model) = model {
+                        updates.send(model).ok();
+                    }
                     updates.send(FromAgent::Update(update(n.params()))).ok();
                 }
                 Ok(())
@@ -172,6 +214,17 @@ pub(super) async fn connect<T>(
         .on_receive_request(
             async move |r: RequestPermissionRequest, asked, _| {
                 asks.send(FromAgent::Permission(Box::new(r), asked)).ok();
+                Ok(())
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |form: Form, asked, _| {
+                if !takes.load(Ordering::SeqCst) {
+                    return asked
+                        .respond_with_error(agent_client_protocol::Error::method_not_found());
+                }
+                forms.send(FromAgent::Form(form.0, asked)).ok();
                 Ok(())
             },
             agent_client_protocol::on_receive_request!(),
@@ -213,10 +266,16 @@ pub(super) fn oneshot<T>(
     runtime.block_on(async {
         let none = shed_accounts::env::Injected::default();
         let (child, stdin, stdout, stderr) = start(cmd, cwd, (&none, &[]))?;
-        let talk = connect(stdin, stdout, stderr, async |cx, _, _, _| {
-            let can = handshake(&cx, None).await?;
-            act(cx, can).await
-        });
+        let talk = connect(
+            stdin,
+            stdout,
+            stderr,
+            <_>::default(),
+            async |cx, _, _, _| {
+                let (can, _) = handshake(&cx, None, false).await?;
+                act(cx, can).await
+            },
+        );
         let done = shed_core::clock::timeout(Duration::from_secs(30), talk).await;
         crate::stop(child);
         done.map_err(|_| Error::Acp("the agent did not answer within 30 s".to_owned()))?

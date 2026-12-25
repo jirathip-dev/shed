@@ -39,7 +39,9 @@ So no run on such a record starts with an instruction file in its home. See
 | `account.status` | the record's `status` and `[usage]` probe now, with the folder set and none of the record's `scrub` or `api_vars` inherited |
 | `account.rm` | the record's `logout`, then the folder (an adopted one: only its link), the token and the reading; refused for `default` and while the login runs |
 
-An account is `ready` when its status command last said signed in, or when it has a token; else `signed-out`.
+An account is `ready` when its status command last said signed in, or when it has a token; else `signed-out`. A
+session's login error signs it out too, until a later check shows the login works
+([limits.md](limits.md#when-an-account-is-checked-again)).
 
 A folder holding one of the record's `setup_files` or `[login_share]` `deny` is a setup, not a login: `account.add --folder` refuses it
 with `ACCOUNT_SETUP`, and `account.ls` lists what a folder shed made has gained since. A `setup_files` folder that holds

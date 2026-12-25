@@ -2,7 +2,7 @@
   "openrpc": "1.3.2",
   "info": {
     "title": "shed",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "x-protocol": 13,
     "x-oldest": 1
   },
@@ -119,7 +119,7 @@
     },
     {
       "name": "account.login",
-      "description": "The record's `login` in a redacted terminal `login-<provider>-<name>` with the account's folder set; a second call while it runs returns the same terminal. shed kills it after 600 s; when it ends shed runs `account.status`. With `token`, the record's `token.command` runs instead, and shed saves the setup token it prints, read off the unredacted screen, to the account's 0600 token file. With `remote`, the record's `remote_login.command` (else `login`) runs with `open`, `xdg-open` and `BROWSER` shadowed so no browser opens on the host, and the call waits up to 30 s for the sign-in link: the result carries it and the one-time code unredacted, and `answer` says how `account.answer` finishes it; the terminal stays redacted. `machine` runs the login on that machine, over its held link: its terminal comes back as `<machine>/login-<provider>-<name>`, a `remote` link comes back to the caller, `account.answer` with the same `machine` finishes it there, and a saved token or credential stays on that machine.",
+      "description": "The record's `login` in a redacted terminal `login-<provider>-<name>` with the account's folder set; a second call while it runs returns the same terminal. shed kills it after 600 s; when it ends shed runs `account.status`. `file_at` is when the credentials file was last written before it, the same for a call that joins it; `account.status` with it tells whether the login wrote only that file. With `token`, the record's `token.command` runs instead, and shed saves the setup token it prints, read off the unredacted screen, to the account's 0600 token file. With `remote`, the record's `remote_login.command` (else `login`) runs with `open`, `xdg-open` and `BROWSER` shadowed so no browser opens on the host, and the call waits up to 30 s for the sign-in link: the result carries it and the one-time code unredacted, and `answer` says how `account.answer` finishes it; the terminal stays redacted. `machine` runs the login on that machine, over its held link: its terminal comes back as `<machine>/login-<provider>-<name>`, a `remote` link comes back to the caller, `account.answer` with the same `machine` finishes it there, and a saved token or credential stays on that machine.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -175,7 +175,7 @@
     },
     {
       "name": "account.ls",
-      "description": "The accounts, per provider `default` first, then in the order `auto` picks: what shed last read of each, its token's dates (never the token), the setup files its folder holds and the terminals on it. A reading older than the record's `usage.fresh` is read again in the background. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
+      "description": "The accounts, per provider `default` first, then in the order `auto` picks: what shed last read of each, its token's dates (never the token), the setup files its folder holds and the terminals on it. A reading older than the record's `usage.fresh` (without a usage or balance probe, or signed out and not drifted: half an hour) is read again in the background, as the server does by itself every minute. A session's login error sets `retry_at` too. While its keychain item and credentials file differ (`drift` is `drifted`), `flow.state` says whether it needs a login. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -230,6 +230,19 @@
           "schema": {
             "type": "string",
             "description": "The account."
+          }
+        },
+        {
+          "name": "file_at",
+          "required": false,
+          "schema": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "`account.status` after a login: its `file_at`. It fails when that login wrote only the credentials file."
           }
         },
         {
@@ -304,7 +317,7 @@
     },
     {
       "name": "account.status",
-      "description": "Run the record's status command and usage probe for the account now, and keep what they say. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
+      "description": "Run the record's status command and usage probe for the account now, and keep what they say. With `file_at` (a login's, once it ended) it fails with `ACCOUNT_SIGNED_OUT` when that login wrote only the credentials file and the keychain item still differs, with the command that writes both. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -321,6 +334,19 @@
           "schema": {
             "type": "string",
             "description": "The account."
+          }
+        },
+        {
+          "name": "file_at",
+          "required": false,
+          "schema": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "`account.status` after a login: its `file_at`. It fails when that login wrote only the credentials file."
           }
         },
         {
@@ -436,6 +462,55 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/AccountMoves"
+        }
+      }
+    },
+    {
+      "name": "acp.answer",
+      "description": "Answer a form an ACP agent put to a person (the `question` event, open in `session.questions`; the lane was started with `run`'s `questions`): `accept` with `content`, each answered field's value by its id, `decline`, or `cancel`. `request` names the form by its id and may be left out while only one is open. An unknown id, a missing required field, a value that does not fit its field, or `content` without `accept` is refused with `INVALID_PARAMS`, and the form stays open. The bridge emits `question_closed` with the `outcome` and the ids of the answered fields; the values go to the agent only, never to an event, the session's transcript or a log.",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The terminal's name."
+          }
+        },
+        {
+          "name": "request",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `question`'s id; needed when more than one is open."
+          }
+        },
+        {
+          "name": "action",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/AnswerAction",
+            "description": "Accept, decline or cancel."
+          }
+        },
+        {
+          "name": "content",
+          "required": false,
+          "schema": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "With `accept`: each answered field's value by its id: a string, a number, a boolean or a list of strings."
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
         }
       }
     },
@@ -613,7 +688,7 @@
     },
     {
       "name": "agents.match",
-      "description": "Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, as an ACP lane would read them. An agent with no record matches nothing. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
+      "description": "Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, as an ACP lane would read them in a reply. An agent with no record matches nothing. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -917,7 +992,7 @@
     },
     {
       "name": "emit",
-      "description": "Emit one of an ACP terminal's structured events (`turn`, `text`, `tool_call`, `plan`, `mode`, `approval_request`, `approved`, `reply`); its bridge (`shed run --acp`) calls this. Other events are refused.",
+      "description": "Emit one of an ACP terminal's structured events (`turn`, `text`, `tool_call`, `plan`, `mode`, `approval_request`, `approved`, `question`, `question_closed`, `reply`); its bridge (`shed run --acp`) calls this. Other events are refused.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -1383,6 +1458,50 @@
             "description": "ACP: the agent's plan, as it sent it."
           },
           {
+            "$ref": "#/components/schemas/Question",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "question"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the agent puts a form to a person; `acp.answer` answers it by its `id`. Only a lane that `run` started\nwith `questions` sends one. While it is open the lane is `blocked` with kind `question`, and the form is in\nthe session's `questions` too, so a client that connects late finds it there."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "question_closed"
+              },
+              "id": {
+                "type": "string",
+                "description": "The `question`'s id."
+              },
+              "outcome": {
+                "type": "string",
+                "description": "`accept`, `decline` or `cancel` as `acp.answer` said, or `withdrawn`: the turn, the agent or the lane ended\nfirst, or the agent took it back."
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "With `accept`: the ids of the fields that were answered, without their values."
+              }
+            },
+            "required": [
+              "event",
+              "id",
+              "outcome"
+            ],
+            "description": "ACP: a `question` is no longer open. The answer's values are in no event and no transcript."
+          },
+          {
             "$ref": "#/components/schemas/Usage",
             "type": "object",
             "properties": {
@@ -1431,7 +1550,44 @@
             "required": [
               "event"
             ],
-            "description": "ACP: the session is ready, or its model or slash commands changed.\n\nIts `capabilities` says what its agent can do, each flag `true` or `false` where something states it and\nabsent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (`sessionCapabilities.fork`); `close`: `rm` closes the session\nat the agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the\nrecord); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:\n`acp.model` switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash\ncommands once the agent sends them, else the record). A method refused for a missing capability names its\nflag."
+            "description": "ACP: the session is ready, or its model or slash commands changed.\n\nIts `capabilities` says what its agent can do, each flag `true` or `false` where something states it and\nabsent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (`sessionCapabilities.fork`); `close`: `rm` closes the session\nat the agent (`sessionCapabilities.close`); `steer`: a message `send` with `steer` joins the running turn\n(`_meta.steering.supported`, else the record); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:\n`acp.model` switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash\ncommands once the agent sends them, else the record). A method refused for a missing capability names its\nflag."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "steer"
+              },
+              "prompt": {
+                "type": "string",
+                "description": "The message."
+              },
+              "id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The `id` its `send` gave."
+              },
+              "outcome": {
+                "$ref": "#/components/schemas/SteerOutcome",
+                "description": "What became of it."
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "With `failed`: why."
+              }
+            },
+            "required": [
+              "event",
+              "prompt",
+              "outcome"
+            ],
+            "description": "ACP: what became of a message `send` with `steer`, one event for each.\n\n`joined`: the message is part of the running turn, which goes on, and no `turn` event follows. `new_turn`:\nno turn could take it, so shed sent it as a prompt, once, and its `turn` event follows. `failed`: `reason`\nsays why, and shed does not send it again."
           },
           {
             "type": "object",
@@ -1508,6 +1664,17 @@
                 ],
                 "format": "int32",
                 "description": "The command's exit code, on a command's (`execute`) `completed` or `failed` update."
+              },
+              "output": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ToolOutput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "What the command printed, on the same update, when the agent gives it. Only sent live: a transcript, so\n`read` and a resumed session's history, does not have it."
               }
             },
             "required": [
@@ -2981,7 +3148,7 @@
     },
     {
       "name": "run",
-      "description": "Start a terminal. For a fresh local ACP launch, `fork` names an existing provider session to branch at its current tip. Check the source session's `capabilities.fork` first. The new bridge checks the handshake and requests `session/fork` once. Unsupported, refused and same-ID forks fail without starting a blank conversation or loading the parent. The child carries `lineage.kind=fork` and `lineage.parent` labels. Wait for its session event before sending a prompt. Do not combine with `resume`, `replace`, `warm` or `machine`. The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped. `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200. ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown. Unless `no_default_mcp` is set, enabled host-level MCP servers (`mcp.list`) and project `<repo>/.agents/tools.toml` / `.mcp.json` in `cwd` are merged under `tools` (resumed sessions keep their saved resolved servers); without `trust_project` a project server that runs a command (stdio) or reads a secret or env key refuses the run. `meta` (an object) goes unchanged as the session's `_meta`. `no_hibernate` keeps the agent running when idle. `mem_max_mb` (default the server's `$SHED_MEM_MAX`, e.g. `4G`) limits the process tree's memory, and a `mem-limit` event (with `notify`, a `[shed] <name> mem-limit …` line to the parent) says what was ended: on Linux with a user systemd that has the memory controller the program runs in its own scope with `MemoryMax` and the kernel ends a process (the agent's children are ranked first); elsewhere, once the tree is over for two samples in a row, the sampler ends the largest process the agent started (SIGTERM, SIGKILL 2 s later), and an agent over it by itself is only reported. The sampler is a guard against sustained use, not a hard limit: a fast allocation can pass it between samples. `warm` takes the ready spare session of the same recipe (agent, command, cwd, policy, MCP servers, meta, size), renamed to `name` with these labels, and starts the next spare; spares are listed as `.warm-N`, at most `$SHED_WARM_MAX` (default 2) of them, each killed after `$SHED_WARM_IDLE` seconds (default 600) unused. `parent` links it to the terminal that started it: when the parent's program ends the child is killed too, unless `outlive`; with `notify` a `[shed] <name> blocked|error|exited …` line is typed into the parent (a prompt for an ACP parent) when the child blocks, errors or ends, once per piece of news, held while the parent reports `working`. `account` (ACP, on the main host) runs the agent on that account of its provider (`account.ls`): its folder variable set, its token too while its own login is signed out, none of the record's `scrub` and `cache.api_vars` inherited, and a caller `env` setting any of them refused; `meta` and the command are unchanged, and the token is kept in memory only. `policy` `judge` (ACP) runs `judge` (argv) in the terminal's cwd for each permission request, with one JSON object on its stdin: `name`, `labels`, `cwd`, `tool_call` (the agent's ACP `toolCall`: `kind`, `title`, `rawInput`, `locations`, …; `null` when it sent none) and `options` (each `id`, `name`, `kind`); it answers on stdout with `{\"decision\": \"allow\" | \"deny\", \"reason\": \"…\"}`. `allow` picks the first `allow_once` option, else `allow_always`, so a later call still reaches the judge; `deny` picks the first `reject_once`, else `reject_always`; with no such option the request is cancelled. It fails closed: a judge that does not start, exits non-zero, takes over `judge_secs` (default 30) or prints no verdict is a `deny` with that reason. The `approved` event records `by: judge`, the `decision` and the `reason`. `sandbox` runs the program (ACP: the agent, each time the bridge starts it) inside `srt` with rules shed writes on that machine: the caller's `read`, `write`, `deny`, `hosts`, `sockets` and `mach`, the agent record's `[sandbox]`, and shed's own denies; a `write` that holds shed's state, its config or the folder `srt` or shed is in is `INVALID_PARAMS`, `keep` or `warm` with it is `INVALID_PARAMS`, and no `srt` there is `SANDBOX_MISSING` (`docs/hosts/sandbox.md`).",
+      "description": "Start a terminal. For a fresh local ACP launch, `fork` names an existing provider session to branch at its current tip. Check the source session's `capabilities.fork` first. The new bridge checks the handshake and requests `session/fork` once. Unsupported, refused and same-ID forks fail without starting a blank conversation or loading the parent. The child carries `lineage.kind=fork` and `lineage.parent` labels. Wait for its session event before sending a prompt. Do not combine with `resume`, `replace`, `warm` or `machine`. The terminal's `source` is the running client's `hello` `client`, else its `tool`'s name, else `unknown`; a `source` label is dropped. `name` defaults to the first free `tN`; `keep` brings it back as a shell in its cwd after a server restart; `rows` and `cols` default to `$SHED_SIZE` (`RxC`) of the server, else 50x200. ACP: `mcp_servers` (stdio, `http`, `sse`, in ACP's shapes) go to the agent; their env and header values are never saved or shown. Unless `no_default_mcp` is set, enabled host-level MCP servers (`mcp.list`) and project `<repo>/.agents/tools.toml` / `.mcp.json` in `cwd` are merged under `tools` (resumed sessions keep their saved resolved servers); without `trust_project` a project server that runs a command (stdio) or reads a secret or env key refuses the run. `meta` (an object) goes unchanged as the session's `_meta`. `questions` (ACP, default off) tells the agent it may put a form to a person: each is a `question` event, holds the lane `blocked` with kind `question`, and waits for `acp.answer` with no time limit, so ask for it only when somebody can answer. Without it the agent is told nothing and a form is refused. `no_hibernate` keeps the agent running when idle. `mem_max_mb` (default the server's `$SHED_MEM_MAX`, e.g. `4G`) limits the process tree's memory, and a `mem-limit` event (with `notify`, a `[shed] <name> mem-limit …` line to the parent) says what was ended: on Linux with a user systemd that has the memory controller the program runs in its own scope with `MemoryMax` and the kernel ends a process (the agent's children are ranked first); elsewhere, once the tree is over for two samples in a row, the sampler ends the largest process the agent started (SIGTERM, SIGKILL 2 s later), and an agent over it by itself is only reported. The sampler is a guard against sustained use, not a hard limit: a fast allocation can pass it between samples. `warm` takes the ready spare session of the same recipe (agent, command, cwd, policy, MCP servers, meta, size), renamed to `name` with these labels, and starts the next spare; spares are listed as `.warm-N`, at most `$SHED_WARM_MAX` (default 2) of them, each killed after `$SHED_WARM_IDLE` seconds (default 600) unused. `parent` links it to the terminal that started it: when the parent's program ends the child is killed too, unless `outlive`; with `notify` a `[shed] <name> blocked|error|exited …` line is typed into the parent (a prompt for an ACP parent) when the child blocks, errors or ends, once per piece of news, held while the parent reports `working`. `account` (ACP, on the main host) runs the agent on that account of its provider (`account.ls`): its folder variable set, its token too while its own login is signed out, none of the record's `scrub` and `cache.api_vars` inherited, and a caller `env` setting any of them refused; `meta` and the command are unchanged, and the token is kept in memory only. `policy` `judge` (ACP) runs `judge` (argv) in the terminal's cwd for each permission request, with one JSON object on its stdin: `name`, `labels`, `cwd`, `tool_call` (the agent's ACP `toolCall`: `kind`, `title`, `rawInput`, `locations`, …; `null` when it sent none) and `options` (each `id`, `name`, `kind`); it answers on stdout with `{\"decision\": \"allow\" | \"deny\", \"reason\": \"…\"}`. `allow` picks the first `allow_once` option, else `allow_always`, so a later call still reaches the judge; `deny` picks the first `reject_once`, else `reject_always`; with no such option the request is cancelled. It fails closed: a judge that does not start, exits non-zero, takes over `judge_secs` (default 30) or prints no verdict is a `deny` with that reason. The `approved` event records `by: judge`, the `decision` and the `reason`. `sandbox` runs the program (ACP: the agent, each time the bridge starts it) inside `srt` with rules shed writes on that machine: the caller's `read`, `write`, `deny`, `hosts`, `sockets` and `mach`, the agent record's `[sandbox]`, and shed's own denies; a `write` that holds shed's state, its config or the folder `srt` or shed is in is `INVALID_PARAMS`, `keep` or `warm` with it is `INVALID_PARAMS`, and no `srt` there is `SANDBOX_MISSING` (`docs/hosts/sandbox.md`).",
       "paramStructure": "by-name",
       "params": [
         {
@@ -3148,6 +3315,14 @@
             "format": "uint64",
             "minimum": 0,
             "description": "ACP, `policy` `judge`: seconds the judge may take before the request is denied (default 30)."
+          }
+        },
+        {
+          "name": "questions",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "ACP: let the agent ask a person questions, which `acp.answer` answers; the turn waits for the answer, so set it\nonly when somebody watches the lane. Without it the agent is told that shed takes no forms."
           }
         },
         {
@@ -3560,7 +3735,7 @@
     },
     {
       "name": "send",
-      "description": "Paste text into the terminal, then press enter: bracketed when the program has turned bracketed paste on, unless `no_paste`; no enter with `no_enter`. While a person has an unsent line (typed through `terminal.input`), the send waits until they press enter or clear it (`ctrl+u`, `ctrl+c`), or `DRAFT_HELD` once `draft_wait` seconds (default 60, 0 off) pass after their last key, writing nothing. Sends go in one at a time, each whole. ACP: plain text goes to the bridge as one prompt, newlines and all (`no_enter` and `no_paste` do nothing); text starting with `RS` (`\\x1e`) must be whole frames, each `RS`, one JSON input and a newline, else `INVALID_PARAMS` and nothing is written. A person's unsent line holds it as above. `attachments` (`upload` handles) go with the text: a PTY terminal gets each file's path after the text, space-separated; an ACP bridge sends each with the next prompt as a block the agent declared (`promptCapabilities`): an image or audio file up to 5 MB as an `image` or `audio` block, a UTF-8 text file under 1 MB as an embedded `resource`, anything else as a `resource_link` to the saved file. An unknown handle is `INVALID_PARAMS`.",
+      "description": "Paste text into the terminal, then press enter: bracketed when the program has turned bracketed paste on, unless `no_paste`; no enter with `no_enter`. While a person has an unsent line (typed through `terminal.input`), the send waits until they press enter or clear it (`ctrl+u`, `ctrl+c`), or `DRAFT_HELD` once `draft_wait` seconds (default 60, 0 off) pass after their last key, writing nothing. Sends go in one at a time, each whole. ACP: plain text goes to the bridge as one prompt, newlines and all (`no_enter` and `no_paste` do nothing); text starting with `RS` (`\\x1e`) must be whole frames, each `RS`, one JSON input and a newline, else `INVALID_PARAMS` and nothing is written. A person's unsent line holds it as above. A prompt makes the lane `working` as it is written, so a held one leaves the state as it was. ACP, `steer`: the message joins the running turn instead of starting one after it. When no turn is running, or none can take it, it is sent as a prompt, once. The call returns as the message is written; its `steer` event, with the `id` given here, says what became of it: `joined`, `new_turn` or `failed`. A failed message is not sent again by itself. The agent must have the capability `steer`, else `INVALID_PARAMS` and nothing is written. `attachments` (`upload` handles) go with the text: a PTY terminal gets each file's path after the text, space-separated; an ACP bridge sends each with the next prompt as a block the agent declared (`promptCapabilities`): an image or audio file up to 5 MB as an `image` or `audio` block, a UTF-8 text file under 1 MB as an embedded `resource`, anything else as a `resource_link` to the saved file. An unknown handle is `INVALID_PARAMS`.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -3606,6 +3781,25 @@
             "format": "uint64",
             "minimum": 0,
             "description": "`send`: seconds after a person's last key that their unsent line holds the send (default 60, 0 off)."
+          }
+        },
+        {
+          "name": "steer",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "`send`, ACP: the message joins the running turn, else it starts one; a `steer` event says which."
+          }
+        },
+        {
+          "name": "id",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`send` with `steer`: the caller's own name for this message, which its `steer` event carries."
           }
         },
         {
@@ -4001,6 +4195,25 @@
             "format": "uint64",
             "minimum": 0,
             "description": "`send`: seconds after a person's last key that their unsent line holds the send (default 60, 0 off)."
+          }
+        },
+        {
+          "name": "steer",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "`send`, ACP: the message joins the running turn, else it starts one; a `steer` event says which."
+          }
+        },
+        {
+          "name": "id",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`send` with `steer`: the caller's own name for this message, which its `steer` event carries."
           }
         },
         {
@@ -4972,6 +5185,15 @@
               }
             ],
             "description": "`remote`: how the answer comes back (`account.answer`)."
+          },
+          "file_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When the credentials file was last written before the login, in unix milliseconds, 0 without a file; none\nwithout `[credentials]`. For `account.status` once the login ended."
           }
         },
         "required": [
@@ -5078,6 +5300,26 @@
           "why"
         ],
         "description": "A terminal `account.use` leaves where it is."
+      },
+      "AnswerAction": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "accept",
+            "description": "Send the `content`."
+          },
+          {
+            "type": "string",
+            "const": "decline",
+            "description": "Refuse to answer; the agent goes on without."
+          },
+          {
+            "type": "string",
+            "const": "cancel",
+            "description": "Dismiss the form without a choice."
+          }
+        ],
+        "description": "What a person does with a [`Question`]."
       },
       "Policy": {
         "oneOf": [
@@ -5200,12 +5442,20 @@
             "description": "the agent program's own name; a record whose `agent` is another record's runs on that record's accounts",
             "default": ""
           },
+          "auth_errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "text in a line of a turn's or a session's error that says the login expired; not looked for in a reply, which may only quote it",
+            "default": []
+          },
           "auth_failures": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "text in a line that says the login expired",
+            "description": "text in a line that says the login expired, in a reply as well as in an error: only for an agent that reports the failure as its reply",
             "default": []
           },
           "balance": {
@@ -5260,6 +5510,17 @@
             "$ref": "#/components/schemas/Capabilities",
             "description": "what a session of the agent can do where its driver does not say: each flag of a session's `capabilities` in [the protocol](../protocol.md#events), `true` or `false`, a flag left out unknown; a stream session takes them as they are, an ACP session's handshake overrides each it states",
             "default": {}
+          },
+          "command_output": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommandOutput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "how the agent gives what a command printed: the `_meta` keys whose `data` is the next of the `pieces` or the `whole` so far, whether its `content` text is `fenced` as Markdown code, and the words of the `exit_line` it puts above a failed command's output itself. Without it, the output is the `content` text of the call's last update; see [A command's output](command-output.md)"
           },
           "config_dir_var": {
             "type": [
@@ -5400,6 +5661,18 @@
               "null"
             ],
             "description": "the variable that sets the model, where the adapter takes one",
+            "default": null
+          },
+          "model_used": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelUsed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "where the agent names the model that wrote a reply: the `update` kind (`sessionUpdate`) and the `path` of keys from its `_meta` down to the id, the `subagent` path only a subagent's update has, and the ids to `ignore`, which sign what the agent program writes itself. Without it, a session has no `model_used`; see [The model that answered](model-used.md)",
             "default": null
           },
           "models": {
@@ -5769,7 +6042,7 @@
               "boolean",
               "null"
             ],
-            "description": "A message sent during a turn joins the running turn."
+            "description": "`send`'s `steer`: a message sent during a turn joins the running turn (ACP `_meta.steering.supported`)."
           },
           "mode": {
             "type": [
@@ -5822,6 +6095,41 @@
           }
         },
         "description": "What a session's agent can do. Each flag is `true` or `false` where the ACP handshake, the session or the\nprovider record's `[capabilities]` states it, and absent where none does: absent is unknown, never `false`."
+      },
+      "CommandOutput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pieces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `_meta` keys of a tool call's update whose `data` is the next piece of the output.",
+            "default": []
+          },
+          "whole": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `_meta` keys whose `data` is the whole output so far.",
+            "default": []
+          },
+          "fenced": {
+            "type": "boolean",
+            "description": "Whether the `content` text is wrapped in a Markdown code fence.",
+            "default": false
+          },
+          "exit_line": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The words before the exit code on the line the agent itself puts above a failed command's output."
+          }
+        },
+        "description": "How an agent gives what a command printed, beyond ACP's own `content` text on the call's last update."
       },
       "CredentialsRecord": {
         "type": "object",
@@ -5943,6 +6251,42 @@
           }
         },
         "description": "The sign-in a persona's config folder shares from the owner's `default_folder`: paths under the config\nfolder, sign-in only, never settings, MCP config, connectors, instructions, skills or plugins."
+      },
+      "ModelUsed": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "update": {
+            "type": "string",
+            "description": "The `sessionUpdate` kind that carries the model.",
+            "default": ""
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The keys from that update's `_meta` down to the model's id.",
+            "default": []
+          },
+          "subagent": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The keys from that update's `_meta` down to a value only a subagent's update has, which then does not count.",
+            "default": []
+          },
+          "ignore": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids that are no model: they sign what the agent program writes itself, such as an error message.",
+            "default": []
+          }
+        },
+        "description": "Where an agent says which model wrote a reply."
       },
       "Price": {
         "type": "object",
@@ -7495,6 +7839,13 @@
             },
             "description": "The models `acp.model` switches to: id and name."
           },
+          "model_used": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The exact model id of the agent's latest reply, as the provider writes it; absent when not known, never the picked `model`."
+          },
           "mode": {
             "type": [
               "string",
@@ -7519,7 +7870,7 @@
               "string",
               "null"
             ],
-            "description": "The current effort: the agent's `thought_level` option, else `run`'s `effort`."
+            "description": "The current effort: what the agent's `thought_level` option reads once `run`'s `effort` is set in it, else `run`'s `effort`."
           },
           "effort_live": {
             "type": "boolean",
@@ -7539,6 +7890,17 @@
           "policy_live": {
             "type": "boolean",
             "description": "Whether `acp.set` changes the policy live (the ACP driver: the bridge answers), not by a restart."
+          },
+          "takes_questions": {
+            "type": "boolean",
+            "description": "Whether the lane lets its agent ask a person questions (`run`'s `questions`)."
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Question"
+            },
+            "description": "The forms that wait for `acp.answer`, oldest first."
           },
           "mcp_servers": {
             "type": "array",
@@ -7631,6 +7993,157 @@
           "id"
         ],
         "description": "An ACP terminal's agent session, as its bridge last reported it."
+      },
+      "Question": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id, unique among the lane's forms, which `acp.answer`'s `request` names."
+          },
+          "message": {
+            "type": "string",
+            "description": "What the agent asks."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The form's title."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The form's description."
+          },
+          "tool_call": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the tool call that asks."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuestionField"
+            },
+            "description": "The fields, in the agent's order."
+          }
+        },
+        "required": [
+          "id",
+          "message"
+        ],
+        "description": "A form an ACP agent put to a person (`elicitation/create`), which `acp.answer` answers."
+      },
+      "QuestionField": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id: its key in `acp.answer`'s `content`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`text`, `number`, `integer`, `boolean`, `choice` (one of `options`) or `choices` (a list of them); with\n`schema`, the agent's own word for a type shed does not know."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its label."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it asks for."
+          },
+          "required": {
+            "type": "boolean",
+            "description": "Whether an accepted answer must have it."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuestionOption"
+            },
+            "description": "The choices."
+          },
+          "default": {
+            "description": "The value to show first."
+          },
+          "min": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The least: a number's value, a text's characters or how many `choices`."
+          },
+          "max": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The most, counted as `min` is."
+          },
+          "pattern": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A text's pattern, which the agent checks, not shed."
+          },
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A text's format, e.g. `email`, `uri`, `date` or `date-time`, which the agent checks, not shed."
+          },
+          "meta": {
+            "description": "The agent's `_meta` for the field, unchanged."
+          },
+          "schema": {
+            "description": "Only for a type shed does not know: the field as the agent sent it. An answer's value goes on unchecked."
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "description": "One field of a [`Question`]."
+      },
+      "QuestionOption": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "What an answer sends for it."
+          },
+          "title": {
+            "type": "string",
+            "description": "Its label."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it means."
+          }
+        },
+        "required": [
+          "value",
+          "title"
+        ],
+        "description": "One choice of a [`QuestionField`]."
       },
       "AcpUsage": {
         "type": "object",
@@ -7725,7 +8238,7 @@
             "type": "integer",
             "format": "uint64",
             "minimum": 0,
-            "description": "A permission request or a usage limit holding the turn."
+            "description": "A permission request, a question or a usage limit holding the turn."
           },
           "output_rate": {
             "type": [
@@ -8585,6 +9098,48 @@
         ],
         "description": "A start phase of a [`EventKind::Phase`] event."
       },
+      "SteerOutcome": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "joined",
+            "description": "It joined the running turn."
+          },
+          {
+            "type": "string",
+            "const": "new_turn",
+            "description": "No turn could take it, so it started a turn of its own."
+          },
+          {
+            "type": "string",
+            "const": "failed",
+            "description": "It was not delivered, as far as shed knows, and shed does not send it again."
+          }
+        ],
+        "description": "What became of a message sent to join the running turn."
+      },
+      "ToolOutput": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The text, from a character's start."
+          },
+          "cut": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "The bytes shed left out before `text`; absent when it left out none."
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "description": "The end of what a command printed, at most 8 KiB of it, as its agent gives it: it may hold secrets and terminal\nescapes. The line ends after the last line are left out."
+      },
       "Event": {
         "type": "object",
         "properties": {
@@ -9047,6 +9602,50 @@
             "description": "ACP: the agent's plan, as it sent it."
           },
           {
+            "$ref": "#/components/schemas/Question",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "question"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the agent puts a form to a person; `acp.answer` answers it by its `id`. Only a lane that `run` started\nwith `questions` sends one. While it is open the lane is `blocked` with kind `question`, and the form is in\nthe session's `questions` too, so a client that connects late finds it there."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "question_closed"
+              },
+              "id": {
+                "type": "string",
+                "description": "The `question`'s id."
+              },
+              "outcome": {
+                "type": "string",
+                "description": "`accept`, `decline` or `cancel` as `acp.answer` said, or `withdrawn`: the turn, the agent or the lane ended\nfirst, or the agent took it back."
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "With `accept`: the ids of the fields that were answered, without their values."
+              }
+            },
+            "required": [
+              "event",
+              "id",
+              "outcome"
+            ],
+            "description": "ACP: a `question` is no longer open. The answer's values are in no event and no transcript."
+          },
+          {
             "$ref": "#/components/schemas/Usage",
             "type": "object",
             "properties": {
@@ -9095,7 +9694,44 @@
             "required": [
               "event"
             ],
-            "description": "ACP: the session is ready, or its model or slash commands changed.\n\nIts `capabilities` says what its agent can do, each flag `true` or `false` where something states it and\nabsent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (`sessionCapabilities.fork`); `close`: `rm` closes the session\nat the agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the\nrecord); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:\n`acp.model` switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash\ncommands once the agent sends them, else the record). A method refused for a missing capability names its\nflag."
+            "description": "ACP: the session is ready, or its model or slash commands changed.\n\nIts `capabilities` says what its agent can do, each flag `true` or `false` where something states it and\nabsent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (`sessionCapabilities.fork`); `close`: `rm` closes the session\nat the agent (`sessionCapabilities.close`); `steer`: a message `send` with `steer` joins the running turn\n(`_meta.steering.supported`, else the record); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:\n`acp.model` switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash\ncommands once the agent sends them, else the record). A method refused for a missing capability names its\nflag."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "steer"
+              },
+              "prompt": {
+                "type": "string",
+                "description": "The message."
+              },
+              "id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The `id` its `send` gave."
+              },
+              "outcome": {
+                "$ref": "#/components/schemas/SteerOutcome",
+                "description": "What became of it."
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "With `failed`: why."
+              }
+            },
+            "required": [
+              "event",
+              "prompt",
+              "outcome"
+            ],
+            "description": "ACP: what became of a message `send` with `steer`, one event for each.\n\n`joined`: the message is part of the running turn, which goes on, and no `turn` event follows. `new_turn`:\nno turn could take it, so shed sent it as a prompt, once, and its `turn` event follows. `failed`: `reason`\nsays why, and shed does not send it again."
           },
           {
             "type": "object",
@@ -9172,6 +9808,17 @@
                 ],
                 "format": "int32",
                 "description": "The command's exit code, on a command's (`execute`) `completed` or `failed` update."
+              },
+              "output": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ToolOutput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "What the command printed, on the same update, when the agent gives it. Only sent live: a transcript, so\n`read` and a resumed session's history, does not have it."
               }
             },
             "required": [
@@ -11040,6 +11687,50 @@
             "description": "ACP: the agent's plan, as it sent it."
           },
           {
+            "$ref": "#/components/schemas/Question",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "question"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "description": "ACP: the agent puts a form to a person; `acp.answer` answers it by its `id`. Only a lane that `run` started\nwith `questions` sends one. While it is open the lane is `blocked` with kind `question`, and the form is in\nthe session's `questions` too, so a client that connects late finds it there."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "question_closed"
+              },
+              "id": {
+                "type": "string",
+                "description": "The `question`'s id."
+              },
+              "outcome": {
+                "type": "string",
+                "description": "`accept`, `decline` or `cancel` as `acp.answer` said, or `withdrawn`: the turn, the agent or the lane ended\nfirst, or the agent took it back."
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "With `accept`: the ids of the fields that were answered, without their values."
+              }
+            },
+            "required": [
+              "event",
+              "id",
+              "outcome"
+            ],
+            "description": "ACP: a `question` is no longer open. The answer's values are in no event and no transcript."
+          },
+          {
             "$ref": "#/components/schemas/Usage",
             "type": "object",
             "properties": {
@@ -11088,7 +11779,44 @@
             "required": [
               "event"
             ],
-            "description": "ACP: the session is ready, or its model or slash commands changed.\n\nIts `capabilities` says what its agent can do, each flag `true` or `false` where something states it and\nabsent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (`sessionCapabilities.fork`); `close`: `rm` closes the session\nat the agent (`sessionCapabilities.close`); `steer`: a message sent mid-turn joins the running turn (the\nrecord); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:\n`acp.model` switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash\ncommands once the agent sends them, else the record). A method refused for a missing capability names its\nflag."
+            "description": "ACP: the session is ready, or its model or slash commands changed.\n\nIts `capabilities` says what its agent can do, each flag `true` or `false` where something states it and\nabsent where nothing does (unknown, never guessed `false`). An ACP session's flags come from its\n`initialize` answer and the session, over the provider record's `[capabilities]`; a stream session's come\nfrom the record alone. `images`, `audio` and `embedded_context`: a prompt takes that kind of block\n(`promptCapabilities`; else a file goes as a link); `resume`: `run`'s `resume` and a restart load the\nsession (`loadSession`); `fork`: the session can be forked (`sessionCapabilities.fork`); `close`: `rm` closes the session\nat the agent (`sessionCapabilities.close`); `steer`: a message `send` with `steer` joins the running turn\n(`_meta.steering.supported`, else the record); `mode`: the session has modes (`modes` in the `session/new` or `session/load` answer); `effort`:\n`acp.set` changes the effort (`true` with a `thought_level` option, else the record); `model`:\n`acp.model` switches the model (a `model` option); `compact`: `/compact` compacts the context (the slash\ncommands once the agent sends them, else the record). A method refused for a missing capability names its\nflag."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "steer"
+              },
+              "prompt": {
+                "type": "string",
+                "description": "The message."
+              },
+              "id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The `id` its `send` gave."
+              },
+              "outcome": {
+                "$ref": "#/components/schemas/SteerOutcome",
+                "description": "What became of it."
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "With `failed`: why."
+              }
+            },
+            "required": [
+              "event",
+              "prompt",
+              "outcome"
+            ],
+            "description": "ACP: what became of a message `send` with `steer`, one event for each.\n\n`joined`: the message is part of the running turn, which goes on, and no `turn` event follows. `new_turn`:\nno turn could take it, so shed sent it as a prompt, once, and its `turn` event follows. `failed`: `reason`\nsays why, and shed does not send it again."
           },
           {
             "type": "object",
@@ -11165,6 +11893,17 @@
                 ],
                 "format": "int32",
                 "description": "The command's exit code, on a command's (`execute`) `completed` or `failed` update."
+              },
+              "output": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ToolOutput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "What the command printed, on the same update, when the agent gives it. Only sent live: a transcript, so\n`read` and a resumed session's history, does not have it."
               }
             },
             "required": [

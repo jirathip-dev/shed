@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 
-use shed_proto::{ErrorCode, EventKind, RpcError, RunParams};
+use shed_proto::{ErrorCode, EventKind, RpcError, RunParams, SteerOutcome};
 
 use super::sessions;
 
@@ -74,6 +74,16 @@ fn collect(bytes: &[u8], clipped: bool) -> Option<String> {
         };
         match kind {
             EventKind::Turn { prompt: text, .. } => prompt = Some(text),
+            EventKind::Steer {
+                prompt: text,
+                outcome: SteerOutcome::Joined,
+                ..
+            } => {
+                if let Some(prompt) = &mut prompt {
+                    prompt.push_str("\n\n");
+                    prompt.push_str(&text);
+                }
+            }
             EventKind::Reply { text, stop_reason } => {
                 if let Some(user) = prompt.take()
                     && stop_reason == "end_turn"
@@ -127,6 +137,20 @@ mod tests {
         );
         assert!(collect(lines.replace("a9", &"ก".repeat(BUDGET)).as_bytes(), false).is_none());
         assert!(collect(b"bad record", false).is_none());
+    }
+
+    #[test]
+    fn a_message_that_joined_a_turn_is_part_of_its_prompt() {
+        let lines = [
+            r#"{"event":"turn","prompt":"fix it"}"#,
+            r#"{"event":"steer","prompt":"and test","outcome":"joined"}"#,
+            r#"{"event":"steer","prompt":"lost","outcome":"failed","reason":"busy"}"#,
+            r#"{"event":"reply","text":"done","stop_reason":"end_turn"}"#,
+        ];
+        let history = collect(lines.join("\n").as_bytes(), false).unwrap();
+        let history: serde_json::Value = serde_json::from_str(&history).unwrap();
+        let want = serde_json::json!([{"user": "fix it\n\nand test", "assistant": "done"}]);
+        assert_eq!(history, want);
     }
 
     #[test]

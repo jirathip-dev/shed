@@ -1,8 +1,10 @@
 mod fork;
+mod form;
 mod judge;
 mod limit;
 mod permission;
 mod picks;
+mod signed_out;
 mod usage;
 mod watchdog;
 
@@ -27,6 +29,7 @@ enum Step {
     Wait(u64),
     Update(Value),
     Ask(&'static str),
+    Send(Value),
     EndTurn(&'static str),
     Spawn(shed_core::runner::Input, Vec<String>),
     Kill,
@@ -80,6 +83,7 @@ async fn scripted(stdio: tokio::io::DuplexStream, mut steps: Vec<Step>, pid: i32
                         "method": "session/request_permission", "params": {"sessionId": "s",
                         "toolCall": {"toolCallId": "t", "title": title}, "options": [
                         {"optionId": "ok", "name": "Allow", "kind": "allow_once"}]}})),
+                Step::Send(message) => sent.push(message),
                 Step::EndTurn(text) => {
                     sent.push(update(json!({"sessionUpdate": "agent_message_chunk",
                             "content": {"type": "text", "text": text}})));
@@ -139,7 +143,10 @@ async fn reports(
     let (typed, mut inputs) = unbounded_channel();
     typed.send(Input::Prompt("go".to_owned())).unwrap();
     let started = shed_core::clock::tokio_now();
-    let mut launch = Launch::default();
+    let mut launch = Launch {
+        questions: true,
+        ..Launch::default()
+    };
     let lane = Box::pin(talk(write, read, err_ours, pid, &mut launch, async |acp| {
         let mut lane = Lane::new(out, Policy::Ask, rules, Duration::from_secs(5));
         lane.drive(acp, &mut inputs, Path::new("/"), Start::default())

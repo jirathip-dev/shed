@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::ErrorKind;
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
 
 use sha2::{Digest as _, Sha256};
 use shed_core::runner;
-use shed_proto::{CredentialsRecord, Drift, Provider, RpcError};
+use shed_proto::{Account, CredentialsRecord, Drift, ErrorCode, Provider, RpcError};
 
 use super::LIMIT;
 use crate::store::{Reading, Store};
@@ -26,15 +26,66 @@ pub(crate) fn service(record: &CredentialsRecord, folder: Option<&Path>) -> Stri
     format!("{}-{short}", record.service)
 }
 
+fn file(record: &CredentialsRecord, folder: Option<&Path>, home: &Path) -> PathBuf {
+    let dir = folder.map_or_else(|| home.join(&record.default_dir), Path::to_path_buf);
+    dir.join(&record.file)
+}
+
+/// When the account's credentials file was last written, in unix milliseconds, 0 without a file; none without a record.
+#[must_use]
+pub fn file_at(provider: &Provider, folder: Option<&Path>, home: &Path) -> Option<u64> {
+    let file = file(provider.credentials.as_ref()?, folder, home);
+    let written = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+    let since = written.and_then(|w| w.duration_since(UNIX_EPOCH).ok());
+    Some(since.map_or(0, |s| u64::try_from(s.as_millis()).unwrap_or(u64::MAX)))
+}
+
+/// Refuses an account whose login, begun when the file was from `before`, wrote the file and left another keychain item.
+pub fn landed(
+    provider: &Provider,
+    account: &Account,
+    home: &Path,
+    before: u64,
+) -> Result<(), RpcError> {
+    let folder = account.folder.as_deref();
+    let wrote = file_at(provider, folder, home).is_some_and(|t| t != before);
+    let Some(record) =
+        (provider.credentials.as_ref()).filter(|_| wrote && account.drift == Some(Drift::Drifted))
+    else {
+        return Ok(());
+    };
+    let why = format!(
+        "login wrote {} but the keychain item still differs: the keychain is not writable from shed serve's \
+         session; {}",
+        record.file,
+        fix(provider, record, folder)
+    );
+    Err(RpcError::new(ErrorCode::AccountSignedOut, why))
+}
+
+pub(crate) fn fix(
+    provider: &Provider,
+    record: &CredentialsRecord,
+    folder: Option<&Path>,
+) -> String {
+    let login = provider.login.as_deref().unwrap_or_default();
+    let set = match (&provider.config_dir_var, folder) {
+        (Some(var), Some(f)) => format!("{var}='{}' ", f.display()),
+        _ => String::new(),
+    };
+    format!(
+        "keychain and {} disagree: run {set}{login} in a Terminal on this Mac's desktop session",
+        record.file
+    )
+}
+
 pub(super) async fn compare(
     record: &CredentialsRecord,
     folder: Option<&Path>,
     home: &Path,
 ) -> Drift {
-    let dir = folder.map_or_else(|| home.join(&record.default_dir), Path::to_path_buf);
-    let Ok(file) =
-        std::fs::read(dir.join(&record.file)).map(|b| Sha256::digest(b.trim_ascii_end()))
-    else {
+    let file = file(record, folder, home);
+    let Ok(file) = std::fs::read(file).map(|b| Sha256::digest(b.trim_ascii_end())) else {
         return Drift::Clear;
     };
     let service = service(record, folder);

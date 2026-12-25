@@ -44,6 +44,7 @@ pub(crate) fn named() -> Value {
     to_value(AccountName {
         provider: "claude".into(),
         name: "work".into(),
+        file_at: None,
         machine: None,
     })
     .unwrap()

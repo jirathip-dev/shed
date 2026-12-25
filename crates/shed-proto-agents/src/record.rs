@@ -127,6 +127,81 @@ pub struct Quota {
     pub output: String,
 }
 
+/// Where an agent says which model wrote a reply.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelUsed {
+    /// The `sessionUpdate` kind that carries the model.
+    pub update: String,
+    /// The keys from that update's `_meta` down to the model's id.
+    pub path: Vec<String>,
+    /// The keys from that update's `_meta` down to a value only a subagent's update has, which then does not count.
+    pub subagent: Vec<String>,
+    /// Ids that are no model: they sign what the agent program writes itself, such as an error message.
+    pub ignore: Vec<String>,
+}
+
+impl ModelUsed {
+    /// The model `update`, a `session/update`'s, says wrote the agent's reply, or `None` when it says none.
+    #[must_use]
+    pub fn read<'v>(&self, update: &'v Value) -> Option<&'v str> {
+        let kind = update.get("sessionUpdate").and_then(Value::as_str);
+        let meta = update.get("_meta").filter(|_| kind == Some(&self.update))?;
+        let at = |path: &[String]| {
+            let (first, rest) = path.split_first()?;
+            rest.iter().try_fold(meta.get(first)?, |v, k| v.get(k))
+        };
+        if at(&self.subagent).is_some_and(|v| !v.is_null()) {
+            return None;
+        }
+        at(&self.path)?.as_str()
+    }
+
+    /// Whether `id` names a model, not the agent program itself.
+    #[must_use]
+    pub fn is_model(&self, id: &str) -> bool {
+        !id.is_empty() && !self.ignore.iter().any(|i| i == id)
+    }
+}
+
+/// How an agent gives what a command printed, beyond ACP's own `content` text on the call's last update.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct CommandOutput {
+    /// The `_meta` keys of a tool call's update whose `data` is the next piece of the output.
+    pub pieces: Vec<String>,
+    /// The `_meta` keys whose `data` is the whole output so far.
+    pub whole: Vec<String>,
+    /// Whether the `content` text is wrapped in a Markdown code fence.
+    pub fenced: bool,
+    /// The words before the exit code on the line the agent itself puts above a failed command's output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_line: Option<String>,
+}
+
+impl CommandOutput {
+    /// `text` without the code fence the agent wraps it in.
+    #[must_use]
+    pub fn unfenced<'t>(&self, text: &'t str) -> &'t str {
+        let inner = || {
+            let (open, rest) = text.split_once('\n')?;
+            let fence = open.get(..open.len() - open.trim_start_matches('`').len())?;
+            rest.strip_suffix(fence).filter(|_| fence.len() >= 3)
+        };
+        inner().filter(|_| self.fenced).unwrap_or(text)
+    }
+
+    /// The exit code on the agent's own first line of a failed command's `text`, and what the command printed.
+    #[must_use]
+    pub fn exit<'t>(&self, text: &'t str) -> Option<(i32, &'t str)> {
+        let (line, printed) = text.split_once('\n').unwrap_or((text, ""));
+        let code = line.strip_prefix(self.exit_line.as_deref()?)?;
+        Some((code.trim_end().parse().ok()?, printed))
+    }
+}
+
 /// What one start adds for a model and an effort: variables for the program and words after its command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Picked {
@@ -136,7 +211,7 @@ pub struct Picked {
     pub args: Vec<String>,
     /// ACP: the model the session sets, for an agent with no words or variable for it.
     pub session_model: Option<String>,
-    /// ACP: the effort the session sets, for an agent with no words for it.
+    /// ACP: the effort the session sets, also when `args` carry it: an adapter may not read its arguments.
     pub session_effort: Option<String>,
 }
 
@@ -184,9 +259,7 @@ impl Provider {
             let listed = self.efforts.iter().any(|e| e == effort);
             match (listed, effort_args.is_empty()) {
                 (true, false) => picked.args.extend(with(effort_args, "{effort}", effort)),
-                (_, true) if acp && (listed || self.efforts.is_empty()) => {
-                    picked.session_effort = Some(effort.to_owned());
-                }
+                (_, true) if acp && (listed || self.efforts.is_empty()) => {}
                 _ => {
                     return Err(format!(
                         "{} takes no effort {effort} on this driver",
@@ -194,6 +267,7 @@ impl Provider {
                     ));
                 }
             }
+            picked.session_effort = acp.then(|| effort.to_owned());
         }
         Ok(picked)
     }
@@ -234,7 +308,14 @@ impl Provider {
         Some(if api { cache.api } else { cache.plan })
     }
 
-    /// The first line of `text` that says the login expired.
+    /// The first line of an error's `text` that says the login expired, by `auth_errors` or `auth_failures`.
+    #[must_use]
+    pub fn auth_error<'t>(&self, text: &'t str) -> Option<&'t str> {
+        let known = self.auth_errors.iter().chain(&self.auth_failures);
+        text.lines().find(|l| known.clone().any(|s| l.contains(s)))
+    }
+
+    /// The first line of `text`, a reply or a screen, that says the login expired, by `auth_failures` alone.
     #[must_use]
     pub fn auth_failure<'t>(&self, text: &'t str) -> Option<&'t str> {
         text.lines()

@@ -557,12 +557,8 @@ fn cloud_git_multi_turn_lifecycle_sync_and_delete_on_close() {
     git_in(&vm_repo, &["commit", "-q", "-m", "from cloud"]);
     turn(&dir, "cg", "turn two");
     eventually("git sync back on turn end", || {
-        repo.join("vm_out.txt").is_file()
+        fs::read_to_string(repo.join("vm_out.txt")).is_ok_and(|text| text == "synced\n")
     });
-    assert_eq!(
-        fs::read_to_string(repo.join("vm_out.txt")).expect("read"),
-        "synced\n"
-    );
 
     run_cli(&dir, &["kill", "cg"], true);
     run_cli(&dir, &["rm", "cg"], true);
@@ -832,6 +828,47 @@ fn a_refused_run_starts_no_vm_and_an_unnamed_lane_s_key_has_its_name() {
     assert_eq!(live_keys(&dir).len(), 1);
     turn(&dir, taken, "hello");
     run_cli(&dir, &["kill", taken], true);
+}
+
+#[test]
+fn a_run_that_needs_an_unlisted_repo_is_refused_though_it_may_fall_back() {
+    let (dir, root, _server) = setup_cloud_lab("cloud-shared", true, false);
+    let engine = dir.join("engine.git");
+    fs::rename(repo(&dir), &engine).expect("moved");
+    let engine = fs::canonicalize(engine).expect("a real path");
+    let sha = git_in(&engine, &["rev-parse", "HEAD"]);
+    let app = repo(&dir);
+    let lock = format!(
+        "[[package]]\nname = \"engine\"\nsource = \"git+ssh://my-host{}#{sha}\"\n",
+        engine.display()
+    );
+    fs::write(app.join("Cargo.lock"), lock).expect("write");
+    git_in(&app, &["add", "Cargo.lock"]);
+    git_in(&app, &["commit", "-q", "-m", "lock"]);
+    let app = app.to_str().expect("utf8");
+    let mut run = vec!["run", "--json", "--cwd", app, "--acp", "cloudtest"];
+    run.extend(["--cloud", "--fallback-local", "--account", "work"]);
+    let (refused, _) = run_cli(&dir, &run, false);
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && said.contains(engine.to_str().expect("utf8")),
+        "{said}"
+    );
+    assert!(said.contains("[cloud] shared_repos"), "{said}");
+    assert_eq!(cloud_vm_count(&root), 0);
+    let config = Paths::in_dir(&dir).config;
+    let was = fs::read_to_string(&config).expect("config");
+    let listed = format!("{was}shared_repos = [\"{}\"]\n", engine.display());
+    fs::write(&config, listed).expect("write config");
+    let (_, info) = run_cli(&dir, &run, true);
+    let info: Value = serde_json::from_str(&info).expect("json");
+    assert_eq!(info["cloud"]["place"], "cloud");
+    assert!(root.join("fake-vm-1/.shed-repos/0.git").is_dir());
+    run_cli(
+        &dir,
+        &["kill", info["name"].as_str().expect("a name")],
+        true,
+    );
 }
 
 #[test]

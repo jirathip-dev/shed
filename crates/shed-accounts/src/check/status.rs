@@ -5,14 +5,23 @@ use shed_core::{clock, redact};
 use shed_proto::flow::account::State;
 use shed_proto::{Account, Provider, RpcError};
 
-use super::balance::{balance, fell};
+use super::balance::{Asked, balance, fell};
 use super::drift::compare;
 use super::usage::{merge_usage, usage, with_why};
 use super::{command, month, run};
 use crate::choice::fullest;
-use crate::store::{Reading, Store, Unanswered};
+use crate::store::{Check, Reading, SLOWEST, Store, Unanswered};
 
 const LINE: usize = 80;
+
+fn probed(provider: &Provider, reading: &mut Reading, now: u64, tried: Unanswered, done: bool) {
+    if done {
+        reading.checked_at = Some(now);
+    }
+    if provider.status.is_none() && !done {
+        reading.unanswered = Some(tried);
+    }
+}
 
 pub async fn status(
     store: &Store,
@@ -21,12 +30,29 @@ pub async fn status(
     home: &Path,
 ) -> Result<Account, RpcError> {
     let (folder, now) = (store.folder(provider, name)?, clock::unix_now());
-    let read = balance(store, provider, name, now).await;
+    let asked = balance(store, provider, name, now).await;
     let mut reading = store.reading(provider, name);
-    let drop = fell(reading.balance.as_ref(), read.as_ref());
-    if provider.balance.is_some() {
-        (reading.balance, reading.checked_at) = (read.or(reading.balance), Some(now));
+    let check = Check {
+        began: now,
+        last: reading.checked_at,
+    };
+    let tried = Unanswered {
+        at: now,
+        tries: (reading.unanswered).map_or(1, |u| u.tries.saturating_add(1)),
+    };
+    if provider.status.is_none() {
+        reading.unanswered = None;
     }
+    if let Some(asked) = &asked {
+        let done = !matches!(asked, Asked::Failed);
+        probed(provider, &mut reading, now, tried, done);
+    }
+    let read = match asked {
+        Some(Asked::Read(balance)) => Some(balance),
+        _ => None,
+    };
+    let drop = fell(reading.balance.as_ref(), read.as_ref());
+    reading.balance = read.or(reading.balance);
     if let Some(record) = &provider.credentials {
         reading.drift = Some(compare(record, folder.as_deref(), home).await);
     }
@@ -46,10 +72,7 @@ pub async fn status(
             }
             Err(why) => Reading {
                 line: format!("status not read: {why}"),
-                unanswered: Some(Unanswered {
-                    at: now,
-                    tries: reading.unanswered.map_or(1, |u| u.tries.saturating_add(1)),
-                }),
+                unanswered: Some(tried),
                 ..reading
             },
         };
@@ -66,10 +89,10 @@ pub async fn status(
             reading.limited_until = None;
             reading.limit_note = None;
         }
-        let read = read.map(|u| merge_usage(reading.usage.clone(), u));
-        (reading.usage, reading.checked_at) = (read, Some(now));
+        probed(provider, &mut reading, now, tried, read.is_some());
+        reading.usage = read.map(|u| merge_usage(reading.usage.clone(), u));
     }
-    store.keep(provider, name, reading)?;
+    store.checked(provider, name, reading, check)?;
     if let Some(drop) = drop {
         store.fell(provider, name, &month(), drop)?;
     }
@@ -78,20 +101,23 @@ pub async fn status(
 
 #[must_use]
 pub fn stale(provider: &Provider, account: &Account, now: u64) -> bool {
-    let at = (account.checked_at).max(account.usage.as_ref().map(|u| u.read_at));
-    let read = |fresh| at.is_none_or(|t| t + fresh <= now);
-    let signed_in = account
-        .flow
-        .as_ref()
-        .is_some_and(|f| f.state != State::SignedOut);
     if let Some(retry_at) = account.retry_at {
         return retry_at <= now;
     }
+    let due = |at: Option<u64>, wait| at.is_none_or(|t| t.saturating_add(wait) <= now);
+    let state = account.flow.as_ref().map(|f| f.state);
+    let probes = account.drifted() || state.is_some_and(|s| s != State::SignedOut);
     let usage = provider.usage.as_ref().map(|u| u.fresh);
     let fresh = usage
         .into_iter()
         .chain(provider.balance.as_ref().map(|b| b.fresh));
-    signed_in && fresh.min().is_some_and(read)
+    match fresh.min().filter(|_| probes) {
+        Some(fresh) => {
+            let read_at = account.usage.as_ref().map(|u| u.read_at);
+            due(account.checked_at.max(read_at), fresh)
+        }
+        None => provider.status.is_some() && due(account.checked_at, SLOWEST),
+    }
 }
 
 #[cfg(test)]
@@ -106,8 +132,8 @@ mod tests {
 
     use super::{stale, status};
     use crate::check::logout;
-    use crate::store::Store;
     use crate::store::tests::{provider, temp};
+    use crate::store::{SLOWEST, Store};
 
     #[tokio::test]
     async fn status_runs_in_the_folder_and_keeps_the_redacted_line() {
@@ -181,7 +207,9 @@ mod tests {
         for line in ["echo in", "exit 1"] {
             p.status = Some(line.into());
             let before = checked(&p, &store).await;
-            assert!(!stale(&p, &before, clock::unix_now() + 3600));
+            let at = before.checked_at.expect("checked");
+            assert!(!stale(&p, &before, at + SLOWEST - 1));
+            assert!(stale(&p, &before, at + SLOWEST));
             p.status = Some("sleep 600".into());
             tokio::time::pause();
             let out = checked(&p, &store).await;
@@ -206,7 +234,9 @@ mod tests {
         p.status = Some("echo not signed in; exit 1".into());
         let out = checked(&p, &store).await;
         assert_eq!(out.flow.as_ref().map(|f| f.state), Some(State::SignedOut));
-        assert!(!stale(&p, &out, clock::unix_now() + 3600));
+        let at = out.checked_at.expect("checked");
+        assert!(!stale(&p, &out, at + SLOWEST - 1));
+        assert!(stale(&p, &out, at + SLOWEST));
     }
 
     #[tokio::test]

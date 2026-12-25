@@ -70,7 +70,8 @@ impl Server {
     pub fn of(exe: &Path, dir: &Path, secs: &str, env: &[(&str, &str)], lab: Option<&Lab>) -> Self {
         let mut vars = vars();
         vars.remove(OsStr::new("ENV"));
-        let set = [("SHELL", "/bin/sh"), ("PS1", "$ ")];
+        let home = dir.to_str().expect("utf-8");
+        let set = [("HOME", home), ("SHELL", "/bin/sh"), ("PS1", "$ ")];
         vars.extend(set.iter().chain(env).map(|(k, v)| (k.into(), v.into())));
         let own = Lab::default();
         let lab = lab.unwrap_or(&own);
@@ -219,4 +220,14 @@ pub fn ok(dir: &Path, args: &[&str]) -> String {
     let out = shed(dir, args);
     assert!(out.status.success(), "shed {args:?} failed: {out:?}");
     String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+pub(crate) fn start_and_two_turns(phases: &[serde_json::Value]) {
+    let names: Vec<&str> = phases.iter().filter_map(|e| e["phase"].as_str()).collect();
+    let turn = ["prompted", "first_token"];
+    let want = [&["spawned", "ready"][..], &turn, &turn].concat();
+    assert_eq!(names, want, "{phases:?}");
+    let at: Vec<u64> = phases.iter().filter_map(|e| e["at_ms"].as_u64()).collect();
+    assert_eq!(at.len(), phases.len());
+    assert!(at.is_sorted(), "{at:?}");
 }

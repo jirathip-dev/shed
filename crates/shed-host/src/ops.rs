@@ -129,6 +129,7 @@ fn fatal_fingerprint(err: &Error) -> String {
         Error::AlreadyRunning(_) => "fatal:already_running".to_owned(),
         Error::Client(_) => "fatal:client".to_owned(),
         Error::Acp(_) => "fatal:acp".to_owned(),
+        Error::Auth(_) => "fatal:auth".to_owned(),
         Error::Agents(_) => "fatal:agents".to_owned(),
         Error::Json(_) => "fatal:json".to_owned(),
         Error::Io(e) => format!("fatal:io:{:?}", e.kind()),

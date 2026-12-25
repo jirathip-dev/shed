@@ -37,7 +37,7 @@ pub fn temp_dir(name: &str) -> PathBuf {
     dir.canonicalize().expect("canonical temp dir")
 }
 
-/// `PATH` with `dirs` first, then one whose `launchctl` and `systemctl` refuse: no test may reach this host's jobs.
+/// `PATH` with `dirs` first, then one whose `launchctl`, `systemctl` and agents refuse: no test may reach this host's.
 pub fn path_from(dirs: &[&Path]) -> OsString {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let refusing = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/no-ctl");
@@ -73,6 +73,7 @@ impl Server {
             .args(["serve", "--sample", secs, "--dir"])
             .arg(dir)
             .env("PATH", path_from(&[]))
+            .env("HOME", dir)
             .env("SHELL", "/bin/sh")
             .env("PS1", "$ ")
             .env_remove("ENV")

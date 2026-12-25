@@ -40,12 +40,12 @@ pub fn locate(at: &Path) -> Result<(PathBuf, String), CloudError> {
 pub struct Tree<'a>(pub &'a Path);
 
 impl Tree<'_> {
-    fn git(&self, args: &[&str]) -> Result<String, CloudError> {
+    pub(crate) fn git(&self, args: &[&str]) -> Result<String, CloudError> {
         let said = self.raw(args)?;
         Ok(String::from_utf8_lossy(&said).trim().to_owned())
     }
 
-    fn paths(&self, args: &[&str]) -> Result<BTreeSet<PathBuf>, CloudError> {
+    pub(crate) fn paths(&self, args: &[&str]) -> Result<BTreeSet<PathBuf>, CloudError> {
         let said = self.raw(args)?;
         let names = said.split(|b| *b == 0).filter(|name| !name.is_empty());
         Ok(names
@@ -53,7 +53,7 @@ impl Tree<'_> {
             .collect())
     }
 
-    fn raw(&self, args: &[&str]) -> Result<Vec<u8>, CloudError> {
+    pub(crate) fn raw(&self, args: &[&str]) -> Result<Vec<u8>, CloudError> {
         let what = format!("git {}", args.first().copied().unwrap_or_default());
         let mut full = vec![
             "-c",
@@ -209,7 +209,7 @@ impl Tree<'_> {
         Ok(())
     }
 
-    fn follows(&self, base: &str, head: &str) -> bool {
+    pub(crate) fn follows(&self, base: &str, head: &str) -> bool {
         self.git(&["merge-base", "--is-ancestor", base, head])
             .is_ok()
     }

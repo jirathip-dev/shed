@@ -2,6 +2,10 @@ use serde::{Deserialize, Serialize};
 use shed_proto::{EndPhase, Provider, RpcError, TokenInfo, day_start};
 
 use super::{Reading, Store};
+use crate::token;
+
+/// The longest wait between two checks of an account, in seconds.
+pub const SLOWEST: u64 = 1800;
 
 /// A live session on the account said its login is gone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,6 +14,12 @@ pub struct Unauthed {
     pub session: String,
     /// When, in unix seconds.
     pub at: u64,
+    /// Checks since that did not show the login works.
+    #[serde(default)]
+    pub tries: u32,
+    /// When the last of them began, in unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tried_at: Option<u64>,
 }
 
 /// Status checks in a row that did not complete: timed out or did not start.
@@ -26,19 +36,51 @@ impl Unanswered {
     #[must_use]
     pub fn retry_at(self) -> u64 {
         let wait = 60_u64 << self.tries.saturating_sub(1).min(5);
-        self.at.saturating_add(wait.min(1800))
+        self.at.saturating_add(wait.min(SLOWEST))
     }
 }
 
 impl Unauthed {
-    pub(super) fn cleared(&self, reading: &Reading, token: Option<&TokenInfo>) -> bool {
-        let signed_in = reading.signed_in && reading.checked_at.is_some_and(|t| t > self.at);
-        signed_in || token.is_some_and(|t| t.saved_at > self.at)
+    pub(super) fn cleared(
+        &self,
+        provider: &Provider,
+        reading: &Reading,
+        token: Option<&TokenInfo>,
+    ) -> bool {
+        let worked = match provider.usage {
+            Some(_) => reading.usage.as_ref().map(|u| u.read_at),
+            None => reading.checked_at.filter(|_| reading.signed_in),
+        };
+        let paid = reading.balance.as_ref().filter(|_| !reading.signed_in);
+        let key = paid.map(|b| b.read_at).max(token.map(|t| t.saved_at));
+        worked.max(key).is_some_and(|t| t > self.at)
+    }
+
+    pub(super) fn retry_at(&self, provider: &Provider, reading: &Reading) -> Option<u64> {
+        let said_out = provider.status.is_some()
+            && !reading.signed_in
+            && reading.checked_at.is_some_and(|t| t > self.at);
+        let last = Unanswered {
+            at: self.tried_at.unwrap_or(self.at),
+            tries: self.tries.saturating_add(1),
+        };
+        (!said_out).then(|| last.retry_at())
+    }
+
+    pub(super) fn tried(self, began: u64) -> Self {
+        if began < self.at {
+            return self;
+        }
+        Self {
+            tries: self.tries.saturating_add(1),
+            tried_at: Some(began),
+            ..self
+        }
     }
 }
 
 impl Store {
-    /// Marks the account signed out: `session` said its login is gone at `at`.
+    /// Marks the account signed out: `session` said its login is gone at `at`; a mark that still holds keeps its back-off.
     pub fn unauthed(
         &self,
         provider: &Provider,
@@ -49,7 +91,18 @@ impl Store {
         self.folder(provider, name)?;
         let key = format!("{}/{name}", provider.agent);
         let session = session.to_owned();
-        self.update(|all| all.entry(key).or_default().unauthed = Some(Unauthed { session, at }))
+        let token = token::info(&self.token_file(provider, name), None);
+        self.update(|all| {
+            let reading = all.entry(key).or_default();
+            let was = reading.unauthed.take();
+            let held = was.filter(|u| !u.cleared(provider, reading, token.as_ref()));
+            reading.unauthed = Some(Unauthed {
+                session,
+                at,
+                tries: held.as_ref().map_or(0, |u| u.tries),
+                tried_at: held.map(|u| u.tried_at.unwrap_or(u.at)),
+            });
+        })
     }
 
     /// A sign-in at `at`: it clears an end date whose last day has begun.
@@ -157,6 +210,8 @@ mod tests {
         let mark = super::Unauthed {
             session: "s".into(),
             at: 200,
+            tries: 0,
+            tried_at: None,
         };
         let at_same = Reading {
             signed_in: true,
@@ -178,10 +233,11 @@ mod tests {
             expires_at: None,
             rejected: false,
         };
-        assert!(!mark.cleared(&at_same, None));
-        assert!(mark.cleared(&at_after, None));
-        assert!(!mark.cleared(&Reading::default(), Some(&tok_same)));
-        assert!(mark.cleared(&Reading::default(), Some(&tok_after)));
+        let p = provider();
+        assert!(!mark.cleared(&p, &at_same, None));
+        assert!(mark.cleared(&p, &at_after, None));
+        assert!(!mark.cleared(&p, &Reading::default(), Some(&tok_same)));
+        assert!(mark.cleared(&p, &Reading::default(), Some(&tok_after)));
     }
 
     #[test]

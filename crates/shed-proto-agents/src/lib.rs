@@ -13,7 +13,8 @@ mod session;
 pub use calls::{Action, Call, Calls, Class, McpTitle};
 pub use list::*;
 pub use record::{
-    Cache, DriverKind, ExecuteKeys, LoginShare, Picked, Provider, Quota, StaleLock, Stream,
+    Cache, CommandOutput, DriverKind, ExecuteKeys, LoginShare, ModelUsed, Picked, Provider, Quota,
+    StaleLock, Stream,
 };
 pub use session::{
     Addr, Ask, AskList, Brief, Builtin, Channel, Gap, Hide, Listed, Session, Setup, Switch,

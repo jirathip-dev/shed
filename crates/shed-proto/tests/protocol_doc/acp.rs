@@ -1,12 +1,44 @@
 use serde_json::{Value, json, to_value};
 use shed_proto::flow::Life;
 use shed_proto::{
-    AcpSession, AcpStats, AcpUsage, ApprovalOption, EmitParams, Event, EventKind, SessionRecord,
-    Tokens, TurnTime,
+    AcpSession, AcpStats, AcpUsage, ApprovalOption, EmitParams, Event, EventKind, Question,
+    QuestionField, QuestionOption, SessionRecord, Tokens, ToolOutput, TurnTime,
 };
 
 use crate::events::terminal_events;
 use crate::terminal::info;
+
+fn question() -> Question {
+    let option = |value: &str| QuestionOption {
+        value: value.into(),
+        title: value.into(),
+        description: None,
+    };
+    Question {
+        id: "q1".into(),
+        message: "Which color should the button be?".into(),
+        title: None,
+        description: None,
+        tool_call: Some("call_2".into()),
+        fields: vec![
+            QuestionField {
+                id: "color".into(),
+                kind: "choice".into(),
+                title: Some("Color".into()),
+                required: true,
+                options: vec![option("blue"), option("green")],
+                ..QuestionField::default()
+            },
+            QuestionField {
+                id: "color_note".into(),
+                kind: "text".into(),
+                title: Some("Other".into()),
+                max: Some(200.into()),
+                ..QuestionField::default()
+            },
+        ],
+    }
+}
 
 fn session() -> AcpSession {
     AcpSession {
@@ -17,6 +49,7 @@ fn session() -> AcpSession {
             ["opus".into(), "Opus".into()],
             ["haiku".into(), "Haiku".into()],
         ],
+        model_used: Some("claude-opus-5-6".into()),
         mode: Some("default".into()),
         modes: vec![
             [
@@ -30,6 +63,8 @@ fn session() -> AcpSession {
         effort_live: false,
         policy: Some(shed_proto::Policy::Ask),
         policy_live: true,
+        takes_questions: true,
+        questions: vec![question()],
         mcp_servers: vec![
             serde_json::json!({"headers": [{"name": "Authorization", "value": "***"}],
             "name": "web", "type": "http", "url": "https://mcp.example/"}),
@@ -122,6 +157,21 @@ pub(crate) fn events() -> Vec<Event> {
                 raw_input: Some(json!({"file_path": "/work/src/lib.rs"})),
                 parent_call: None,
                 exit_code: None,
+                output: None,
+            },
+            EventKind::ToolCall {
+                id: "call_2".into(),
+                title: "cargo test".into(),
+                status: "failed".into(),
+                kind: Some("execute".into()),
+                locations: Vec::new(),
+                raw_input: None,
+                parent_call: None,
+                exit_code: Some(101),
+                output: Some(ToolOutput {
+                    text: "test result: FAILED. 11 passed; 1 failed".into(),
+                    cut: Some(20_480),
+                }),
             },
             EventKind::Plan {
                 entries: vec![
@@ -156,6 +206,18 @@ pub(crate) fn events() -> Vec<Event> {
                 by: Some("judge".into()),
                 decision: Some("allow".into()),
                 reason: Some("an edit inside the worktree".into()),
+            },
+            EventKind::Question(Box::new(question())),
+            EventKind::QuestionClosed {
+                id: "q1".into(),
+                outcome: "accept".into(),
+                fields: vec!["color".into()],
+            },
+            EventKind::Steer {
+                prompt: "Keep the old name".into(),
+                id: Some("m-7".into()),
+                outcome: shed_proto::SteerOutcome::Joined,
+                reason: None,
             },
             EventKind::Reply {
                 text: "Fixed; all 12 tests pass.".into(),

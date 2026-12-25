@@ -101,8 +101,8 @@ another machine sign in without holding a token?
    another machine it points the run's key at the new account's token. Then it sends one fixed prompt to go
    on. With no candidate left the lane is `rate-limited`, as today, with the first reset in its note.
 5. **shed reads usage.** It runs the record's usage command per account and reads the windows by the record's
-   markers. A reading stands for `usage.fresh` seconds; accounts with a run are read on that beat, others when
-   asked. Apps only call `account.ls`.
+   markers. A reading stands for `usage.fresh` seconds; every account is read again on that beat, with or without
+   a run (#929). Apps only call `account.ls`.
 6. **The proxy is shed's, with a key per run.** `run` on a machine with an account mints a key, sends the far
    shed the relay's URL and the key as the run's environment, and ends the key when the terminal exits. The
    proxy checks the key's sha256, the request path against the record's `proxy.paths`, and signs the call with

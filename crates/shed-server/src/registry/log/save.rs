@@ -46,6 +46,8 @@ pub(in crate::registry) struct Held {
     pub(in crate::registry) tools: Option<shed_proto::Tools>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::registry) unstamped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::registry) file_at: Option<u64>,
 }
 
 #[derive(Default)]

@@ -1,6 +1,7 @@
 # Gemini CLI, which speaks ACP itself (`gemini --acp`). A file <config>/providers/<this folder>.toml overrides keys of this record.
 id = "gemini"
 agent = "gemini"
+auth_errors = ["Gemini API key is missing or not configured.", '\"reason\": \"API_KEY_INVALID\"']
 login = "gemini"
 status = "sh -c 'test -s \"${GEMINI_CLI_HOME:-$HOME}/.gemini/oauth_creds.json\" && echo signed in with Google'"
 config_dir_var = "GEMINI_CLI_HOME"

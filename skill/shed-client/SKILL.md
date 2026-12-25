@@ -38,7 +38,8 @@ your own.
   `rm`, `close` (kill then rm; already gone is fine), `wait`, `wait_state(name, &[states], secs)`,
   `wait_output(name, pattern, secs)`. A `wait`'s deadline is its own timeout plus the call timeout.
 - ACP: `ready(name, secs)` (the session, once the bridge says so), `prompt`, `approve(name, option,
-  request)`, `cancel`, `model`. `run` takes `acp`, `model`, `effort` and `env`: shed turns the model and
+  request)`, `answer(&AnswerParams)` (a form of a lane run with `questions`, from `session.questions`),
+  `cancel`, `model`. `run` takes `acp`, `model`, `effort` and `env`: shed turns the model and
   effort into the agent record's words and keeps `env`'s values in memory only.
 - Agents: `agents()`, `matched(id, text)` (an agent's limit and sign-in rules on a text).
 - Machines: `machines()`, `exec`, `stats`; files: `file_read`, `file_write`; `emit`, `handover_check`,

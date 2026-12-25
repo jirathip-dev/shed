@@ -1,11 +1,11 @@
-use shed_proto::{EventKind, Logged};
+use shed_proto::{EventKind, Logged, SteerOutcome};
 
 /// A search whose query has no visible text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("search query is blank")]
 pub struct BlankQuery;
 
-/// Up to `limit` prompt and top-level reply sequence numbers matching `query`, newest first.
+/// Up to `limit` prompt, steered message and top-level reply sequence numbers matching `query`, newest first.
 pub fn search(events: &[Logged], query: &str, limit: usize) -> Result<Vec<u64>, BlankQuery> {
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
@@ -20,20 +20,27 @@ pub fn search(events: &[Logged], query: &str, limit: usize) -> Result<Vec<u64>, 
             .unwrap_or(0);
         let (earlier, turn) = remaining.split_at(start);
         remaining = earlier;
-        if let Some(seq) = reply_match(turn, &needle) {
-            hits.push(seq);
-        }
-        if hits.len() < limit
-            && let Some(Logged {
-                seq,
-                kind: EventKind::Turn { prompt, .. },
-            }) = turn.first()
+        let joined = turn.iter().filter(|e| steer_match(e, &needle));
+        let joined = joined.map(|e| e.seq);
+        let mut found: Vec<u64> = joined.chain(reply_match(turn, &needle)).collect();
+        if let Some(Logged {
+            seq,
+            kind: EventKind::Turn { prompt, .. },
+        }) = turn.first()
             && prompt.to_lowercase().contains(&needle)
         {
-            hits.push(*seq);
+            found.push(*seq);
         }
+        found.sort_unstable_by(|a, b| b.cmp(a));
+        hits.extend(found);
     }
+    hits.truncate(limit);
     Ok(hits)
+}
+
+fn steer_match(event: &Logged, needle: &str) -> bool {
+    matches!(&event.kind, EventKind::Steer { prompt, outcome: SteerOutcome::Joined, .. }
+        if prompt.to_lowercase().contains(needle))
 }
 
 fn reply_match(turn: &[Logged], needle: &str) -> Option<u64> {

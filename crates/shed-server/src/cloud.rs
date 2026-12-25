@@ -162,6 +162,7 @@ fn open_from_config(
         cfg.limits(),
         clock::unix_now,
     )
+    .map(|cloud| cloud.sharing(cfg.shared_repos.clone()))
     .map_err(|e| RpcError::new(ErrorCode::Internal, format!("cloud ledger: {e}")))
 }
 
@@ -317,6 +318,9 @@ pub(crate) async fn prepare_run(
             ErrorCode::Internal,
             format!("run {run_id} still has a cloud VM; try again once it is deleted"),
         )),
+        Start::Fallback(err @ CloudError::Shared(_)) => {
+            Err(RpcError::new(ErrorCode::InvalidParams, err))
+        }
         Start::Fallback(err) if fallback => {
             tell(&format!(
                 "run {run_id} is on this host, its VM did not start: {err}"

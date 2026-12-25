@@ -7,11 +7,12 @@ impl Lane {
             self.timing = None;
             return;
         }
+        let waiting = waiting || self.waiting();
         let now = shed_core::clock::tokio_now();
         let (since, time) = self.timing.get_or_insert((now, TurnTime::default()));
         let ms = u64::try_from(now.saturating_duration_since(*since).as_millis());
         *since = now;
-        let spent = if waiting || !self.asks.is_empty() || self.last.0 == "rate-limited" {
+        let spent = if waiting || self.last.0 == "rate-limited" {
             &mut time.waiting_ms
         } else if self.open.is_empty() {
             &mut time.generating_ms

@@ -28,12 +28,15 @@ What a client sees differently, from the ADR's map (everything else is as on ACP
 
 - `session.model` is empty until the first turn (Claude's `init` line names it), and `session.models` is the
   record's list; `shed model` passes any name on, and a wrong one fails the next turn.
+- `session.model_used` is the model each `assistant` line of the main thread names; see
+  [The model that answered](model-used.md).
 - `session.commands` are names only (no description or hint), from the first turn.
 - `session.ready_ms` is the process start only; the agent's own start is in `first_token_ms`.
 - `tool_call`: `pending` when the call starts streaming, `in_progress` with its `raw_input`, `completed` or
   `failed` from its result. The title is the command, path or query (the record's `[stream.tools]`), else the
   tool's name; `locations` is that path, without lines. Calls still open when a turn is cancelled end `failed`.
-  A Bash call's `completed` or `failed` update carries `exit_code`: the `Exit code N` of a failed result, else 0.
+  A Bash call's `completed` or `failed` update carries `exit_code`: the `Exit code N` of a failed result, else 0,
+  and the same [`output`](command-output.md) as on ACP.
 - `plan` is `TodoWrite`'s `todos`: `content` and `status`, no `priority`.
 - `mode` is `init`'s `permissionMode`, seen when a turn starts.
 - No `approval_request` or `approved`, and never `waiting-approval`: the flags decide inside Claude. A refused

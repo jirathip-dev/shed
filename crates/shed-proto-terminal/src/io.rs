@@ -78,6 +78,12 @@ pub struct SendParams {
     /// `send`: seconds after a person's last key that their unsent line holds the send (default 60, 0 off).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_wait: Option<u64>,
+    /// `send`, ACP: the message joins the running turn, else it starts one; a `steer` event says which.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steer: bool,
+    /// `send` with `steer`: the caller's own name for this message, which its `steer` event carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// Files `upload` saved for this terminal, by `handle`, sent with the text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,

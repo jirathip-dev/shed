@@ -4,6 +4,7 @@
 # A file <config>/providers/<this folder>.toml overrides keys of this record.
 id = "opencode"
 agent = "deepseek"
+auth_errors = ["Authentication Fails, Your api key: "]
 token_var = "DEEPSEEK_API_KEY"
 model_env = "OPENCODE_MODEL"
 

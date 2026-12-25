@@ -228,23 +228,13 @@ pub(crate) async fn go_on(registry: &Shared, links: &Links, terminal: &str) {
         };
         let input = lock(registry).send(send);
         if let Ok(input) = input {
-            input.write().await.ok();
+            input.write(registry).await.ok();
         }
         return;
     };
     let text = crate::proto::frame(&Input::Prompt(crate::lane::GO_ON.to_owned()));
-    let working = serde_json::json!({"name": name, "state": "working"});
-    for (method, params) in [
-        (Method::State, working),
-        (
-            Method::Send,
-            serde_json::json!({"name": name, "text": text}),
-        ),
-    ] {
-        if links.call(machine, method, params).await.is_err() {
-            return;
-        }
-    }
+    let send = serde_json::json!({"name": name, "text": text});
+    links.call(machine, Method::Send, send).await.ok();
 }
 
 pub(crate) fn forward(

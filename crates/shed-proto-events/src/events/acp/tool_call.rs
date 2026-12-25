@@ -22,5 +22,9 @@ enum Kind {
         /// The command's exit code, on a command's (`execute`) `completed` or `failed` update.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
+        /// What the command printed, on the same update, when the agent gives it. Only sent live: a transcript, so
+        /// `read` and a resumed session's history, does not have it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<crate::ToolOutput>,
     },
 }

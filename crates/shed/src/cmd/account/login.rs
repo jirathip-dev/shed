@@ -2,7 +2,7 @@ use std::io::BufRead as _;
 
 use shed_client::{Calls as _, Conn};
 use shed_host::proto::{
-    Account, AccountAnswer, AccountLogin, AccountName, Drift, Login, LoginAnswer, Method,
+    Account, AccountAnswer, AccountLogin, AccountName, Login, LoginAnswer, Method,
     SendParams,
 };
 use shed_host::runner::ExitCode;
@@ -42,18 +42,13 @@ fn signed_in(cx: &Cx<'_>, shed: &mut Conn, params: &AccountLogin) -> anyhow::Res
     let status = AccountName {
         provider: params.provider.clone(),
         name: params.name.clone(),
+        file_at: started.file_at.filter(|_| !params.token),
         machine: params.machine.clone(),
     };
-    let account: Account = shed.call(Method::AccountStatus, &status)?;
-    if account.drift == Some(Drift::Drifted) && !params.token {
-        let file = (account.line.strip_prefix("keychain and "))
-            .and_then(|l| l.split_once(" disagree"))
-            .map_or("the credentials file", |(f, _)| f);
-        anyhow::bail!(
-            "login failed: login wrote {file} but the keychain item still differs: the keychain \
-             is not writable from shed serve's session; {}",
-            account.line
-        );
+    let account: Account = (shed.call(Method::AccountStatus, &status))
+        .map_err(|e| anyhow::anyhow!("login failed: {e}"))?;
+    if account.drifted() && !params.token {
+        anyhow::bail!("login failed: {}", account.line);
     }
     Ok(account)
 }

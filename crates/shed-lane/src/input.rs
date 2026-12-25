@@ -31,7 +31,7 @@ impl Lane {
                     prompt: text.clone(),
                     agent: self.own.iter().copied().collect(),
                 });
-                self.state("working", None);
+                self.state_under("working", None);
                 self.prompting();
                 let text = match &self.portable {
                     Some((_, history)) => format!(
@@ -52,7 +52,7 @@ impl Lane {
                     Some(r) => self.asks.iter().position(|a| a.0 == *r),
                     None => (!self.asks.is_empty()).then_some(0),
                 };
-                let Some((id, options)) = at.and_then(|at| self.asks.remove(at)) else {
+                let Some((id, options, tool)) = at.and_then(|at| self.asks.remove(at)) else {
                     let which = request.map_or_else(String::new, |r| format!(" {r:?}"));
                     return self.say(format!("shed: no permission request{which} is waiting"));
                 };
@@ -64,7 +64,7 @@ impl Lane {
                 else {
                     let ids: Vec<&str> = options.iter().map(|o| o.id.as_str()).collect();
                     let ids = ids.join(", ");
-                    self.asks.insert(at.unwrap_or(0), (id, options));
+                    self.asks.insert(at.unwrap_or(0), (id, options, tool));
                     return self.say(format!("shed: no option {choice:?}; one of {ids}"));
                 };
                 driver.approve(&id, Some(&option))?;
@@ -76,18 +76,19 @@ impl Lane {
                 });
                 self.settle();
             }
+            Input::Answer {
+                request,
+                action,
+                content,
+            } => return self.answer(&request, (action, content), driver),
             Input::Cancel => {
-                if let Stop::Yes = driver.cancel()? {
-                    self.restart = true;
+                let asked = !self.shown.questions.is_empty();
+                self.cancel(driver)?;
+                if asked {
+                    self.settle();
                 }
-                if self.restart && self.turns > 0 {
-                    self.finish_cancel();
-                } else if self.turns > 0 && self.cancel_by.is_none() {
-                    self.cancel_by =
-                        Some(shed_core::clock::tokio_now() + std::time::Duration::from_secs(5));
-                }
-                self.asks.clear();
             }
+            Input::Steer { text, id } => self.steer(text, id, driver),
             Input::Attach(files) => self.attached = files,
             Input::Name(name) => return self.send(Out::Name(name)),
             Input::Account(to) => self.moving(to),
@@ -103,6 +104,21 @@ impl Lane {
         Ok(())
     }
 
+    pub(super) fn cancel(&mut self, driver: &mut impl Driver) -> Result<(), String> {
+        if let Stop::Yes = driver.cancel()? {
+            self.restart = true;
+        }
+        self.withdraw(None);
+        if self.restart && self.turns > 0 {
+            self.finish_cancel();
+        } else if self.turns > 0 && self.cancel_by.is_none() {
+            self.cancel_by =
+                Some(shed_core::clock::tokio_now() + std::time::Duration::from_secs(5));
+        }
+        self.asks.clear();
+        Ok(())
+    }
+
     pub(super) fn check_cancel(&mut self) {
         if self
             .cancel_by
@@ -114,6 +130,7 @@ impl Lane {
             && self.open.is_empty()
         {
             self.cancel_by = None;
+            self.steers.drop_held();
             (self.turns, self.auth_checked) = (0, 0);
             let text = std::mem::take(&mut self.reply);
             self.emit(EventKind::Reply {
@@ -125,9 +142,11 @@ impl Lane {
 
     fn finish_cancel(&mut self) {
         self.cancel_by = None;
+        self.steers.drop_held();
         self.restart = true;
         self.auth_checked = 0;
         self.asks.clear();
+        self.withdraw(None);
         self.turns = 0;
         for id in std::mem::take(&mut self.open) {
             let (title, kind) = self.titles.get(&id).cloned().unwrap_or_default();
@@ -140,6 +159,7 @@ impl Lane {
                 raw_input: None,
                 parent_call: None,
                 exit_code: None,
+                output: None,
             };
             self.emit(call);
         }

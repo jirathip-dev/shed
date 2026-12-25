@@ -117,3 +117,12 @@ pub fn banner() {
         text(BANNER);
     }
 }
+
+pub fn age(secs: u64) -> String {
+    match secs {
+        s @ 0..60 => format!("{s}s"),
+        s @ 60..3600 => format!("{}m", s / 60),
+        s @ 3600..86_400 => format!("{}h", s / 3600),
+        s => format!("{}d", s / 86_400),
+    }
+}

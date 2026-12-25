@@ -15,6 +15,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     let named = AccountName {
         provider: args.provider,
         name: args.name,
+        file_at: None,
         machine: cx.server.machine(),
     };
     let _: serde_json::Value = shed.call(Method::AccountRm, &named)?;

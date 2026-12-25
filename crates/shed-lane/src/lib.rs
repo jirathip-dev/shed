@@ -9,15 +9,18 @@ mod drivers;
 mod hear;
 mod input;
 mod judge;
+mod output;
 mod providers;
+mod question;
 mod setting;
 mod stats;
+mod steer;
 mod tools;
 mod writer;
 
 pub use bridge::{bridge, stand};
 pub(crate) use bridge::{echo, stop};
-pub(crate) use driver::{Ask, Driver, Heard, Opened, Start, Stop, Tool};
+pub(crate) use driver::{Ask, Driver, Failed, Heard, Opened, Start, Stop, Tool};
 pub use drivers::acp::close;
 pub use tools::config;
 
@@ -55,7 +58,7 @@ pub(crate) struct Lane {
     portable: Option<(String, String)>,
     prompted: bool,
     awaits: Option<Phase>,
-    asks: VecDeque<(String, Vec<ApprovalOption>)>,
+    asks: VecDeque<(String, Vec<ApprovalOption>, String)>,
     titles: BTreeMap<String, (String, Option<String>)>,
     reply: String,
     auth_checked: usize,
@@ -84,6 +87,7 @@ pub(crate) struct Lane {
     auto: Option<(String, PathBuf)>,
     switch: Option<Switch>,
     attached: Vec<PathBuf>,
+    steers: steer::Steers,
 }
 
 impl Lane {
@@ -130,6 +134,7 @@ impl Lane {
             auto: None,
             switch: None,
             attached: Vec::new(),
+            steers: steer::Steers::default(),
         }
     }
 
@@ -167,6 +172,7 @@ impl Lane {
         self.send(Out::State(Reported {
             state: state.to_owned(),
             note,
+            kind: (state == "blocked").then(|| "question".to_owned()),
             children: self.told.clone(),
             ..Reported::default()
         }))
@@ -177,16 +183,32 @@ impl Lane {
         self.send(Out::Say(line))
     }
 
-    fn auth(&self, text: &str) -> Option<String> {
-        self.rules.auth_failure(text).map(|l| format!("{AUTH}{l}"))
+    fn login_gone(&self, failed: &Failed) -> Option<String> {
+        if failed.login {
+            return Some(failed.why.lines().next().unwrap_or_default().to_owned());
+        }
+        let line = self.rules.auth_error(&failed.said);
+        line.or_else(|| self.rules.auth_error(&failed.why))
+            .map(str::to_owned)
     }
 
-    fn fail(&mut self, why: String, driver: &mut impl Driver) -> Result<(), String> {
+    fn unopened(&self, failed: Failed) -> Failed {
+        let gone = self.login_gone(&failed);
+        gone.map_or(failed, |why| Failed {
+            why,
+            login: true,
+            ..Failed::default()
+        })
+    }
+
+    fn fail(&mut self, failed: Failed, driver: &mut impl Driver) -> Result<(), String> {
         self.cancel_by = None;
         self.turns = 0;
-        let cancelled = self.input(Input::Cancel, driver);
+        self.steers.drop_held();
+        self.undelivered("the turn failed before the agent said whether it took the message");
+        let cancelled = self.cancel(driver);
         driver.forget();
-        if let Some((_, resets)) = self.rules.limit_hit(&why) {
+        if let Some((_, resets)) = self.rules.limit_hit(&failed.why) {
             self.auth_checked = 0;
             let text = std::mem::take(&mut self.reply);
             self.emit(EventKind::Reply {
@@ -196,48 +218,37 @@ impl Lane {
             self.limited(resets);
             return cancelled;
         }
-        let auth = self.auth(&why);
+        let auth = self.login_gone(&failed);
         if auth.is_some() {
             self.auth_checked = 0;
             let (text, stop_reason) = (std::mem::take(&mut self.reply), "auth_error".to_owned());
             self.emit(EventKind::Reply { text, stop_reason });
         }
-        self.state("error", Some(auth.unwrap_or(why)));
+        self.state(
+            "error",
+            Some(auth.map_or(failed.why, |l| format!("{AUTH}{l}"))),
+        );
         cancelled
     }
 
-    async fn asleep(&mut self, inputs: &mut UnboundedReceiver<Input>) -> Option<Input> {
-        if std::mem::take(&mut self.restart) {
-            if !self.resumable && self.ended.as_deref() == Some("cancelled") {
-                return None;
-            }
-            let after = self.sleep_after.unwrap_or(Duration::MAX);
-            if let Ok(input) = shed_core::clock::timeout(after, input::next_wake(inputs)).await {
-                return input;
-            }
-        }
-        self.state("hibernated", None);
-        input::next_wake(inputs).await
-    }
-
-    pub(crate) async fn drive<D: Driver>(
+    async fn converse<D: Driver>(
         &mut self,
         driver: &mut D,
         inputs: &mut UnboundedReceiver<Input>,
         cwd: &Path,
         start: Start,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, Failed> {
         let acp = D::NAME == acp::Acp::NAME;
         if acp {
             self.phase(Phase::Spawned);
         }
-        let opened = driver.open(cwd, &start).await?;
+        let opened = (driver.open(cwd, &start).await).map_err(|f| self.unopened(f))?;
         if self
             .portable
             .as_ref()
             .is_some_and(|(parent, _)| parent == &opened.id)
         {
-            return Err("fresh agent reused the source session ID".into());
+            return Err("fresh agent reused the source session ID".to_owned().into());
         }
         self.phase(if acp { Phase::Ready } else { Phase::Spawned });
         self.awaits = (!acp).then_some(Phase::Ready);
@@ -270,6 +281,8 @@ impl Lane {
         tokio::pin!(gone, timer);
         loop {
             self.check_cancel();
+            self.overdue(driver).await?;
+            self.start_later(driver)?;
             if (self.restart || self.switch.is_some()) && self.turns == 0 {
                 return Ok(true);
             }
@@ -307,9 +320,9 @@ impl Lane {
                         self.settle();
                     }
                     let quiet = tokio_now() - self.heard;
-                    if self.asks.is_empty() && self.turns > 0 && self.open.is_empty() && quiet >= self.idle {
-                        self.fail("no response".to_owned(), driver)?;
-                    } else if self.asks.is_empty() && self.turns == 0 && typing
+                    if !self.waiting() && self.turns > 0 && self.open.is_empty() && quiet >= self.idle {
+                        self.fail("no response".to_owned().into(), driver)?;
+                    } else if !self.waiting() && self.turns == 0 && typing
                         && (start.resumed || self.prompted)
                         && ["done", "idle"].contains(&self.last.0.as_str())
                         && self.sleep_after.is_some_and(|d| quiet >= d)

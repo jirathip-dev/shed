@@ -9,6 +9,8 @@ session/prompt) or the stream wire (one user line on stdin). KIND picks the prom
 - plain: a one-word reply.
 - tools: one shell command; a permission request is answered with its allow-once option.
 - error: the plain prompt; CMD is started so that the turn fails (a model that does not exist).
+- signed-out: the plain prompt; CMD is started on a throwaway folder whose login is invalid. A session/new the
+  agent refuses ends the recording; the list of slash commands, which names the host's own skills, is left out.
 - interrupted: a slow shell command; on the first tool call the turn is cancelled (ACP: session/cancel,
   a permission request after it is answered cancelled) or the CLI is killed (stream: what shed's cancel does).
 
@@ -17,7 +19,7 @@ in order: `{"in": msg}` shed's side sent, `{"out": msg}` the CLI wrote. The CLI 
 initialize's agentInfo (ACP) or the init line's claude_code_version (stream); `--cli` names them otherwise.
 
 Scrubbing: the scratch folder becomes /home/user/project, $HOME /home/user (also as a CLI spells them in a
-folder name, every non-alphanumeric a dash), $CLAUDE_CONFIG_DIR and $CODEX_HOME /home/user/.claude and .codex, the user and host names
+folder name, every non-alphanumeric a dash), $CLAUDE_CONFIG_DIR, $CODEX_HOME and $GEMINI_CLI_HOME /home/user/.claude, .codex and .gemini, the user and host names
 `user` and `host`, every UUID a numbered stand-in, emails user@example.com and token-like strings [token].
 """
 import getpass
@@ -36,6 +38,7 @@ PROMPTS = {
     "plain": "Reply with the single word: pong",
     "tools": "Run the shell command `echo replay` and tell me what it printed.",
     "error": "Reply with the single word: pong",
+    "signed-out": "Reply with the single word: pong",
     "interrupted": "Run the shell command `sleep 30 && echo late` and tell me what it printed.",
 }
 TOKENS = [
@@ -54,7 +57,8 @@ DEADLINE = 300
 def scrubber(cwd):
     home = os.path.expanduser("~")
     host = socket.gethostname()
-    homes = {"CLAUDE_CONFIG_DIR": "/home/user/.claude", "CODEX_HOME": "/home/user/.codex"}
+    homes = {"CLAUDE_CONFIG_DIR": "/home/user/.claude", "CODEX_HOME": "/home/user/.codex",
+             "GEMINI_CLI_HOME": "/home/user/.gemini"}
     pairs = [(os.environ[k], v) for k, v in homes.items() if os.environ.get(k)]
     pairs += [(os.path.realpath(cwd), "/home/user/project"), (cwd, "/home/user/project"), (home, "/home/user")]
     pairs += [(re.sub(r"[^A-Za-z0-9]", "-", old), re.sub(r"[^A-Za-z0-9]", "-", new)) for old, new in pairs]
@@ -161,6 +165,8 @@ def acp(cli, kind, cwd, until):
     info = init.get("result", {}).get("agentInfo") or {}
     new = answer(call("session/new", {"cwd": cwd, "mcpServers": []}))
     session = new.get("result", {}).get("sessionId")
+    if kind == "signed-out" and "error" in new:
+        return info.get("name"), info.get("version")
     if not session:
         sys.exit(f"record: session/new failed: {new}")
     prompt = [{"type": "text", "text": PROMPTS[kind]}]
@@ -205,6 +211,8 @@ def main(argv):
         scrub = scrubber(cwd)
         header = {"recorded": {"protocol": protocol, "kind": kind, "prompt": PROMPTS[kind],
                                "cli": name, "version": version}}
+        if kind == "signed-out":
+            cli.log = [e for e in cli.log if "available_commands_update" not in json.dumps(e)]
         lines = [json.dumps(header)] + [scrub(json.dumps(e, ensure_ascii=False)) for e in cli.log]
         with open(out, "w") as f:
             f.write("\n".join(lines) + "\n")

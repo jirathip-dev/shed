@@ -302,23 +302,26 @@ fn the_pool_keeps_at_most_four_idle_connections() {
 }
 
 #[test]
-fn a_prompt_reports_working_then_sends_the_framed_text() {
-    let lane = json!({"name": "lane", "labels": {}, "cwd": "/", "cmd": [], "keep": false,
-        "flow": {"state": "running", "since": 0, "row": "T4"}, "exit": null, "pid": 7});
-    let fake = fake("prompt", move |method, params, _| match method {
-        "state" => json!({"result": lane}),
-        _ => hello_or(method, params, &json!({})),
+fn a_prompt_is_one_send_of_the_framed_text() {
+    let fake = fake("prompt", |method, params, _| {
+        hello_or(method, params, &json!({}))
     });
     Shed::at(&fake.socket)
         .prompt("lane", "hi")
+        .expect("prompted");
+    Shed::at(&fake.socket)
+        .prompt_within("lane", "hi", Some(0))
         .expect("prompted");
     let seen = fake.seen.lock().unwrap().clone();
     let text = "\u{1e}{\"prompt\":\"hi\"}\n";
     assert_eq!(
         seen,
         [
-            ("state".into(), json!({"name": "lane", "state": "working"})),
             ("send".into(), json!({"name": "lane", "text": text})),
+            (
+                "send".into(),
+                json!({"name": "lane", "text": text, "draft_wait": 0})
+            ),
         ]
     );
 }
@@ -427,7 +430,9 @@ fn check_protocol_takes_only_the_clients_range() {
 
 mod transcript {
     use serde_json::{Value, json};
-    use shed_client::proto::{EventKind, Logged, Method, SessionRecord, SessionsLsParams};
+    use shed_client::proto::{
+        EventKind, Logged, Method, SessionRecord, SessionsLsParams, SteerOutcome,
+    };
     use shed_client::transcript::{BlankQuery, search};
     use shed_client::{Calls, Error};
 
@@ -476,6 +481,40 @@ mod transcript {
                 parent_call: None,
             },
         }
+    }
+
+    #[test]
+    fn finds_a_message_that_joined_a_turn_between_its_prompt_and_its_reply() {
+        let steer = |seq, outcome| Logged {
+            seq,
+            kind: EventKind::Steer {
+                prompt: "Rename it".into(),
+                id: None,
+                outcome,
+                reason: None,
+            },
+        };
+        let events = [
+            prompt(1, "rename"),
+            steer(2, SteerOutcome::Joined),
+            steer(3, SteerOutcome::Failed),
+            steer(4, SteerOutcome::Joined),
+            chunk(5, "renamed"),
+        ];
+        assert_eq!(search(&events, "rename", 10), Ok(vec![5, 4, 2, 1]));
+        assert_eq!(search(&events, "rename", 2), Ok(vec![5, 4]));
+
+        let running = [
+            prompt(1, "rename"),
+            chunk(2, "renaming"),
+            steer(3, SteerOutcome::Joined),
+            chunk(4, " it"),
+        ];
+        assert_eq!(search(&running, "rename", 10), Ok(vec![3, 1]));
+        assert_eq!(search(&running, "renam", 10), Ok(vec![3, 2, 1]));
+        assert_eq!(search(&running, "renam", 2), Ok(vec![3, 2]));
+        assert_eq!(search(&running, "renam", 1), Ok(vec![3]));
+        assert_eq!(search(&running, "renam", 0), Ok(vec![]));
     }
 
     #[test]

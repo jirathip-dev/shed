@@ -45,6 +45,7 @@ impl Lab {
              model = [\"--model\", \"{{model}}\"]\nmcp = [\"--mcp-config\", \"{{file}}\"]\n\
              [stream.policy]\nallow = [\"--allow\"]\ndeny = [\"--deny\"]\n\
              [stream.meta]\n\"opts.strict\" = \"--strict\"\n\
+             [model_used]\nignore = [\"fake-itself\"]\n\
              [capabilities]\nimages = false\nresume = true\nsteer = false\ncompact = true\n"
         );
         std::fs::write(providers.join("fake.toml"), record).expect("write the record");
@@ -98,6 +99,29 @@ impl Lab {
     }
 }
 
+fn sent(dir: &Path, turns: usize) -> Vec<Value> {
+    let mut client = shed_client::Conn::connect(&Paths::in_dir(dir).socket).expect("connect");
+    let since = shed_host::proto::EventsParams {
+        since: Some(0),
+        ..Default::default()
+    };
+    let _: Value = client
+        .call(shed_host::proto::Method::Events, &since)
+        .expect("events");
+    let (reader, _writer) = client.split();
+    let mut events = Vec::new();
+    let mut replies = 0;
+    for line in std::io::BufRead::lines(reader) {
+        let event: Value = serde_json::from_str(&line.expect("an event")).expect("JSON");
+        replies += usize::from(event["event"] == "reply");
+        events.push(event);
+        if replies == turns {
+            break;
+        }
+    }
+    events
+}
+
 fn strings(words: &[&str]) -> Vec<String> {
     words.iter().map(|&w| w.to_owned()).collect()
 }
@@ -119,6 +143,10 @@ fn a_turn_and_a_tool_call_run_on_the_agent_s_own_lines_under_an_id_shed_made() {
         ok(&lab.dir, &["read", "s"]),
         "> hi\n[default] you said: hi\n> tool\n[tool] Build (completed)\nbuilt\n"
     );
+    let calls = sent(&lab.dir, 2);
+    let calls = calls.iter().filter(|e| e["event"] == "tool_call");
+    let outputs: Vec<_> = calls.map(|c| c["output"].clone()).collect();
+    assert_eq!(outputs, [Value::Null, json!({"text": "built it"})]);
     assert_eq!(lab.starts(), [strings(&["--allow", "--session-id", &id])]);
     assert_eq!(
         lab.processes("s"),
@@ -390,32 +418,24 @@ fn a_session_sends_its_start_phases_in_order_and_each_turn_its_own() {
     lab.run("p", &["--policy", "allow"]);
     lab.turn("p", "hi");
     lab.turn("p", "tool");
-    let mut client = shed_client::Conn::connect(&Paths::in_dir(&lab.dir).socket).expect("connect");
-    let since = shed_host::proto::EventsParams {
-        since: Some(0),
-        ..Default::default()
-    };
-    let _: Value = client
-        .call(shed_host::proto::Method::Events, &since)
-        .expect("events");
-    let (reader, _writer) = client.split();
-    let mut phases = Vec::new();
-    let mut replies = 0;
-    for line in std::io::BufRead::lines(reader) {
-        let event: Value = serde_json::from_str(&line.expect("an event")).expect("JSON");
-        replies += usize::from(event["event"] == "reply");
-        if event["event"] == "phase" {
-            phases.push(event);
-        }
-        if replies == 2 {
-            break;
-        }
+    let mut phases = sent(&lab.dir, 2);
+    phases.retain(|e| e["event"] == "phase");
+    crate::common::start_and_two_turns(&phases);
+}
+
+#[test]
+fn the_model_that_answered_is_shown_and_the_agent_s_own_lines_name_none() {
+    let lab = Lab::new("stream-model-used", &[]);
+    lab.run("s", &["--policy", "allow", "--model", "smart"]);
+    let used = || get(&lab.dir, "s")["session"].get("model_used").cloned();
+    lab.turn("s", "hi");
+    assert_eq!(used(), None, "never the picked model");
+    for (prompt, model) in [
+        ("by alpha-1", "alpha-1"),
+        ("by beta-2", "beta-2"),
+        ("by fake-itself", "beta-2"),
+    ] {
+        lab.turn("s", prompt);
+        assert_eq!(used(), Some(json!(model)), "{prompt}");
     }
-    let names: Vec<&str> = phases.iter().filter_map(|e| e["phase"].as_str()).collect();
-    let turn = ["prompted", "first_token"];
-    let want = [&["spawned", "ready"][..], &turn, &turn].concat();
-    assert_eq!(names, want, "{phases:?}");
-    let at: Vec<u64> = phases.iter().filter_map(|e| e["at_ms"].as_u64()).collect();
-    assert_eq!(at.len(), phases.len());
-    assert!(at.is_sorted(), "{at:?}");
 }

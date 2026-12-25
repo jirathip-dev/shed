@@ -9,8 +9,7 @@ use shed_host::Paths;
 use shed_host::proto::{EventsParams, Method};
 
 const RECORD: &str = "id = \"fake\"\nagent = \"fake\"\nconfig_dir_var = \"FAKE_HOME\"\n\
-                      status = \"echo in\"\nlimit = [\"hit your limit\"]\n\
-                      auth_failures = [\"Authentication required\"]\nresets = [\"resets \"]\n\
+                      status = \"echo in\"\nlimit = [\"hit your limit\"]\nresets = [\"resets \"]\n\
                       session_files = [\"projects/*/{session}.jsonl\"]\n";
 
 fn json_of(dir: &Path, args: &[&str]) -> Value {
@@ -84,7 +83,7 @@ fn a_lane_on_auto_moves_to_the_next_account_on_a_limit_and_goes_on() {
     assert!(read.contains("on b, session file: yes"), "{read}");
     assert_eq!(json_of(&dir, &["get", "l"])["account"], json!("b"));
     let want = [
-        (json!("default"), json!("signed_out"), json!(0)),
+        (json!("default"), json!("signed_in"), json!(0)),
         (json!("b"), json!("signed_in"), json!(1)),
         (json!("a"), json!("switched"), json!(0)),
     ];
@@ -112,6 +111,40 @@ fn a_lane_on_auto_moves_to_the_next_account_on_a_limit_and_goes_on() {
     assert_eq!(get(&dir)["account"], json!("b"));
 }
 
+#[test]
+fn a_steered_message_moves_a_limited_lane_to_a_free_account_and_starts_its_turn_there() {
+    let dir = temp_dir("auto-steer");
+    let providers = Paths::in_dir(&dir).providers();
+    std::fs::create_dir_all(&providers).expect("providers dir");
+    std::fs::write(providers.join("fake.toml"), RECORD).expect("write the record");
+    let _server = Server::start(&dir);
+    let add = |name: &str| {
+        ok(&dir, &["account", "add", "fake", name]);
+        ok(&dir, &["account", "status", "fake", name]);
+    };
+    add("a");
+    let history = dir.join("h.jsonl");
+    let run = ["run", "--name", "l", "--acp", "fake", "--account", "auto"];
+    let fake = ["--", FAKE, "--unique", "--steer", "--history"];
+    let history = [history.to_str().expect("utf-8")];
+    ok(&dir, &[&run[..], &fake, &history].concat());
+    let wait = |until: &[&str]| ok(&dir, &[&["wait", "l", "--timeout", "60"], until].concat());
+    wait(&["--output", "ACP session ready"]);
+    ok(&dir, &["send", "l", "account limit"]);
+    wait(&["--until", "rate-limited"]);
+    crate::common::eventually("the limit on a", || {
+        let listed = json_of(&dir, &["account", "ls", "fake", "--json"]);
+        let mut all = listed.as_array().expect("a list").iter();
+        all.any(|a| a["name"] == "a" && a["limited_until"].is_u64())
+    });
+    add("c");
+    let said = ok(&dir, &["send", "--steer", "l", "account"]);
+    assert_eq!(said, "l started a new turn\n");
+    wait(&["--output", "on c, session file: yes"]);
+    wait(&["--until", "done"]);
+    assert_eq!(json_of(&dir, &["get", "l"])["account"], json!("c"));
+}
+
 fn start(dir: &Path, name: &str, account: &str) {
     let run = ["run", "--name", name, "--acp", "fake", "--account", account];
     ok(dir, &[&run[..], &["--", FAKE, "--unique"]].concat());
@@ -132,7 +165,7 @@ fn a_session_s_auth_error_marks_its_account_signed_out_and_auto_skips_it() {
     let providers = Paths::in_dir(&dir).providers();
     std::fs::create_dir_all(&providers).expect("providers dir");
     std::fs::write(providers.join("fake.toml"), RECORD).expect("write the record");
-    let _server = Server::start(&dir);
+    let server = Server::start(&dir);
     for name in ["a", "b"] {
         ok(&dir, &["account", "add", "fake", name]);
         ok(&dir, &["account", "status", "fake", name]);
@@ -163,4 +196,16 @@ fn a_session_s_auth_error_marks_its_account_signed_out_and_auto_skips_it() {
         (&json!("a"), &json!("running"))
     );
     assert_ne!(x["reported"]["state"], json!("error"), "{x}");
+    let kept = || {
+        let text = std::fs::read_to_string(dir.join("accounts/accounts.json"));
+        serde_json::from_str::<Value>(&text.expect("read")).expect("JSON")
+    };
+    assert!(kept()["fake/a"]["unauthed"].is_object(), "{}", kept());
+    server.1.advance(std::time::Duration::from_mins(2));
+    crate::common::eventually("a checked again with no call to the server", || {
+        kept()["fake/a"]["unauthed"].is_null()
+    });
+    assert_eq!(a()["flow"]["state"], "signed_in");
+    start(&dir, "n", "auto");
+    assert_eq!(json_of(&dir, &["get", "n"])["account"], json!("a"));
 }

@@ -3,7 +3,7 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use super::{shed, text};
+use super::{shed, text, unaged};
 use crate::common::{Server, temp_dir};
 
 const P: &str = "antigravity-acp";
@@ -206,15 +206,15 @@ fn antigravity_reads_both_5h_and_7d_quota_windows_from_cloud_code_and_auto_ranks
         read(&home, "full"),
         json!([windows(100, 4_100_605_200, 40, 4_101_116_400), line])
     );
-    let ls = run(&home, &["account", "ls", P]);
+    let ls = unaged(&run(&home, &["account", "ls", P]));
     let rows: Vec<_> = ls.lines().skip(1).collect();
     assert_eq!(
         rows,
         [
-            format!("{P}/default  signed_out  -    -  "),
-            format!("{P}/spare  signed_in  -  5h 10%,7d 40%  -  {line}"),
-            format!("{P}/work  signed_in  -  5h 75%,7d 40%  -  {line}"),
-            format!("{P}/full  signed_in  -  5h 100%,7d 40%  -  {line}"),
+            format!("{P}/default  signed_out  -  -  -  -  "),
+            format!("{P}/spare  signed_in  ago  -  5h 10%,7d 40%  -  {line}"),
+            format!("{P}/work  signed_in  ago  -  5h 75%,7d 40%  -  {line}"),
+            format!("{P}/full  signed_in  ago  -  5h 100%,7d 40%  -  {line}"),
         ],
         "{ls}"
     );
@@ -239,10 +239,10 @@ fn an_antigravity_account_without_readable_usage_shows_none_and_says_why() {
         read(&home, "denied"),
         json!([null, format!("{line} not read (PERMISSION_DENIED)")])
     );
-    let ls = run(&home, &["account", "ls", P]);
+    let ls = unaged(&run(&home, &["account", "ls", P]));
     assert!(
         ls.contains(&format!(
-            "{P}/bare  signed_in  -    -  {line} not exposed (no project in acp_token.json)\n"
+            "{P}/bare  signed_in  ago  -  -  -  {line} not exposed (no project in acp_token.json)\n"
         )),
         "{ls}"
     );

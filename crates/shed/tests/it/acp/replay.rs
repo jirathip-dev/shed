@@ -151,7 +151,7 @@ fn each_source_has_every_turn_kind_named_by_its_cli_version_and_no_private_data(
     }
 }
 
-fn private(text: &str) -> Vec<String> {
+pub(super) fn private(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     for at in [
         "/Users/",

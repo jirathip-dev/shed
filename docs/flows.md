@@ -14,7 +14,7 @@ rest: signed_out signed_in switched
 | fact | source | read as |
 |---|---|---|
 | in | store | the last status check says signed in, or it holds a token the provider has not rejected |
-| out | store | neither; or its keychain item and its file hold different logins |
+| out | store | neither; or its keychain item and its file hold different logins and its login is not shown to work |
 | limited | store | it has a limit that ends in the future |
 | reset | store | it has no limit, or the limit's end has passed |
 | moved | runs | no `auto` run is on it |

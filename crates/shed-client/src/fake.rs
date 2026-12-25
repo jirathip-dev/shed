@@ -16,8 +16,8 @@ use shed_proto::flow::{Flow, Life};
 use shed_proto::{
     CheckParams, CheckReply, ErrorCode, Event, EventKind, EventsParams, ExecParams, ExecResult,
     FileParams, Hello, Input, Line, LsParams, Method, ReadParams, ReadResult, Reported, Request,
-    Response, RpcError, Run, RunParams, ScreenUpdate, SendParams, StateParams, Target,
-    TerminalInfo, WaitOutcome, WaitParams, WaitResult, WatchParams,
+    Response, RpcError, Run, RunParams, ScreenUpdate, SendParams, StateParams, SteerOutcome,
+    Target, TerminalInfo, WaitOutcome, WaitParams, WaitResult, WatchParams,
 };
 
 type Handler = Arc<dyn Fn(&mut World, Value) -> Result<Value, RpcError> + Send + Sync>;
@@ -481,9 +481,19 @@ impl World {
         let name = params.name.as_str();
         self.terminal(name)?;
         let framed = params.text.strip_prefix('\x1e').unwrap_or_default();
-        let Ok(Input::Prompt(prompt)) = serde_json::from_str(framed.trim_end()) else {
-            return Ok(());
+        let prompt = match serde_json::from_str(framed.trim_end()) {
+            Ok(Input::Prompt(prompt)) => prompt,
+            _ if params.steer => params.text.clone(),
+            _ => return Ok(()),
         };
+        let working = "working".to_owned();
+        self.report(
+            name,
+            Reported {
+                state: working,
+                ..Reported::default()
+            },
+        )?;
         let Some(cue) = self.cues.get_mut(name) else {
             return Ok(());
         };
@@ -494,6 +504,15 @@ impl World {
         }) else {
             return Ok(());
         };
+        if params.steer {
+            let steer = EventKind::Steer {
+                prompt: prompt.clone(),
+                id: params.id.clone(),
+                outcome: SteerOutcome::NewTurn,
+                reason: None,
+            };
+            self.emit(name, steer);
+        }
         let agent = Vec::new();
         self.emit(name, EventKind::Turn { prompt, agent });
         let chunk = text.clone();

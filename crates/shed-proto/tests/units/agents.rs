@@ -72,6 +72,7 @@ fn an_effort_must_be_listed_unless_the_list_is_empty_on_acp() {
         .pick(DriverKind::Acp, None, Some("high"))
         .unwrap();
     assert_eq!(picked.args, words(&["--effort", "high"]));
+    assert_eq!(picked.session_effort.as_deref(), Some("high"));
     let err = with_words
         .pick(DriverKind::Acp, None, Some("max"))
         .unwrap_err();

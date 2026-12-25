@@ -59,6 +59,8 @@ pub enum Error {
     Client(#[from] shed_client::Error),
     #[error("acp: {0}")]
     Acp(String),
+    #[error("{auth}{0}", auth = lane::AUTH)]
+    Auth(String),
     #[error("agents: {0}")]
     Agents(String),
     #[error(transparent)]
