@@ -2,6 +2,7 @@ mod fork;
 mod judge;
 mod limit;
 mod permission;
+mod picks;
 mod usage;
 mod watchdog;
 

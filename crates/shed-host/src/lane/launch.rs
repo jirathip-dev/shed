@@ -23,7 +23,10 @@ pub fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<Driver,
         .find(|a| a.id == id)
         .map(|a| a.cmd.as_slice());
     let catalog = crate::providers::Catalog::load(providers).0;
-    let record = catalog.by_id(id).cloned().unwrap_or_default();
+    let mut record = catalog.by_id(id).cloned().unwrap_or_default();
+    if p.cloud.is_some() {
+        record = crate::cloud::vm_record(record, p.effort.as_deref()).map_err(bad)?;
+    }
     let chosen = if p.fork.is_some() || p.cloud.is_some() {
         Err("ACP required".to_owned())
     } else {
@@ -33,11 +36,9 @@ pub fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<Driver,
         .as_ref()
         .map_or(DriverKind::Acp, |_| DriverKind::Stream);
     let picked = (record.pick(kind, p.model.as_deref(), p.effort.as_deref())).map_err(bad)?;
-    if let Some(model) = &picked.session_model {
-        let account = p
-            .account
-            .as_deref()
-            .unwrap_or(shed_accounts::store::DEFAULT);
+    let account = p.account.as_deref();
+    let account = account.or_else(|| (p.cloud.is_none()).then_some(shed_accounts::store::DEFAULT));
+    if let (Some(model), Some(account)) = (&picked.session_model, account) {
         crate::models::listed(state, (id, account), model).map_err(bad)?;
     }
     let driver = match &chosen {

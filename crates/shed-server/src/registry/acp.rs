@@ -60,7 +60,10 @@ impl Registry {
         let restart = (effort && !session.effort_live) || (policy && !session.policy_live);
         if restart {
             let catalog = crate::providers::Catalog::load(&self.providers).0;
-            let record = catalog.by_id(id).cloned().unwrap_or_default();
+            let mut record = catalog.by_id(id).cloned().unwrap_or_default();
+            if crate::cloud::on_vm(info) {
+                record = record.on_vm();
+            }
             let was = Setting {
                 effort: session.effort.clone(),
                 policy: session.policy,

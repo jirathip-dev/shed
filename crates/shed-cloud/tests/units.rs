@@ -400,7 +400,7 @@ fn the_agent_s_script_renders_its_templates_and_keeps_its_config_folder() {
             key_var: "GW_KEY".into(),
             auth: "authorization: Bearer {token}".into(),
             vm: Some(ProxyVm {
-                cmd: vec!["sh".into(), "-c".into(), "read -r l; echo $l-on-$GW_BASE_URL; echo $GW_CACHE; cat $GW_HOME/cfg.json".into()],
+                cmd: vec!["sh".into(), "-c".into(), "read -r l; echo $l-on-$GW_BASE_URL; echo $GW_CACHE; echo $GW_MODEL; cat $GW_HOME/cfg.json".into()],
                 env: BTreeMap::from([
                     ("GW_GATEWAY".into(), "1".into()),
                     ("GW_CACHE".into(), "{config_dir}/it's a cache".into()),
@@ -409,6 +409,7 @@ fn the_agent_s_script_renders_its_templates_and_keeps_its_config_folder() {
                     "cfg.json".into(),
                     r#"{"jwt":"{jwt}","port":{port},"at":"{config_dir}"}"#.into(),
                 )]),
+                session_effort: false,
                 acp_auth_method: Some("gateway".into()),
                 acp_auth_meta: Some(
                     r#"{"gateway":{"baseUrl":"http://127.0.0.1:{port}","headers":{"Authorization":"Bearer {key}"}}}"#
@@ -422,10 +423,11 @@ fn the_agent_s_script_renders_its_templates_and_keeps_its_config_folder() {
     let cfg = BridgeConfig {
         machine_id: "vm-1".into(),
         workdir: tmp.path().join("work 'space"),
-        remote_port: 18765,
+        port: 18765,
         proxy_secret: "shk-deadbeef".into(),
         provider: rec,
         remote_cmd: Vec::new(),
+        picks: vec![("GW_MODEL".into(), "it's one".into())],
     };
     let script = render_remote_script(&cfg).expect("script");
     assert!(
@@ -461,6 +463,7 @@ fn the_agent_s_script_renders_its_templates_and_keeps_its_config_folder() {
     };
     let ran = start();
     assert!(ran.contains("ready-on-http://127.0.0.1:18765"), "{ran}");
+    assert!(ran.contains("\nit's one\n"), "{ran}");
     let at = format!("{home}/.shed-agent");
     assert!(ran.contains(&format!("{at}/it's a cache\n")), "{ran}");
     assert!(ran.contains(&format!("\"at\":\"{at}\"")), "{ran}");
@@ -471,16 +474,15 @@ fn the_agent_s_script_renders_its_templates_and_keeps_its_config_folder() {
 }
 
 #[test]
-fn the_tunnel_command_forwards_the_vm_port_to_the_local_one() {
+fn the_tunnel_command_has_one_port_at_both_ends() {
     let boat = open_provider("boat", "/opt/boat".into(), Some("key".into())).expect("boat");
     let spec = TunnelSpec {
         id: "vm-1",
-        local_port: 4000,
-        remote_port: 18765,
+        port: 4000,
     };
     let (program, args, env) = boat.tunnel_command(&spec);
     assert_eq!(program, "/opt/boat");
-    let line = "forward vm-1 --reverse --local 4000 --remote 18765";
+    let line = "forward vm-1 --reverse --local 4000 --remote 4000";
     assert_eq!(args.join(" "), line);
     assert_eq!(env["BOAT_API_KEY"], "key");
 }

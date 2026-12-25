@@ -19,6 +19,7 @@ use shed_host::lock;
 use tunnel::Tunnel;
 
 const SYNC_EVERY: Duration = Duration::from_mins(5);
+const LOOK: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub(crate) struct Syncer {
@@ -84,28 +85,46 @@ impl Drop for Vm {
 impl Vm {
     pub(crate) async fn open(
         order: &CloudOrder,
-        rules: &Provider,
+        (rules, program): (&Provider, Option<&String>),
         syncer: Option<Syncer>,
     ) -> Result<Self, String> {
+        if let Some(program) = program.cloned() {
+            let on = order.clone();
+            let found = blocking(move || {
+                let at = (program.as_str(), on.workdir.as_path());
+                let cloud = on.open_cloud()?;
+                shed_cloud::find_program(cloud.provider(), &on.machine_id, at, LOOK)
+            });
+            if let Ok(Err(e @ CloudError::NoProgram(_))) = found.await {
+                return Err(e.to_string());
+            }
+        }
+        let tunnel = tunnel::open(order).await?;
         let cfg = BridgeConfig {
             machine_id: order.machine_id.clone(),
             workdir: order.workdir.clone(),
-            remote_port: order.remote_port,
+            port: tunnel.port(),
             proxy_secret: order.proxy_secret.clone(),
             provider: rules.clone(),
             remote_cmd: Vec::new(),
+            picks: Vec::new(),
         };
         Ok(Self {
             order: order.clone(),
             cfg,
-            _tunnel: tunnel::open(order).await?,
+            _tunnel: tunnel,
             syncing: syncer.map(|s| tokio::spawn(s.repeat())),
         })
     }
 
-    pub(crate) fn agent(&self, cmd: &[String]) -> Result<(Vec<String>, Injected, String), String> {
+    pub(crate) fn agent(
+        &self,
+        cmd: &[String],
+        picks: &[(String, String)],
+    ) -> Result<(Vec<String>, Injected, String), String> {
         let cfg = BridgeConfig {
             remote_cmd: cmd.to_vec(),
+            picks: picks.to_vec(),
             ..self.cfg.clone()
         };
         let cloud = self.order.open_cloud().map_err(|e| e.to_string())?;

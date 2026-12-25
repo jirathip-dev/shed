@@ -30,6 +30,8 @@ pub enum CloudError {
         "{name} vanished before its last copy: any work after commit {since} did not come back"
     )]
     Vanished { name: String, since: String },
+    #[error("the cloud machine has no `{0}`, the program its agent starts with")]
+    NoProgram(String),
     #[error("the cloud machine is gone")]
     Lost,
     #[error("unsafe workspace path: {0}")]

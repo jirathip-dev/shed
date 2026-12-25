@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Map, Value};
 use shed_core::{b64, clock, rfc3339};
@@ -16,13 +17,20 @@ pub struct BridgeConfig {
     pub machine_id: String,
     /// The folder on the VM the agent starts in.
     pub workdir: PathBuf,
-    pub remote_port: u16,
+    /// The loopback port on the VM that reaches the token proxy.
+    pub port: u16,
     pub proxy_secret: String,
     pub provider: ProviderRecord,
     pub remote_cmd: Vec<String>,
+    /// The variables of the run's model and effort: the only ones of the host's side that reach the VM.
+    pub picks: Vec<(String, String)>,
 }
 
 const RUN: &str = "#shed:run";
+const NO_PROGRAM: i32 = 44;
+const LOGIN_PATH: &str = "SHED_VM_PATH=\"$(bash -lc 'printf \"\\n%s\" \"$PATH\"' </dev/null 2>/dev/null | tail -n 1)\"\n\
+    export PATH=\"${SHED_VM_PATH:+$SHED_VM_PATH:}$PATH\"\n\
+    unset SHED_VM_PATH\n";
 
 /// The command that runs the VM's ACP agent on its stdio, and the text its input takes first: it holds the proxy key, which no argument may.
 pub fn agent_command<P: Provider + ?Sized>(
@@ -34,6 +42,23 @@ pub fn agent_command<P: Provider + ?Sized>(
     );
     let first = format!("{}{RUN}\n", render_remote_script(cfg)?);
     Ok((provider.ssh_command(&cfg.machine_id, &read)?, first))
+}
+
+/// Fails with the program's name when VM `id` has no `program` in `workdir` or on a login shell's `PATH`.
+pub fn find_program<P: Provider + ?Sized>(
+    provider: &P,
+    id: &str,
+    (program, workdir): (&str, &Path),
+    timeout: Duration,
+) -> Result<(), CloudError> {
+    let (at, named) = (quote(path_str(workdir)?), quote(program));
+    let script = format!(
+        "{LOGIN_PATH}mkdir -p {at} && cd {at} || exit 1\ncommand -v -- {named} >/dev/null || exit {NO_PROGRAM}"
+    );
+    match provider.exec(id, &script, timeout)? {
+        (NO_PROGRAM, _) => Err(CloudError::NoProgram(program.to_owned())),
+        _ => Ok(()),
+    }
 }
 
 /// A script for the VM that succeeds once an HTTP server answers through its end of the tunnel.
@@ -84,11 +109,12 @@ pub fn render_remote_script(cfg: &BridgeConfig) -> Result<String, CloudError> {
          SHED_VM_CFG=\"$HOME/.shed-agent\"\n\
          mkdir -p \"$SHED_VM_CFG\"\n",
     );
+    s.push_str(LOGIN_PATH);
     if !proxy.base_url_var.is_empty() {
         writeln!(
             s,
             "export {}=http://127.0.0.1:{}",
-            proxy.base_url_var, cfg.remote_port
+            proxy.base_url_var, cfg.port
         )
         .ok();
     }
@@ -107,6 +133,9 @@ pub fn render_remote_script(cfg: &BridgeConfig) -> Result<String, CloudError> {
             let expanded = expand_vars(v, cfg, &jwt);
             writeln!(s, "export {k}={}", quote_in_vm(&expanded)).ok();
         }
+    }
+    for (k, v) in &cfg.picks {
+        writeln!(s, "export {k}={}", quote(v)).ok();
     }
     writeln!(s, "mkdir -p {workdir} && cd {workdir}").ok();
     s.push_str("exec");
@@ -138,7 +167,7 @@ fn write_vm_files(s: &mut String, files: &BTreeMap<String, String>, cfg: &Bridge
 }
 
 fn expand_vars(tpl: &str, cfg: &BridgeConfig, jwt: &str) -> String {
-    let port = cfg.remote_port.to_string();
+    let port = cfg.port.to_string();
     let now_rfc3339 = rfc3339::utc(clock::unix_now());
     tpl.replace("{port}", &port)
         .replace("{key}", &cfg.proxy_secret)

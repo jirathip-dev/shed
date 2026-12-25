@@ -17,5 +17,7 @@ refresh_format = "json"
 keychain = true
 
 [proxy.vm]
-cmd = ["claude-agent-acp"]
+# A clean VM has Node, not the adapter: npx fetches this version, the one that was tried on a VM. It ignores `--effort`.
+cmd = ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.119.2"]
+session_effort = true
 files = { "settings.json" = "{\"includeCoAuthoredBy\":false,\"attribution\":{\"commit\":\"\",\"pr\":\"\"}}\n" }

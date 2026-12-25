@@ -1,10 +1,11 @@
-use super::wire::{FromAgent, handshake, update};
+use super::wire::{FromAgent, current, handshake, update};
 use super::{Acp, AcpResult};
 use crate::Error;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     AgentCapabilities, CloseSessionRequest, McpServer, Meta, PromptCapabilities,
-    RequestPermissionRequest, SessionId, SessionNotification,
+    RequestPermissionRequest, SessionConfigOption, SessionConfigOptionCategory as Category,
+    SessionId, SessionNotification,
 };
 use agent_client_protocol::{Agent, ErrorCode, JsonRpcMessage as _, Lines, UntypedMessage};
 use futures::{sink, stream};
@@ -34,6 +35,7 @@ pub(crate) struct Launch {
     pub(super) effort: Option<String>,
     pub(super) session_model: Option<String>,
     pub(super) session_effort: Option<String>,
+    pub(crate) picks: Vec<(String, String)>,
     pub(super) wrap: Vec<String>,
     pub(super) seen: Option<std::path::PathBuf>,
     pub(crate) account: shed_accounts::env::Injected,
@@ -51,6 +53,7 @@ impl Launch {
             fork: order.run.fork.clone(),
             session_model: picked.session_model,
             session_effort: picked.session_effort,
+            picks: picked.env,
             mcp: mcp_servers(&order.run.mcp_servers).map_err(Error::Acp)?,
             meta: order.run.meta.clone(),
             wrap: order.wrap.clone(),
@@ -58,6 +61,29 @@ impl Launch {
                 .and_then(|id| crate::tools::handshake(&order.state, id)),
             ..Self::default()
         })
+    }
+
+    pub(super) fn on_vm(&self) -> bool {
+        !self.first.is_empty()
+    }
+
+    pub(super) fn confirmed(&mut self, set: &Category, options: &[SessionConfigOption]) {
+        let effort = current(options, &Category::ThoughtLevel);
+        if *set == Category::ThoughtLevel {
+            self.session_effort = effort;
+            return;
+        }
+        self.session_effort = self.session_effort.take().and(effort);
+        let Some(model) = current(options, &Category::Model) else {
+            return;
+        };
+        if self.picks.is_empty() {
+            self.session_model = Some(model);
+        } else {
+            for (_, value) in &mut self.picks {
+                model.clone_into(value);
+            }
+        }
     }
 }
 

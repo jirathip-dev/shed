@@ -11,11 +11,10 @@ pub struct CreateOrder<'a> {
     pub ttl: Duration,
 }
 
-/// A reverse tunnel: `remote_port` on the VM's loopback reaches `local_port` on this host's.
+/// A reverse tunnel: `port` on the VM's loopback reaches the same port on this host's.
 pub struct TunnelSpec<'a> {
     pub id: &'a str,
-    pub local_port: u16,
-    pub remote_port: u16,
+    pub port: u16,
 }
 
 /// Command tuple (`program`, `args`, `env`) spawned via `shed_core::runner::piped`.

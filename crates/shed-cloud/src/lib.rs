@@ -14,7 +14,7 @@ use std::time::Duration;
 use shed_proto::CloudWorkspace;
 
 pub use bridge::{
-    BridgeConfig, acp_authenticate, agent_command, probe_script, render_remote_script,
+    BridgeConfig, acp_authenticate, agent_command, find_program, probe_script, render_remote_script,
 };
 pub use error::CloudError;
 pub use ledger::{Ledger, Record, State};

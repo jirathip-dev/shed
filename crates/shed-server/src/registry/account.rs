@@ -4,8 +4,10 @@ use shed_accounts::Store;
 use shed_accounts::keys::Keys;
 use shed_accounts::store::DEFAULT;
 use shed_core::{Report, Terminal};
-use shed_proto::{EventKind, Provider, RpcError, TerminalInfo};
+use shed_proto::{EventKind, Provider, Reported, RpcError, StateParams, TerminalInfo};
 use std::sync::Arc;
+
+const REFUSED: &str = "the provider keeps refusing this lane's calls: ";
 
 impl Registry {
     pub(crate) fn use_account(&mut self, provider: &Provider, to: &str) -> Vec<(String, Moving)> {
@@ -70,6 +72,27 @@ impl Registry {
             self.log.append(entry, reported);
         }
         self.saved_of(name)
+    }
+
+    pub(crate) fn refused(&mut self, run: &str, why: Option<&str>) {
+        if self.refresh().is_err() {
+            return;
+        }
+        let ours = |i: &&TerminalInfo| i.id == run && i.live();
+        let mut lanes = self.entries.values().map(|e| &e.info);
+        let Some((name, was)) = lanes
+            .find(ours)
+            .and_then(|i| Some((i.name.clone(), i.reported.clone()?)))
+        else {
+            return;
+        };
+        let told = was.note.as_ref().is_some_and(|n| n.starts_with(REFUSED));
+        let note = why.map(|why| format!("{REFUSED}{why}"));
+        if was.state != "working" || note == was.note || (note.is_none() && !told) {
+            return;
+        }
+        let report = Reported { note, ..was };
+        self.state(StateParams { name, report }).ok();
     }
 
     pub(crate) fn account_moved(&mut self, name: &str, was: &str, to: &str) -> bool {

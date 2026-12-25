@@ -86,7 +86,8 @@ once, so:
 
 ### Signing in the agent on the VM
 
-`[proxy.vm]` holds the agent's `cmd`, `env` and placeholder `files` on the VM. An agent that takes its endpoint over
+`[proxy.vm]` holds the agent's `cmd`, `env` and placeholder `files` on the VM, and `session_effort` for an agent that
+ignores the record's `effort_args`. An agent that takes its endpoint over
 ACP rather than from variables also sets:
 
 - `acp_auth_method`: the method id of the ACP `authenticate` call shed sends right after `initialize`.

@@ -184,15 +184,15 @@ impl Provider for Boat {
     }
 
     fn tunnel_command(&self, spec: &TunnelSpec<'_>) -> SpawnSpec {
-        let (local, remote) = (spec.local_port.to_string(), spec.remote_port.to_string());
+        let port = spec.port.to_string();
         let args = [
             "forward",
             spec.id,
             "--reverse",
             "--local",
-            &local,
+            &port,
             "--remote",
-            &remote,
+            &port,
         ];
         (
             self.bin.to_string_lossy().into_owned(),

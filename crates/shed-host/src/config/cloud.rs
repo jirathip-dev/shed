@@ -23,7 +23,6 @@ pub struct CloudConfig {
     pub host_name: Option<String>,
     pub bin: Option<PathBuf>,
     pub api_key: Option<String>,
-    pub remote_port: u16,
 }
 
 impl Default for CloudConfig {
@@ -38,7 +37,6 @@ impl Default for CloudConfig {
             host_name: None,
             bin: None,
             api_key: None,
-            remote_port: 18_765,
         }
     }
 }

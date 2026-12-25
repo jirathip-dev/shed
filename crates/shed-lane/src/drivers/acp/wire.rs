@@ -26,6 +26,10 @@ pub(super) fn select<'o>(
     })
 }
 
+pub(super) fn current(options: &[SessionConfigOption], of: &Category) -> Option<String> {
+    select(options, of).map(|(_, select)| select.current_value.to_string())
+}
+
 pub(super) fn choices(select: &SessionConfigSelect) -> Vec<&SessionConfigSelectOption> {
     match &select.options {
         Choices::Ungrouped(o) => o.iter().collect(),
@@ -38,7 +42,7 @@ pub(super) enum FromAgent {
     Update(Result<Box<SessionUpdate>, String>),
     Permission(Box<RequestPermissionRequest>, Asked),
     Prompt(u64, AcpResult<PromptResponse>),
-    Config(AcpResult<Vec<SessionConfigOption>>),
+    Config(Category, AcpResult<Vec<SessionConfigOption>>),
     Mode(AcpResult<String>),
 }
 
@@ -147,8 +151,11 @@ impl Acp {
                 },
             },
             FromAgent::Prompt(..) => return None,
-            FromAgent::Config(Ok(options)) => self.models(&options),
-            FromAgent::Config(Err(e)) => Heard::Note(format!("shed: config: {e}")),
+            FromAgent::Config(set, Ok(options)) => {
+                self.launch.confirmed(&set, &options);
+                self.models(&options)
+            }
+            FromAgent::Config(_, Err(e)) => Heard::Note(format!("shed: config: {e}")),
             FromAgent::Mode(Ok(mode)) => Heard::Mode(mode),
             FromAgent::Mode(Err(e)) => Heard::Note(format!("shed: set_mode: {e}")),
         })

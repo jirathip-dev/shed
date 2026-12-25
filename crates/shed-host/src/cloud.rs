@@ -17,7 +17,6 @@ pub struct CloudOrder {
     pub workspace: CloudWorkspace,
     pub workdir: PathBuf,
     pub proxy_socket: PathBuf,
-    pub remote_port: u16,
     pub proxy_secret: String,
     pub ledger_dir: PathBuf,
     pub bin: PathBuf,
@@ -69,6 +68,16 @@ pub const TOLD: &str = "cloud: ";
 pub fn told(closed: Result<Vec<String>, CloudError>) -> Option<String> {
     let notes = closed.unwrap_or_else(|e| vec![e.to_string()]);
     (!notes.is_empty()).then(|| format!("{TOLD}{}", notes.join("; ")))
+}
+
+/// The record of a cloud run's agent; an effort is the error when the agent takes none.
+pub fn vm_record(record: Provider, effort: Option<&str>) -> Result<Provider, String> {
+    let record = record.on_vm();
+    let none = record.capabilities.effort == Some(false) && record.effort_args.is_empty();
+    match effort.filter(|_| none) {
+        Some(effort) => Err(format!("{} takes no effort {effort}", record.id)),
+        None => Ok(record),
+    }
 }
 
 #[must_use]

@@ -21,7 +21,13 @@ type Said = Arc<Mutex<String>>;
 
 pub(super) struct Tunnel {
     task: JoinHandle<()>,
-    _front: Front,
+    front: Front,
+}
+
+impl Tunnel {
+    pub(super) fn port(&self) -> u16 {
+        self.front.port()
+    }
 }
 
 impl Drop for Tunnel {
@@ -72,19 +78,19 @@ pub(super) async fn open(order: &CloudOrder) -> Result<Tunnel, String> {
     let cloud = order.open_cloud().map_err(|e| e.to_string())?;
     let spec = cloud.provider().tunnel_command(&TunnelSpec {
         id: &order.machine_id,
-        local_port: front.port(),
-        remote_port: order.remote_port,
+        port: front.port(),
     });
     let said = Said::default();
     let tunnel = Tunnel {
         task: tokio::spawn(keep(spec, Arc::clone(&said))),
-        _front: front,
+        front,
     };
+    let port = tunnel.port();
     let until = clock::now().checked_add(READY);
     loop {
         let on = order.clone();
         let probe = move || {
-            let script = probe_script(on.remote_port);
+            let script = probe_script(port);
             let cloud = on.open_cloud()?;
             cloud.provider().exec(&on.machine_id, &script, PROBE)
         };

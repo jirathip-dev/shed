@@ -6196,7 +6196,11 @@
             "items": {
               "type": "string"
             },
-            "description": "Remote command to run the ACP agent on the VM when no explicit command is given."
+            "description": "Remote command to run the ACP agent on the VM when no explicit command is given; its program is looked up on a login shell's `PATH`, and a pick's arguments follow its last word."
+          },
+          "session_effort": {
+            "type": "boolean",
+            "description": "Whether that agent takes its effort from the ACP session, not from the record's `effort_args`."
           },
           "env": {
             "type": "object",

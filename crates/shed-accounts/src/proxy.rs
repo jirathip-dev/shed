@@ -4,7 +4,7 @@ use std::fs::OpenOptions;
 use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use shed_core::runner;
 use shed_proto::{Provider, ProxyKey, ProxyMode, ProxyRecord};
@@ -33,8 +33,28 @@ const MAX_BODY: usize = 64 << 20;
 /// The provider records the proxy signs for, by their `agent` name.
 pub type Records = Box<dyn Fn(&str) -> Option<Provider> + Send + Sync>;
 
+/// Told that the upstream keeps answering a key's model calls (its POSTs) with 429, and why, or with `None` as soon as it accepts one.
+pub type Refusals = Box<dyn Fn(&ProxyKey, Option<&str>) + Send + Sync>;
+
+const REFUSED: &str = "429";
+const KEEPS: u32 = 3;
+const MAX_REFUSAL: u64 = 1 << 20;
+
+fn refusal(status: &str, body: &[u8]) -> String {
+    let said = serde_json::from_slice::<serde_json::Value>(body).unwrap_or_default();
+    let error = said.pointer("/0/error").or_else(|| said.get("error"));
+    let text = |key| error.and_then(|e| e.get(key)?.as_str());
+    let kind = text("status").or_else(|| text("type"));
+    let words = [Some(status), kind, text("message")];
+    let words = words.into_iter().flatten().flat_map(str::split_whitespace);
+    let line = words.collect::<Vec<_>>().join(" ");
+    line.chars().take(300).collect()
+}
+
 /// The proxy's keys, accounts and records.
 pub struct Proxy {
+    refused: Mutex<BTreeMap<String, u32>>,
+    refusals: Refusals,
     keys: Keys,
     store: Store,
     scratch: PathBuf,
@@ -295,6 +315,35 @@ enum RelayError {
     Unauthorized,
 }
 
+struct Call<'a> {
+    proxy: &'a Proxy,
+    key: &'a ProxyKey,
+    model: bool,
+}
+
+impl Call<'_> {
+    fn accepted(&self) {
+        if self.model && self.proxy.refused().remove(&self.key.id) >= Some(KEEPS) {
+            (self.proxy.refusals)(self.key, None);
+        }
+    }
+
+    fn refused(&self, why: &str) {
+        if !self.model {
+            return;
+        }
+        let times = {
+            let mut refused = self.proxy.refused();
+            let times = refused.entry(self.key.id.clone()).or_default();
+            *times = times.saturating_add(1);
+            *times
+        };
+        if times >= KEEPS {
+            (self.proxy.refusals)(self.key, Some(why));
+        }
+    }
+}
+
 enum BodyTransform {
     Raw,
     CloudCodeModels,
@@ -334,12 +383,15 @@ async fn read_upstream_head(
 async fn relay(
     up: &mut BufReader<impl tokio::io::AsyncRead + Unpin>,
     out: &mut UnixStream,
-    retry_401: bool,
+    (call, retry_401): (&Call<'_>, bool),
     transform: BodyTransform,
 ) -> Result<String, RelayError> {
     let (status, heads) = read_upstream_head(up).await?;
     if retry_401 && status.starts_with("401") {
         return Err(RelayError::Unauthorized);
+    }
+    if status.starts_with('2') {
+        call.accepted();
     }
     match transform {
         BodyTransform::CloudCodeModels if status.starts_with("200") => {
@@ -377,6 +429,16 @@ async fn relay(
     out.write_all(head.as_bytes())
         .await
         .map_err(|_| RelayError::AfterHeaders)?;
+    if status.starts_with(REFUSED) {
+        let mut body = Vec::new();
+        let read = up.take(MAX_REFUSAL).read_to_end(&mut body).await;
+        read.map_err(|_| RelayError::AfterHeaders)?;
+        out.write_all(&body)
+            .await
+            .map_err(|_| RelayError::AfterHeaders)?;
+        call.refused(&refusal(&status, &body));
+        return Ok(status);
+    }
     match transform {
         BodyTransform::CloudCodeSse if status.starts_with("200") => {
             let mut line = String::new();
@@ -421,7 +483,19 @@ impl Proxy {
             home: home.to_owned(),
             records,
             logins: Logins::default(),
+            refused: Mutex::default(),
+            refusals: Box::new(|_, _| {}),
         }
+    }
+
+    /// The same proxy, telling `refusals` when a key's calls keep getting 429 and when they go through again.
+    #[must_use]
+    pub fn telling(self, refusals: Refusals) -> Self {
+        Self { refusals, ..self }
+    }
+
+    fn refused(&self) -> MutexGuard<'_, BTreeMap<String, u32>> {
+        self.refused.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Answers every connection `listener` accepts, until it closes.
@@ -508,7 +582,7 @@ impl Proxy {
         proxy: &ProxyRecord,
         auth: &ResolvedAuth,
         out: &mut UnixStream,
-        retry_401: bool,
+        (call, retry_401): (&Call<'_>, bool),
     ) -> Result<String, RelayError> {
         let (method, upstream_path, body_bytes, transform, extra_cc) =
             Self::prepare_upstream(req, proxy, auth)?;
@@ -566,7 +640,7 @@ impl Proxy {
         }
         drop(conf);
         let status = match curl.stdout.take() {
-            Some(up) => relay(&mut BufReader::new(up), out, retry_401, transform).await,
+            Some(up) => relay(&mut BufReader::new(up), out, (call, retry_401), transform).await,
             None => Err(RelayError::BeforeHeaders),
         };
         curl.wait().await.ok();
@@ -635,26 +709,34 @@ impl Proxy {
         out: &mut UnixStream,
     ) -> io::Result<()> {
         let is_oauth = auth.is_oauth;
-        let first = self.forward_once(req, proxy, &auth, out, is_oauth).await;
-        match first {
+        let call = Call {
+            proxy: self,
+            key,
+            model: req.method == "POST",
+        };
+        let first = self.forward_once(req, proxy, &auth, out, (&call, is_oauth));
+        match first.await {
             Err(RelayError::Unauthorized) if is_oauth => {
                 let again = self.resolve(provider, &key.account, Some(&auth.token));
                 let fresh = match again.await {
                     Ok(auth) => auth,
                     Err(refusal) => return refuse(out, refusal).await,
                 };
-                match self.forward_once(req, proxy, &fresh, out, false).await {
+                let again = self.forward_once(req, proxy, &fresh, out, (&call, false));
+                match again.await {
                     Ok(_) | Err(RelayError::AfterHeaders) => Ok(()),
                     Err(RelayError::BeforeHeaders | RelayError::Unauthorized) => {
                         refuse(out, (502, "upstream did not answer".to_owned())).await
                     }
                 }
             }
-            Ok(s) if s.starts_with("401") => {
-                self.store.reject(provider, &key.account).ok();
+            Ok(status) => {
+                if status.starts_with("401") {
+                    self.store.reject(provider, &key.account).ok();
+                }
                 Ok(())
             }
-            Ok(_) | Err(RelayError::AfterHeaders) => Ok(()),
+            Err(RelayError::AfterHeaders) => Ok(()),
             Err(RelayError::BeforeHeaders | RelayError::Unauthorized) => {
                 refuse(out, (502, "upstream did not answer".to_owned())).await
             }

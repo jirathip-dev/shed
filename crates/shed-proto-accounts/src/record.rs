@@ -217,9 +217,12 @@ pub enum ProxyMode {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProxyVm {
-    /// Remote command to run the ACP agent on the VM when no explicit command is given.
+    /// Remote command to run the ACP agent on the VM when no explicit command is given; its program is looked up on a login shell's `PATH`, and a pick's arguments follow its last word.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cmd: Vec<String>,
+    /// Whether that agent takes its effort from the ACP session, not from the record's `effort_args`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_effort: bool,
     /// Extra environment variables on the VM (`{port}`, `{key}`, `{config_dir}` are expanded).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,

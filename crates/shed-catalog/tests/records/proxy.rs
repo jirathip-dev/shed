@@ -1,4 +1,4 @@
-use shed_proto::ProxyMode;
+use shed_proto::{DriverKind, ProxyMode};
 
 use super::record;
 
@@ -45,6 +45,25 @@ fn claude_codex_and_antigravity_each_declare_proxy_oauth_and_vm_rules() {
         Some(format!("{proxied}/codex").as_str())
     );
     assert_eq!(provider["requires_openai_auth"].as_bool(), Some(true));
+
+    for (id, package) in [
+        ("claude", "@agentclientprotocol/claude-agent-acp@"),
+        ("codex", "@agentclientprotocol/codex-acp@"),
+    ] {
+        let record = record(id);
+        let vm = record.proxy.as_ref().and_then(|p| p.vm.clone());
+        let vm = vm.expect("a vm");
+        let version = vm.cmd[2].strip_prefix(package).expect("the adapter");
+        assert_eq!(vm.cmd[..2], ["npx", "-y"]);
+        assert!(
+            version.split('.').count() == 3,
+            "a pinned version: {version}"
+        );
+        let picked = record.on_vm().pick(DriverKind::Acp, None, Some("high"));
+        let picked = picked.expect("an effort");
+        assert_eq!(picked.session_effort.as_deref(), Some("high"), "{id}");
+        assert!(picked.args.is_empty(), "{id} ignores arguments");
+    }
 
     let agy = record("antigravity-acp").proxy.expect("antigravity proxy");
     assert_eq!(agy.paths, ["/v1beta/", "/v1/"]);

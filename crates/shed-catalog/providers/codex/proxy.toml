@@ -23,7 +23,9 @@ client_id = "app_EMoamEEZ73f0CkXaXp7hrann"
 refresh_format = "json"
 
 [proxy.vm]
-cmd = ["codex-acp"]
+# A clean VM has Node, not the adapter: npx fetches this version, and Codex with it. It ignores `-c`.
+cmd = ["npx", "-y", "@agentclientprotocol/codex-acp@2.13.0"]
+session_effort = true
 env = { CODEX_REFRESH_TOKEN_URL_OVERRIDE = "http://127.0.0.1:{port}/oauth/token" }
 files."auth.json" = "{\"auth_mode\":\"chatgpt\",\"tokens\":{\"id_token\":\"{jwt}\",\"access_token\":\"{jwt}\",\"refresh_token\":\"{key}\",\"account_id\":\"acct-dummy\"},\"last_refresh\":\"{now_rfc3339}\"}\n"
 files."config.toml" = '''

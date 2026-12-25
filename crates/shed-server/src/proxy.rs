@@ -47,6 +47,10 @@ pub(crate) fn start(
     let home = crate::accounts::home();
     let proxy =
         Proxy::beside_with_home(&state(registry), &home, Box::new(move |a| record(&held, a)));
+    let held = Arc::clone(registry);
+    let proxy = proxy.telling(Box::new(move |key, why| {
+        lock(&held).refused(&key.run, why);
+    }));
     tokio::spawn(Arc::new(proxy).serve(listener));
     tokio::spawn(watch(Arc::clone(registry), watched));
 }

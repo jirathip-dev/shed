@@ -226,7 +226,6 @@ fn build_ready(
         workspace: machine.workspace,
         workdir: machine.workdir.clone(),
         proxy_socket: proxy::socket(control_dir),
-        remote_port: cfg.remote_port,
         proxy_secret: String::new(),
         ledger_dir: ledger_dir(state),
         bin: cfg.provider_bin(),
@@ -281,6 +280,9 @@ pub(crate) async fn prepare_run(
     }
     let (provider, account_name, auto) =
         resolve_provider_and_account(registry, &state, &providers_dir, p)?;
+    let mut on_account = p.clone();
+    on_account.account = Some(account_name.clone());
+    crate::lane::launch::lane(&mut on_account, &state, &providers_dir)?;
     let run_id = match p.id.clone() {
         Some(id) => id,
         None => shed_accounts::keys::random_hex(8)?,

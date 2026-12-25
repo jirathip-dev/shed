@@ -103,7 +103,10 @@ fn bridged(
         shed_host::config::var("SHED").ok_or_else(|| Error::Acp("$SHED is unset".to_owned()))?;
     let agent = order.run.acp.as_deref().unwrap_or_default();
     let catalog = shed_host::providers::Catalog::load(&order.providers).0;
-    let rules = catalog.by_id(agent).cloned().unwrap_or_default();
+    let mut rules = catalog.by_id(agent).cloned().unwrap_or_default();
+    if order.cloud.is_some() {
+        rules = rules.on_vm();
+    }
     let launch = match &order.driver {
         order::Driver::Stream => {
             Launch::Stream(Box::new(stream::Launch::new(cmd, rules.clone(), &order)?))
@@ -255,7 +258,7 @@ pub(super) fn run(
             return turns(&mut lane, agent, &mut inputs, (order, cwd), None).await;
         };
         let hold = cloud::hold(cloud);
-        let ran = match Vm::open(cloud, &lane.rules, syncer).await {
+        let ran = match Vm::open(cloud, (&lane.rules, agent.1.first()), syncer).await {
             Ok(vm) => turns(&mut lane, agent, &mut inputs, (order, cwd), Some(&vm)).await,
             Err(why) => Err(Error::Acp(why)),
         };
@@ -301,7 +304,7 @@ async fn turns(
                 acp::run(cmd, cwd, launch, drive).await?
             }
             (Launch::Acp(launch), Some(vm)) => {
-                let (ssh, env, first) = vm.agent(cmd).map_err(Error::Acp)?;
+                let (ssh, env, first) = vm.agent(cmd, &launch.picks).map_err(Error::Acp)?;
                 (launch.account, launch.auth, launch.first) = (env, vm.auth(), first);
                 let at = vm.workdir();
                 let drive = async |d: &mut acp::Acp| lane.drive(d, inputs, at, start).await;

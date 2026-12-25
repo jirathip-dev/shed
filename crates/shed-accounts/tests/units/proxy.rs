@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
-use shed_accounts::proxy::Proxy;
+use shed_accounts::proxy::{Proxy, Refusals};
 use shed_proto::flow::{Flow, key::State};
 use shed_proto::{AccountAdd, Provider, ProxyRecord};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -72,6 +72,10 @@ fn record(port: u16) -> Provider {
 }
 
 fn served(dir: &Path, provider: &Provider) -> (PathBuf, PathBuf) {
+    served_telling(dir, provider, Box::new(|_, _| {}))
+}
+
+fn served_telling(dir: &Path, provider: &Provider, refusals: Refusals) -> (PathBuf, PathBuf) {
     let state = dir.join("state.json");
     let file = dir.join("work.token");
     std::fs::write(&file, TOKEN).expect("write");
@@ -87,7 +91,8 @@ fn served(dir: &Path, provider: &Provider) -> (PathBuf, PathBuf) {
     let listener = UnixListener::bind(&socket).expect("bound");
     let record = provider.clone();
     let records = Box::new(move |agent: &str| (agent == "fake").then(|| record.clone()));
-    tokio::spawn(Arc::new(Proxy::beside(&state, records)).serve(listener));
+    let proxy = Proxy::beside(&state, records).telling(refusals);
+    tokio::spawn(Arc::new(proxy).serve(listener));
     (state, socket)
 }
 
@@ -316,4 +321,79 @@ async fn an_upstream_401_marks_the_token_rejected_once_not_per_lane() {
         2,
         "a new token goes upstream again"
     );
+}
+
+fn busy_then_streaming(end: std::sync::mpsc::Receiver<()>) -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bound");
+    let port = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        for mut conn in listener.incoming().map_while(Result::ok) {
+            let mut head = Vec::new();
+            let mut byte = [0];
+            while !head.ends_with(b"\r\n\r\n") {
+                conn.read_exact(&mut byte).expect("a head");
+                head.push(byte[0]);
+            }
+            let head = String::from_utf8(head).expect("utf8").to_lowercase();
+            let length = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length: "));
+            let length = length.map_or(0, |n| n.parse().expect("a length"));
+            conn.read_exact(&mut vec![0; length]).expect("the body");
+            if head.contains("/v1/stream ") {
+                conn.write_all(b"HTTP/1.1 200 OK\r\n\r\nfirst\n")
+                    .expect("begun");
+                end.recv().expect("told to end");
+            } else {
+                let status = if head.contains("/v1/ok ") {
+                    "200 OK"
+                } else {
+                    "429 Too Many Requests"
+                };
+                write!(conn, "HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n").expect("answered");
+            }
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn only_model_calls_count_as_refused_and_a_streamed_answer_clears_it_at_its_start() {
+    let dir = Temp::new("proxy-refused");
+    let (end, held) = std::sync::mpsc::channel();
+    let provider = record(busy_then_streaming(held));
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&told);
+    let refusals: Refusals = Box::new(move |_, why| {
+        let why = why.map(str::to_owned);
+        kept.lock().expect("told").push(why);
+    });
+    let (state, socket) = served_telling(&dir.0, &provider, refusals);
+    let (key, _) = Keys::beside(&state)
+        .mint(("box/a", "ra"), ("fake", "work"), false)
+        .expect("minted");
+    let get = |path: &str| format!("GET {path} HTTP/1.1\r\nx-api-key: {key}\r\n\r\n");
+    for _ in 0..4 {
+        let (status, _) = raw(&socket, &get("/v1/usage")).await;
+        assert!(status.contains("429"), "{status}");
+    }
+    call(&socket, &key, "/v1/messages").await;
+    call(&socket, &key, "/v1/messages").await;
+    raw(&socket, &get("/v1/usage")).await;
+    raw(&socket, &get("/v1/ok")).await;
+    assert_eq!(*told.lock().expect("told"), []);
+    call(&socket, &key, "/v1/messages").await;
+    let refused = Some("429 Too Many Requests".to_owned());
+    assert_eq!(*told.lock().expect("told"), std::slice::from_ref(&refused));
+
+    let mut stream = UnixStream::connect(&socket).await.expect("connected");
+    let request = get("/v1/stream").replacen("GET", "POST", 1);
+    stream.write_all(request.as_bytes()).await.expect("sent");
+    let mut answer = Vec::new();
+    while !answer.ends_with(b"first\n") {
+        answer.push(stream.read_u8().await.expect("the first part"));
+    }
+    assert_eq!(*told.lock().expect("told"), [refused, None]);
+    end.send(()).expect("ended");
+    stream.read_to_end(&mut answer).await.expect("the end");
 }

@@ -71,55 +71,79 @@ impl Acp {
         }
     }
 
+    async fn pick(
+        &self,
+        options: &mut Vec<SessionConfigOption>,
+        (what, of, value): (&str, Category, String),
+    ) -> Result<(), String> {
+        let Some((option, select)) = wire::select(options, &of) else {
+            return Err(format!(
+                "the agent offers no {what} option to set {value} in"
+            ));
+        };
+        let listed: Vec<String> = (wire::choices(select).iter())
+            .map(|c| c.value.to_string())
+            .collect();
+        if !listed.contains(&value) {
+            let listed = listed.join(", ");
+            return Err(format!(
+                "the agent lists no {what} {value}; it lists {listed}"
+            ));
+        }
+        if select.current_value.to_string() == value {
+            return Ok(());
+        }
+        let value = SessionConfigOptionValue::value_id(value);
+        let set = SetSessionConfigOptionRequest::new(self.id.clone(), option.id.clone(), value);
+        let set = self.cx.send_request(set).block_task().await;
+        *options = set
+            .map_err(|e| format!("agent refused {what}: {e}"))?
+            .config_options;
+        Ok(())
+    }
+
     async fn picked(
         &mut self,
         mut options: Vec<SessionConfigOption>,
+        resumed: bool,
     ) -> Result<Vec<SessionConfigOption>, String> {
+        let (model, effort) = (&self.launch.session_model, &self.launch.session_effort);
         let picks = [
-            ("model", Category::Model, self.launch.session_model.clone()),
-            (
-                "effort",
-                Category::ThoughtLevel,
-                self.launch.session_effort.clone(),
-            ),
+            ("model", Category::Model, model.clone()),
+            ("effort", Category::ThoughtLevel, effort.clone()),
         ];
         for (what, of, value) in picks {
             let Some(value) = value else { continue };
-            let Some((option, select)) = wire::select(&options, &of) else {
-                return Err(format!(
-                    "the agent offers no {what} option to set {value} in"
-                ));
-            };
-            let listed: Vec<String> = (wire::choices(select).iter())
-                .map(|c| c.value.to_string())
-                .collect();
-            if !listed.contains(&value) {
-                let listed = listed.join(", ");
-                return Err(format!(
-                    "the agent lists no {what} {value}; it lists {listed}"
-                ));
+            match self.pick(&mut options, (what, of, value)).await {
+                Err(why) if resumed && !self.cx.is_incoming_closed() => {
+                    let kept = format!("shed: the session goes on without its {what} pick: {why}");
+                    self.notes.push_back(Heard::Note(kept));
+                }
+                done => done?,
             }
-            if select.current_value.to_string() == value {
-                continue;
-            }
-            let value = SessionConfigOptionValue::value_id(value);
-            let set = SetSessionConfigOptionRequest::new(self.id.clone(), option.id.clone(), value);
-            let set = self.cx.send_request(set).block_task().await;
-            options = set
-                .map_err(|e| format!("agent refused {what}: {e}"))?
-                .config_options;
         }
         Ok(options)
     }
 
-    fn config(&mut self, option: String, value: &str) -> Result<(), String> {
+    async fn repicked(
+        &mut self,
+        options: Option<Vec<SessionConfigOption>>,
+    ) -> Result<Option<Vec<SessionConfigOption>>, String> {
+        if !self.launch.on_vm() {
+            return Ok(options);
+        }
+        let options = options.unwrap_or_default();
+        self.picked(options, true).await.map(Some)
+    }
+
+    fn config(&mut self, set: Category, option: String, value: &str) -> Result<(), String> {
         let value = SessionConfigOptionValue::value_id(value.to_owned());
-        let set = SetSessionConfigOptionRequest::new(self.id.clone(), option, value);
+        let request = SetSessionConfigOptionRequest::new(self.id.clone(), option, value);
         let back = self.back.clone();
         self.cx
-            .send_request(set)
+            .send_request(request)
             .on_receiving_result(async move |r| {
-                back.send(FromAgent::Config(r.map(|r| r.config_options)))
+                back.send(FromAgent::Config(set, r.map(|r| r.config_options)))
                     .ok();
                 Ok(())
             })
@@ -171,7 +195,7 @@ impl Driver for Acp {
                     .meta(meta);
                 let loaded = cx.send_request(load).block_task().await.map_err(refused)?;
                 self.discard_history();
-                (loaded.config_options, loaded.modes)
+                (self.repicked(loaded.config_options).await?, loaded.modes)
             }
             (_, Some(source)) => {
                 if !fork {
@@ -192,7 +216,7 @@ impl Driver for Acp {
                 self.id = child.session_id;
                 self.discard_history();
                 let options = self
-                    .picked(child.config_options.unwrap_or_default())
+                    .picked(child.config_options.unwrap_or_default(), false)
                     .await?;
                 (Some(options), child.modes)
             }
@@ -200,7 +224,8 @@ impl Driver for Acp {
                 let new = NewSessionRequest::new(cwd).mcp_servers(mcp).meta(meta);
                 let new = cx.send_request(new).block_task().await.map_err(refused)?;
                 self.id = new.session_id;
-                let options = self.picked(new.config_options.unwrap_or_default()).await?;
+                let options = new.config_options.unwrap_or_default();
+                let options = self.picked(options, false).await?;
                 (Some(options), new.modes)
             }
         };
@@ -286,7 +311,8 @@ impl Driver for Acp {
             self.notes.push_back(Heard::Note(none));
             return Ok(Stop::No);
         };
-        self.config(option, model).map(|()| Stop::No)
+        self.config(Category::Model, option, model)
+            .map(|()| Stop::No)
     }
 
     fn mode(&mut self, mode: &str) -> Result<(), String> {
@@ -303,7 +329,7 @@ impl Driver for Acp {
 
     fn effort(&mut self, effort: &str) -> Result<(), String> {
         match self.launch.effort.clone() {
-            Some(option) => self.config(option, effort),
+            Some(option) => self.config(Category::ThoughtLevel, option, effort),
             None => Ok(()),
         }
     }

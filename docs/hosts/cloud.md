@@ -16,8 +16,9 @@
 - The proxy key goes to the VM over the agent's input, never as an argument, so no process list on the host shows it.
 - The host's and the project's MCP servers are not started for a cloud lane, and a run with `--cloud` that names
   `--mcp` or `--tools` is refused: they need this host's programs and keys. A lane that falls back to the host gets
-  its MCP servers as any local lane does. `--env` sets variables of shed's side only; they do not reach the VM.
-- Supported out of the box for Claude (`ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`), Codex (a `config.toml`
+  its MCP servers as any local lane does. `--env` sets variables of shed's side only; they do not reach the VM. The
+  one thing of the host's side that does is the variable of a `--model` pick ([below](#the-agent-on-the-vm)).
+- Set up for Claude (`ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`), Codex (a `config.toml`
   whose model provider and `chatgpt_base_url` are the proxy, a synthetic local `/oauth/token` refresh and a
   placeholder `auth.json`; the key reaches the model, usage and workspace policy calls only, so plugins and
   connectors do not load on the VM), and Antigravity
@@ -50,14 +51,35 @@ host_name = "my-host"
 - `bin`: path of the provider's CLI. Unset, it is `$SHED_CLOUD_BIN`, else the `provider` name found on `PATH`.
 - `api_key`: the provider's API key, handed to that CLI in its environment and never sent to the VM. Unset, it is
   `$SHED_CLOUD_API_KEY`; with neither, the CLI uses its own login on the host.
-- `remote_port`: the loopback port on the VM that the tunnel forwards to `proxy.sock` (default `18765`).
 
 ## The tunnel
 
-The lane opens a loopback port on the host that reaches `proxy.sock`, and the provider's CLI forwards `remote_port` on
-the VM to it (`boat forward --reverse`). The agent starts only after a request made on the VM got the proxy's answer;
+The lane opens a loopback port on the host that reaches `proxy.sock`, and the provider's CLI forwards the same port
+number on the VM to it (`boat forward --reverse`). Each lane has a port of its own. The number is the same at both ends
+because Boat 1.0.180 reads `--local` and `--remote` the other way round than its help says. The agent starts only after a request made on the VM got the proxy's answer;
 if none does within 90 s the lane ends with the CLI's last line as its reason. While the lane lives, a tunnel that
 ends is started again.
+
+## The agent on the VM
+
+`[proxy.vm] cmd` in the agent's [record](../acp/provider-records.md) starts it. A clean VM has Node but no ACP adapter,
+so the Claude and Codex records run theirs with `npx -y <package>@<version>`: the first start downloads that pinned
+version, which needs the npm registry. To run another version, set `cmd` in a record of your own. Antigravity's record
+runs the VM's own `agy acp`.
+
+- The program is looked up on a login shell's `PATH`, where nvm puts Node. If the VM does not have it, the lane ends
+  before it opens the tunnel, with a reason that names the program.
+- `--model` and `--effort` reach the agent as they do on the host ([session picks](../acp/session-picks.md)): the
+  record's `model_env` is set on the VM, arguments follow `cmd`, and the rest is set in the ACP session, again after a
+  restart. The adapters of Claude and Codex ignore an effort in their arguments, so with `session_effort = true` in
+  `[proxy.vm]` the session sets it.
+- An effort the record does not list, an effort for an agent that takes none, and a model missing from the list kept for
+  the run's account are refused before a VM is started. What only the agent knows, such as a model with no effort levels,
+  ends a new lane with the agent's answer as its reason. After a restart it is a line on the lane's terminal, and the
+  lane goes on.
+- A lane whose model calls (`POST`s; a usage or models `GET` does not count) the provider answers with HTTP 429 three
+  times in a row stays `working`, and its report's note says so with the provider's message. The note goes as soon as
+  the provider accepts a model call, before its answer has ended.
 
 ## Workspace modes (`--workspace git|scratch`)
 

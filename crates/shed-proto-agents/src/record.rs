@@ -141,6 +141,16 @@ pub struct Picked {
 }
 
 impl Provider {
+    /// The record as it holds for the agent `[proxy.vm]` starts on a cloud VM.
+    #[must_use]
+    pub fn on_vm(mut self) -> Self {
+        let vm = self.proxy.as_ref().and_then(|p| p.vm.as_ref());
+        if vm.is_some_and(|vm| vm.session_effort) {
+            self.effort_args.clear();
+        }
+        self
+    }
+
     /// What one start on `driver` adds for a model and an effort, or leaves the ACP session to set; an effort it does not take is the error.
     ///
     /// # Errors
