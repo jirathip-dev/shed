@@ -12,6 +12,7 @@ mod mode;
 mod model;
 mod model_used;
 mod models;
+mod output;
 mod replay;
 mod restart;
 mod resume;

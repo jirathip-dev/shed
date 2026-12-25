@@ -3,6 +3,7 @@ mod app_row;
 mod balance;
 mod built_in;
 mod calls;
+mod command_output;
 mod config_dir;
 mod env;
 mod execute;

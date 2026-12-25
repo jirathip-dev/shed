@@ -13,8 +13,9 @@ capabilities) and `session/new` (the terminal's cwd and MCP servers) or `session
   typed in `attach` is a prompt; `Esc` or `Ctrl+C` alone cancels;
 - reports its events with the `emit` method and its states with `state`, as notifications over the server
   socket, written in batches by a task of their own;
-- appends every event to its session's transcript `sessions/<id>.jsonl` beside the state file, which `read`
-  renders, and rewrites the session's record when the session starts and at each turn's end;
+- appends every event, without a command's [`output`](command-output.md), to its session's transcript
+  `sessions/<id>.jsonl` beside the state file, which `read` renders, and rewrites the session's record when the
+  session starts and at each turn's end;
 - redraws its screen (what `attach` and `shed watch` show) from those events on each change: the prompt bold
   after `›`, each tool call as one dim line (`…` running, `✓` done, `✗` failed, ACP's `kind`, the title's first
   line), approvals in yellow, the plan as a checklist and the reply's markdown lightly styled, wrapped to the

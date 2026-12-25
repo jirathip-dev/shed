@@ -15,6 +15,7 @@ use shed_proto::Capabilities;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 mod attach;
+mod output;
 mod run;
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,7 @@ use shed_host::mcp::redacted;
 use attach::attachment;
 use wire::{FromAgent, answer, failed, handshake};
 
+use crate::output::Tail;
 use crate::{Driver, Failed, Heard, Opened, Start, Stop};
 
 type AcpResult<T> = Result<T, agent_client_protocol::Error>;
@@ -45,6 +47,7 @@ pub(crate) struct Acp {
     next: u64,
     asks: VecDeque<(String, Asked)>,
     notes: VecDeque<Heard>,
+    outputs: VecDeque<(String, Tail)>,
 }
 
 impl Acp {

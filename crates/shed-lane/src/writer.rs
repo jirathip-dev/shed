@@ -297,6 +297,7 @@ impl Writer {
                     (self.record.turns + 1, shed_core::clock::unix_now());
                 sessions::write(&self.state, &self.record).ok();
             }
+            EventKind::ToolCall { output, .. } => reserialize = output.take().is_some(),
             _ => {}
         }
         if let Some(transcript) = &mut self.transcript {
@@ -547,6 +548,28 @@ mod tests {
         let mut heard = String::new();
         server.read_to_string(&mut heard).unwrap();
         assert!(heard.contains(window), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_command_s_output_is_sent_and_never_logged() {
+        let dir = crate::temp_dir("writer-output");
+        let (mut server, lane) = UnixStream::pair().unwrap();
+        lane.set_nonblocking(true).unwrap();
+        let mut writer = writer(dir.join("state.json"), None);
+        writer.server = Some(tokio::net::UnixStream::from_std(lane).unwrap());
+        let (tx, rx) = unbounded_channel();
+        tx.send(Out::Session("one".to_owned(), false)).unwrap();
+        let call = r#""event":"tool_call","id":"c","title":"env","status":"completed""#;
+        let printed = format!(r#"{{{call},"output":{{"text":"KEY=1"}}}}"#);
+        let kind = serde_json::from_str(&printed).unwrap();
+        tx.send(Out::Emit(kind)).unwrap();
+        drop(tx);
+        writer.run(rx).await;
+        let kept = fs::read_to_string(sessions::transcript(&dir.join("state.json"), "one"));
+        assert_eq!(kept.unwrap(), format!("{{{call}}}\n"));
+        let mut heard = String::new();
+        server.read_to_string(&mut heard).unwrap();
+        assert!(heard.contains(r#""output":{"text":"KEY=1"}"#), "{heard}");
     }
 
     #[tokio::test]

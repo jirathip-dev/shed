@@ -1,4 +1,5 @@
 use super::judge::Decision;
+use super::output::Tail;
 use super::writer::Out;
 use super::{Ask, Driver, Heard, Lane, Policy, Tool};
 use serde_json::{Map, Value};
@@ -145,7 +146,9 @@ impl Lane {
         let raw_input = tool.raw_input.filter(raw_input_fits);
         let ended = ["completed", "failed"].contains(&status.as_str());
         let command = kind.as_deref() == Some("execute");
-        let exit_code = tool.exit_code.filter(|_| given && ended && command);
+        let done = given && ended && command;
+        let exit_code = tool.exit_code.filter(|_| done);
+        let output = tool.output.filter(|_| done).and_then(Tail::shown);
         self.emit(EventKind::ToolCall {
             id,
             title,
@@ -155,6 +158,7 @@ impl Lane {
             raw_input,
             parent_call: tool.parent,
             exit_code,
+            output,
         });
         if given {
             self.settle();

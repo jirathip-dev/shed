@@ -1534,6 +1534,17 @@
                 ],
                 "format": "int32",
                 "description": "The command's exit code, on a command's (`execute`) `completed` or `failed` update."
+              },
+              "output": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ToolOutput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "What the command printed, on the same update, when the agent gives it. Only sent live: a transcript, so\n`read` and a resumed session's history, does not have it."
               }
             },
             "required": [
@@ -5304,6 +5315,17 @@
             "description": "what a session of the agent can do where its driver does not say: each flag of a session's `capabilities` in [the protocol](../protocol.md#events), `true` or `false`, a flag left out unknown; a stream session takes them as they are, an ACP session's handshake overrides each it states",
             "default": {}
           },
+          "command_output": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommandOutput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "how the agent gives what a command printed: the `_meta` keys whose `data` is the next of the `pieces` or the `whole` so far, whether its `content` text is `fenced` as Markdown code, and the words of the `exit_line` it puts above a failed command's output itself. Without it, the output is the `content` text of the call's last update; see [A command's output](command-output.md)"
+          },
           "config_dir_var": {
             "type": [
               "string",
@@ -5877,6 +5899,41 @@
           }
         },
         "description": "What a session's agent can do. Each flag is `true` or `false` where the ACP handshake, the session or the\nprovider record's `[capabilities]` states it, and absent where none does: absent is unknown, never `false`."
+      },
+      "CommandOutput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pieces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `_meta` keys of a tool call's update whose `data` is the next piece of the output.",
+            "default": []
+          },
+          "whole": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `_meta` keys whose `data` is the whole output so far.",
+            "default": []
+          },
+          "fenced": {
+            "type": "boolean",
+            "description": "Whether the `content` text is wrapped in a Markdown code fence.",
+            "default": false
+          },
+          "exit_line": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The words before the exit code on the line the agent itself puts above a failed command's output."
+          }
+        },
+        "description": "How an agent gives what a command printed, beyond ACP's own `content` text on the call's last update."
       },
       "CredentialsRecord": {
         "type": "object",
@@ -8683,6 +8740,28 @@
         ],
         "description": "A start phase of a [`EventKind::Phase`] event."
       },
+      "ToolOutput": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The text, from a character's start."
+          },
+          "cut": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "The bytes shed left out before `text`; absent when it left out none."
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "description": "The end of what a command printed, at most 8 KiB of it, as its agent gives it: it may hold secrets and terminal\nescapes. The line ends after the last line are left out."
+      },
       "Event": {
         "type": "object",
         "properties": {
@@ -9270,6 +9349,17 @@
                 ],
                 "format": "int32",
                 "description": "The command's exit code, on a command's (`execute`) `completed` or `failed` update."
+              },
+              "output": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ToolOutput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "What the command printed, on the same update, when the agent gives it. Only sent live: a transcript, so\n`read` and a resumed session's history, does not have it."
               }
             },
             "required": [
@@ -11263,6 +11353,17 @@
                 ],
                 "format": "int32",
                 "description": "The command's exit code, on a command's (`execute`) `completed` or `failed` update."
+              },
+              "output": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ToolOutput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "What the command printed, on the same update, when the agent gives it. Only sent live: a transcript, so\n`read` and a resumed session's history, does not have it."
               }
             },
             "required": [

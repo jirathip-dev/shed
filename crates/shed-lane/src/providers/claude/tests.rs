@@ -143,6 +143,58 @@ fn a_rejected_limit_an_error_and_a_plan_are_heard() {
 }
 
 #[test]
+fn a_command_s_output_is_what_it_printed_as_the_adapter_gives_it() {
+    let provider = record();
+    let hear = |result: Value, shell: Value| {
+        let mut result = result;
+        (result["type"], result["tool_use_id"]) = ("tool_result".into(), "t".into());
+        let line = json!({"type": "user", "message": {"content": [result]}, "tool_use_result": shell});
+        let heard = Claude::default().heard(&line, &provider);
+        let [Heard::Tool(tool)] = <[Heard; 1]>::try_from(heard).unwrap_or_else(|_| panic!("one call")) else {
+            panic!("a tool call");
+        };
+        let shown = tool.output.and_then(crate::output::Tail::shown);
+        (tool.exit_code, shown.map(|o| o.text))
+    };
+    let shell = |out: &str, err: &str| json!({"stdout": out, "stderr": err, "interrupted": false, "isImage": false});
+    let with = |mut shell: Value, key: &str, value: Value| {
+        shell[key] = value;
+        shell
+    };
+    let text = |t: &str| Some(t.to_owned());
+    let none = "(Bash completed with no output)";
+    let failed = |content: &str| json!({"content": content, "is_error": true});
+    let saved = with(shell("a", ""), "persistedOutputPath", "/tmp/o.txt".into());
+    let cases = [
+        (json!({"content": "replay"}), shell("replay\n", ""), (Some(0), text("replay"))),
+        (json!({"content": "a\nb"}), shell("a", "b"), (Some(0), text("a\nb"))),
+        (json!({"content": none}), shell("", ""), (Some(0), None)),
+        (failed("Exit code 2\nboom"), json!("Error: Exit code 2\nboom"), (Some(2), text("boom"))),
+        (failed("Exit code 1"), json!("Error: Exit code 1"), (Some(1), None)),
+        (failed("Command timed out"), json!("Error"), (None, text("Command timed out"))),
+        (
+            json!({"content": "x"}),
+            with(shell("x", ""), "interrupted", true.into()),
+            (None, text("x\n[Command was aborted before completion]")),
+        ),
+        (
+            json!({"content": "a"}),
+            with(saved, "persistedOutputSize", 90_000.into()),
+            (Some(0), text("a\n[Output truncated (90000 bytes total): full output saved to /tmp/o.txt]")),
+        ),
+        (
+            json!({"content": [{"type": "text", "text": "Running in background"}]}),
+            with(shell("", ""), "backgroundTaskId", "b1".into()),
+            (Some(0), text("Running in background")),
+        ),
+        (json!({}), Value::Null, (None, None)),
+    ];
+    for (result, shell, want) in cases {
+        assert_eq!(hear(result.clone(), shell), want, "{result}");
+    }
+}
+
+#[test]
 fn mcp_servers_become_claudes_mcp_config() {
     let servers = [
         json!({"name": "fs", "command": "fs-mcp", "args": ["--ro"], "env": [{"name": "K", "value": "V"}]}),

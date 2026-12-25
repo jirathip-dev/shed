@@ -1,3 +1,4 @@
+use crate::output::Tail;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use shed_proto::{AcpUsage, ApprovalOption, Capabilities, Input, Tokens, Usage};
@@ -88,6 +89,8 @@ pub(crate) struct Tool {
     pub parent: Option<String>,
     #[serde(default)]
     pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub output: Option<Tail>,
 }
 
 #[derive(Deserialize)]

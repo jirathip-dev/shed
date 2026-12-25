@@ -165,6 +165,43 @@ impl ModelUsed {
     }
 }
 
+/// How an agent gives what a command printed, beyond ACP's own `content` text on the call's last update.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct CommandOutput {
+    /// The `_meta` keys of a tool call's update whose `data` is the next piece of the output.
+    pub pieces: Vec<String>,
+    /// The `_meta` keys whose `data` is the whole output so far.
+    pub whole: Vec<String>,
+    /// Whether the `content` text is wrapped in a Markdown code fence.
+    pub fenced: bool,
+    /// The words before the exit code on the line the agent itself puts above a failed command's output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_line: Option<String>,
+}
+
+impl CommandOutput {
+    /// `text` without the code fence the agent wraps it in.
+    #[must_use]
+    pub fn unfenced<'t>(&self, text: &'t str) -> &'t str {
+        let inner = || {
+            let (open, rest) = text.split_once('\n')?;
+            let fence = open.get(..open.len() - open.trim_start_matches('`').len())?;
+            rest.strip_suffix(fence).filter(|_| fence.len() >= 3)
+        };
+        inner().filter(|_| self.fenced).unwrap_or(text)
+    }
+
+    /// The exit code on the agent's own first line of a failed command's `text`, and what the command printed.
+    #[must_use]
+    pub fn exit<'t>(&self, text: &'t str) -> Option<(i32, &'t str)> {
+        let (line, printed) = text.split_once('\n').unwrap_or((text, ""));
+        let code = line.strip_prefix(self.exit_line.as_deref()?)?;
+        Some((code.trim_end().parse().ok()?, printed))
+    }
+}
+
 /// What one start adds for a model and an effort: variables for the program and words after its command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Picked {

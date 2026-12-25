@@ -24,6 +24,7 @@ Agents over the Agent Client Protocol: install, run, approve, hibernate, resume.
 <!-- pages: acp/README.md acp/*.md -->
 - [ACP agents](acp/README.md)
 - [The agents list and session timings](acp/agents-list.md)
+- [A command's output](acp/command-output.md)
 - [Hibernation](acp/hibernation.md)
 - [How it works](acp/how-it-works.md)
 - [Install an agent](acp/install.md)

@@ -140,6 +140,7 @@ impl Lane {
                 raw_input: None,
                 parent_call: None,
                 exit_code: None,
+                output: None,
             };
             self.emit(call);
         }

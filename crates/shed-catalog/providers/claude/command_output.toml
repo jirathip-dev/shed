@@ -1,0 +1,6 @@
+# How a command's output comes (docs/acp/command-output.md): fenced `content` text, or whole in `_meta` for a client that declares it.
+[command_output]
+whole = ["terminal_output"]
+pieces = ["terminal_output_delta"]
+fenced = true
+exit_line = "Exit code "

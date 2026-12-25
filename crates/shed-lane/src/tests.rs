@@ -7,10 +7,14 @@ use tokio::sync::mpsc::unbounded_channel;
 
 enum Step {
     Wait(u64),
-    Hear(Heard),
+    Hear(Box<Heard>),
     Type(Input),
     Stir,
     Approved,
+}
+
+fn hear(heard: Heard) -> Step {
+    Step::Hear(Box::new(heard))
 }
 
 struct Scripted {
@@ -51,7 +55,7 @@ impl Driver for Scripted {
                     self.steps.pop_front();
                     self.at = None;
                 }
-                Some(Step::Hear(heard)) => return Some(heard),
+                Some(Step::Hear(heard)) => return Some(*heard),
                 Some(Step::Stir) => self.stirred.store(true, Ordering::Relaxed),
                 Some(Step::Type(input)) => self.typed.send(input).expect("the lane reads"),
                 Some(Step::Approved) if self.approved => {}
@@ -98,7 +102,7 @@ impl Driver for Scripted {
 
 fn end(output: u64) -> Step {
     let meta = json!({"t": {"i": 10, "r": 0, "w": 0, "o": output}});
-    Step::Hear(Heard::TurnEnd {
+    hear(Heard::TurnEnd {
         stop: "end_turn".into(),
         error: None,
         tokens: None,
@@ -107,7 +111,7 @@ fn end(output: u64) -> Step {
 }
 
 fn tool(status: &str) -> Step {
-    Step::Hear(Heard::Tool(Tool {
+    hear(Heard::Tool(Tool {
         id: "call-1".into(),
         title: Some("Write notes.txt".into()),
         kind: Some("edit".into()),
@@ -116,11 +120,12 @@ fn tool(status: &str) -> Step {
         raw_input: None,
         parent: None,
         exit_code: None,
+        output: None,
     }))
 }
 
 fn text(text: &str) -> Step {
-    Step::Hear(Heard::Text {
+    hear(Heard::Text {
         text: text.into(),
         parent: None,
     })
@@ -155,7 +160,7 @@ fn harness(
 
 #[tokio::test(start_paused = true)]
 async fn a_scripted_session_counts_its_turns_and_splits_and_rates_their_time() {
-    let ask = Step::Hear(Heard::Ask(Ask {
+    let ask = hear(Heard::Ask(Ask {
         id: "a".into(),
         title: None,
         tool_call: "call-1".into(),
@@ -248,9 +253,10 @@ fn the_hibernate_delay_fits_a_shorter_cache_and_the_variable_overrides_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_command_carries_its_exit_code_on_its_final_update_and_other_tools_carry_none() {
+async fn a_command_carries_its_exit_code_and_output_on_its_final_update_and_other_tools_carry_none()
+{
     let call = |id: &str, kind: &str, status: &str, exit_code: Option<i32>| {
-        Step::Hear(Heard::Tool(Tool {
+        hear(Heard::Tool(Tool {
             id: id.into(),
             title: Some(id.into()),
             kind: Some(kind.into()),
@@ -259,6 +265,7 @@ async fn a_command_carries_its_exit_code_on_its_final_update_and_other_tools_car
             raw_input: None,
             parent: None,
             exit_code,
+            output: exit_code.map(|code| format!("{id} exits {code}\n").into()),
         }))
     };
     let turn = vec![
@@ -280,9 +287,12 @@ async fn a_command_carries_its_exit_code_on_its_final_update_and_other_tools_car
             id,
             status,
             exit_code,
+            output,
             ..
         }) = out
         {
+            let said = exit_code.map(|code| format!("{id} exits {code}"));
+            assert_eq!(output.map(|o| o.text), said);
             calls.push((id, status, exit_code));
         }
     }
@@ -405,7 +415,7 @@ async fn resumable_cancel_timeout_recovers_on_the_next_prompt_and_ignores_extra_
 async fn limit_hit_error_emits_rate_limited_reply_and_state() {
     let turn = vec![
         text("half"),
-        Step::Hear(Heard::TurnEnd {
+        hear(Heard::TurnEnd {
             stop: "error".into(),
             error: Some(
                 "usage limit reached, try again at Dec 23 at 8am (UTC+7)"
@@ -526,6 +536,7 @@ async fn a_raw_input_shows_up_to_4096_bytes_of_json() {
             raw_input: Some(input.clone()),
             parent: None,
             exit_code: None,
+            output: None,
         });
         let Ok(Out::Emit(EventKind::ToolCall { raw_input, .. })) = outs.try_recv() else {
             panic!("no tool call at {bytes}");
@@ -620,7 +631,7 @@ fn a_lane_that_ends_by_itself_names_a_kept_ref_only_when_its_commits_did_not_lan
 
 #[tokio::test(start_paused = true)]
 async fn a_model_that_answered_is_told_once_until_another_one_answers() {
-    let by = |model: &str| Step::Hear(Heard::Answered(model.to_owned()));
+    let by = |model: &str| hear(Heard::Answered(model.to_owned()));
     let turn = ["", "a-1", "a-1", "b-2", "itself", "b-2", "a-1"].map(by);
     let rules = Provider {
         model_used: Some(shed_proto::ModelUsed {

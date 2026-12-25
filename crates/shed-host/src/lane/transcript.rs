@@ -268,6 +268,7 @@ mod tests {
             raw_input: None,
             parent_call: None,
             exit_code: None,
+            output: None,
         };
         let mut preview = Preview::default();
         assert!(preview.push(call("a", "pending", Some("execute"))));

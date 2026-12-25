@@ -2,7 +2,7 @@ use serde_json::{Value, json, to_value};
 use shed_proto::flow::Life;
 use shed_proto::{
     AcpSession, AcpStats, AcpUsage, ApprovalOption, EmitParams, Event, EventKind, SessionRecord,
-    Tokens, TurnTime,
+    Tokens, ToolOutput, TurnTime,
 };
 
 use crate::events::terminal_events;
@@ -123,6 +123,21 @@ pub(crate) fn events() -> Vec<Event> {
                 raw_input: Some(json!({"file_path": "/work/src/lib.rs"})),
                 parent_call: None,
                 exit_code: None,
+                output: None,
+            },
+            EventKind::ToolCall {
+                id: "call_2".into(),
+                title: "cargo test".into(),
+                status: "failed".into(),
+                kind: Some("execute".into()),
+                locations: Vec::new(),
+                raw_input: None,
+                parent_call: None,
+                exit_code: Some(101),
+                output: Some(ToolOutput {
+                    text: "test result: FAILED. 11 passed; 1 failed".into(),
+                    cut: Some(20_480),
+                }),
             },
             EventKind::Plan {
                 entries: vec![

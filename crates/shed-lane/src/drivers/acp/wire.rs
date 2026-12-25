@@ -1,3 +1,4 @@
+use super::output::exit_code;
 use super::{Acp, AcpResult, Asked};
 use crate::{Ask, Failed, Heard, Tool};
 use agent_client_protocol::schema::ProtocolVersion;
@@ -8,8 +9,7 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
     SessionConfigKind as Kind, SessionConfigOption, SessionConfigOptionCategory as Category,
     SessionConfigSelect, SessionConfigSelectOption, SessionConfigSelectOptions as Choices,
-    SessionMode, SessionModeState, SessionNotification, SessionUpdate, ToolCallUpdate,
-    Usage as PromptUsage,
+    SessionMode, SessionModeState, SessionNotification, SessionUpdate, Usage as PromptUsage,
 };
 use agent_client_protocol::{Agent, Error, JsonRpcMessage as _};
 use serde::Serialize;
@@ -138,18 +138,6 @@ pub(super) fn answer(asked: Asked, id: Option<&str>) -> Result<(), String> {
     answered.map_err(|e| e.to_string())
 }
 
-fn exit_code(call: &ToolCallUpdate) -> Option<i32> {
-    let code = |v: &Value| v["exit_code"].as_i64();
-    let terminal = call.meta.as_ref().and_then(|m| m.get("terminal_exit"));
-    let code = call
-        .fields
-        .raw_output
-        .as_ref()
-        .and_then(code)
-        .or_else(|| terminal.and_then(code));
-    code.and_then(|c| i32::try_from(c).ok())
-}
-
 fn turn_tokens(usage: &PromptUsage) -> Option<Tokens> {
     let tokens = Tokens {
         input: usage.input_tokens,
@@ -205,18 +193,25 @@ impl Acp {
             SessionUpdate::ToolCall(call) => {
                 return self.update(SessionUpdate::ToolCallUpdate(call.into()));
             }
-            SessionUpdate::ToolCallUpdate(call) => Heard::Tool(Tool {
-                exit_code: exit_code(&call),
-                id: call.tool_call_id.to_string(),
-                title: call.fields.title,
-                kind: (call.fields.kind.map(|k| wire(&k))).filter(|k| k != "other"),
-                status: call.fields.status.map(|s| wire(&s)),
-                locations: (call.fields.locations.unwrap_or_default().into_iter())
-                    .map(|l| l.path)
-                    .collect(),
-                raw_input: call.fields.raw_input,
-                parent: None,
-            }),
+            SessionUpdate::ToolCallUpdate(call) => {
+                let printed = self.printed(&call);
+                if printed.only {
+                    return None;
+                }
+                Heard::Tool(Tool {
+                    exit_code: exit_code(&call).or(printed.code),
+                    output: printed.output,
+                    id: call.tool_call_id.to_string(),
+                    title: call.fields.title,
+                    kind: (call.fields.kind.map(|k| wire(&k))).filter(|k| k != "other"),
+                    status: call.fields.status.map(|s| wire(&s)),
+                    locations: (call.fields.locations.unwrap_or_default().into_iter())
+                        .map(|l| l.path)
+                        .collect(),
+                    raw_input: call.fields.raw_input,
+                    parent: None,
+                })
+            }
             SessionUpdate::Plan(plan) => {
                 let entries = plan.entries.iter().map(serde_json::to_value);
                 Heard::Plan {

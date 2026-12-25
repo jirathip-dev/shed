@@ -11,7 +11,7 @@ first prints a turn end that is nobody's (an agent tidying up what its stopped p
 prompt is met by `"ready"` (its init line).
 
 Each prompt line `{"prompt": P}` is echoed (`"prompted"`), then:
-- "tool": the tool call Build, in progress, then completed, and the reply "built".
+- "tool": the tool call Build, in progress, then completed with the output "built it", and the reply "built".
 - "slow": the tool call Sleep, in progress, the text "thinking", then nothing until it is stopped.
 - "mcp": the reply "<mode> <text>" of the MCP file.
 - "by MODEL": the reply "by MODEL", with the line that says MODEL answered.
@@ -64,7 +64,7 @@ while True:
     say("prompted")
     if prompt == "tool":
         say({"tool": {"id": "t1", "title": "Build", "kind": "execute", "status": "in_progress"}})
-        say({"tool": {"id": "t1", "status": "completed"}})
+        say({"tool": {"id": "t1", "status": "completed", "output": "built it\n"}})
         reply = "built"
     elif prompt == "slow":
         say({"tool": {"id": "t2", "title": "Sleep", "kind": "execute", "status": "in_progress"}})

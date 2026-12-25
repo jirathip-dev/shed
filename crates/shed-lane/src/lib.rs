@@ -9,6 +9,7 @@ mod drivers;
 mod hear;
 mod input;
 mod judge;
+mod output;
 mod providers;
 mod setting;
 mod stats;

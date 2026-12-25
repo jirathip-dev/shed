@@ -12,7 +12,7 @@ use futures::{sink, stream};
 use shed_core::runner::{Input, Outlet, Piped};
 use shed_host::lane::order::Order;
 use shed_host::mcp::mcp_servers;
-use shed_proto::{DriverKind, ModelUsed, Provider, TerminalInfo};
+use shed_proto::{CommandOutput, DriverKind, ModelUsed, Provider, TerminalInfo};
 use std::collections::{BTreeSet, VecDeque};
 use std::io;
 use std::path::Path;
@@ -33,6 +33,7 @@ pub(crate) struct Launch {
     pub(super) session_effort: Option<String>,
     pub(super) effort_in_args: bool,
     pub(super) model_used: Option<ModelUsed>,
+    pub(super) command_output: CommandOutput,
     pub(crate) picks: Vec<(String, String)>,
     pub(super) wrap: Vec<String>,
     pub(super) seen: Option<std::path::PathBuf>,
@@ -53,6 +54,7 @@ impl Launch {
             session_effort: picked.session_effort,
             effort_in_args: !rules.effort_args.is_empty(),
             model_used: rules.model_used.clone(),
+            command_output: rules.command_output.clone().unwrap_or_default(),
             picks: picked.env,
             mcp: mcp_servers(&order.run.mcp_servers).map_err(Error::Acp)?,
             meta: order.run.meta.clone(),
@@ -134,6 +136,7 @@ pub(super) async fn talk<T>(
                 next: 0,
                 asks: VecDeque::new(),
                 notes: VecDeque::new(),
+                outputs: VecDeque::new(),
             };
             let done = main(&mut acp).await;
             *launch = acp.launch;

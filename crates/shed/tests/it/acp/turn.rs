@@ -308,13 +308,7 @@ fn a_session_sends_its_start_phases_in_order_and_each_turn_its_own() {
     .map(|l| serde_json::from_str::<Value>(l).expect("JSON"))
     .filter(|e| e["event"] == "phase")
     .collect();
-    let names: Vec<&str> = phases.iter().filter_map(|e| e["phase"].as_str()).collect();
-    let turn = ["prompted", "first_token"];
-    let want = [&["spawned", "ready"][..], &turn, &turn].concat();
-    assert_eq!(names, want, "{phases:?}");
-    let at: Vec<u64> = phases.iter().filter_map(|e| e["at_ms"].as_u64()).collect();
-    assert_eq!(at.len(), phases.len());
-    assert!(at.is_sorted(), "{at:?}");
+    crate::common::start_and_two_turns(&phases);
 }
 
 fn try_send(dir: &Path, name: &str, text: String, attachments: Vec<String>) -> Option<String> {
