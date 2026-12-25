@@ -1,1 +1,0 @@
-- `shed-proto` and `shed-server` are now several smaller crates, so shed compiles sooner. The wire format, `shed-proto`'s names and the commands stay the same. A Rust program that used `shed_server::config` and the like finds them in `shed_host`.

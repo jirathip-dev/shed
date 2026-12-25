@@ -1,1 +1,0 @@
-- Shed ignores invalid and reserved process IDs during terminal cleanup so a bad ID cannot stop unrelated sessions or services.

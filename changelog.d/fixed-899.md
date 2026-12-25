@@ -1,3 +1,0 @@
-- `shed wait --output` matches a line the program printed just before it ended; it could answer `exited` with that line still unread.
-- A handover or restart keeps the state it hands over: a save begun just before it could replace the state file with the older one.
-- `screen.watch` with `since` sends only the changed rows when the screen changes just after the call; it could send the whole screen again.

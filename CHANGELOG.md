@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
 ### Added
 
 - `shed run --cloud` runs an agent lane on a throwaway cloud VM: no real login on it, its calls signed by this host's

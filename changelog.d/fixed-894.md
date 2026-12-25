@@ -1,1 +1,0 @@
-- An ACP lane that is `running` after its turn lists every process the agent left running in `reported.children`, each with its pid, parent pid, age and whole command, and its note counts the others (`+1 more`).
