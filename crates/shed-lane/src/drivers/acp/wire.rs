@@ -194,7 +194,10 @@ impl Acp {
                 }
             }
             SessionUpdate::CurrentModeUpdate(m) => Heard::Mode(m.current_mode_id.to_string()),
-            SessionUpdate::ConfigOptionUpdate(c) => self.models(&c.config_options),
+            SessionUpdate::ConfigOptionUpdate(c) => {
+                self.launch.moved(&c.config_options);
+                self.models(&c.config_options)
+            }
             SessionUpdate::UsageUpdate(u) => Heard::Usage(
                 serde_json::to_value(u)
                     .and_then(serde_json::from_value)
@@ -223,7 +226,8 @@ impl Acp {
         if let Some((option, effort)) = select(options, &Category::ThoughtLevel) {
             self.launch.effort = Some(option.id.to_string());
             let effort = Heard::Effort(effort.current_value.to_string());
-            self.notes.push_back(effort);
+            self.notes.retain(|n| !matches!(n, Heard::Effort(_)));
+            self.notes.push_front(effort);
         }
         let model = select(options, &Category::Model);
         let (model, models) = model

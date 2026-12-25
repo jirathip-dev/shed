@@ -343,6 +343,9 @@ async fn turns(
         if let Some(to) = lane.relaunch.take() {
             lane.restart = false;
             lane.relaunched(to, launch.cmd(cmd));
+            if let Launch::Acp(launch) = &mut *launch {
+                launch.restarted(lane.shown.effort.as_ref());
+            }
         } else if lane.switch.is_none() {
             match lane.asleep(inputs).await {
                 Some(Input::Account(to)) => lane.moving(to),

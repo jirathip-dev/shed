@@ -136,7 +136,7 @@ pub struct Picked {
     pub args: Vec<String>,
     /// ACP: the model the session sets, for an agent with no words or variable for it.
     pub session_model: Option<String>,
-    /// ACP: the effort the session sets, for an agent with no words for it.
+    /// ACP: the effort the session sets, also when `args` carry it: an adapter may not read its arguments.
     pub session_effort: Option<String>,
 }
 
@@ -184,9 +184,7 @@ impl Provider {
             let listed = self.efforts.iter().any(|e| e == effort);
             match (listed, effort_args.is_empty()) {
                 (true, false) => picked.args.extend(with(effort_args, "{effort}", effort)),
-                (_, true) if acp && (listed || self.efforts.is_empty()) => {
-                    picked.session_effort = Some(effort.to_owned());
-                }
+                (_, true) if acp && (listed || self.efforts.is_empty()) => {}
                 _ => {
                     return Err(format!(
                         "{} takes no effort {effort} on this driver",
@@ -194,6 +192,7 @@ impl Provider {
                     ));
                 }
             }
+            picked.session_effort = acp.then(|| effort.to_owned());
         }
         Ok(picked)
     }

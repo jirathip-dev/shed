@@ -21,6 +21,7 @@ A prompt's first word picks what it does; any other prompt gets the reply `you s
 | `blocks` | One line per block after the text: its type and sha256, text or link. |
 | `busy` | A tool call with a progress update every 0.3 s for 2.4 s. |
 | `commands` | The slash commands `/plan` twice, then `/plan` and `/review`. |
+| `effort`, `effort ID` | Replies with the effort it runs at, after switching itself to `ID` with a `config_option_update`. |
 | `mcp` | Starts each stdio MCP server of the session, lists its tools and calls `read` and `drop`. |
 | `mode ID` | Switches itself to a mode. |
 | `pair` | Two tool calls, each with a permission request, both in flight. |
@@ -39,4 +40,6 @@ A prompt's first word picks what it does; any other prompt gets the reply `you s
 - `--sessions` advertises `session/list`, `session/close` and `session/load`. `--closed FILE` logs each close.
 - `--mcp FILE` is the MCP servers a session must get, `--mcp-any` takes any, and `--mcp-caps http,sse` advertises kinds.
 - `--prompt-caps image,audio,embeddedContext`, `--modes` and `--effort-option` advertise those.
+  `--effort-from ID` also offers an effort option, with `default`, `low`, `medium` and `high`, that every start of it reads as `ID`.
+  Like the real adapters it does not read an `--effort` in its arguments.
 - `--meta FILE` is the `_meta` a session must get. `--v2` answers with protocol version 2.

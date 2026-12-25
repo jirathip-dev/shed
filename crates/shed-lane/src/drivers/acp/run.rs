@@ -35,6 +35,7 @@ pub(crate) struct Launch {
     pub(super) effort: Option<String>,
     pub(super) session_model: Option<String>,
     pub(super) session_effort: Option<String>,
+    pub(super) effort_in_args: bool,
     pub(crate) picks: Vec<(String, String)>,
     pub(super) wrap: Vec<String>,
     pub(super) seen: Option<std::path::PathBuf>,
@@ -53,6 +54,7 @@ impl Launch {
             fork: order.run.fork.clone(),
             session_model: picked.session_model,
             session_effort: picked.session_effort,
+            effort_in_args: !rules.effort_args.is_empty(),
             picks: picked.env,
             mcp: mcp_servers(&order.run.mcp_servers).map_err(Error::Acp)?,
             meta: order.run.meta.clone(),
@@ -67,13 +69,32 @@ impl Launch {
         !self.first.is_empty()
     }
 
-    pub(super) fn confirmed(&mut self, set: &Category, options: &[SessionConfigOption]) {
+    pub(crate) fn restarted(&mut self, effort: Option<&String>) {
+        if self.effort_in_args {
+            self.session_effort = effort.cloned();
+        }
+    }
+
+    pub(super) fn moved(&mut self, options: &[SessionConfigOption]) {
         let effort = current(options, &Category::ThoughtLevel);
+        self.session_effort = self.session_effort.take().and(effort);
+    }
+
+    pub(super) fn refused(&mut self, pick: &Category, options: &[SessionConfigOption]) {
+        let kept = if *pick == Category::ThoughtLevel {
+            &mut self.session_effort
+        } else {
+            &mut self.session_model
+        };
+        *kept = current(options, pick);
+    }
+
+    pub(super) fn confirmed(&mut self, set: &Category, options: &[SessionConfigOption]) {
         if *set == Category::ThoughtLevel {
-            self.session_effort = effort;
+            self.session_effort = current(options, &Category::ThoughtLevel);
             return;
         }
-        self.session_effort = self.session_effort.take().and(effort);
+        self.moved(options);
         let Some(model) = current(options, &Category::Model) else {
             return;
         };

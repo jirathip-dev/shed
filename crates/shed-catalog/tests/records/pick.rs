@@ -11,6 +11,7 @@ fn pick_places_a_model_and_an_effort_for_the_driver_that_runs() {
     let want = Picked {
         env: owned(&[("ANTHROPIC_MODEL", "opus")]),
         args: words(&["--effort", "max"]),
+        session_effort: Some("max".to_owned()),
         ..Picked::default()
     };
     assert_eq!(acp, Ok(want));
@@ -43,6 +44,7 @@ fn pick_places_a_model_and_an_effort_for_the_driver_that_runs() {
     let want = Picked {
         args: words(&["-c", "model_reasoning_effort=high"]),
         session_model: Some("any".to_owned()),
+        session_effort: Some("high".to_owned()),
         ..Picked::default()
     };
     assert_eq!(model, Ok(want));

@@ -20,6 +20,7 @@ pub(super) fn run(agent: &mut Agent, text: &str) -> Go<Value> {
         "blocks" => blocks,
         "busy" => busy,
         "commands" => commands,
+        "effort" => effort,
         "env" => env,
         "mcp" => mcp,
         "mode" => mode,
@@ -165,6 +166,16 @@ fn echo(agent: &mut Agent, text: &str) -> Go<Value> {
         format!("[{model}] ")
     };
     agent.say(&format!("{by}you said: {text}"))?;
+    Ok("end_turn".into())
+}
+
+fn effort(agent: &mut Agent, text: &str) -> Go<Value> {
+    if let Some((_, to)) = text.split_once(' ') {
+        to.clone_into(&mut agent.effort);
+        let options = agent.options();
+        agent.update(json!({"sessionUpdate": "config_option_update", "configOptions": options}))?;
+    }
+    agent.say(&format!("effort {}", agent.effort))?;
     Ok("end_turn".into())
 }
 

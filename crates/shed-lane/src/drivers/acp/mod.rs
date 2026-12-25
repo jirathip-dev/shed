@@ -8,7 +8,7 @@ use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, ForkSessionRequest, LoadSessionRequest, McpServer,
     NewSessionRequest, PromptCapabilities, PromptRequest, RequestPermissionResponse,
     SessionConfigOption, SessionConfigOptionCategory as Category, SessionConfigOptionValue,
-    SessionId, SetSessionConfigOptionRequest, SetSessionModeRequest, TextContent,
+    SessionId, SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest, TextContent,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use shed_proto::Capabilities;
@@ -64,7 +64,9 @@ impl Acp {
 
     fn discard_history(&mut self) {
         while let Ok(m) = self.from.try_recv() {
+            let effort = self.launch.session_effort.clone();
             let held = self.hear(m);
+            self.launch.session_effort = effort;
             let history =
                 |h: &Heard| matches!(h, Heard::Text { .. } | Heard::Tool(_) | Heard::Plan { .. });
             self.notes.extend(held.filter(|h| !history(h)));
@@ -72,7 +74,7 @@ impl Acp {
     }
 
     async fn pick(
-        &self,
+        &mut self,
         options: &mut Vec<SessionConfigOption>,
         (what, of, value): (&str, Category, String),
     ) -> Result<(), String> {
@@ -81,6 +83,9 @@ impl Acp {
                 "the agent offers no {what} option to set {value} in"
             ));
         };
+        if select.current_value.to_string() == value {
+            return Ok(());
+        }
         let listed: Vec<String> = (wire::choices(select).iter())
             .map(|c| c.value.to_string())
             .collect();
@@ -90,16 +95,40 @@ impl Acp {
                 "the agent lists no {what} {value}; it lists {listed}"
             ));
         }
-        if select.current_value.to_string() == value {
-            return Ok(());
+        let refused = |e: String| format!("agent refused {what}: {e}");
+        self.config(of, option.id.to_string(), &value)
+            .map_err(refused)?;
+        let cx = self.cx.clone();
+        let mut told = None;
+        loop {
+            let m = tokio::select! {
+                biased;
+                m = self.from.recv() => m,
+                () = cx.incoming_closed() => None,
+            };
+            match m {
+                None => return Err(refused("the agent closed its stdout".to_owned())),
+                Some(FromAgent::Config(_, Ok(set))) => {
+                    *options = set;
+                    return Ok(());
+                }
+                Some(FromAgent::Config(_, Err(e))) => {
+                    *options = told.unwrap_or_else(|| std::mem::take(options));
+                    return Err(refused(e.to_string()));
+                }
+                Some(FromAgent::Update(Ok(u))) => match *u {
+                    SessionUpdate::ConfigOptionUpdate(c) => told = Some(c.config_options),
+                    u => {
+                        let held = self.update(u);
+                        self.notes.extend(held);
+                    }
+                },
+                Some(m) => {
+                    let held = self.hear(m);
+                    self.notes.extend(held);
+                }
+            }
         }
-        let value = SessionConfigOptionValue::value_id(value);
-        let set = SetSessionConfigOptionRequest::new(self.id.clone(), option.id.clone(), value);
-        let set = self.cx.send_request(set).block_task().await;
-        *options = set
-            .map_err(|e| format!("agent refused {what}: {e}"))?
-            .config_options;
-        Ok(())
     }
 
     async fn picked(
@@ -107,33 +136,30 @@ impl Acp {
         mut options: Vec<SessionConfigOption>,
         resumed: bool,
     ) -> Result<Vec<SessionConfigOption>, String> {
-        let (model, effort) = (&self.launch.session_model, &self.launch.session_effort);
+        let again = !resumed || self.launch.on_vm();
+        let in_args = self.launch.effort_in_args;
+        let model = self.launch.session_model.clone().filter(|_| again);
+        let effort = self.launch.session_effort.clone();
+        let effort = effort.filter(|_| again || in_args);
         let picks = [
-            ("model", Category::Model, model.clone()),
-            ("effort", Category::ThoughtLevel, effort.clone()),
+            ("model", Category::Model, model, false),
+            ("effort", Category::ThoughtLevel, effort, in_args),
         ];
-        for (what, of, value) in picks {
+        for (what, of, value, in_args) in picks {
             let Some(value) = value else { continue };
-            match self.pick(&mut options, (what, of, value)).await {
-                Err(why) if resumed && !self.cx.is_incoming_closed() => {
+            if in_args && wire::select(&options, &of).is_none() {
+                continue;
+            }
+            match self.pick(&mut options, (what, of.clone(), value)).await {
+                Err(why) if (resumed || in_args) && !self.cx.is_incoming_closed() => {
                     let kept = format!("shed: the session goes on without its {what} pick: {why}");
                     self.notes.push_back(Heard::Note(kept));
+                    self.launch.refused(&of, &options);
                 }
                 done => done?,
             }
         }
         Ok(options)
-    }
-
-    async fn repicked(
-        &mut self,
-        options: Option<Vec<SessionConfigOption>>,
-    ) -> Result<Option<Vec<SessionConfigOption>>, String> {
-        if !self.launch.on_vm() {
-            return Ok(options);
-        }
-        let options = options.unwrap_or_default();
-        self.picked(options, true).await.map(Some)
     }
 
     fn config(&mut self, set: Category, option: String, value: &str) -> Result<(), String> {
@@ -174,7 +200,7 @@ impl Driver for Acp {
         self.check_servers(can.http, can.sse)?;
         let (mcp, meta) = (self.launch.mcp.clone(), self.launch.meta.clone());
         let fork = agent.session_capabilities.fork.is_some();
-        let options = match (start, self.launch.fork.take()) {
+        let (options, modes) = match (start, self.launch.fork.take()) {
             (Start { resumed: true, .. }, _) if !agent.load_session => {
                 return Err(
                     "the agent cannot resume a session (capability resume: no loadSession)"
@@ -195,7 +221,7 @@ impl Driver for Acp {
                     .meta(meta);
                 let loaded = cx.send_request(load).block_task().await.map_err(refused)?;
                 self.discard_history();
-                (self.repicked(loaded.config_options).await?, loaded.modes)
+                (loaded.config_options, loaded.modes)
             }
             (_, Some(source)) => {
                 if !fork {
@@ -215,23 +241,19 @@ impl Driver for Acp {
                 }
                 self.id = child.session_id;
                 self.discard_history();
-                let options = self
-                    .picked(child.config_options.unwrap_or_default(), false)
-                    .await?;
-                (Some(options), child.modes)
+                (child.config_options, child.modes)
             }
             (_, None) => {
                 let new = NewSessionRequest::new(cwd).mcp_servers(mcp).meta(meta);
                 let new = cx.send_request(new).block_task().await.map_err(refused)?;
                 self.id = new.session_id;
-                let options = new.config_options.unwrap_or_default();
-                let options = self.picked(options, false).await?;
-                (Some(options), new.modes)
+                (new.config_options, new.modes)
             }
         };
-        let (options, modes) = options;
-        let session = self.models(&options.unwrap_or_default());
         self.notes.extend(modes.as_ref().map(wire::modes));
+        let options = options.unwrap_or_default();
+        let options = self.picked(options, start.resumed).await?;
+        let session = self.models(&options);
         let prompts = &agent.prompt_capabilities;
         let capabilities = Capabilities {
             images: Some(prompts.image),

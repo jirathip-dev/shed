@@ -7519,7 +7519,7 @@
               "string",
               "null"
             ],
-            "description": "The current effort: the agent's `thought_level` option, else `run`'s `effort`."
+            "description": "The current effort: what the agent's `thought_level` option reads once `run`'s `effort` is set in it, else `run`'s `effort`."
           },
           "effort_live": {
             "type": "boolean",

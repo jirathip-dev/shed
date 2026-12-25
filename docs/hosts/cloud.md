@@ -73,7 +73,7 @@ runs the VM's own `agy acp`.
 - `--model` and `--effort` reach the agent as they do on the host ([session picks](../acp/session-picks.md)): the
   record's `model_env` is set on the VM, arguments follow `cmd`, and the rest is set in the ACP session, again after a
   restart. The adapters of Claude and Codex ignore an effort in their arguments, so with `session_effort = true` in
-  `[proxy.vm]` the session sets it.
+  `[proxy.vm]` only the session sets it, and one it does not take ends a new lane.
 - An effort the record does not list, an effort for an agent that takes none, and a model missing from the list kept for
   the run's account are refused before a VM is started. What only the agent knows, such as a model with no effort levels,
   ends a new lane with the agent's answer as its reason. After a restart it is a line on the lane's terminal, and the

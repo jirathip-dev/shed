@@ -1,5 +1,6 @@
 mod attach;
 mod capabilities;
+mod effort;
 mod fork;
 mod golden;
 mod hibernate;

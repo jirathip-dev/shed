@@ -52,7 +52,9 @@ impl Lane {
                 (self.shown.mode, self.shown.modes) = (Some(mode), modes);
                 self.emit(EventKind::Session(Box::new(self.shown.clone())));
             }
-            Heard::Effort(effort) => {
+            Heard::Effort(effort)
+                if !self.shown.effort_live || self.shown.effort.as_ref() != Some(&effort) =>
+            {
                 (self.shown.effort, self.shown.effort_live) = (Some(effort), true);
                 self.emit(EventKind::Session(Box::new(self.shown.clone())));
             }
@@ -93,7 +95,7 @@ impl Lane {
                 self.phase(Phase::Ready);
             }
             Heard::Prompted => self.phase(Phase::Prompted),
-            Heard::Ready | Heard::Mode(_) => {}
+            Heard::Ready | Heard::Mode(_) | Heard::Effort(_) => {}
         }
         Ok(())
     }

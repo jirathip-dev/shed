@@ -106,11 +106,8 @@ impl Agent {
         let value = params["value"].as_str().unwrap_or_default();
         match (params["configId"].as_str().unwrap_or_default(), value) {
             ("model", "fast" | "smart") => value.clone_into(&mut self.model),
-            ("effort", "low" | "high") => {
-                let offered = self.has("--effort-option");
-                let why = "set_config_option: effort not offered";
-                self.check(offered, || why.to_owned())?;
-                value.clone_into(&mut self.effort);
+            ("effort", effort) if self.efforts().contains(&effort) => {
+                effort.clone_into(&mut self.effort);
             }
             _ => {
                 let error = json!({"code": -32602, "message": format!("no model {params}")});

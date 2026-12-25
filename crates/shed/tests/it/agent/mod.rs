@@ -35,6 +35,8 @@ pub fn stand(run: Run) -> i32 {
     let host = shed_host::host::given().expect("a stand-in has a host");
     let pid = host.pid().expect("a stand-in has a pid");
     let unique = run.args.iter().any(|a| a == "--unique");
+    let from = run.args.iter().skip_while(|a| *a != "--effort-from").nth(1);
+    let effort = from.map_or("low", String::as_str).to_owned();
     let mut agent = Agent {
         args: run.args,
         vars: host.vars().clone(),
@@ -46,7 +48,7 @@ pub fn stand(run: Run) -> i32 {
             "sess-1".to_owned()
         },
         model: "fast".to_owned(),
-        effort: "low".to_owned(),
+        effort,
         mode: "default".to_owned(),
         blocks: Vec::new(),
         servers: Vec::new(),
@@ -175,17 +177,29 @@ impl Agent {
         }
     }
 
+    fn efforts(&self) -> Vec<&'static str> {
+        if self.has("--effort-from") {
+            vec!["default", "low", "medium", "high"]
+        } else if self.has("--effort-option") {
+            vec!["low", "high"]
+        } else {
+            Vec::new()
+        }
+    }
+
     fn options(&self) -> Value {
-        let option = |id: &str, name: &str, category: &str, now: &str, all: [[&str; 2]; 2]| {
-            let all = all.map(|[value, name]| json!({"value": value, "name": name}));
+        let option = |id: &str, name: &str, category: &str, now: &str, all: &[[&str; 2]]| {
+            let pair = |[value, name]: &[&str; 2]| json!({"value": value, "name": name});
+            let all: Vec<_> = all.iter().map(pair).collect();
             json!({"id": id, "name": name, "category": category, "type": "select",
                 "currentValue": now, "options": all})
         };
         let models = [["fast", "Fast"], ["smart", "Smart"]];
-        let mut options = vec![option("model", "Model", "model", &self.model, models)];
-        if self.has("--effort-option") {
-            let efforts = [["low", "Low"], ["high", "High"]];
-            let effort = option("effort", "Effort", "thought_level", &self.effort, efforts);
+        let mut options = vec![option("model", "Model", "model", &self.model, &models)];
+        let efforts = self.efforts().into_iter().map(|e| [e, e]);
+        let efforts: Vec<_> = efforts.collect();
+        if !efforts.is_empty() {
+            let effort = option("effort", "Effort", "thought_level", &self.effort, &efforts);
             options.push(effort);
         }
         options.into()

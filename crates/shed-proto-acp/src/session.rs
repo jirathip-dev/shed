@@ -26,7 +26,7 @@ pub struct AcpSession {
     /// The modes `acp.mode` switches to, in the agent's order: id, name and description.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modes: Vec<[String; 3]>,
-    /// The current effort: the agent's `thought_level` option, else `run`'s `effort`.
+    /// The current effort: what the agent's `thought_level` option reads once `run`'s `effort` is set in it, else `run`'s `effort`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     /// Whether `acp.set` changes the effort live (the agent offers a `thought_level` option), not by a restart.
