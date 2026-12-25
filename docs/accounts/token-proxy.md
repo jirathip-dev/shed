@@ -55,6 +55,7 @@ credential file (or macOS Keychain when `keychain = true`), refreshes expired to
 upstream 401, answers configured `synthetic_refresh_path` requests locally, and translates Cloud Code
 gateway calls when `mode = "cloud-code"`. Cloud lanes (`shed run --cloud`) issue a per-run key bound to
 the local lane's run id and reach `proxy.sock` over [the VM's tunnel](../hosts/cloud.md) without a far `shed`.
+Antigravity's cloud lanes [do not work yet](../hosts/cloud.md) (#915).
 
 ### `[proxy.oauth]` keys
 

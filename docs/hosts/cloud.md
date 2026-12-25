@@ -18,11 +18,12 @@
   `--mcp` or `--tools` is refused: they need this host's programs and keys. A lane that falls back to the host gets
   its MCP servers as any local lane does. `--env` sets variables of shed's side only; they do not reach the VM. The
   one thing of the host's side that does is the variable of a `--model` pick ([below](#the-agent-on-the-vm)).
-- Set up for Claude (`ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`), Codex (a `config.toml`
+- Set up for Claude (`ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`) and Codex (a `config.toml`
   whose model provider and `chatgpt_base_url` are the proxy, a synthetic local `/oauth/token` refresh and a
   placeholder `auth.json`; the key reaches the model, usage and workspace policy calls only, so plugins and
-  connectors do not load on the VM), and Antigravity
-  (ACP gateway `authenticate` + Cloud Code REST/SSE translation).
+  connectors do not load on the VM).
+- Antigravity does not work in the cloud yet (#915). Its lane starts (ACP gateway `authenticate`, Cloud Code REST/SSE
+  translation), but Google answers every model call with HTTP 429, also when the same account and model work on the host.
 
 ## Configuration (`[cloud]` in `config.toml`)
 
