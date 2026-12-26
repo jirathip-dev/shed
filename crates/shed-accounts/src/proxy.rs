@@ -37,6 +37,7 @@ pub type Records = Box<dyn Fn(&str) -> Option<Provider> + Send + Sync>;
 pub type Refusals = Box<dyn Fn(&ProxyKey, Option<&str>) + Send + Sync>;
 
 const REFUSED: &str = "429";
+const NO_RETRY: &str = "x-should-retry: false\r\n";
 const KEEPS: u32 = 3;
 const MAX_REFUSAL: u64 = 1 << 20;
 
@@ -245,18 +246,34 @@ async fn write_json(
     status: &str,
     body: &[u8],
 ) -> io::Result<()> {
+    write_answer(out, (status, ""), body).await
+}
+
+async fn write_answer(
+    out: &mut (impl AsyncWrite + Unpin),
+    (status, more): (&str, &str),
+    body: &[u8],
+) -> io::Result<()> {
     let head = format!(
-        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\n{more}content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
         body.len()
     );
     out.write_all(head.as_bytes()).await?;
     out.write_all(body).await
 }
 
-async fn refuse(out: &mut (impl AsyncWrite + Unpin), (code, why): Refusal) -> io::Result<()> {
+async fn refuse(out: &mut (impl AsyncWrite + Unpin), refusal: Refusal) -> io::Result<()> {
+    refuse_with(out, refusal, "").await
+}
+
+async fn refuse_with(
+    out: &mut (impl AsyncWrite + Unpin),
+    (code, why): Refusal,
+    more: &str,
+) -> io::Result<()> {
     let error = serde_json::json!({"type": "authentication_error", "message": why});
     let body = serde_json::json!({"type": "error", "error": error}).to_string();
-    write_json(out, &format!("{code} Refused"), body.as_bytes()).await
+    write_answer(out, (&format!("{code} Refused"), more), body.as_bytes()).await
 }
 
 async fn synthetic_refresh(out: &mut UnixStream, secret: &str) -> io::Result<()> {
@@ -660,7 +677,7 @@ impl Proxy {
         let mut out = stream.into_inner();
         let (key, provider, proxy, secret) = match self.check_route(&req) {
             Ok(checked) => checked,
-            Err(refusal) => return refuse(&mut out, refusal).await,
+            Err(refusal) => return refuse_with(&mut out, refusal, NO_RETRY).await,
         };
         let clean_path = req.path.split('?').next().unwrap_or_default();
         if req.method == "POST" && proxy.synthetic_refresh_path.as_deref() == Some(clean_path) {

@@ -244,6 +244,7 @@ async fn a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_re
             status.contains("401") && body.contains("unknown, revoked or ended key"),
             "{status} {body}"
         );
+        assert!(body.contains("x-should-retry: false\r\n"), "{body}");
     }
     assert_eq!(
         seen.lock().expect("seen").len(),

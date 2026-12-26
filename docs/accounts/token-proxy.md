@@ -41,6 +41,8 @@ Another run of the same name, a listing that does not show the run (a machine mo
 removed machine end nothing: `proxy.revoke` does. `proxy.keys` (`shed proxy keys`) lists every key, newest first,
 never a key itself.
 
+A call with an ended or unknown key gets a 401 with `x-should-retry: false`, so the agent stops at once.
+
 ## A refused token
 
 An upstream 401 marks the account's token `rejected` (`account.ls`'s `token.rejected`) once, however many lanes
