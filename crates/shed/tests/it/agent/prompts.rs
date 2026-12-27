@@ -351,7 +351,8 @@ fn join(agent: &mut Agent, _: &str) -> Go<Value> {
             "fail" => agent.answer(id, &json!({"outcome": "failed"}))?,
             "refuse" => {
                 let error = json!({"code": -32603, "message": "Internal error",
-                    "data": {"details": "the session has ended"}});
+                    "data": {"details": "the session has ended",
+                        "debug": {"requestHeaders": {"x-test": "NESTED"}}}});
                 agent.send(json!({"id": id, "error": error}))?;
             }
             "late" => {

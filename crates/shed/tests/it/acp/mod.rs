@@ -5,6 +5,7 @@ mod fork;
 mod golden;
 mod hibernate;
 mod install;
+mod limit;
 mod login;
 mod mcp;
 mod memory;

@@ -90,6 +90,145 @@ fn an_effort_must_be_listed_unless_the_list_is_empty_on_acp() {
 }
 
 #[test]
+fn a_reply_is_a_limit_only_when_its_last_line_starts_with_the_message() {
+    let p = Provider {
+        limit: words(&["hit your usage limit", "Usage limit reached"]),
+        limit_errors: Some(words(&["usageLimitExceeded"])),
+        resets: words(&["try again at "]),
+        ..provider()
+    };
+    let at = |text: &str| p.limit_reply(text, 1_000).map(|(_, at)| at);
+    let three = Some(Some("3 PM".to_owned()));
+    for text in [
+        "You've hit your usage limit. Upgrade or try again at 3 PM.",
+        "You\u{2019}ve hit your usage limit, try again at 3 PM.\n\n",
+        "Half of an answer\n\n  You have hit your usage limit, try again at 3 PM.",
+        "Usage limit reached, try again at 3 PM",
+    ] {
+        assert_eq!(at(text), three, "{text}");
+    }
+    for text in [
+        "",
+        "\n",
+        "all fine",
+        "1. The text \"You've hit your usage limit.\" is wrong.\n\nVERDICT: FAIL",
+        "You've hit your usage limit.\n\nThat is the line the parser looks for.",
+        "The page now says You've hit your usage limit.",
+        "\"You've hit your usage limit.\"",
+        "> You've hit your usage limit.",
+        "- You've hit your usage limit.",
+        "```\nYou've hit your usage limit.\n```",
+        "usageLimitExceeded",
+    ] {
+        assert_eq!(at(text), None, "{text}");
+    }
+    let error = |text: &str| p.limit_error(text, 1_000).map(|(_, at)| at);
+    assert_eq!(
+        error("usageLimitExceeded\nsaid: You've hit your usage limit, try again at 3 PM."),
+        three
+    );
+    for text in [
+        "You've hit your usage limit.\nUsage limit reached, try again at 3 PM.",
+        "try again at the desk\nusageLimitExceeded\nUsage limit reached, try again at 3 PM.",
+        "usageLimitExceeded\nPlease try again at 3 PM.",
+        "usageLimitExceeded, try again at 3 PM.",
+        "You've hit your usage limit, try again at \nUsage limit reached, try again at 3 PM.",
+        "usageLimitExceeded, try again at .\ntry again at \"\ntry again at 3 PM.",
+    ] {
+        assert_eq!(error(text), three, "{text}");
+    }
+    assert_eq!(
+        error("You've hit your usage limit.\ntry again at the desk"),
+        Some(None)
+    );
+    assert_eq!(error("no more\nusageLimitExceeded"), Some(None));
+    assert_eq!(error("usageLimitExceeded\ntry again at "), Some(None));
+    assert_eq!(error("Internal error"), None);
+}
+
+#[test]
+fn an_errors_reset_is_the_first_readable_one_ahead_else_the_first_told() {
+    let p = Provider {
+        limit: words(&["hit your usage limit"]),
+        limit_errors: Some(words(&["usageLimitExceeded"])),
+        resets: words(&["try again at ", "try again in "]),
+        ..provider()
+    };
+    let error = |text: &str| p.limit_error(text, 1_000).and_then(|(_, at)| at);
+    let (soon, past) = ("1970-01-02T00:00:00Z", "1970-01-01T00:00:01Z");
+    for text in [
+        format!("usageLimitExceeded: try again in a moment.\ntry again at {soon}."),
+        format!(
+            "hit your usage limit, try again in a moment.\nusageLimitExceeded\ntry again at {soon}"
+        ),
+        format!(
+            "hit your usage limit, try again at noon\nhit your usage limit, try again at {soon}"
+        ),
+        format!("usageLimitExceeded, try again at {past}\ntry again at {soon}"),
+    ] {
+        assert_eq!(error(&text).as_deref(), Some(soon), "{text}");
+    }
+    for (text, label) in [
+        (
+            format!("usageLimitExceeded, try again at 3:05 PM.\ntry again at {past}"),
+            "3:05 PM",
+        ),
+        (
+            format!("usageLimitExceeded, try again at {past} or try again at 3 PM."),
+            "3 PM",
+        ),
+        (
+            "usageLimitExceeded, try again in 4 hours. INTERNAL".to_owned(),
+            "in 4 hours",
+        ),
+    ] {
+        assert_eq!(error(&text).as_deref(), Some(label), "{text}");
+    }
+    for text in [
+        format!("usageLimitExceeded, try again at {past}"),
+        "usageLimitExceeded\ntry again at the help desk. INTERNAL".to_owned(),
+        "hit your usage limit, try again in a moment. INTERNAL".to_owned(),
+        format!("hit your usage limit, try again in a moment.\ntry again at {soon}"),
+    ] {
+        assert!(p.limit_error(&text, 1_000).is_some(), "{text}");
+        assert_eq!(error(&text), None, "{text}");
+    }
+}
+
+#[test]
+fn a_reset_keeps_its_in_and_is_looked_for_after_every_marker() {
+    let p = Provider {
+        limit: words(&["hit your usage limit"]),
+        resets: words(&["try again at ", "try again in "]),
+        ..provider()
+    };
+    let soon = "1970-01-02T00:00:00Z";
+    for (told, at) in [
+        ("try again in 2h 5m.".to_owned(), Some("in 2h 5m")),
+        ("try again in 2h 5m or upgrade".to_owned(), Some("in 2h 5m")),
+        (
+            format!("try again at noon or try again at {soon}"),
+            Some(soon),
+        ),
+        (
+            format!("try again in 5m or try again at {soon}"),
+            Some("in 5m"),
+        ),
+        ("try again at 1970-01-01T00:00:01Z".to_owned(), None),
+        ("try again in ".to_owned(), None),
+    ] {
+        let line = format!("You've hit your usage limit, {told}");
+        let (reply, error) = (p.limit_reply(&line, 1_000), p.limit_error(&line, 1_000));
+        for hit in [reply, error] {
+            assert_eq!(hit.expect("a limit").1.as_deref(), at, "{told}");
+        }
+    }
+    let line = "You've hit your usage limit, try again at noon.";
+    let hit = p.limit_reply(line, 1_000);
+    assert_eq!(hit, Some((line, Some("noon".to_owned()))));
+}
+
+#[test]
 fn a_limit_line_carries_its_reset_and_the_meta_its_tokens() {
     let p = Provider {
         limit: words(&["usage limit"]),

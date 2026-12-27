@@ -115,6 +115,60 @@ async fn a_record_s_line_is_found_in_the_message_and_in_the_data() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_record_s_line_deeper_in_the_data_is_no_login_failure() {
+    for data in [json!({"debug": {"previous": LINE}}), json!([LINE])] {
+        let error = json!({"code": -32603, "message": "Internal error", "data": data});
+        for at in ["session/prompt", "session/new", "session/load"] {
+            let (note, stops) = fails(at, error.clone(), fake("fake-acp")).await;
+            assert!(note.contains("Internal error"), "{at}: {note}");
+            assert!(!note.starts_with("auth: "), "{at}: {note}");
+            assert_eq!(stops, Vec::<String>::new(), "{at}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn of_a_login_line_and_a_limit_the_one_nearer_the_top_of_the_error_counts() {
+    let rules = Provider {
+        auth_errors: vec![LINE.to_owned()],
+        limit: vec!["reached the cap".to_owned()],
+        limit_errors: Some(vec!["capExceeded".to_owned()]),
+        ..Provider::default()
+    };
+    let (cap, code) = ("You've reached the cap.", "capExceeded");
+    for (message, data, stop) in [
+        (LINE, json!({"message": cap, "code": code}), "auth_error"),
+        (LINE, json!({"debug": {"message": cap}}), "auth_error"),
+        (
+            "Internal error",
+            json!({"message": LINE, "code": code}),
+            "auth_error",
+        ),
+        (
+            "Internal error",
+            json!({"message": LINE, "debug": [cap]}),
+            "auth_error",
+        ),
+        (cap, json!({"previous": LINE}), "rate_limited"),
+        (code, json!({"previous": LINE}), "rate_limited"),
+        (
+            "Internal error",
+            json!({"message": cap, "previous": LINE}),
+            "rate_limited",
+        ),
+        (
+            "Internal error",
+            json!({"code": code, "debug": [LINE]}),
+            "rate_limited",
+        ),
+    ] {
+        let error = json!({"code": -32603, "message": message, "data": data});
+        let (_, stops) = fails("session/prompt", error, rules.clone()).await;
+        assert_eq!(stops, [stop], "{message} {data}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_built_in_error_line_counts_in_an_error_and_not_in_a_reply_that_quotes_it() {
     let catalog = crate::Catalog::built_in();
     let mut seen = 0;

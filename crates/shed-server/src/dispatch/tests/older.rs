@@ -79,6 +79,86 @@ async fn a_protocol_11_client_decodes_ls_in_its_own_terminal_shape() {
     assert_eq!(states, [("old", &State025::Running)]);
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Provider051 {
+    agent: Value,
+    auth_errors: Value,
+    auth_failures: Value,
+    balance: Value,
+    cache: Value,
+    caller: Value,
+    caller_var: Value,
+    calls: Value,
+    capabilities: Value,
+    command_output: Value,
+    config_dir_var: Value,
+    credentials: Value,
+    default_folder: Value,
+    driver: Value,
+    effort_args: Value,
+    efforts: Value,
+    env: Value,
+    execute: Value,
+    icon: Value,
+    id: Value,
+    install: Value,
+    limit: Value,
+    login: Value,
+    login_share: Value,
+    logout: Value,
+    model_args: Value,
+    model_env: Value,
+    model_used: Value,
+    models: Value,
+    name: Value,
+    price: Value,
+    proxy: Value,
+    quota: Value,
+    remote_login: Value,
+    resets: Value,
+    sandbox: Value,
+    scrub: Value,
+    session: Value,
+    session_files: Value,
+    settings_var: Value,
+    setup_files: Value,
+    setup_ignore: Value,
+    stale_lock: Value,
+    status: Value,
+    status_read: Value,
+    stream: Value,
+    token: Value,
+    token_var: Value,
+    usage: Value,
+}
+
+#[tokio::test]
+async fn a_protocol_13_client_decodes_every_agent_record_with_the_keys_it_knows() {
+    let reg = Arc::new(Mutex::new(registry("protocol-13")));
+    let mut coded = Vec::new();
+    for protocol in [13, 14] {
+        let mut session = Session {
+            protocol: Some(protocol),
+            ..Session::default()
+        };
+        let request = Request::new(2, Method::Agents, empty());
+        let answer = dispatch(&reg, &mut session, &request).await;
+        let mut agents = answer.expect("agents");
+        let records: Vec<Value> = (agents.as_array_mut().into_iter().flatten())
+            .filter_map(|a| a.get_mut("provider").map(Value::take))
+            .collect();
+        coded.push((records.iter()).any(|r| r.get("limit_errors").is_some()));
+        assert!(!records.is_empty());
+        if protocol == 13 {
+            for record in records {
+                serde_json::from_value::<Provider051>(record).expect("0.5.1 agents");
+            }
+        }
+    }
+    assert_eq!(coded, [false, true]);
+}
+
 #[test]
 fn bug_767_fill_maps_every_legacy_method_and_flow_state_before_protocol_12() {
     let terminal_methods = [

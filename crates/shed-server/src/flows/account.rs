@@ -97,6 +97,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use shed_accounts::check;
+    use shed_accounts::store::Reading;
     use shed_proto::{AccountAdd, EventsParams, Provider};
 
     use super::*;
@@ -106,10 +107,24 @@ mod tests {
         let a = check::limit(&store, p, "a", Some(until), None)
             .await
             .unwrap();
+        stepped(registry, a)
+    }
+
+    fn stepped(registry: &Shared, a: Account) -> Account {
         let mut one = [a];
         read(&lock(registry), &mut one, 0);
         let [a] = one;
         a
+    }
+
+    fn run_out(registry: &Shared, p: &Provider) -> Account {
+        let store = Store::beside(&lock(registry).path);
+        let past = Reading {
+            limited_until: Some(1),
+            ..Reading::default()
+        };
+        store.keep(p, "a", past).unwrap();
+        stepped(registry, store.account(p, "a").unwrap())
     }
 
     #[tokio::test]
@@ -161,7 +176,7 @@ mod tests {
             a.stuck.map(|s| (s.why, s.row)),
             Some(("no-switch".into(), "A4".into()))
         );
-        assert_eq!(limit(&registry, &p, 1).await.flow.unwrap().row, "A7");
+        assert_eq!(run_out(&registry, &p).flow.unwrap().row, "A7");
         add("b");
         let mut seen = lock(&registry).log.events.subscribe(EventsParams {
             since: Some(0),

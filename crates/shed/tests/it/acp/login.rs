@@ -41,7 +41,7 @@ fn recorded(name: &str) -> String {
     file.to_str().expect("utf-8").to_owned()
 }
 
-fn replay(dir: &Path, lane: &str, (id, provider, name): (&str, &str, &str), file: &str) {
+pub(super) fn replay(dir: &Path, lane: &str, (id, provider, name): (&str, &str, &str), file: &str) {
     let key = dir.join("work.key");
     std::fs::write(&key, "k").expect("write the key");
     let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
@@ -63,13 +63,13 @@ fn replay(dir: &Path, lane: &str, (id, provider, name): (&str, &str, &str), file
     ok(dir, &[&run[..], &cmd].concat());
 }
 
-fn prompt(dir: &Path, lane: &str) {
+pub(super) fn prompt(dir: &Path, lane: &str) {
     let ready = ["--output", "ACP session ready", "--timeout", "60"];
     ok(dir, &[&["wait", lane][..], &ready].concat());
     ok(dir, &["send", lane, "Reply with the single word: pong"]);
 }
 
-fn ends(dir: &Path, lane: &str, state: &str) {
+pub(super) fn ends(dir: &Path, lane: &str, state: &str) {
     eventually("the lane's end", || {
         let info: Value = serde_json::from_str(&ok(dir, &["get", lane])).expect("JSON");
         info["reported"]["state"] == state
@@ -77,10 +77,14 @@ fn ends(dir: &Path, lane: &str, state: &str) {
 }
 
 fn mark(dir: &Path, provider: &str, name: &str) -> Value {
+    kept(dir, provider, name)["unauthed"].clone()
+}
+
+pub(super) fn kept(dir: &Path, provider: &str, name: &str) -> Value {
     let kept = std::fs::read_to_string(dir.join("accounts/accounts.json"));
     let kept = kept.unwrap_or_else(|_| "{}".to_owned());
     let kept: Value = serde_json::from_str(&kept).expect("JSON");
-    kept[format!("{provider}/{name}")]["unauthed"].clone()
+    kept[format!("{provider}/{name}")].clone()
 }
 
 #[test]
@@ -139,6 +143,36 @@ fn every_recorded_login_failure_ends_as_an_auth_error_and_marks_its_account() {
     }
 }
 
+pub(super) fn turn(dir: &Path, lane: &str, said: &[&str], end: &Value) -> String {
+    let asked = |id: u8, method: &str| json!({"in": {"id": id, "method": method}});
+    let gave = |id: u8, answer: &Value| {
+        let mut out = json!({"jsonrpc": "2.0", "id": id});
+        for (key, value) in answer.as_object().expect("a result or an error") {
+            out[key] = value.clone();
+        }
+        json!({ "out": out })
+    };
+    let can = json!({"protocolVersion": 1, "agentCapabilities": {}, "authMethods": []});
+    let mut lines = vec![
+        json!({"recorded": {"protocol": "acp"}}),
+        asked(1, "initialize"),
+        gave(1, &json!({ "result": can })),
+        asked(2, "session/new"),
+        gave(2, &json!({"result": {"sessionId": "s"}})),
+        asked(3, "session/prompt"),
+    ];
+    lines.extend(said.iter().map(|text| {
+        json!({"out": {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s",
+            "update": {"sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": text}}}}})
+    }));
+    lines.push(gave(3, end));
+    let lines: Vec<_> = lines.iter().map(Value::to_string).collect();
+    let file = dir.join(format!("{lane}.jsonl"));
+    std::fs::write(&file, lines.join("\n") + "\n").expect("write the recording");
+    file.to_str().expect("utf-8").to_owned()
+}
+
 #[test]
 fn a_reply_that_quotes_a_built_in_error_line_ends_its_turn_and_marks_no_account() {
     let dir = temp_dir("rpq");
@@ -150,33 +184,13 @@ fn a_reply_that_quotes_a_built_in_error_line_ends_its_turn_and_marks_no_account(
     for (n, (rules, line)) in lines.enumerate() {
         let (lane, provider) = (&format!("q{n}"), rules.agent.as_str());
         let said = format!("Your app logs `{line}` when the key is unset.");
-        let half = |text: &str| {
-            json!({"out": {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s",
-                "update": {"sessionUpdate": "agent_message_chunk",
-                    "content": {"type": "text", "text": text}}}}})
-        };
-        let gave =
-            |id: u8, result: Value| json!({"out": {"jsonrpc": "2.0", "id": id, "result": result}});
-        let asked = |id: u8, method: &str| json!({"in": {"id": id, "method": method}});
-        let recording = [
-            json!({"recorded": {"protocol": "acp"}}),
-            asked(1, "initialize"),
-            gave(
-                1,
-                json!({"protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}),
-            ),
-            asked(2, "session/new"),
-            gave(2, json!({"sessionId": "s"})),
-            asked(3, "session/prompt"),
-            half(&said),
-            half(" Set it."),
-            gave(3, json!({"stopReason": "end_turn"})),
-        ];
-        let file = dir.join(format!("{lane}.jsonl"));
-        let lines = recording.map(|l| l.to_string());
-        std::fs::write(&file, lines.join("\n") + "\n").expect("write the recording");
-        let file = file.to_str().expect("utf-8");
-        replay(&dir, lane, (&rules.id, provider, lane), file);
+        let file = turn(
+            &dir,
+            lane,
+            &[&said, " Set it."],
+            &json!({"result": {"stopReason": "end_turn"}}),
+        );
+        replay(&dir, lane, (&rules.id, provider, lane), &file);
         prompt(&dir, lane);
         let events = events_until(&dir, lane, |e| e["event"] == "reply");
         let reply: Value = serde_json::from_str(events.last().expect("a reply")).expect("JSON");

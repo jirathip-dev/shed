@@ -25,9 +25,25 @@ exit, one below it with the note's next minute. A tool call left open when the n
 only on a limit or on the owner's `shed account use` ([accounts.md](../accounts/accounts.md)), which moves a healthy lane too, at the cost of its prompt cache. An agent's limit pattern is data, in its [provider record](provider-records.md):
 
 ```toml
-limit = ["hit your limit", "usage limit reached"] # a reply or error line holding one of these
-resets = ["resets "]                              # the reset time follows one of these on that line
+limit = ["hit your limit", "usage limit reached"] # an error line holding one of these, or a reply's last line starting with one
+limit_errors = ["usageLimitExceeded"]             # an error, its message or data, holding one of these
+resets = ["resets "]                              # the reset time follows one of these on the limit line, or on any line of an error with a code
 ```
+
+A reply counts as a limit only when the message starts its last line that is not blank, itself or after `You've` or
+`You have`. A reply that quotes the message in a finding, a list or a sentence is a normal reply, and marks no account.
+A reply that an `auth_failures` line ends is read by the same rule, so a limit it only quotes leaves it a login error. In
+an error, a limit counts in the message or in text at any depth of the data. Every marker in it is looked at. Its reset is the
+first one shed can read as a time still ahead (`in 2h 5m`, `2099-01-01T00:00:00Z`), a limit line's before another
+line's; with none, it is the first time a marker gives that only a person can read, such as `3:05 PM`. Only the time is
+told, never the text after it, and a past time or text that is no time (`at the help desk`) gives no reset. A reply's
+reset is found the same way, but with no time in it the note is the text after the marker. ACP's own login error (`-32000`, `Authentication required`) is a
+login error, whatever its data holds. An `auth_errors` or `auth_failures` line counts only in the message or the data's
+top strings, and there the message goes before the data: a login line in the message is a login error over any limit in
+the data, and one in the data's top strings over a limit deeper down. Where one of the two holds both, a `limit` line
+goes before the login line, and the login line before a code.
+`codex-acp` fails the turn with the code `usageLimitExceeded` and the message in the error's data; it does not pass on
+the `rate_limit_reached_type` of Codex's session file (read in the code of 2.12.0).
 
 `claude-acp` (`You've hit your limit · resets 3pm` → `3pm`) and `codex-acp` (`You've hit your usage limit. …
 try again at 3:05 PM.` → `3:05 PM`) have entries. An agent without one never shows `rate-limited`; its limit

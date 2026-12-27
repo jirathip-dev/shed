@@ -2,12 +2,13 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use shed_client::Conn as Client;
+use shed_client::{Calls as _, Conn as Client};
 use shed_host::Paths;
 use shed_host::proto::{
-    BUILD, Method, OLDEST_PROTOCOL, PROTOCOL, ReadParams, ReadResult, SendParams, TerminalInfo,
-    flow::Life,
+    AgentInfo, BUILD, Method, OLDEST_PROTOCOL, PROTOCOL, ReadParams, ReadResult, SendParams,
+    TerminalInfo, flow::Life,
 };
+use shed_host::providers::Catalog;
 
 use super::{Conn, VERSION, ours};
 use crate::common::{Server, eventually, temp_dir};
@@ -223,6 +224,41 @@ fn rpc_discover_answers_the_openrpc_document_before_and_after_hello() {
     assert_eq!(c.result("rpc.discover", &json!({})), committed);
     c.result("hello", &ours());
     assert_eq!(c.result("rpc.discover", &json!({})), committed);
+}
+
+#[test]
+fn the_hosts_limit_errors_reach_this_builds_client_and_an_older_one_reads_the_built_in_ones() {
+    let dir = temp_dir("limit-errors");
+    let paths = Paths::in_dir(&dir);
+    std::fs::create_dir_all(paths.providers()).expect("providers dir");
+    let _server = Server::start(&dir);
+    let codes = |catalog: &Catalog| {
+        let record = catalog.by_id("codex-acp").expect("the record");
+        record.limit_errors.clone()
+    };
+    let built_in = codes(&Catalog::built_in());
+    assert!(built_in.as_ref().is_some_and(|c| !c.is_empty()));
+    let own = Some(vec!["planSpent".to_owned()]);
+    for (row, want) in [
+        ("", built_in.clone()),
+        ("limit_errors = [\"planSpent\"]\n", own),
+        ("limit_errors = []\n", Some(Vec::new())),
+    ] {
+        std::fs::write(paths.providers().join("codex.toml"), row).expect("write the record");
+        let client = Client::connect(&paths.socket).expect("connect");
+        let agents = client.agents().expect("agents");
+        assert_eq!(codes(&Catalog::served(&agents)), want, "{row}");
+
+        let mut old = Conn::open(&dir);
+        let hello = json!({"product": "shed", "version": "0.5.1", "protocol": 13});
+        assert_eq!(old.result("hello", &hello)["protocol"], 13);
+        let agents = old.result("agents", &json!({}));
+        let records = agents.as_array().expect("a list").iter();
+        let mut records = records.filter_map(|a| a.get("provider"));
+        assert!(records.all(|r| r.get("limit_errors").is_none()), "{row}");
+        let agents: Vec<AgentInfo> = serde_json::from_value(agents).expect("agents");
+        assert_eq!(codes(&Catalog::served(&agents)), built_in, "{row}");
+    }
 }
 
 fn read_params() -> ReadParams {

@@ -3,7 +3,7 @@
   "info": {
     "title": "shed",
     "version": "0.5.1",
-    "x-protocol": 13,
+    "x-protocol": 14,
     "x-oldest": 1
   },
   "methods": [
@@ -688,7 +688,7 @@
     },
     {
       "name": "agents.match",
-      "description": "Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, as an ACP lane would read them in a reply. An agent with no record matches nothing. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
+      "description": "Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, wherever they are in it. An ACP lane is stricter with a reply: there a limit counts only at the start of the last line. An agent with no record matches nothing. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -5627,8 +5627,18 @@
             "items": {
               "type": "string"
             },
-            "description": "text in a line that says a usage limit was hit",
+            "description": "text in a line that says a usage limit was hit: anywhere in an error's, but at the start of a reply's last line, after \"You've\" or \"You have\" if it has one",
             "default": []
+          },
+          "limit_errors": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "text in a turn's error, such as a code in its data at any depth, that says a usage limit was hit; not looked for in a reply. `agents` leaves it out for a client on protocol 13 or older, which refuses a record with a key it does not know"
           },
           "login": {
             "type": [
@@ -5760,7 +5770,7 @@
             "items": {
               "type": "string"
             },
-            "description": "markers in a limit line that the reset time follows",
+            "description": "markers in a limit line, or in any line of an error with one of `limit_errors`, that the reset time follows; one that ends in \"in\" gives a span, such as `in 2h 5m`",
             "default": []
           },
           "sandbox": {

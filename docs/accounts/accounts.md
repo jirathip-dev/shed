@@ -85,7 +85,9 @@ shed knows an expired login by either of two signs:
   followed by `: <why>`. The code alone is not enough, as agents use it for other errors, and
   `Authentication required for MCP Server: …` is about an MCP server's login, not the account's.
 - a line the agent's [provider record](../acp/provider-records.md) lists. One in `auth_errors` counts only in the
-  message or data of the error that ended the turn or stopped the session, so a reply that quotes it changes nothing.
+  message of the error that ended the turn or stopped the session, or in the top strings of its data, so neither a
+  reply that quotes it nor an older error deeper in the data changes anything. A limit nearer the top of the error goes
+  first ([lane-states.md](../acp/lane-states.md)).
   One in `auth_failures` counts in the reply too: only Claude's record has it, as Claude Code reports a login error as
   its reply. The other built-in records get a line only from a failure that was recorded.
 

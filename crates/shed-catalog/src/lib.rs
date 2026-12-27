@@ -75,7 +75,7 @@ impl Catalog {
         (catalog, bad)
     }
 
-    /// The records a server holds, from its answer to `agents`, the tables an older one leaves out built in.
+    /// The records a server holds, from its answer to `agents`, the keys it leaves out for an older client built in.
     #[must_use]
     pub fn served(agents: &[AgentInfo]) -> Self {
         let ids: BTreeSet<&str> = agents.iter().map(|a| a.id.as_str()).collect();
@@ -85,6 +85,7 @@ impl Catalog {
             if let Some(own) = built_in.by_id(&provider.id) {
                 provider.session = provider.session.or_else(|| own.session.clone());
                 provider.calls = provider.calls.or_else(|| own.calls.clone());
+                provider.limit_errors = provider.limit_errors.or_else(|| own.limit_errors.clone());
             }
             let agent = Some(provider.agent.clone())
                 .filter(|n| !n.is_empty() && (*n == a.id || !ids.contains(n.as_str())));

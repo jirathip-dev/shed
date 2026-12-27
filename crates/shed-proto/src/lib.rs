@@ -36,8 +36,8 @@ pub const BUILD: &str = env!("SHED_BUILD");
 /// `<semver> (<sha>)`, as `shed --version`, `shed hello` and the server's ready line print it.
 pub const LONG_VERSION: &str = concat!(env!("SHED_VERSION"), " (", env!("SHED_BUILD"), ")");
 
-/// The wire protocol version; raise it only to drop or retype a method, field or type (`just protocol`). From 3 a server refuses a request field the method does not document.
-pub const PROTOCOL: u32 = 13;
+/// The wire protocol version; raise it only to drop or retype a method, field or type (`just protocol`), or to add a key to a record an older client refuses unless it knows every key. From 3 a server refuses a request field the method does not document.
+pub const PROTOCOL: u32 = 14;
 
 /// The oldest protocol this build still speaks: a server answers a client on it in its shapes, a client accepts a server on it.
 pub const OLDEST_PROTOCOL: u32 = 1;

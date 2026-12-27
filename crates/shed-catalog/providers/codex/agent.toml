@@ -3,6 +3,7 @@ id = "codex-acp"
 agent = "codex"
 auth_errors = ["Your access token could not be refreshed. Please log out and sign in again."]
 limit = ["hit your usage limit"]
+limit_errors = ["usageLimitExceeded"]
 resets = ["try again at ", "Try again at ", "try again in ", "Try again in "]
 login = "codex login --device-auth"
 status = "codex login status"
