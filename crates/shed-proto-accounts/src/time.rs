@@ -37,6 +37,171 @@ pub fn when(text: &str, now: u64) -> Option<u64> {
         .find(|t| t + DAY >= now)
 }
 
+const MONTH_NAMES: [&str; 12] = [
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
+
+const UNITS: [&str; 20] = [
+    "d", "day", "days", "h", "hr", "hrs", "hour", "hours", "m", "min", "mins", "minute", "minutes",
+    "s", "sec", "secs", "second", "seconds", "week", "weeks",
+];
+
+const ZONES: [&str; 13] = [
+    "utc", "gmt", "est", "edt", "cst", "cdt", "mst", "mdt", "pst", "pdt", "bst", "cet", "cest",
+];
+
+const AREAS: [&str; 11] = [
+    "africa",
+    "america",
+    "antarctica",
+    "arctic",
+    "asia",
+    "atlantic",
+    "australia",
+    "etc",
+    "europe",
+    "indian",
+    "pacific",
+];
+
+const LONGEST: usize = 64;
+
+/// The time `text` starts with, as written and without what follows it: one `when` reads, or one that only a person
+/// can, such as `3:05 PM`, `Dec 28th, 2026 6:47 PM`, `3pm (Asia/Bangkok)` or `in 4 hours`. Words right after a time
+/// may change it (`3pm local time`), so there it is none, unless it is a full timestamp.
+#[must_use]
+pub fn time_at_start(text: &str) -> Option<&str> {
+    let text = text.trim_start();
+    let ends = text.char_indices().map(|(i, c)| i + c.len_utf8());
+    let ends: Vec<_> = ends.take(LONGEST).collect();
+    let mut cuts = ends.iter().rev().filter_map(|i| text.split_at_checked(*i));
+    let word = char::is_alphanumeric;
+    cuts.find(|(time, rest)| {
+        let whole = time.ends_with(')') || (time.ends_with(word) && !rest.starts_with(word));
+        whole && (instant(time) || (names_time(time) && ended(rest)))
+    })
+    .map(|(time, _)| time)
+}
+
+fn instant(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    let digits = |c: char| c.is_ascii_digit();
+    let stamp = |c: char| digits(c) || "-:.+tz".contains(c);
+    (text.len() == 10 && text.chars().all(digits))
+        || (text.chars().all(stamp) && iso(&text).is_some())
+}
+
+fn ended(rest: &str) -> bool {
+    let rest = rest.trim_start();
+    let more = |r: &str| r.trim_start().starts_with(|c: char| c.is_ascii_digit());
+    match rest.strip_prefix(',') {
+        Some(r) => !more(r),
+        None => {
+            rest.is_empty()
+                || rest.starts_with("or ")
+                || rest.starts_with(|c| ".;!?\"'`)]}<|\\\u{b7}".contains(c))
+        }
+    }
+}
+
+fn names_time(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    if let Some(span) = text.strip_prefix("in ") {
+        return names_span(span);
+    }
+    let offset = |c: char| c.is_ascii_digit() || "-:.+".contains(c);
+    if let Some((time, tail)) = text.split_at_checked(19)
+        && iso(&format!("{time}z")).is_some()
+    {
+        return tail.chars().all(offset);
+    }
+    let mut words = words(&text).peekable();
+    let month = |w: &&str| w.len() >= 3 && MONTH_NAMES.iter().any(|m| m.starts_with(w));
+    let dated = words.next_if(month).is_some();
+    if dated {
+        let day = words.next().unwrap_or_default();
+        let day = ["st", "nd", "rd", "th"]
+            .iter()
+            .find_map(|s| day.strip_suffix(s))
+            .unwrap_or(day);
+        if !(1..=31).contains(&number(day).unwrap_or(0)) {
+            return false;
+        }
+        words.next_if(|w| w.len() == 4 && number(w).is_some());
+    }
+    let at = dated && words.next_if_eq(&"at").is_some();
+    let Some(time) = words.next() else {
+        return dated && !at;
+    };
+    let half = words
+        .next_if(|w| matches!(*w, "am" | "pm"))
+        .unwrap_or_default();
+    let named = clock(&format!("{time}{half}")).is_some() || (half.is_empty() && day_clock(time));
+    named && words.next().is_none_or(names_zone) && words.next().is_none()
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|w| !w.is_empty())
+}
+
+fn number(text: &str) -> Option<u64> {
+    let digits = text.len() <= 4 && text.chars().all(|c| c.is_ascii_digit());
+    digits.then(|| text.parse().ok())?
+}
+
+fn names_span(span: &str) -> bool {
+    let mut parts = words(span).filter(|w| *w != "and").peekable();
+    let some = parts.peek().is_some();
+    while let Some(part) = parts.next() {
+        let unit = part.trim_start_matches(|c: char| c.is_ascii_digit());
+        let count = part.strip_suffix(unit).and_then(number);
+        let unit = if unit.is_empty() {
+            parts.next().unwrap_or_default()
+        } else {
+            unit
+        };
+        if count.is_none() || !UNITS.contains(&unit) {
+            return false;
+        }
+    }
+    some
+}
+
+fn day_clock(time: &str) -> bool {
+    let parts: Option<Vec<_>> = time.split(':').map(number).collect();
+    match parts.as_deref() {
+        Some([h, rest @ ..]) => {
+            *h < 24 && matches!(rest.len(), 1 | 2) && rest.iter().all(|n| *n < 60)
+        }
+        _ => false,
+    }
+}
+
+fn names_zone(zone: &str) -> bool {
+    let zone = zone
+        .strip_prefix('(')
+        .and_then(|z| z.strip_suffix(')'))
+        .unwrap_or(zone);
+    let offset = zone.trim_start_matches("utc").trim_start_matches("gmt");
+    let offset = offset.strip_prefix(['+', '-']);
+    let place = |c: char| c.is_ascii_lowercase() || "_-/".contains(c);
+    ZONES.contains(&zone)
+        || offset.is_some_and(|o| o.split(':').all(|n| number(n).is_some()))
+        || (zone.split_once('/')).is_some_and(|(a, p)| AREAS.contains(&a) && p.chars().all(place))
+}
+
 fn clock(time: &str) -> Option<u64> {
     let (time, half) = match time.strip_suffix("pm") {
         Some(t) => (t, 12),
@@ -103,11 +268,104 @@ pub fn stamp(at: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{DAY, civil_days, iso, stamp, when};
+    use super::{DAY, civil_days, iso, stamp, time_at_start, when};
     use crate::{EndPhase, day_start};
 
     fn day(y: u64, m: u64, d: u64) -> u64 {
         civil_days(y, m, d).unwrap_or(u64::MAX) * DAY
+    }
+
+    #[test]
+    fn a_time_is_cut_from_the_text_after_it() {
+        for time in [
+            "2099-01-01T00:00:00Z",
+            "2099-01-01T00:00:00.719+00:00",
+            "1763000000",
+        ] {
+            for rest in [
+                "",
+                ".",
+                " INTERNAL quiz",
+                "\",\"x\":1",
+                " or try again at noon",
+            ] {
+                assert_eq!(
+                    time_at_start(&format!("{time}{rest}")),
+                    Some(time),
+                    "{rest}"
+                );
+            }
+        }
+        for time in [
+            "3pm",
+            "3 PM",
+            "3:05 PM",
+            "15:05",
+            "3pm (UTC)",
+            "3pm (Asia/Bangkok)",
+            "3pm PST",
+            "8am UTC+7",
+            "Dec 23 at 8am (UTC+7)",
+            "December 23",
+            "Dec 28th, 2026 6:47 PM",
+            "2099-01-01T00:00:00+07:00",
+            "in 2h 5m",
+            "in 4 hours",
+            "in 1 day, 2 hours and 5 minutes",
+        ] {
+            for rest in [
+                "",
+                ".",
+                " or upgrade",
+                ", then go on",
+                ". INTERNAL",
+                "\",\"x\":1",
+            ] {
+                assert_eq!(
+                    time_at_start(&format!("{time}{rest}")),
+                    Some(time),
+                    "{rest}"
+                );
+            }
+            assert_eq!(time_at_start(&format!("{time} INTERNAL")), None, "{time}");
+        }
+    }
+
+    #[test]
+    fn a_timestamp_s_fraction_and_zone_hold_no_other_text() {
+        for rest in [".INTERNAL", ".5 INTERNAL quiz", ".INTERNALz"] {
+            let text = format!("2099-01-01T00:00:00{rest}");
+            let time = time_at_start(&text);
+            assert!(time.is_none_or(|t| !t.contains("INTERNAL")), "{time:?}");
+            assert_eq!(time.and_then(|t| when(t, 0)), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_text_that_starts_with_no_time_or_a_changed_one_gives_none() {
+        for text in [
+            "",
+            "the help desk. INTERNAL",
+            "noon",
+            "a moment",
+            "in a moment",
+            "in 3 tries",
+            "in ",
+            "in 2h, 5 INTERNAL",
+            "3",
+            "13:00pm",
+            "3pm local time",
+            "3pm (INTERNAL)",
+            "3pmish",
+            "Dec",
+            "Dec 45",
+            "Dec 23 at",
+            "Dec 28th, 2026 6:47 PM INTERNAL",
+            "17630000001",
+            "\u{0e40}\u{0e27}\u{0e25}\u{0e32} 3pm",
+        ] {
+            assert_eq!(time_at_start(text), None, "{text}");
+        }
     }
 
     #[test]

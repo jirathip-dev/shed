@@ -47,20 +47,39 @@ fn login_required(e: &Error) -> bool {
     e.code == standard.code && rest.is_some_and(|r| r.is_empty() || r == "." || r.starts_with(": "))
 }
 
-pub(super) fn failed(e: &Error, why: String) -> Failed {
-    let login = login_required(e);
-    let said = match &e.data {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Object(fields)) => {
+fn texts<'v>(data: &'v Value, found: &mut Vec<&'v str>) {
+    match data {
+        Value::String(text) => found.push(text),
+        Value::Array(items) => items.iter().for_each(|v| texts(v, found)),
+        Value::Object(fields) => fields.values().for_each(|v| texts(v, found)),
+        _ => {}
+    }
+}
+
+fn shown(data: &Value) -> String {
+    match data {
+        Value::String(text) => text.clone(),
+        Value::Object(fields) => {
             let texts: Vec<_> = fields.values().filter_map(Value::as_str).collect();
             texts.join("\n")
         }
         _ => String::new(),
-    };
+    }
+}
+
+pub(super) fn failed(e: &Error, why: String) -> Failed {
+    let login = login_required(e);
+    let mut nested = Vec::new();
+    if let Some(data) = &e.data {
+        texts(data, &mut nested);
+    }
+    let data = e.data.as_ref().map(shown);
     Failed {
         why: if login { e.message.clone() } else { why },
-        said,
+        said: [e.message.clone(), data.unwrap_or_default()],
+        nested: nested.join("\n"),
         login,
+        reply: false,
     }
 }
 
@@ -150,8 +169,9 @@ fn steered(answer: AcpResult<Value>) -> Steered {
     let answer = match answer {
         Ok(answer) => answer,
         Err(e) => {
-            let Failed { why, said, .. } = failed(&e, e.message.clone());
-            let said = Some(said).filter(|s| !s.is_empty() && !why.contains(s.as_str()));
+            let why = e.message;
+            let said = e.data.as_ref().map(shown);
+            let said = said.filter(|s| !s.is_empty() && !why.contains(s.as_str()));
             return Steered::Failed(said.map_or(why.clone(), |s| format!("{why}: {s}")));
         }
     };
@@ -362,6 +382,27 @@ mod tests {
                 panic!("{outcome} is failed");
             };
             assert!(told.contains(why), "{told}");
+        }
+    }
+
+    #[test]
+    fn a_failed_steer_tells_the_top_of_the_errors_data_and_a_turn_reads_all_of_it() {
+        let nested = json!({"requestHeaders": {"x-test": "NESTED"}});
+        let ended = "the session has ended";
+        for (data, told) in [
+            (
+                json!({"message": ended, "debug": nested}),
+                "Internal error: the session has ended",
+            ),
+            (json!(ended), "Internal error: the session has ended"),
+            (json!([ended, nested]), "Internal error"),
+            (json!({ "debug": nested }), "Internal error"),
+        ] {
+            let e = Error::new(-32603, "Internal error").data(data);
+            let read = failed(&e, e.message.clone());
+            assert!(!read.said.concat().contains("NESTED"));
+            assert_eq!(read.nested.contains("NESTED"), e.data != Some(json!(ended)));
+            assert_eq!(steered(Err(e)), Steered::Failed(told.to_owned()));
         }
     }
 

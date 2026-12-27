@@ -28,7 +28,8 @@ optional. The accounts' design is [docs/architecture/accounts/](../architecture/
 | `icon` | the icon a client shows for the agent, over the registry's, passed on as written: a URL, a data URI or a file path |
 | `id` | the ACP agent id; a record without one takes its file's name |
 | `install` | the command that installs the program |
-| `limit` | text in a line that says a usage limit was hit |
+| `limit` | text in a line that says a usage limit was hit: anywhere in an error's, but at the start of a reply's last line, after "You've" or "You have" if it has one |
+| `limit_errors` | text in a turn's error, such as a code in its data at any depth, that says a usage limit was hit; not looked for in a reply. `agents` leaves it out for a client on protocol 13 or older, which refuses a record with a key it does not know |
 | `login` | the agent's own command to sign in |
 | `[login_share]` | the sign-in a persona's config folder takes from `default_folder`; see [Persona folders](persona-folders.md) |
 | `logout` | the agent's own command to sign out |
@@ -41,7 +42,7 @@ optional. The accounts' design is [docs/architecture/accounts/](../architecture/
 | `[proxy]` | the upstream, allowed `paths`, run variables (`base_url_var`, `key_var`), `auth` header, `append`/`strip` headers, `mode`, `[proxy.oauth]` interactive OAuth refresh, and `[proxy.vm]` throwaway VM bootstrap |
 | `[quota]` | `path`, the keys from a prompt response's `_meta` down to the turn's counters, and the `input`, `cache_read`, `cache_write` and `output` keys in it; see [Run one](run.md) |
 | `[remote_login]` | the login finished on another device: its `command` (the record's `login` when unset), the text the sign-in `link` starts with, the `code` text on the line above a one-time code the link's page asks for, and the `answer`: `paste` (typed into the login), `callback` (a localhost address, fetched on the host) or `none` (the login finishes by itself). See [Remote login](../accounts/remote-login.md) |
-| `resets` | markers in a limit line that the reset time follows |
+| `resets` | markers in a limit line, or in any line of an error with one of `limit_errors`, that the reset time follows; one that ends in "in" gives a span, such as `in 2h 5m` |
 | `[sandbox]` | what it needs inside a sandbox |
 | `scrub` | variables, besides `[cache] api_vars`, a run on an account never inherits |
 | `[session]` | how a session is set up: where the brief goes (`brief`), the constants that hide the personal setup (`hide`), the tool list (`tools`) and each built-in's switch (`builtins`), what makes it ask (`ask`) and where an app's settings go (`settings`); each absence is a gap `Provider::session` reports; see [Session setup](session-setup.md) |

@@ -112,7 +112,13 @@ fn a_message_that_is_not_delivered_says_why_and_is_not_sent_again() {
         assert!(!failed.status.success(), "{failed:?}");
         let want = format!("s: the message was not delivered: {why}");
         assert!(said.contains(&want), "{said}");
+        assert!(!said.contains("NESTED"), "{said}");
         assert_eq!(reported(&dir, "s")["state"], "working");
+    }
+    for read in [&["read", "s"][..], &["read", "s", "--events"]] {
+        let read = ok(&dir, read);
+        assert!(read.contains("the session has ended"), "{read}");
+        assert!(!read.contains("NESTED"), "{read}");
     }
     ok(&dir, &["cancel", "s"]);
     until(&dir, "s", "done");

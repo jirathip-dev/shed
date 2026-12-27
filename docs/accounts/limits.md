@@ -54,7 +54,7 @@ instead ([drift.md](drift.md)), and the error and its time are not shown.
 ## Limits
 
 An account becomes `limited` when a lane on it reports `rate-limited`. It stays limited until
-`limited_until`: the reset the lane's limit line carries (read by `when`), else the reset of the fullest
-window in a usage reading taken at once, else now plus the record's `usage.hold`. A later reading whose
-fullest window is under 100 % ends it early. A run on a limited account is refused `ACCOUNT_LIMITED`, and
-`auto` skips it ([choice.md](choice.md)).
+`limited_until`: the reset the lane's limit line carries, when it is still ahead (read by `when`, so not Codex's `Dec 28th, 2026 6:47 PM`,
+which names no zone), else the reset of the fullest window in a usage reading taken at once, else now plus the
+record's `usage.hold`. A later reading whose fullest window is under 100 % ends it early. A run on a limited account is
+refused `ACCOUNT_LIMITED`, and `auto` skips it ([choice.md](choice.md)).

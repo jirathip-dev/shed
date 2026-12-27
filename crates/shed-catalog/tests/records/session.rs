@@ -268,7 +268,7 @@ fn a_record_an_older_server_serves_takes_its_tables_from_the_built_in_one() {
         .cloned()
         .unwrap_or_default();
     let mut old = built_in.clone();
-    (old.session, old.calls) = (None, None);
+    (old.session, old.calls, old.limit_errors) = (None, None, None);
     let info = |provider: Provider| AgentInfo {
         id: "codex-acp".to_owned(),
         provider: Some(provider),
@@ -277,16 +277,19 @@ fn a_record_an_older_server_serves_takes_its_tables_from_the_built_in_one() {
     let served = Catalog::served(&[info(old)]);
     let got = served.by_id("codex-acp");
     assert_eq!(
-        got.map(|p| (&p.session, &p.calls)),
-        Some((&built_in.session, &built_in.calls))
+        got.map(|p| (&p.session, &p.calls, &p.limit_errors)),
+        Some((&built_in.session, &built_in.calls, &built_in.limit_errors))
     );
     assert!(built_in.session.is_some() && built_in.calls.is_some());
+    assert!(built_in.limit_errors.is_some());
 
     let mut own = built_in.clone();
     own.calls = Some(Calls::default());
+    own.limit_errors = Some(Vec::new());
     let served = Catalog::served(&[info(own)]);
+    let got = served.by_id("codex-acp");
     assert_eq!(
-        served.by_id("codex-acp").and_then(|p| p.calls.clone()),
-        Some(Calls::default())
+        got.map(|p| (p.calls.clone(), p.limit_errors.clone())),
+        Some((Some(Calls::default()), Some(Vec::new())))
     );
 }

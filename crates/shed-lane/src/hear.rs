@@ -1,7 +1,7 @@
 use super::judge::Decision;
 use super::output::Tail;
 use super::writer::Out;
-use super::{Ask, Driver, Heard, Lane, Policy, Tool};
+use super::{Ask, Driver, Failed, Heard, Lane, Policy, Tool};
 use serde_json::{Map, Value};
 use shed_host::lane::transcript::clean;
 use shed_proto::{EventKind, Phase, Tokens};
@@ -34,7 +34,7 @@ impl Lane {
                 if self.turns > 0 && !self.rules.auth_failures.is_empty() {
                     let tail = self.reply.get(self.auth_checked..).unwrap_or_default();
                     if self.rules.auth_failure(tail).is_some() {
-                        return self.fail(self.reply.clone().into(), driver);
+                        return self.fail(Failed::in_reply(&self.reply), driver);
                     }
                     self.auth_checked = self.reply.rfind('\n').map_or(0, |i| i + 1);
                 }
@@ -119,7 +119,8 @@ impl Lane {
     ) {
         self.auth_checked = 0;
         let text = std::mem::take(&mut self.reply);
-        let limited = self.rules.limit_hit(&text).map(|(_, at)| at);
+        let now = shed_core::clock::unix_now();
+        let limited = self.rules.limit_reply(&text, now).map(|(_, at)| at);
         let stop = stop_reason.clone();
         let tokens = tokens.or_else(|| meta.and_then(|m| self.rules.tokens(m)));
         if let Some(turn) = tokens {

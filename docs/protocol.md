@@ -2,7 +2,7 @@
 
 <!-- Generated from crates/shed-proto by `SHED_BLESS=1 cargo test -p shed-proto --features schema`; do not edit. -->
 
-Version: `0.5.1`, protocol `13`, oldest served `1`.
+Version: `0.6.0`, protocol `14`, oldest served `1`.
 
 Newline-delimited [JSON-RPC 2.0](https://www.jsonrpc.org/specification) over a Unix socket, mode 0600:
 `$XDG_RUNTIME_DIR/shed.sock` (macOS: `~/Library/Caches/shed/shed.sock`). One request per line, one
@@ -17,7 +17,8 @@ stays, or `oldest served` is raised past that protocol so the handshake refuses 
 of answering in a shape they can't decode (`scripts/protocol.py` fails the change). A client before
 protocol 12 still gets `state`, read off `flow`: a terminal's `running` or `exited`, an account's
 `signed-out`, `ready` or `limited`, a proxy key's `live` or `ended`. One before protocol 13 gets
-`used` and `size` as 0 in a `usage` whose agent has not reported them.
+`used` and `size` as 0 in a `usage` whose agent has not reported them, and one before
+protocol 14 gets `agents` records without `limit_errors`, a key its decoder refuses.
 Another product, or ranges that don't overlap, are refused with `SHED_VERSION: client <sha> protocol
 <a>-<b> / server <sha> protocol <c>-<d>; update <side>` (a peer that sends no `product` shows as
 `unnamed`, no `protocol` as 0, no `oldest` as its `protocol`).
@@ -179,7 +180,7 @@ Install agent `id` from the registry, or update it to the registry's version, as
 
 ### `agents.match`
 
-Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, as an ACP lane would read them in a reply. An agent with no record matches nothing. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.
+Apply agent `id`'s limit and auth rules to `text` (a pane's screen, a reply): the first line that says a usage limit was hit with its reset time, and the first that says the login expired, wherever they are in it. An ACP lane is stricter with a reply: there a limit counts only at the start of the last line. An agent with no record matches nothing. `machine` runs it on that machine against its own accounts and records, over its held link; the result is that machine's.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"agents.match","params":{"id":"fake-acp","text":"working…\nfake: limit hit, back at 3pm."}}
@@ -335,8 +336,8 @@ Keep the connection alive. Once a connection sends one, the server closes it whe
 The handshake; must come first on every connection. Another product, or a protocol range that does not overlap the server's, is refused with `SHED_VERSION`. A client's `client` names it: the server stamps it as the `source` of each terminal the connection runs (else the `tool`'s name, else `unknown`).
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"build":"4254d78","oldest":12,"product":"shed","protocol":13,"version":"0.5.1"}}
-{"jsonrpc":"2.0","id":1,"result":{"build":"4254d78","oldest":12,"product":"shed","protocol":13,"version":"0.5.1"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"build":"4254d78","oldest":13,"product":"shed","protocol":14,"version":"0.6.0"}}
+{"jsonrpc":"2.0","id":1,"result":{"build":"4254d78","oldest":13,"product":"shed","protocol":14,"version":"0.6.0"}}
 ```
 
 ### `install.back`
@@ -435,7 +436,7 @@ Every machine in the list, and those removed in the last 24 h: its target and it
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"machine.ls","params":{}}
-{"jsonrpc":"2.0","id":1,"result":[{"by":"drover","flow":{"row":"M4","since":1762416000,"state":"up"},"link":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":13,"version":"0.5.1"},"home":"/home/user","os":"linux","proxy":41234},"name":"box","ssh_config":"/home/user/box/ssh_config","target":"user@box.example"},{"by":"file","flow":{"row":"M9","since":1762416000,"state":"removed"},"name":"old","target":"user@old.example"}]}
+{"jsonrpc":"2.0","id":1,"result":[{"by":"drover","flow":{"row":"M4","since":1762416000,"state":"up"},"link":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":14,"version":"0.6.0"},"home":"/home/user","os":"linux","proxy":41234},"name":"box","ssh_config":"/home/user/box/ssh_config","target":"user@box.example"},{"by":"file","flow":{"row":"M9","since":1762416000,"state":"removed"},"name":"old","target":"user@old.example"}]}
 ```
 
 ### `machine.rm`
@@ -561,7 +562,7 @@ The whole API as one OpenRPC document, as `shed schema` prints it (`docs/shed.op
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"rpc.discover","params":{}}
-{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.5.1","x-oldest":1,"x-protocol":13},"openrpc":"1.3.2"}}
+{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.6.0","x-oldest":1,"x-protocol":14},"openrpc":"1.3.2"}}
 ```
 
 ### `run`
@@ -875,5 +876,5 @@ An error's `message` starts with its name: `NAME: detail`. `NAME_TAKEN` and `STI
 | -32700 | `PARSE` |
 
 ```json
-{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"SHED_VERSION: client 02fcf97 protocol 14-15 / server 56de739 protocol 12-13; update the server and restart shed serve"}}
+{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"SHED_VERSION: client 02fcf97 protocol 15-16 / server 56de739 protocol 13-14; update the server and restart shed serve"}}
 ```

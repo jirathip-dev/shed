@@ -183,17 +183,8 @@ impl Lane {
         self.send(Out::Say(line))
     }
 
-    fn login_gone(&self, failed: &Failed) -> Option<String> {
-        if failed.login {
-            return Some(failed.why.lines().next().unwrap_or_default().to_owned());
-        }
-        let line = self.rules.auth_error(&failed.said);
-        line.or_else(|| self.rules.auth_error(&failed.why))
-            .map(str::to_owned)
-    }
-
     fn unopened(&self, failed: Failed) -> Failed {
-        let gone = self.login_gone(&failed);
+        let gone = failed.login_gone(&self.rules);
         gone.map_or(failed, |why| Failed {
             why,
             login: true,
@@ -208,17 +199,22 @@ impl Lane {
         self.undelivered("the turn failed before the agent said whether it took the message");
         let cancelled = self.cancel(driver);
         driver.forget();
-        if let Some((_, resets)) = self.rules.limit_hit(&failed.why) {
+        let (error, now) = (failed.text(), shed_core::clock::unix_now());
+        let auth = failed.login_gone(&self.rules);
+        let limit = if failed.reply {
+            self.rules.limit_reply(&failed.why, now)
+        } else if auth.is_some() {
+            None
+        } else {
+            self.rules.limit_error(&error, now)
+        };
+        if let Some((_, resets)) = limit {
             self.auth_checked = 0;
-            let text = std::mem::take(&mut self.reply);
-            self.emit(EventKind::Reply {
-                text,
-                stop_reason: "rate_limited".to_owned(),
-            });
+            let (text, stop_reason) = (std::mem::take(&mut self.reply), "rate_limited".to_owned());
+            self.emit(EventKind::Reply { text, stop_reason });
             self.limited(resets);
             return cancelled;
         }
-        let auth = self.login_gone(&failed);
         if auth.is_some() {
             self.auth_checked = 0;
             let (text, stop_reason) = (std::mem::take(&mut self.reply), "auth_error".to_owned());

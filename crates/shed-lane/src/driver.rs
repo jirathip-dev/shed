@@ -3,7 +3,7 @@ use crate::steer::Steered;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use shed_proto::{
-    AcpUsage, AnswerAction, ApprovalOption, Capabilities, Input, Question, Tokens, Usage,
+    AcpUsage, AnswerAction, ApprovalOption, Capabilities, Input, Provider, Question, Tokens, Usage,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -59,13 +59,46 @@ pub(crate) enum Heard {
 #[serde(from = "String")]
 pub(crate) struct Failed {
     pub why: String,
-    pub said: String,
+    pub said: [String; 2],
+    pub nested: String,
     pub login: bool,
+    pub reply: bool,
+}
+
+impl Failed {
+    pub(crate) fn in_reply(reply: &str) -> Self {
+        Self {
+            why: reply.to_owned(),
+            reply: true,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn login_gone(&self, rules: &Provider) -> Option<String> {
+        if self.login {
+            return Some(self.why.lines().next().unwrap_or_default().to_owned());
+        }
+        if self.reply {
+            return rules.auth_failure(&self.why).map(str::to_owned);
+        }
+        let first = self.said.iter().find_map(|text| {
+            let gone = rules.auth_error(text);
+            let gone = gone.filter(|_| rules.limit_hit(text).is_none());
+            (gone.is_some() || rules.limit_error(text, 0).is_some()).then_some(gone)
+        });
+        first.flatten().map(str::to_owned)
+    }
+
+    pub(crate) fn text(&self) -> String {
+        let [message, data] = &self.said;
+        [message, data, self.nested.as_str()].join("\n")
+    }
 }
 
 impl From<String> for Failed {
     fn from(why: String) -> Self {
         Self {
+            said: [why.clone(), String::new()],
             why,
             ..Self::default()
         }

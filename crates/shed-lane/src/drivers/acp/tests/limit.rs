@@ -34,3 +34,52 @@ async fn a_user_file_changes_the_limit_line_a_lane_reads_without_a_rebuild() {
         [st("working", None), st("rate-limited", Some("6pm"))]
     );
 }
+
+const LIMIT: &str =
+    "You\u{2019}ve reached the cap. Buy more or try again at Dec 28th, 2026 6:47 PM.";
+
+fn capped() -> Provider {
+    Provider {
+        limit: vec!["reached the cap".to_owned()],
+        limit_errors: Some(vec!["capExceeded".to_owned()]),
+        resets: vec!["try again at ".to_owned()],
+        ..Provider::default()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_that_quotes_the_limit_message_is_a_normal_reply() {
+    let review = "1. `limits.rs:40`: the banner says \"You've reached the cap.\" too early.\n\
+        2. No test covers it.\n\nVERDICT: FAIL";
+    let (states, _) = lane(vec![Step::EndTurn(review)], None, capped()).await;
+    assert_eq!(states, [st("working", None), st("done", Some("end_turn"))]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_that_is_or_ends_with_the_limit_message_is_rate_limited() {
+    let half =
+        "I read half of it.\n\nYou've reached the cap, try again at Dec 28th, 2026 6:47 PM.\n\n";
+    for said in [LIMIT, half] {
+        let (states, _) = lane(vec![Step::EndTurn(said)], None, capped()).await;
+        let limited = st("rate-limited", Some("Dec 28th, 2026 6:47 PM"));
+        assert_eq!(states, [st("working", None), limited], "{said}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_login_failure_in_a_reply_reads_the_rest_of_it_as_a_reply() {
+    let rules = Provider {
+        auth_errors: vec!["token is stale".to_owned()],
+        auth_failures: vec!["Login expired".to_owned()],
+        ..capped()
+    };
+    let quoted =
+        "It logs `capExceeded`, \"You've reached the cap.\" or `token is stale`.\nLogin expired";
+    let (states, _) = lane(vec![Step::EndTurn(quoted)], None, rules.clone()).await;
+    let gone = st("error", Some("auth: Login expired"));
+    assert_eq!(states[..2], [st("working", None), gone]);
+    let real = "It logs Login expired.\nYou've reached the cap, try again at 3 PM.";
+    let (states, _) = lane(vec![Step::EndTurn(real)], None, rules).await;
+    let limited = st("rate-limited", Some("3 PM"));
+    assert_eq!(states[..2], [st("working", None), limited]);
+}

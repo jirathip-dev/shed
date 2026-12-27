@@ -29,6 +29,8 @@ pub async fn limit(
     note: Option<&str>,
 ) -> Result<Account, RpcError> {
     let (folder, now) = (store.folder(provider, name)?, clock::unix_now());
+    let past = resets.is_some_and(|t| t <= now);
+    let (resets, note) = (resets.filter(|_| !past), note.filter(|_| !past));
     let read = match resets {
         Some(_) => None,
         None => usage(provider, folder.as_deref(), now)
@@ -142,5 +144,18 @@ mod tests {
             (Some(State::SignedIn), None)
         );
         assert!(!cleared.line.contains("resets Dec 23"), "{}", cleared.line);
+        fs::write(&usage, "Session: 100% used, resets in 2h").expect("write");
+        for (hold, probe) in [(7200, true), (3600, false)] {
+            if !probe {
+                fs::remove_file(&usage).expect("rm");
+            }
+            let past = Some("2025-01-01T00:00:00Z");
+            let read = limit(&store, &p, "work", Some(1_735_689_600), past).await;
+            let read = read.expect("limit");
+            let until = read.limited_until.expect("held");
+            assert!((now + hold..now + hold + 10).contains(&until), "{until}");
+            assert_eq!(read.flow.as_ref().map(|f| f.state), Some(State::AtLimit));
+            assert!(!read.line.contains("2025"), "{}", read.line);
+        }
     }
 }

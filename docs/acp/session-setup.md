@@ -56,4 +56,5 @@ the folder it runs in, by the record's `[execute]` `cwd_keys`, when the call nam
 A server leaves `session` and `calls` out of `agents` for a client before protocol 7, so an app built on older
 crates still parses the records. `Catalog::served` gives a record served without them the tables of its own
 built-in record, so a new app on an older server sets up sessions the same way. A host file's `[session]` or
-`[calls]` replaces the built-in table whole.
+`[calls]` replaces the built-in table whole. `limit_errors` goes the same way for a client before protocol 14; a later
+one gets the host's own list, an empty one too.

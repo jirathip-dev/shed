@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde_json::Value;
 use shed_record::Record;
 
-use shed_proto_accounts::Price;
+use shed_proto_accounts::{Price, time_at_start, when};
 use shed_proto_acp::Tokens;
 
 include!(concat!(env!("OUT_DIR"), "/record.rs"));
@@ -278,11 +278,67 @@ impl Provider {
         let line = text
             .lines()
             .find(|l| self.limit.iter().any(|s| l.contains(s)))?;
-        let at = self.resets.iter().find_map(|r| line.split_once(r));
-        Some((
-            line,
-            at.map(|(_, at)| at.trim().trim_end_matches('.').to_owned()),
-        ))
+        Some((line, self.told(line).first().map(|at| (*at).to_owned())))
+    }
+
+    fn told<'t>(&self, line: &'t str) -> Vec<&'t str> {
+        let after = |r: &'_ String| {
+            let span = r == "in " || r.ends_with(" in ");
+            let kept = if span { "in ".len() } else { 0 };
+            let found = line.match_indices(r.as_str());
+            let found = found.map(move |(at, r)| (at, at + r.len(), kept));
+            found.collect::<Vec<_>>()
+        };
+        let mut found: Vec<_> = self.resets.iter().flat_map(after).collect();
+        found.sort_by_key(|(at, ..)| *at);
+        let told = found.into_iter().filter_map(|(_, end, kept)| {
+            let said = line.get(end..)?.contains(char::is_alphanumeric);
+            line.get(end - kept..).filter(|_| said)
+        });
+        told.map(|at| at.trim().trim_end_matches('.')).collect()
+    }
+
+    fn reset<'t>(&self, lines: &[&'t str], now: u64) -> Option<(&'t str, &'t str)> {
+        let told = lines.iter();
+        let told = told.flat_map(|l| self.told(l).into_iter().map(move |at| (*l, at)));
+        let times = told.filter_map(|(l, at)| Some((l, time_at_start(at)?)));
+        let times = times.map(|(l, at)| (l, at, when(at, now)));
+        let times: Vec<_> = times.filter(|(.., t)| t.is_none_or(|t| t > now)).collect();
+        let read = times.iter().find(|(.., t)| t.is_some());
+        read.or(times.first()).map(|(l, at, _)| (*l, *at))
+    }
+
+    /// `limit_hit` for a finished reply: only when the limit message starts its last line that is not blank, so an answer that mentions one is an answer. The reset is the first one `when` reads as after `now`, else the first time told that is not past, else the first text told that is no time.
+    #[must_use]
+    pub fn limit_reply<'t>(&self, text: &'t str, now: u64) -> Option<(&'t str, Option<String>)> {
+        let line = text.lines().map(str::trim).rfind(|l| !l.is_empty())?;
+        let told = ["You've ", "You\u{2019}ve ", "You have "]
+            .iter()
+            .find_map(|lead| line.strip_prefix(lead));
+        let starts = |s: &String| line.starts_with(s) || told.is_some_and(|t| t.starts_with(s));
+        self.limit.iter().any(starts).then(|| {
+            let label = || {
+                self.told(line)
+                    .into_iter()
+                    .find(|at| time_at_start(at).is_none())
+            };
+            let at = self.reset(&[line], now).map(|(_, at)| at);
+            (line, at.or_else(label).map(str::to_owned))
+        })
+    }
+
+    /// `limit_hit` for an error's `text`, its message and data, which one of `limit_errors` also marks. The reset is the first one `when` reads as after `now`, else the first time told that is not past, on a limit line before another; with a code it may be on any line. Only the time itself is given, never the text around it.
+    #[must_use]
+    pub fn limit_error<'t>(&self, text: &'t str, now: u64) -> Option<(&'t str, Option<String>)> {
+        let has = |marks: &[String], l: &str| marks.iter().any(|s| l.contains(s));
+        let mut limits = text.lines().filter(|l| has(&self.limit, l));
+        let codes = self.limit_errors.as_deref().unwrap_or_default();
+        let code = text.lines().find(|l| has(codes, l));
+        let beside = text.lines().filter(|_| code.is_some());
+        let lines: Vec<_> = limits.clone().chain(beside).collect();
+        self.reset(&lines, now)
+            .map(|(l, at)| (l, Some(at.to_owned())))
+            .or_else(|| Some((limits.next().or(code)?, None)))
     }
 
     /// The turn's tokens in a prompt response's `meta`, or `None` when they are absent or not counts.

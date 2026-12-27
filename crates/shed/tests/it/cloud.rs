@@ -242,7 +242,8 @@ for line in sys.stdin:
             until("open")
             call("hello", b"{}")
             until("end")
-        text = f"{call(word)}\n{json.dumps(how)}"
+        said = call(word)
+        text = said if word == "limit" else f"{said}\n{json.dumps(how)}"
         chunk = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
         send({"method": "session/update", "params": {"sessionId": "s-1", "update": chunk}})
         result = {"stopReason": "end_turn"}

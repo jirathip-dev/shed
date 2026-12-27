@@ -291,13 +291,18 @@ pub fn rm(state: &Path, id: &str) -> Result<Agent, Error> {
 }
 
 const RECORD_TABLES_PROTOCOL: u32 = 7;
+const LIMIT_ERRORS_PROTOCOL: u32 = 14;
 
 pub fn for_client(method: crate::proto::Method, protocol: Option<u32>, mut value: Value) -> Value {
-    if method == crate::proto::Method::Agents && protocol < Some(RECORD_TABLES_PROTOCOL) {
+    let since = [
+        ("session", RECORD_TABLES_PROTOCOL),
+        ("calls", RECORD_TABLES_PROTOCOL),
+        ("limit_errors", LIMIT_ERRORS_PROTOCOL),
+    ];
+    if method == crate::proto::Method::Agents {
         for agent in value.as_array_mut().into_iter().flatten() {
             if let Some(record) = agent.get_mut("provider").and_then(Value::as_object_mut) {
-                record.remove("session");
-                record.remove("calls");
+                record.retain(|k, _| !since.iter().any(|(s, at)| k == s && protocol < Some(*at)));
             }
         }
     }
