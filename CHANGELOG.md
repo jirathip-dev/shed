@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
 ### Fixed
 
 - A run whose proxy key was cancelled or has ended now fails at once. The proxy's refusal says `x-should-retry: false`;
