@@ -61,9 +61,10 @@ impl Registry {
         &self.socket
     }
 
-    pub(crate) fn saved_of(&mut self, name: &str) -> Result<TerminalInfo, RpcError> {
+    pub(crate) fn run_of(&self, name: &str, run: Option<&str>) -> Result<TerminalInfo, RpcError> {
         let info = self.kept(name)?;
-        Ok(self.saved(info))
+        let ours = run.is_none_or(|run| run == info.id);
+        ours.then_some(info).ok_or_else(|| not_found(name))
     }
 
     fn new(path: &Path, socket: &Path) -> Self {
@@ -73,7 +74,10 @@ impl Registry {
             config: path.with_file_name("config.toml"),
             providers: path.with_file_name("providers"),
             socket: socket.to_owned(),
-            log: Log::default(),
+            log: Log {
+                state: path.to_owned(),
+                ..Log::default()
+            },
             stats: Stats::load(&path.with_file_name("stats.json")),
             handed: None,
             control: None,
@@ -98,6 +102,18 @@ fn asked(p: &LsParams, info: &TerminalInfo) -> bool {
         && (p.parent.is_none() || parent == p.parent.as_ref())
 }
 
+fn redact(mut info: TerminalInfo) -> TerminalInfo {
+    if info.redacted {
+        info.reported = info.reported.as_ref().and_then(crate::events::redacted);
+        info.records = info
+            .records
+            .iter()
+            .filter_map(crate::events::redacted)
+            .collect();
+    }
+    info
+}
+
 fn internal(e: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, e)
 }
@@ -109,18 +125,10 @@ impl Entry {
     }
 
     fn view(&self) -> TerminalInfo {
-        let mut info = TerminalInfo {
+        let mut info = redact(TerminalInfo {
             resources: self.resources,
             ..self.info.clone()
-        };
-        if info.redacted {
-            info.reported = info.reported.as_ref().and_then(crate::events::redacted);
-            info.records = info
-                .records
-                .iter()
-                .filter_map(crate::events::redacted)
-                .collect();
-        }
+        });
         let idle = ["done", "idle", "hibernated"];
         let reported = info.reported.as_ref().map(|r| r.state.as_str());
         if let Some(s) =

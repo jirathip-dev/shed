@@ -59,7 +59,7 @@ fn look(folder: &Path, setups: &[Setup]) -> Result<Option<Script>, CloudError> {
         Err(_) if !in_repository(folder)? => return Ok(None),
         Err(e) => return Err(e),
     };
-    let mut mine = None;
+    let (mut mine, here) = (None, fs::canonicalize(folder)?);
     for setup in setups {
         let at = setup.repo.display();
         let repo = repository(&setup.repo).ok_or_else(|| {
@@ -67,7 +67,8 @@ fn look(folder: &Path, setups: &[Setup]) -> Result<Option<Script>, CloudError> {
                 "[[cloud.setup]] names the repo {at}, which is no git repository"
             ))
         })?;
-        if Repo::of(&repo)?.common == own.common && mine.replace(setup).is_some() {
+        let is_own = repo == here || Repo::of(&repo)?.common == own.common;
+        if is_own && mine.replace(setup).is_some() {
             let why = format!("[[cloud.setup]] names the repo {at} more than once");
             return Err(CloudError::Setup(why));
         }

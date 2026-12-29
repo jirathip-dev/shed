@@ -1,10 +1,12 @@
-use super::{Change, Registry, io::to_children};
+use super::{Change, Registry, exit::exit_code, io::to_children, io::told, redact};
 use crate::input::Input;
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
 use shed_accounts::store::DEFAULT;
+use shed_core::runner::ExitStatus;
 use shed_core::{Report, Terminal};
 use shed_host::cloud::{Closed, split_kept, with_kept};
+use shed_proto::flow::Life;
 use shed_proto::{EventKind, Provider, Reported, RpcError, TerminalInfo};
 use std::sync::Arc;
 
@@ -55,23 +57,47 @@ impl Registry {
         told
     }
 
-    pub(crate) fn left_behind(
+    pub(crate) fn killed(
         &mut self,
-        name: &str,
-        closed: Closed,
-    ) -> Result<TerminalInfo, RpcError> {
-        if let Some(entry) = self.entries.get_mut(name) {
-            let was = entry.info.reported.clone();
-            let last = crate::cloud::last(was.clone(), closed);
-            if last != was {
-                if let (Some(term), Some(last)) = (&entry.term, last.clone()) {
-                    term.set_report(to_report(last));
-                }
-                let reported = Change::Reported(last, entry.info.records.clone());
-                self.log.append(entry, reported);
-            }
+        was: TerminalInfo,
+        term: &Arc<Terminal>,
+        status: ExitStatus,
+    ) -> TerminalInfo {
+        self.ended(&was.name, term, status);
+        if let Ok(now) = self.run_of(&was.name, Some(&was.id)) {
+            return self.saved(now);
         }
-        self.saved_of(name)
+        let (reported, records) = told(term);
+        redact(TerminalInfo {
+            flow: crate::flows::placed(Life::Gone, shed_core::clock::unix_now()),
+            exit: exit_code(status),
+            pid: None,
+            resources: None,
+            reported,
+            records,
+            ..was
+        })
+    }
+
+    pub(crate) fn left_behind(&mut self, mut info: TerminalInfo, closed: Closed) -> TerminalInfo {
+        let entry = self.entries.get_mut(&info.name);
+        let Some(entry) = entry.filter(|e| e.info.id == info.id) else {
+            info.reported = crate::cloud::last(info.reported.take(), closed);
+            info.cloud = crate::cloud::ended(&info, &self.path).or(info.cloud);
+            return info;
+        };
+        let was = entry.info.reported.clone();
+        let last = crate::cloud::last(was.clone(), closed);
+        if last != was {
+            if let (Some(term), Some(last)) = (&entry.term, last.clone()) {
+                term.set_report(to_report(last));
+            }
+            let reported = Change::Reported(last, entry.info.records.clone());
+            self.log.append(entry, reported);
+        }
+        self.log.append(entry, Change::VmEnded);
+        let now = entry.view();
+        self.saved(now)
     }
 
     pub(crate) fn refused(&mut self, run: &str, why: Option<&str>) {
@@ -168,9 +194,14 @@ fn go_on(info: &TerminalInfo, term: &Arc<Terminal>) -> Option<Input> {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::Arc;
 
+    use crate::registry::exit::exit_code;
     use crate::registry::tests::{dir, sleeper};
     use crate::registry::{GRACE, Registry};
+    use shed_core::Report;
+    use shed_host::cloud::Closed;
+    use shed_proto::flow::Life;
 
     #[test]
     fn a_login_s_file_time_outlives_a_restart_of_the_server() {
@@ -184,5 +215,45 @@ mod tests {
         assert_eq!(load().login_file_at("login"), Some(5));
         assert_eq!(reg.login_file_at("other"), None);
         term.kill(GRACE).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_kill_answers_for_its_own_run_after_another_took_the_name() {
+        let path = dir("kill-replaced").join("state.json");
+        let mut reg = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
+        let run = |reg: &mut Registry, id: &str| {
+            let p = serde_json::json!({"name": "t1", "id": id, "replace": true, "cwd": "/", "cmd": ["sleep", "100"]});
+            reg.run(serde_json::from_value(p).unwrap(), "test").unwrap();
+            Arc::clone(reg.live("t1").unwrap())
+        };
+        let term = run(&mut reg, "one");
+        term.set_report(Report {
+            state: "done".to_owned(),
+            ..Report::default()
+        });
+        reg.kill("t1").unwrap();
+        let was = reg.run_of("t1", Some("one")).unwrap();
+        let status = term.kill(GRACE).unwrap();
+        reg.refresh().unwrap();
+        let second = run(&mut reg, "two");
+        let info = reg.killed(was, &term, status);
+        assert_eq!(
+            (info.id.as_str(), info.flow.state, info.pid, info.exit),
+            ("one", Life::Gone, None, exit_code(status))
+        );
+        assert_eq!(info.reported.as_ref().unwrap().state, "done");
+        let info = reg.left_behind(info, Closed::failed("it stays up".to_owned()));
+        let last = info.reported.unwrap();
+        assert_eq!(
+            (info.id.as_str(), last.state.as_str(), last.note.as_deref()),
+            ("one", "error", Some("it stays up"))
+        );
+        let now = reg.get("t1").unwrap();
+        assert_eq!(
+            (now.id.as_str(), now.flow.state, now.exit, now.reported),
+            ("two", Life::Running, None, None)
+        );
+        assert!(reg.run_of("t1", Some("one")).is_err());
+        second.kill(GRACE).unwrap();
     }
 }

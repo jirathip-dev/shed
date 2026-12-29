@@ -14,13 +14,13 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use shed_proto::CloudWorkspace;
+use shed_proto::{CloudBranch, CloudWorkspace};
 
 pub use bridge::{
     BridgeConfig, acp_authenticate, agent_command, find_program, probe_script, render_remote_script,
 };
 pub use error::CloudError;
-pub use ledger::{Ledger, Record, State};
+pub use ledger::{Ledger, Outcome, Record, State};
 pub use provider::{CreateOrder, Provider, SpawnSpec, TunnelSpec};
 pub use setup::Setup;
 use shared::Shared;
@@ -167,8 +167,11 @@ enum Commits {
 #[derive(Default)]
 struct Left {
     commits: Commits,
+    head: Option<String>,
+    branch: Option<CloudBranch>,
     unsaved: Vec<String>,
     had: bool,
+    lost: bool,
     unsynced: bool,
 }
 
@@ -209,6 +212,19 @@ impl Left {
             told.unwrap_or_default()
         ))
     }
+
+    fn unsaved_lost(&self, failed: Option<&CloudError>) -> Option<bool> {
+        match failed {
+            None => Some(false),
+            Some(_) => self.lost.then_some(true),
+        }
+    }
+}
+
+struct Rescued {
+    note: Option<String>,
+    landed: bool,
+    outcome: Outcome,
 }
 
 /// Summary of an orphan sweep pass.
@@ -361,6 +377,7 @@ impl<P: Provider> Cloud<P> {
                 note: None,
                 landed: false,
                 unsaved: Vec::new(),
+                outcome: None,
             });
             Ok((name, hold))
         })
@@ -658,22 +675,28 @@ impl<P: Provider> Cloud<P> {
         let Some(record) = records.into_iter().find(|r| r.name == name) else {
             return Ok(None);
         };
-        let (note, landed) = self.rescue(&record, last)?;
-        if note.is_some() || landed != record.landed {
-            self.save(name, |r| {
-                r.note = note.clone().or(r.note.take());
-                r.landed = landed;
-            })?;
-        }
-        self.doom(name).map(|()| note.or(record.note))
+        let Some(rescued) = self.rescue(&record, last)? else {
+            return self.doom(name).map(|()| record.note);
+        };
+        let note = rescued.note.or(record.note);
+        self.save(name, |r| {
+            r.note.clone_from(&note);
+            (r.landed, r.outcome) = (rescued.landed, Some(rescued.outcome));
+        })?;
+        self.doom(name).map(|()| note)
     }
 
-    fn rescue(&self, record: &Record, last: bool) -> Result<(Option<String>, bool), CloudError> {
+    fn rescue(&self, record: &Record, last: bool) -> Result<Option<Rescued>, CloudError> {
         let (State::Up, Some(id)) = (record.state, &record.id) else {
-            return Ok((None, record.landed));
+            return Ok(None);
+        };
+        let unknown = |note, landed| Rescued {
+            note,
+            landed,
+            outcome: Outcome::default(),
         };
         if record.workspace == CloudWorkspace::Scratch {
-            return Ok((None, true));
+            return Ok(Some(unknown(None, true)));
         }
         let name = &record.name;
         let mut left = Left {
@@ -681,11 +704,11 @@ impl<P: Provider> Cloud<P> {
             ..Left::default()
         };
         self.freeze(id).ok();
-        match self.sync_last(record, id) {
-            Ok(commits) => left.commits = commits,
+        match self.sync_last(record, id, &mut left) {
+            Ok(()) => {}
             Err(e @ CloudError::Vanished { .. }) => {
                 left.commits = Commits::Away(e.to_string());
-                return Ok((left.told(name, None), false));
+                return Ok(Some(unknown(left.told(name, None), false)));
             }
             Err(e) if last => {
                 let why = format!("the last commits of {name} did not come back: {e}");
@@ -701,8 +724,33 @@ impl<P: Provider> Cloud<P> {
                 self.save(name, |r| r.landed = landed)?;
                 Err(left.stays(name, "uncommitted changes could not be kept", &e))
             }
-            failed => Ok((left.told(name, failed.as_ref()), landed)),
+            failed => Ok(Some(Rescued {
+                note: left.told(name, failed.as_ref()),
+                landed,
+                outcome: Self::outcome(record, &left, failed.as_ref()),
+            })),
         }
+    }
+
+    fn outcome(record: &Record, left: &Left, failed: Option<&CloudError>) -> Outcome {
+        let mut found = Outcome {
+            commit: left.head.clone(),
+            unsaved_lost: left.unsaved_lost(failed),
+            ..Outcome::default()
+        };
+        let (Some(root), Some(commit)) = (&record.worktree, &left.head) else {
+            return found;
+        };
+        let tree = Tree(root);
+        found.branch = if failed.is_none() {
+            left.branch
+        } else {
+            let line = record.own_line();
+            line.and_then(|line| tree.stands(&line, commit))
+        };
+        let kept = found.branch != Some(CloudBranch::At) && tree.keeps(commit);
+        found.kept = kept.then(|| workspace::kept(commit));
+        found
     }
 
     fn still_kept(record: &Record) -> Vec<String> {
@@ -720,12 +768,19 @@ impl<P: Provider> Cloud<P> {
             .map(drop)
     }
 
-    fn sync_last(&self, record: &Record, id: &str) -> Result<Commits, CloudError> {
-        match self.bring(record, id, &[]) {
-            Ok(_) => Ok(Commits::Landed),
-            Err(e @ CloudError::Kept { .. }) => Ok(Commits::Away(e.to_string())),
-            Err(e) => Err(e),
-        }
+    fn sync_last(&self, record: &Record, id: &str, left: &mut Left) -> Result<(), CloudError> {
+        let (head, commits) = match self.bring(record, id, &[]) {
+            Ok(brought) => (brought.head, Commits::Landed),
+            Err(e) => {
+                let CloudError::Kept { reference, .. } = &e else {
+                    return Err(e);
+                };
+                let head = reference.replace(&workspace::kept(""), "");
+                (head, Commits::Away(e.to_string()))
+            }
+        };
+        (left.head, left.commits) = (Some(head), commits);
+        Ok(())
     }
 
     fn keep_unsaved(
@@ -743,27 +798,35 @@ impl<P: Provider> Cloud<P> {
         let tree = Tree(root);
         for _ in 0..LAST_LOOKS {
             let look = self.look_unsaved(record, id, base, &left.unsaved)?;
+            left.head = Some(look.head.clone());
             let mut settled = true;
             if let Some(commit) = look.unsaved {
                 left.had = true;
                 if !tree.keeps(&commit) {
                     settled = false;
-                    self.copy_unsaved(record, id, &tree, &commit)?;
+                    self.copy_unsaved(record, id, &tree, &commit)
+                        .inspect_err(|_| left.lost = tree.lost(&commit))?;
                 }
                 left.unsaved.retain(|c| *c != commit);
                 left.unsaved.push(commit);
                 self.save(&record.name, |r| r.unsaved.clone_from(&left.unsaved))?;
             }
             let head = &look.head;
-            let line = record.line();
-            let landed = head == base || tree.tip_with(&line, head).is_some();
+            let stands = if settled || head != base {
+                tree.stands(&record.line(), head)
+            } else {
+                None
+            };
+            left.branch = stands.filter(|_| record.branch.is_some());
+            let landed =
+                head == base || matches!(stands, Some(CloudBranch::At | CloudBranch::Past));
             let here = || landed || tree.keeps(head) || tree.has(base, head);
             if left.unsynced || !here() {
                 settled = false;
                 if !left.unsynced {
                     left.commits = Commits::Away(format!("commit {head} did not come back"));
                 }
-                left.commits = self.sync_last(&self.up(&record.key)?.0, id)?;
+                self.sync_last(&self.up(&record.key)?.0, id, left)?;
                 left.unsynced = false;
             }
             if settled || (look.missed.is_some() && !last) {

@@ -249,9 +249,45 @@ the agent makes in a copy do not come back.
   deleted. What did not reach the branch is the lane's last report, also when the sweep ended the VM: the kept ref,
   the ref of its [uncommitted changes](#uncommitted-work), or that the VM vanished and since which commit. If the commits
   or the uncommitted changes cannot be copied at all, the VM stays up and the sweep tries again until `ttl_mins`.
+- `cloud.ended` says the same [as data](#how-a-lane-ended-as-data).
 - Moving a lane to another account (`shed account use`, or `account = auto` at a limit) changes only whose token
   the proxy signs with: the agent and the VM go on. A setting that needs a restart starts the agent again on the same
   VM and session.
 - If a VM fails to start and fallback is enabled (`[cloud] fallback_local = true` or `--fallback-local`),
   the lane falls back cleanly to running locally on the host and updates its location to `place = "host"`
   with the host display `name`. Pass `--no-fallback-local` to refuse fallback.
+
+## How a lane ended, as data
+
+`reported.note` is a sentence for people. A program reads `cloud.ended`, which `kill`, `rm`, `get` and `ls` (`--json`) answer
+for a lane that was on a VM and has ended:
+
+| Field | Meaning |
+| --- | --- |
+| `machine` | The VM's name. |
+| `deleted` | Whether the VM is confirmed deleted. While it is `false`, the other fields may still change. |
+| `commit` | The VM's last commit. |
+| `branch` | Where that commit is, seen from the lane's own branch when the VM was closed: `at`, `past` or `lacks` (below). |
+| `kept` | The ref that keeps the commit, `refs/shed-cloud/<commit>`, if the branch is not at it and there is one. |
+| `unsaved_lost` | Whether uncommitted changes were lost. `false` also when they were [saved in a ref](#uncommitted-work). `true` only when shed saw changes and has no copy; absent when a look or the listing of processes failed. |
+
+**A field that is absent is unknown, never fine.** After an error in `config.toml` or the ledger, for example, only
+`machine` and `deleted: false` are there. A `scratch` lane has only these two as well, since nothing of it is synced.
+
+- `at`: the branch is at exactly that commit. The lane's work is all there when `unsaved_lost` is `false` too.
+- `past`: the branch has the commit in its history but is at another one. Either the agent took back commits that a sync had
+  brought, or the branch got commits of someone else. The lane's result is `commit`, not the branch. It has no `kept` ref,
+  as the branch holds it.
+- `lacks`: the branch does not have the commit. The result is at `kept`; without `kept` it did not come back. The one
+  exception is a VM that made no commit, after the commit it started from was amended or rebased here: `commit` is then
+  that start commit or an older one, and nothing is missing.
+
+The branch is the one the lane was started from, also while another is checked out. If it was deleted, `branch` is absent,
+and also when git could not compare the two or an older shed started the lane without noting its branch. In a shallow
+clone it is absent when the commit could be in the part of the branch's history that is not there.
+
+`kill` answers for the lane it ended, also when `run --replace` gave its name to another one while the VM was closing.
+
+A VM that vanished has no `commit`: what it did after the last sync is not known. If the VM could not be closed, the sweep
+tries again, and `get` and `ls` show the result once the VM is gone. After that `cloud.ended` stays as it is, also when the
+branch moves on or a later sync drops the ref.

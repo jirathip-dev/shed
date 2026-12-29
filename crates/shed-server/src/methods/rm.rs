@@ -11,7 +11,11 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     blocking(remove).await?;
     let closed = crate::cloud::end(cx.registry, &info).await;
     info.reported = crate::cloud::last(info.reported.take(), closed);
-    let hooks = cx.reg()?.hooks();
+    let (hooks, state) = {
+        let reg = cx.reg()?;
+        (reg.hooks(), reg.path.clone())
+    };
+    info.cloud = crate::cloud::ended(&info, &state).or(info.cloud);
     let closing = info.clone();
     blocking(move || hooks.map(|h| (h.close)(&closing)))
         .await?;

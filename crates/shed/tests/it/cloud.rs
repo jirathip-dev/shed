@@ -116,6 +116,10 @@ elif cmd == "list":
     found = [{"id": v["id"]} for v in st["vms"].values() if not label or v["label"] == label]
     print(json.dumps({"sandboxes": found, "pageInfo": {"hasMore": False}}))
 elif cmd == "delete":
+    if gate := os.environ.get("FAKE_CLOUD_DELETE_GATE"):
+        pathlib.Path(gate + ".asked").touch()
+        while not os.path.exists(gate):
+            time.sleep(0.02)
     vid = args[1]
     st = load()
     st["vms"].pop(vid, None)
@@ -638,7 +642,18 @@ fn cloud_git_multi_turn_lifecycle_sync_and_delete_on_close() {
         fs::read_to_string(repo.join("vm_out.txt")).is_ok_and(|text| text == "synced\n")
     });
 
-    run_cli(&dir, &["kill", "cg"], true);
+    assert_eq!(info["cloud"]["ended"], Value::Null);
+    let killed = json_of(&dir, &["kill", "--json", "cg"]);
+    let all = serde_json::json!({
+        "machine": info["cloud"]["name"],
+        "deleted": true,
+        "commit": git_in(&vm_repo, &["rev-parse", "HEAD"]),
+        "branch": "at",
+        "unsaved_lost": false,
+    });
+    assert_eq!(killed["cloud"]["ended"], all, "{killed}");
+    let listed = json_of(&dir, &["ls", "--json"]);
+    assert_eq!(listed[0]["cloud"]["ended"], all, "{listed}");
     run_cli(&dir, &["rm", "cg"], true);
     eventually("vm deleted on close", || cloud_vm_count(&root) == 0);
     let (_, keys_json) = run_cli(&dir, &["proxy", "keys", "--json"], true);
@@ -785,7 +800,7 @@ fn a_leaked_vm_is_swept_on_server_start_also_with_cloud_off() {
 }
 
 #[test]
-fn a_killed_lane_s_commits_survive_a_dirty_worktree() {
+fn a_killed_lane_s_commits_survive_errors_and_a_dirty_worktree() {
     let (dir, root, _server) = setup_cloud_lab("cloud-dirty", true, false);
     let repo = repo(&dir);
     let part = repo.join("part");
@@ -805,6 +820,18 @@ fn a_killed_lane_s_commits_survive_a_dirty_worktree() {
     git_in(&vm_repo, &["add", "b.txt"]);
     git_in(&vm_repo, &["commit", "-q", "-m", "from cloud"]);
     let work = git_in(&vm_repo, &["rev-parse", "HEAD"]);
+    let ledger = dir.join("cloud/machines.json");
+    for broken in [&Paths::in_dir(&dir).config, &ledger] {
+        let was = fs::read_to_string(broken).expect("read");
+        fs::write(broken, "[broken").expect("broken");
+        let killed = json_of(&dir, &["kill", "--json", "cd"]);
+        fs::write(broken, was).expect("whole again");
+        assert_eq!(killed["reported"]["state"], "error", "{killed}");
+        let vm = &killed["cloud"]["name"];
+        let unknown = serde_json::json!({"machine": vm, "deleted": false});
+        assert_eq!(killed["cloud"]["ended"], unknown, "never fine: {killed}");
+        assert_eq!(cloud_vm_count(&root), 1);
+    }
     let killed = json_of(&dir, &["kill", "--json", "cd"]);
     let kept = format!("refs/shed-cloud/{work}");
     let told = |info: &Value| {
@@ -815,10 +842,18 @@ fn a_killed_lane_s_commits_survive_a_dirty_worktree() {
     };
     assert!(told(&killed), "{killed}");
     assert!(told(&json_of(&dir, &["get", "--json", "cd"])));
+    let ended = &killed["cloud"]["ended"];
+    assert_eq!(
+        (&ended["branch"], &ended["kept"]),
+        (&"lacks".into(), &kept.as_str().into())
+    );
     assert_eq!(cloud_vm_count(&root), 0);
     assert_eq!(git_in(&repo, &["show", &format!("{kept}:b.txt")]), "two");
     let mine = fs::read_to_string(repo.join("a.txt")).expect("read");
     assert_eq!(mine, "mine\n");
+    fs::write(&ledger, "[broken").expect("broken");
+    let removed = json_of(&dir, &["rm", "--json", "cd"]);
+    assert_eq!(&removed["cloud"]["ended"], ended, "what is known stays");
 }
 
 #[test]
@@ -1012,8 +1047,12 @@ fn no_mcp_server_and_no_key_of_this_host_reaches_the_vm_or_a_process_list() {
 }
 
 fn gated_lab(name: &str) -> (PathBuf, PathBuf, Server, PathBuf) {
+    gated_at(name, "FAKE_CLOUD_GATE")
+}
+
+fn gated_at(name: &str, what: &str) -> (PathBuf, PathBuf, Server, PathBuf) {
     let gate = temp_dir(&format!("{name}-gate")).join("open");
-    let env = [("FAKE_CLOUD_GATE", gate.to_str().expect("utf8"))];
+    let env = [(what, gate.to_str().expect("utf8"))];
     let (dir, root, server) = cloud_lab(name, true, &env);
     (dir, root, server, gate)
 }
@@ -1105,6 +1144,43 @@ fn a_run_holds_its_name_and_id_while_its_vm_starts() {
     );
     assert_eq!((cloud_vm_count(&root), live_keys(&dir).len()), (1, 1));
     assert!(!root.join("fake-vm-2").exists());
+    run_cli(&dir, &["kill", "one"], true);
+    all_answered(&root);
+}
+
+#[test]
+fn a_kill_that_waits_for_its_vm_says_nothing_of_the_lane_that_replaced_it() {
+    let (dir, root, _server, gate) = gated_at("cloud-replaced", "FAKE_CLOUD_DELETE_GATE");
+    let run = |id| {
+        started_as(
+            &dir,
+            id,
+            &[&ON_VM[..], &["--name", "one", "--replace"]].concat(),
+        )
+    };
+    let first = answer(&run("first"));
+    let mut kill = Shed::new(crate::SHED);
+    kill.arg("--dir").arg(&dir).args(["kill", "--json", "one"]);
+    let killed = kill.started();
+    eventually("the VM is being deleted", || {
+        gate.with_extension("asked").exists()
+    });
+    let second = answer(&run("second"));
+    fs::write(&gate, "").expect("opened");
+    let killed = answer(&killed);
+    let vm = &first["cloud"]["name"];
+    assert_eq!(
+        (&killed["id"], &killed["cloud"]["name"]),
+        (&"first".into(), vm)
+    );
+    let ended = serde_json::json!({"machine": vm, "deleted": true});
+    assert_eq!(killed["cloud"]["ended"], ended, "{killed}");
+    let now = info(&dir, "one");
+    assert_eq!(now["id"], "second");
+    assert_eq!(now["cloud"], second["cloud"], "{now}");
+    assert!(now["cloud"]["ended"].is_null(), "{now}");
+    assert_eq!((cloud_vm_count(&root), live_keys(&dir).len()), (1, 1));
+    turn(&dir, "one", "hello");
     run_cli(&dir, &["kill", "one"], true);
     all_answered(&root);
 }
@@ -1404,6 +1480,9 @@ fn a_lane_reports_the_ref_its_commit_is_kept_in_until_the_branch_has_it() {
     git_in(&repo, &["merge", "-q", "--no-edit", &kept]);
     let killed = json_of(&dir, &["kill", "--json", "one"]);
     assert_eq!(killed["reported"]["note"], "end_turn", "{killed}");
+    let ended = &killed["cloud"]["ended"];
+    assert_eq!(ended["branch"], "past", "{ended}");
+    assert_eq!(ended["kept"], Value::Null, "{ended}");
     assert_eq!(git_in(&repo, &["for-each-ref", "refs/shed-cloud/"]), "");
     run_cli(&dir, &["kill", "two"], true);
 }
@@ -1434,6 +1513,13 @@ fn a_lane_closed_after_its_commits_landed_names_only_the_ref_of_its_uncommitted_
         });
         let said = note(&dir, lane);
         assert!(!said.contains(&kept), "{lane}: {said}");
+        let mut ended = Value::Null;
+        eventually("the lane is over", || {
+            ended = json_of(&dir, &["get", "--json", lane])["cloud"]["ended"].clone();
+            ended["deleted"] == true
+        });
+        assert_eq!(ended["branch"], "at", "{lane}: {ended}");
+        assert_eq!(ended["unsaved_lost"], false, "{lane}: {ended}");
         let (_, unsaved) = said.split_once(mark).expect("a ref");
         assert!(repo.join(&file).is_file(), "{lane}: the commit landed");
         assert!(!repo.join("draft.txt").exists(), "{lane}: off the branch");

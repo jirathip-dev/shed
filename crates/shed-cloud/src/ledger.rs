@@ -4,7 +4,7 @@ use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use shed_proto::CloudWorkspace;
+use shed_proto::{CloudBranch, CloudEnded, CloudWorkspace};
 
 use crate::error::CloudError;
 
@@ -18,6 +18,19 @@ pub enum State {
     Up,
     Doomed,
     Gone,
+}
+
+/// What the last copy before a VM's deletion found; what is absent it could not tell.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outcome {
+    /// The VM's last commit.
+    pub commit: Option<String>,
+    /// Where that commit is, seen from the local branch.
+    pub branch: Option<CloudBranch>,
+    /// The ref that keeps it off the branch.
+    pub kept: Option<String>,
+    /// Whether uncommitted changes were lost.
+    pub unsaved_lost: Option<bool>,
 }
 
 /// Persisted record of a cloud VM (written before provider `create` is called).
@@ -63,6 +76,9 @@ pub struct Record {
     /// The commits with its uncommitted changes that the local repository keeps, the newest last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unsaved: Vec<String>,
+    /// What its last copy found; absent until it is made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
 }
 
 impl Record {
@@ -72,9 +88,26 @@ impl Record {
         matches!(self.state, State::Starting | State::Up)
     }
 
+    /// How it ended, as far as its last copy could tell.
+    #[must_use]
+    pub fn ended(&self) -> CloudEnded {
+        let found = self.outcome.clone().unwrap_or_default();
+        CloudEnded {
+            machine: self.name.clone(),
+            deleted: self.state == State::Gone,
+            commit: found.commit,
+            branch: found.branch,
+            kept: found.kept,
+            unsaved_lost: found.unsaved_lost,
+        }
+    }
+
     pub(crate) fn line(&self) -> String {
-        let branch = self.branch.as_ref();
-        branch.map_or_else(|| "HEAD".to_owned(), |b| format!("refs/heads/{b}"))
+        self.own_line().unwrap_or_else(|| "HEAD".to_owned())
+    }
+
+    pub(crate) fn own_line(&self) -> Option<String> {
+        self.branch.as_ref().map(|b| format!("refs/heads/{b}"))
     }
 }
 

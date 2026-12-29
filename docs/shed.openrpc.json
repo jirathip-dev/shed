@@ -8334,6 +8334,17 @@
               "null"
             ],
             "description": "Ephemeral proxy key id bound to this cloud run."
+          },
+          "ended": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloudEnded"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it ended, once a lane on a cloud machine has."
           }
         },
         "required": [
@@ -8371,6 +8382,76 @@
           }
         ],
         "description": "Workspace synchronization mode for a cloud run."
+      },
+      "CloudEnded": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string",
+            "description": "The machine's name."
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "Whether the machine is confirmed deleted; until then the rest may still change."
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine's last commit; absent when shed could not read it, and in `scratch` mode."
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloudBranch"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where `commit` is, seen from the branch the lane was started from when the machine was closed: `at`, `past` or `lacks`; absent also when that branch is gone, or when the repository's shallow history cannot tell."
+          },
+          "kept": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The local ref that keeps `commit` while the branch is not at it."
+          },
+          "unsaved_lost": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether uncommitted changes were lost; absent when shed could not tell, and in `scratch` mode, which saves none."
+          }
+        },
+        "required": [
+          "machine",
+          "deleted"
+        ],
+        "description": "How a cloud lane ended, as shed last saw it; a field that is absent is unknown, never fine."
+      },
+      "CloudBranch": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "at",
+            "description": "The branch is at exactly that commit."
+          },
+          {
+            "type": "string",
+            "const": "past",
+            "description": "The branch has that commit in its history but is at another one: the agent took synced commits back, or the branch got others."
+          },
+          {
+            "type": "string",
+            "const": "lacks",
+            "description": "The branch does not have that commit: `kept` names the ref that does. Without one it did not come back, or the machine made no commit and the one it started from was rewritten."
+          }
+        ],
+        "description": "Where a cloud machine's last commit is, seen from the lane's local branch."
       },
       "Matched": {
         "type": "object",

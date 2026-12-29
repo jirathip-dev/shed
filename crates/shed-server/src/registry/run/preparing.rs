@@ -153,6 +153,7 @@ mod tests {
             provider: None,
             workspace: None,
             key_id: None,
+            ended: None,
         };
         let p = json!({"name": name, "id": id, "cwd": "/", "cmd": []});
         registry.prepare(serde_json::from_value(p).unwrap(), on, "test");

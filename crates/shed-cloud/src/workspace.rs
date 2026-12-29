@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use shed_core::runner::sync::{run_timeout, talk_timeout};
+use shed_proto::CloudBranch;
 
 use crate::error::CloudError;
 
@@ -59,6 +60,11 @@ fn names(said: &[u8]) -> impl Iterator<Item = PathBuf> {
 
 fn moved() -> CloudError {
     CloudError::Other("the local worktree moved independently".to_owned())
+}
+
+fn unconcluded() -> CloudError {
+    let why = "a merge, cherry-pick or revert is not concluded in the local worktree";
+    CloudError::Other(why.to_owned())
 }
 
 /// The root of the git worktree that holds the folder `at`, and `at`'s path inside it (empty at the root).
@@ -120,6 +126,10 @@ impl Index {
         Ok(index)
     }
 
+    fn has_beside(&self, name: &str) -> bool {
+        fs::symlink_metadata(self.at.with_file_name(name)).is_ok()
+    }
+
     fn vars(&self) -> Vec<(&str, &str)> {
         let mut vars = GIT_VARS.to_vec();
         vars.push(("GIT_INDEX_FILE", &self.env));
@@ -144,7 +154,7 @@ impl Drop for Index {
 struct Aside(PathBuf);
 
 impl Aside {
-    fn make(index: &Index) -> Result<Self, CloudError> {
+    fn make(index: &Index, tree: &Tree<'_>, from: &str) -> Result<Self, CloudError> {
         let own = fs::canonicalize(index.at.with_file_name(""))?;
         let common = match fs::read(own.join("commondir")) {
             Ok(said) => own.join(OsStr::from_bytes(said.trim_ascii_end())),
@@ -159,9 +169,14 @@ impl Aside {
         fs::create_dir(&at)?;
         let aside = Self(at);
         fs::write(aside.0.join("commondir"), common.as_os_str().as_bytes())?;
-        fs::write(aside.0.join("HEAD"), "ref: refs/heads/.invalid\n")?;
-        fs::create_dir(aside.0.join("reftable"))?;
-        fs::write(aside.0.join("reftable/tables.list"), "")?;
+        let in_table = common.join("reftable").is_dir();
+        if in_table {
+            fs::write(aside.0.join("HEAD"), "ref: refs/heads/.invalid\n")?;
+            fs::create_dir(aside.0.join("reftable"))?;
+            fs::write(aside.0.join("reftable/tables.list"), "")?;
+        } else {
+            fs::write(aside.0.join("HEAD"), format!("{from}\n"))?;
+        }
         for entry in fs::read_dir(&own)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -170,7 +185,18 @@ impl Aside {
                 symlink(entry.path(), aside.0.join(&name))?;
             }
         }
+        if in_table {
+            let set = ["update-ref", "--no-deref", "HEAD", from];
+            tree.raw_with(&aside.vars(index)?, &set)?;
+        }
         Ok(aside)
+    }
+
+    fn vars<'a>(&'a self, index: &'a Index) -> Result<Vec<(&'a str, &'a str)>, CloudError> {
+        let mut vars = index.vars();
+        vars.push(("GIT_DIR", path_str(&self.0)?));
+        vars.extend(ASIDE_VARS);
+        Ok(vars)
     }
 }
 
@@ -214,6 +240,17 @@ impl Tree<'_> {
         Ok(out.stdout)
     }
 
+    fn asks(&self, args: &[&str]) -> Result<bool, CloudError> {
+        let full = GIT_SETTINGS.iter().chain(args);
+        let out = run_timeout("git", full, Some(self.0), &GIT_VARS, GIT_LIMIT);
+        let out = out.map_err(|e| failed(args, e.to_string()))?;
+        match out.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(failed(args, String::from_utf8_lossy(&out.stderr).trim())),
+        }
+    }
+
     pub fn branch(&self) -> Result<String, CloudError> {
         self.start_point().map(|(branch, _)| branch)
     }
@@ -243,11 +280,30 @@ impl Tree<'_> {
     }
 
     pub fn ensure_clean(&self) -> Result<(), CloudError> {
-        self.ensure_clean_with(&GIT_VARS)
+        let changed = self.raw(&["status", "--porcelain", "--untracked-files=no"])?;
+        if !changed.is_empty() {
+            return Err(CloudError::DirtyWorktree);
+        }
+        Ok(())
     }
 
-    fn ensure_clean_with(&self, vars: &[(&str, &str)]) -> Result<(), CloudError> {
-        let changed = self.raw_with(vars, &["status", "--porcelain", "--untracked-files=no"])?;
+    fn ensure_clean_at(&self, index: &Index, branch: &str, at: &str) -> Result<(), CloudError> {
+        let ask = [
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--no-ahead-behind",
+            "--untracked-files=no",
+        ];
+        let said = self.raw_with(&index.vars(), &ask)?;
+        let (about, changed): (Vec<_>, Vec<_>) = said
+            .split(|b| *b == b'\n')
+            .filter(|line| !line.is_empty())
+            .partition(|line| line.starts_with(b"# "));
+        let told = |what: &str| about.contains(&what.as_bytes());
+        if !told(&format!("# branch.oid {at}")) || !told(&format!("# branch.head {branch}")) {
+            return Err(moved());
+        }
         if !changed.is_empty() {
             return Err(CloudError::DirtyWorktree);
         }
@@ -287,8 +343,33 @@ impl Tree<'_> {
         self.git(&["show-ref", "--verify", "--hash", name]).ok()
     }
 
-    pub(crate) fn tip_with(&self, name: &str, commit: &str) -> Option<String> {
-        self.tip(name).filter(|tip| self.has(tip, commit))
+    pub(crate) fn stands(&self, name: &str, commit: &str) -> Option<CloudBranch> {
+        let tip = self.tip(name)?;
+        if tip == commit {
+            return Some(CloudBranch::At);
+        }
+        let whole = || self.cut_short(&tip).is_ok_and(|cut| !cut);
+        let lacks = match self.descends(commit, &tip) {
+            Ok(true) => return Some(CloudBranch::Past),
+            Ok(false) => self.follows(&tip, commit) || whole(),
+            Err(_) => self.never_had(&tip, commit) && whole(),
+        };
+        lacks.then_some(CloudBranch::Lacks)
+    }
+
+    fn cut_short(&self, tip: &str) -> Result<bool, CloudError> {
+        let list = self.exact(&["rev-parse", "--git-path", "shallow"])?;
+        let ends = match fs::read_to_string(self.0.join(list)) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+            ends => ends?,
+        };
+        let first = self.git(&["rev-list", "--max-parents=0", tip])?;
+        Ok(first.lines().any(|c| ends.lines().any(|end| end == c)))
+    }
+
+    fn never_had(&self, tip: &str, commit: &str) -> bool {
+        let whole = ["-c", "core.commitGraph=false", "rev-list", "--count", tip];
+        matches!(self.asks(&["cat-file", "-e", commit]), Ok(false)) && self.raw(&whole).is_ok()
     }
 
     /// Fetches the bundle's `head` into the ref that keeps it, whatever state the worktree is in.
@@ -324,6 +405,11 @@ impl Tree<'_> {
         self.tip(&kept(head)).is_some_and(|at| at == head)
     }
 
+    pub(crate) fn lost(&self, head: &str) -> bool {
+        let found = self.raw(&["for-each-ref", &kept(head)]);
+        found.is_ok_and(|refs| refs.is_empty())
+    }
+
     /// Waits for the lock that lets one sync at a time move the worktree's branch.
     pub fn alone(&self) -> Result<File, CloudError> {
         let root = File::open(self.0)?;
@@ -342,9 +428,10 @@ impl Tree<'_> {
         let branch = &branch.map_or_else(|| self.branch(), |b| Ok(b.to_owned()))?;
         let or_moved = |e| self.ensure_at(branch, at).err().unwrap_or(e);
         let index = Index::hold(self).map_err(or_moved)?;
-        self.ensure_clean_with(&index.vars()).map_err(or_moved)?;
-        self.ensure_at(branch, at)?;
-        self.ensure_concluded()?;
+        self.ensure_clean_at(&index, branch, at).map_err(or_moved)?;
+        if index.has_beside("MERGE_HEAD") || PICKS.iter().any(|name| index.has_beside(name)) {
+            return Err(unconcluded());
+        }
         if since.dropped > 0 {
             let why = "VM branch does not fast-forward from the sent commit";
             return Err(CloudError::Other(why.to_owned()));
@@ -405,19 +492,14 @@ impl Tree<'_> {
         if self.git(&args)?.is_empty() {
             return Ok(());
         }
-        let why = "a merge, cherry-pick or revert is not concluded in the local worktree";
-        Err(CloudError::Other(why.to_owned()))
+        Err(unconcluded())
     }
 
     fn turn(&self, index: &Index, from: &str, to: &str) -> Result<(), CloudError> {
         self.ensure_free(index, from, to)?;
-        let aside = Aside::make(index)?;
-        let mut vars = index.vars();
-        vars.push(("GIT_DIR", path_str(&aside.0)?));
-        vars.extend(ASIDE_VARS);
-        self.raw_with(&vars, &["update-ref", "--no-deref", "HEAD", from])?;
+        let aside = Aside::make(index, self, from)?;
         let keep = ["checkout", "-q", "--detach", "--no-overwrite-ignore"];
-        self.raw_with(&vars, &[&keep[..], &[to, "--"]].concat())
+        self.raw_with(&aside.vars(index)?, &[&keep[..], &[to, "--"]].concat())
             .map(drop)
     }
 
@@ -443,8 +525,11 @@ impl Tree<'_> {
     }
 
     pub(crate) fn follows(&self, base: &str, head: &str) -> bool {
-        self.git(&["merge-base", "--is-ancestor", base, head])
-            .is_ok()
+        self.descends(base, head).unwrap_or(false)
+    }
+
+    fn descends(&self, base: &str, head: &str) -> Result<bool, CloudError> {
+        self.asks(&["merge-base", "--is-ancestor", base, head])
     }
 
     fn ensure_free(&self, index: &Index, from: &str, to: &str) -> Result<(), CloudError> {

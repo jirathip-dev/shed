@@ -9,6 +9,7 @@ use shed_proto::flow::{FlowName, FlowReport, Owner, Step, Table as _};
 use shed_proto::{EventKind, PROTOCOL, Parent, Reported, Resources, TerminalInfo};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -94,6 +95,7 @@ pub(super) enum Change {
     Reported(Option<Reported>, Vec<Reported>),
     Ended(Option<i32>, Option<Reported>, Vec<Reported>),
     Lost,
+    VmEnded,
     Shell(Arc<Terminal>, Vec<String>, String),
     Taken {
         name: String,
@@ -115,6 +117,7 @@ pub(super) enum Change {
 pub(crate) struct Log {
     pub(crate) events: Events,
     pub(crate) saver: save::Saver,
+    pub(super) state: PathBuf,
 }
 
 impl Log {
@@ -158,10 +161,17 @@ impl Log {
                 (info.exit, info.pid, entry.resources) = (code, None, None);
                 (info.reported, info.records) = (reported, records);
                 self.unasked(info);
+                self.vm_ended(info);
             }
             Change::Lost => {
                 (info.exit, info.pid) = (None, None);
                 self.unasked(info);
+                self.vm_ended(info);
+            }
+            Change::VmEnded => {
+                if !self.vm_ended(info) {
+                    return None;
+                }
             }
             Change::Shell(term, cmd, id) => {
                 (held.leader, info.pid) = (Some(term.pid()), Some(term.pid()));
@@ -197,6 +207,15 @@ impl Log {
         }
         self.saver.changed(false);
         None
+    }
+
+    fn vm_ended(&self, info: &mut TerminalInfo) -> bool {
+        let on = crate::cloud::ended(info, &self.state);
+        let news = on.is_some() && on != info.cloud;
+        if news {
+            info.cloud = on;
+        }
+        news
     }
 
     fn unasked(&mut self, info: &mut TerminalInfo) {

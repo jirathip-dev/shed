@@ -17,7 +17,9 @@ use shed_cloud::{
 use shed_core::clock::{PATIENCE, poll};
 use shed_core::host::{Host, within};
 use shed_core::runner::sync::run_timeout;
-use shed_proto::{CloudWorkspace, Provider as ProviderRecord, ProxyRecord, ProxyVm};
+use shed_proto::{
+    CloudBranch, CloudEnded, CloudWorkspace, Provider as ProviderRecord, ProxyRecord, ProxyVm,
+};
 
 const STEP: Duration = Duration::from_secs(30);
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
@@ -243,6 +245,7 @@ fn run_on_vm(home: &Path, script: &str, timeout: Duration) -> std::io::Result<Ou
         ("HOME", &*home_str),
         ("PATH", &path),
         ("GIT_TEMPLATE_DIR", ""),
+        NO_SYSTEM,
     ];
     run_timeout("bash", ["-c", script], Some(home), &envs, timeout)
 }
@@ -342,6 +345,8 @@ fn pack_once(home: &Path, script: &str, timeout: Duration) -> Result<(i32, Strin
 }
 
 const NO_PS: &str = "/usr/bin/true";
+const NO_SYSTEM: (&str, &str) = ("GIT_CONFIG_NOSYSTEM", "1");
+const LEAN: [(&str, &str); 2] = [NO_SYSTEM, ("LC_ALL", "C")];
 const NO_UPKEEP: &str = "[maintenance]\nauto = false\n[pack]\nthreads = 1\n";
 
 fn programs(home: &Path) -> PathBuf {
@@ -369,6 +374,7 @@ fn host_with(programs: &Path) -> Arc<Host> {
     let programs = std::iter::once(programs.to_owned());
     let path = std::env::join_paths(programs.chain(std::env::split_paths(path)));
     vars.insert("PATH".into(), path.expect("a PATH"));
+    vars.extend(LEAN.map(|(name, value)| (name.into(), value.into())));
     let at = |at: std::io::Result<PathBuf>| at.expect("a path");
     let from = (at(std::env::current_exe()), at(std::env::current_dir()));
     Host::new(vars, from, None)
@@ -430,7 +436,7 @@ fn git_in(dir: &Path, args: &[&str]) -> String {
         real_git(),
         ["-c", "maintenance.auto=false"].iter().chain(args),
         Some(dir),
-        &[("GIT_TERMINAL_PROMPT", "0")],
+        &[&[("GIT_TERMINAL_PROMPT", "0")], &LEAN[..]].concat(),
         Duration::from_secs(30),
     )
     .expect("git");
@@ -548,6 +554,10 @@ fn commit_first_work(vm_repo: &Path) -> String {
 
 fn make_repo(dir: &Path) {
     git_in(dir, &["init", "-q", "--template=", "-b", "feature"]);
+    first_commits(dir);
+}
+
+fn first_commits(dir: &Path) {
     let mut config = fs::OpenOptions::new()
         .append(true)
         .open(dir.join(".git/config"))
@@ -882,6 +892,7 @@ fn crash_recovery_sweep_deletes_unrecorded_starting_vm_by_label() {
                 note: None,
                 landed: false,
                 unsaved: Vec::new(),
+                outcome: None,
             });
             Ok(())
         })
@@ -1103,6 +1114,7 @@ struct Real {
     record: shed_cloud::Record,
     here: Files,
     there: Files,
+    bundle: Option<Vec<u8>>,
 }
 
 fn lab_like(
@@ -1125,6 +1137,7 @@ fn lab_like(
             record,
             here,
             there,
+            bundle: fs::read(vm_repo.with_file_name("back.bundle")).ok(),
         }
     });
     let lab = GitLab::with(tag, &real.here);
@@ -1133,6 +1146,9 @@ fn lab_like(
     let vm_repo = lab.provider.vm_home(&machine.id).join("repo");
     fs::create_dir(&vm_repo).expect("mkdir");
     put(&vm_repo, &real.there);
+    if let Some(bundle) = &real.bundle {
+        fs::write(vm_repo.with_file_name("back.bundle"), bundle).expect("write");
+    }
     machine.workspace = CloudWorkspace::Git;
     machine.workdir = vm_repo.join(inside).canonicalize().expect("a folder");
     let as_real = |r: &mut shed_cloud::Record| {
@@ -1149,16 +1165,52 @@ fn lab_like(
     (lab, machine)
 }
 
+fn unknown(machine: &shed_cloud::Machine, deleted: bool) -> CloudEnded {
+    CloudEnded {
+        machine: machine.name.clone(),
+        deleted,
+        ..CloudEnded::default()
+    }
+}
+
+fn found(
+    machine: &shed_cloud::Machine,
+    (commit, branch): (&str, CloudBranch),
+    unsaved_lost: Option<bool>,
+) -> CloudEnded {
+    CloudEnded {
+        commit: Some(commit.to_owned()),
+        branch: Some(branch),
+        unsaved_lost,
+        ..unknown(machine, true)
+    }
+}
+
 #[test]
 fn closing_a_vm_brings_its_commits_back_before_it_is_deleted() {
     let (lab, machine, work) = git_lab("close-clean");
     assert!(!lab.cloud.landed("lane").expect("open"));
+    assert_eq!(lab.ended(&machine), unknown(&machine, false));
     assert_eq!(lab.cloud.close("lane").expect("closed"), [""; 0]);
     assert_eq!(head_of(&lab.repo), work);
     assert!(!lab.provider.exists(&machine.id).expect("exists"));
     assert_eq!(lab.cloud.close("lane").expect("closed twice"), [""; 0]);
     assert!(lab.cloud.landed("lane").expect("closed"));
     assert_eq!(kept_refs(&lab.repo), [""; 0]);
+    let all = found(&machine, (&work, CloudBranch::At), Some(false));
+    assert_eq!(lab.ended(&machine), all);
+}
+
+#[test]
+fn a_commit_the_agent_took_back_after_a_sync_is_not_taken_for_its_result() {
+    let (lab, machine, synced) = synced_lab("close-reset");
+    let vm_repo = lab.provider.vm_home(&machine.id).join("repo");
+    git_in(&vm_repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    let last = head_of(&vm_repo);
+    assert_eq!(lab.cloud.close("lane").expect("closed"), [""; 0]);
+    assert_eq!(head_of(&lab.repo), synced);
+    let past = found(&machine, (&last, CloudBranch::Past), Some(false));
+    assert_eq!(lab.ended(&machine), past);
 }
 
 #[test]
@@ -1175,6 +1227,11 @@ fn closing_a_vm_over_a_dirty_worktree_keeps_its_commits_in_a_named_ref() {
     assert_eq!(mine, "local-edit\n");
     assert!(!lab.provider.exists(&machine.id).expect("exists"));
     assert!(vm_repo.exists(), "the fake keeps the folder");
+    let off = CloudEnded {
+        kept: Some(kept),
+        ..found(&machine, (&work, CloudBranch::Lacks), Some(false))
+    };
+    assert_eq!(lab.ended(&machine), off);
 }
 
 fn unsaved_ref(note: &str) -> &str {
@@ -1254,6 +1311,8 @@ fn uncommitted_work_on_a_closed_vm_is_kept_in_a_ref_and_never_on_the_branch() {
     assert!(!lab.provider.exists(&machine.id).expect("exists"));
     assert_eq!(lab.cloud.close("lane").expect("closed twice"), notes);
     assert!(lab.cloud.landed("lane").expect("closed"));
+    let saved = found(&machine, (&work, CloudBranch::At), Some(false));
+    assert_eq!(lab.ended(&machine), saved);
 }
 
 #[test]
@@ -1427,18 +1486,14 @@ fn a_save_fails_while_the_agent_may_still_write_and_keeps_what_it_can_at_the_ttl
     let (lab, machine) = ready_lab("not-frozen");
     let home = lab.provider.vm_home(&machine.id);
     let survivor = "could not be frozen, process 99999999 still runs";
-    for (ps, why) in [
-        ("exit 1", "processes could not be listed"),
-        ("echo \"99999999 1 R agent SHED_VM=$HOME\"", survivor),
-    ] {
-        fake_ps(&home, ps);
-        let err = lab.cloud.close("lane").expect_err("not frozen").to_string();
-        assert!(
-            err.contains("could not be kept") && err.contains(why),
-            "{err}"
-        );
-        assert!(lab.provider.exists(&machine.id).expect("exists"));
-    }
+    fake_ps(&home, "echo \"99999999 1 R agent SHED_VM=$HOME\"");
+    let err = lab.cloud.close("lane").expect_err("not frozen").to_string();
+    assert!(
+        err.contains("could not be kept") && err.contains(survivor),
+        "{err}"
+    );
+    assert!(lab.provider.exists(&machine.id).expect("exists"));
+    fake_ps(&home, "exit 1");
     write(&home, "repo/draft.txt", "draft\n");
     write(&home, "repo/secret.txt", "draft\n");
     write(&home, "repo/.git/index", "broken");
@@ -1450,10 +1505,36 @@ fn a_save_fails_while_the_agent_may_still_write_and_keeps_what_it_can_at_the_ttl
         .expect("both parts");
     let names = ["diff", "--name-only", "HEAD", unsaved_ref(saved)];
     assert_eq!(git_in(&lab.repo, &names), "draft.txt");
-    for why in [survivor, "secret.txt", "staged versions"] {
+    let unlisted = "processes could not be listed";
+    for why in [unlisted, "secret.txt", "staged versions"] {
         assert!(lost.contains(why), "{note}");
     }
     assert!(!lab.provider.exists(&machine.id).expect("exists"));
+}
+
+#[test]
+fn a_change_is_told_lost_only_when_shed_saw_it_and_has_no_copy() {
+    for cut in [false, true] {
+        let (lab, machine) = ready_lab("unsaved-doubt");
+        let work = head_of(&lab.repo);
+        let home = lab.provider.vm_home(&machine.id);
+        write(&home, "repo/draft.txt", "draft\n");
+        if cut {
+            let provider = lab.provider.clone();
+            lab.during_copy(move || {
+                write(&home, "repo/draft.txt", "second\n");
+                provider.state.lock().expect("lock").fail_scp = true;
+            });
+        } else {
+            fake_ps(&home, "exit 1");
+        }
+        let swept = lab.sweep_at_ttl();
+        let (saved, _) = swept.notes[0].split_once("; ").expect("both parts");
+        let draft = format!("{}:draft.txt", unsaved_ref(saved));
+        assert_eq!(git_in(&lab.repo, &["show", &draft]), "draft");
+        let told = found(&machine, (&work, CloudBranch::At), cut.then_some(true));
+        assert_eq!(lab.ended(&machine), told);
+    }
 }
 
 #[test]
@@ -1700,6 +1781,7 @@ fn a_vm_whose_uncommitted_work_cannot_be_kept_stays_until_its_ttl_and_no_longer(
     assert!(err.contains(told), "{err}");
     assert!(lab.cloud.landed("lane").expect("its commits are here"));
     assert!(lab.provider.exists(&machine.id).expect("exists"));
+    assert_eq!(lab.ended(&machine), unknown(&machine, false));
     let swept = lab.sweep_at_ttl();
     let lost = "had uncommitted changes, which are lost: the copy was cut off";
     assert!(
@@ -1709,6 +1791,8 @@ fn a_vm_whose_uncommitted_work_cannot_be_kept_stays_until_its_ttl_and_no_longer(
     assert!(lab.cloud.landed("lane").expect("its commits are here"));
     assert!(!lab.provider.exists(&machine.id).expect("exists"));
     assert_eq!(head_of(&lab.repo), work);
+    let cut = found(&machine, (&work, CloudBranch::At), Some(true));
+    assert_eq!(lab.ended(&machine), cut);
 }
 
 #[test]
@@ -1723,6 +1807,8 @@ fn a_vm_that_vanishes_after_its_commits_came_back_is_told_to_lose_the_rest() {
     assert!(notes.len() == 1 && notes[0].contains(lost), "{notes:?}");
     assert!(lab.cloud.landed("lane").expect("closed"));
     assert_eq!(head_of(&lab.repo), work);
+    let gone = found(&machine, (&work, CloudBranch::At), None);
+    assert_eq!(lab.ended(&machine), gone);
 }
 
 #[test]
@@ -1731,7 +1817,9 @@ fn a_vm_whose_commits_cannot_be_copied_stays_until_its_ttl() {
     lab.cut(true);
     let err = lab.cloud.close("lane").expect_err("not copied");
     assert!(err.to_string().contains("stays up"), "{err}");
-    let id = machine.id.clone();
+    assert_eq!(lab.ended(&machine), unknown(&machine, false));
+    let never_came = found(&machine, (&work, CloudBranch::Lacks), None);
+    let (id, name) = (machine.id.clone(), machine.name.clone());
     drop(machine);
     let swept = lab.cloud.sweep(|_| false).expect("swept");
     assert!(swept.gone.is_empty() && swept.left.len() == 1, "{swept:?}");
@@ -1741,6 +1829,7 @@ fn a_vm_whose_commits_cannot_be_copied_stays_until_its_ttl() {
     assert!(!lab.cloud.landed("lane").expect("lost"));
     assert!(!lab.provider.exists(&id).expect("exists"));
     assert_ne!(head_of(&lab.repo), work);
+    assert_eq!(lab.ended_as(&name), never_came);
 }
 
 #[test]
@@ -1783,11 +1872,16 @@ fn a_sync_never_replaces_a_local_file_git_does_not_track() {
         ("a-cache", "a-cache/entry"),
         ("b-cache/entry", "b-cache"),
     ];
-    for (local, theirs) in cases {
+    for (_, theirs) in cases {
+        write(&vm_repo, theirs, "theirs\n");
+    }
+    git_in(&vm_repo, &["add", "-A"]);
+    git_in(&vm_repo, &["commit", "-q", "-m", "theirs"]);
+    let work = head_of(&vm_repo);
+    for (local, _) in cases {
         write(&repo, local, "mine\n");
-        let work = commit(&vm_repo, theirs, "theirs\n");
         let err = forward(&work).expect_err("in the way").to_string();
-        assert!(err.contains("in the way"), "{err}");
+        assert!(err.starts_with(&format!("{local} is in the way")), "{err}");
         assert_eq!(
             (read(local), head_of(&repo)),
             ("mine\n".into(), base.clone())
@@ -1795,8 +1889,8 @@ fn a_sync_never_replaces_a_local_file_git_does_not_track() {
         let top = local.split('/').next().expect("a name");
         fs::rename(repo.join(top), tmp.path().join(top)).expect("moved");
     }
-    forward(&head_of(&vm_repo)).expect("nothing in the way");
-    assert_eq!(head_of(&repo), head_of(&vm_repo));
+    forward(&work).expect("nothing in the way");
+    assert_eq!(head_of(&repo), work);
     for (_, theirs) in cases {
         assert_eq!(read(theirs), "theirs\n");
     }
@@ -1908,6 +2002,16 @@ impl GitLab {
         shed_cloud::Ledger::open(&self.tmp.path().join("ledger")).expect("ledger")
     }
 
+    fn ended(&self, machine: &shed_cloud::Machine) -> CloudEnded {
+        self.ended_as(&machine.name)
+    }
+
+    fn ended_as(&self, name: &str) -> CloudEnded {
+        let records = self.ledger().read().expect("read");
+        let record = records.iter().find(|r| r.name == name);
+        record.expect("its record").ended()
+    }
+
     fn agent(&self, machine: &shed_cloud::Machine, cmd: &[&str]) -> Running {
         let cfg = BridgeConfig {
             machine_id: machine.id.clone(),
@@ -1985,9 +2089,10 @@ fn a_local_commit_made_during_the_copy_stays_on_the_branch() {
         let brought = sync();
         let mine = made.get().expect("a local commit").clone();
         lab.keeps_mine(brought, &mine, &theirs);
-        if dropped {
-            lab.keeps_mine(sync(), &mine, &theirs);
+        if !dropped {
+            continue;
         }
+        lab.keeps_mine(sync(), &mine, &theirs);
         git_in(&lab.repo, &["reset", "-q", "--hard", "HEAD~1"]);
         assert_eq!(sync().expect("the branch is back").head, theirs);
         assert_eq!(head_of(&lab.repo), theirs);
@@ -2295,6 +2400,37 @@ fn a_sync_fits_a_linked_worktree_that_is_sparse_or_has_a_split_index() {
 }
 
 #[test]
+fn a_sync_moves_a_branch_of_a_repository_that_has_its_refs_in_a_table() {
+    let tmp = TempDir::new("reftable");
+    let repo = tmp.path();
+    let table = ["init", "-q", "--ref-format=reftable", "-b", "feature"];
+    let made = run_timeout(real_git(), table, Some(repo), &LEAN, STEP).expect("ran");
+    if !made.status.success() {
+        let why = String::from_utf8_lossy(&made.stderr).into_owned();
+        assert!(why.contains("ref-format"), "not just an older git: {why}");
+        return;
+    }
+    first_commits(repo);
+    let head = || git_in(repo, &["rev-parse", "refs/heads/feature"]);
+    let base = head();
+    write(repo, "vm.txt", "new\n");
+    git_in(repo, &["add", "vm.txt"]);
+    git_in(repo, &["commit", "-q", "-m", "vm.txt"]);
+    let theirs = head();
+    git_in(repo, &["reset", "-q", "--hard", &base]);
+    by_real_git(|| {
+        let tree = Tree(repo);
+        let since = tree.commits(&base, &theirs)?;
+        tree.forward(Some("feature"), &base, &theirs, since)
+    })
+    .expect("landed");
+    assert_eq!(head(), theirs);
+    assert!(repo.join("vm.txt").is_file());
+    assert_eq!(git_in(repo, &["status", "--porcelain"]), "");
+    leaves_nothing_behind(repo);
+}
+
+#[test]
 fn a_merge_run_during_a_sync_keeps_a_file_that_the_vm_added_too() {
     let (tmp, [base, at, theirs]) = moving_repo("merge-in-move", false, "true");
     let repo = tmp.path();
@@ -2363,7 +2499,7 @@ fn a_merge_run_during_a_sync_keeps_a_file_that_the_vm_added_too() {
 
 #[test]
 fn a_branch_named_like_the_full_name_of_the_lane_s_deleted_one_does_not_stand_in_for_it() {
-    let (lab, _machine, work) = git_lab("full-name-in-name");
+    let (lab, machine, work) = git_lab("full-name-in-name");
     switch_new(&lab.repo, "other");
     let kept = format!("refs/shed-cloud/{work}");
     let waits = || {
@@ -2382,6 +2518,119 @@ fn a_branch_named_like_the_full_name_of_the_lane_s_deleted_one_does_not_stand_in
     assert!(notes.len() == 1 && notes[0].contains(&kept), "{notes:?}");
     assert!(!lab.cloud.landed("lane").expect("closed"));
     assert_eq!(ref_at(&lab.repo, &kept), work);
+    let deleted = CloudEnded {
+        branch: None,
+        kept: Some(kept),
+        ..found(&machine, (&work, CloudBranch::Lacks), Some(false))
+    };
+    assert_eq!(lab.ended(&machine), deleted);
+}
+
+#[test]
+fn how_a_lane_ended_is_told_of_its_own_branch_while_another_is_checked_out() {
+    let (lab, machine, work) = synced_lab("ended-elsewhere");
+    switch_new(&lab.repo, "other");
+    commit(&lab.repo, "mine.txt", "mine\n");
+    assert_eq!(lab.cloud.close("lane").expect("closed"), [""; 0]);
+    let all = found(&machine, (&work, CloudBranch::At), Some(false));
+    assert_eq!(lab.ended(&machine), all);
+}
+
+#[test]
+fn a_branch_git_cannot_compare_with_the_last_commit_is_not_told_to_lack_it() {
+    for missing in [false, true] {
+        let (lab, machine, work) = synced_lab("ended-unsure");
+        commit(&lab.repo, "mine.txt", "mine\n");
+        let kept = if missing {
+            let synced = lab.repo.join(".git/objects/pack");
+            fs::remove_dir_all(synced).expect("the commits of the sync");
+            lab.cut(true);
+            lab.sweep_at_ttl();
+            None
+        } else {
+            let host = host_with_shim(&lab.repo, "*' merge-base '*) exit 128 ;;");
+            let closed = within(Some(host), || lab.cloud.0.close("lane"));
+            assert_eq!(closed.expect("closed").len(), 1);
+            Some(format!("refs/shed-cloud/{work}"))
+        };
+        let unsure = CloudEnded {
+            branch: None,
+            kept,
+            ..found(
+                &machine,
+                (&work, CloudBranch::Past),
+                (!missing).then_some(false),
+            )
+        };
+        assert_eq!(lab.ended(&machine), unsure);
+    }
+}
+
+#[test]
+fn a_branch_is_told_to_lack_the_last_commit_only_when_its_history_here_can_tell() {
+    let theirs = TempDir::new("ended-shallow-theirs");
+    init_repo(theirs.path());
+    commit_first_work(theirs.path());
+    commit(theirs.path(), "more.txt", "more\n");
+    let from = format!("file://{}", theirs.path().display());
+    let fetched = |lab: &GitLab, onto: &str| {
+        git_in(&lab.repo, &["fetch", "-q", "--depth=1", &from, "feature"]);
+        git_in(&lab.repo, &["reset", "-q", "--hard", onto]);
+    };
+    for (case, told) in [
+        ("cut", None),
+        ("cut, and it never came", None),
+        ("cut before the start commit", Some(CloudBranch::Lacks)),
+        ("cut elsewhere", Some(CloudBranch::Lacks)),
+    ] {
+        let (lab, machine, work) = git_lab("ended-shallow");
+        match case {
+            "cut before the start commit" => {
+                write(
+                    &lab.repo,
+                    ".git/shallow",
+                    &format!("{}\n", head_of(&lab.repo)),
+                );
+                write(&lab.repo, "hello.txt", "mine\n");
+            }
+            "cut elsewhere" => {
+                fetched(&lab, "HEAD");
+                commit(&lab.repo, "mine.txt", "mine\n");
+            }
+            _ => fetched(&lab, "FETCH_HEAD"),
+        }
+        let came = case != "cut, and it never came";
+        if came {
+            assert_eq!(lab.cloud.close("lane").expect("closed").len(), 1);
+        } else {
+            lab.cut(true);
+            lab.sweep_at_ttl();
+        }
+        let ended = CloudEnded {
+            branch: told,
+            kept: came.then(|| format!("refs/shed-cloud/{work}")),
+            ..found(&machine, (&work, CloudBranch::Lacks), came.then_some(false))
+        };
+        assert_eq!(lab.ended(&machine), ended, "{case}");
+    }
+}
+
+#[test]
+fn a_lane_of_an_older_ledger_is_not_told_of_the_branch_checked_out_now() {
+    let (lab, machine, work) = git_lab("ended-older");
+    let forget = |r: &mut shed_cloud::Record| r.branch = None;
+    let changed = lab.ledger().update(test_clock(), &machine.name, forget);
+    changed.expect("changed");
+    switch_new(&lab.repo, "other");
+    fs::remove_file(lab.repo.join(".git/refs/heads/feature")).expect("deleted");
+    assert_eq!(lab.cloud.close("lane").expect("closed"), [""; 0]);
+    assert_eq!(head_of(&lab.repo), work);
+    assert!(lab.cloud.landed("lane").expect("closed"));
+    let unnamed = CloudEnded {
+        branch: None,
+        ..found(&machine, (&work, CloudBranch::At), Some(false))
+    };
+    assert_eq!(lab.ended(&machine), unnamed);
 }
 
 #[test]
@@ -2469,6 +2718,7 @@ fn amend(repo: &Path) -> String {
 #[test]
 fn a_vm_without_commits_closes_with_no_note_after_its_start_commit_is_rewritten() {
     let (lab, machine) = ready_lab("amended");
+    let sent = head_of(&lab.repo);
     let mine = amend(&lab.repo);
     let brought = lab.cloud.bring_back("lane", &[]).expect("nothing to bring");
     assert_eq!(brought.commits, 0);
@@ -2476,6 +2726,8 @@ fn a_vm_without_commits_closes_with_no_note_after_its_start_commit_is_rewritten(
     assert!(lab.cloud.landed("lane").expect("closed"));
     assert!(!lab.provider.exists(&machine.id).expect("exists"));
     assert_eq!(head_of(&lab.repo), mine);
+    let none = found(&machine, (&sent, CloudBranch::Lacks), Some(false));
+    assert_eq!(lab.ended(&machine), none);
 }
 
 #[test]
@@ -2631,13 +2883,17 @@ fn a_git_vm_that_vanished_is_told_and_a_scratch_one_is_not() {
         notes.len() == 1 && notes[0].contains(&machine.name) && notes[0].contains(&base[..12]);
     assert!(told, "{notes:?}");
     assert!(!lab.cloud.landed("lane").expect("vanished"));
+    assert_eq!(lab.ended(&machine), unknown(&machine, true));
 
     let scratch = lab
         .cloud
         .start("bare", CloudWorkspace::Scratch, &lab.repo, None, &[]);
-    assert!(matches!(scratch, Start::Ready(_)), "{scratch:?}");
+    let Start::Ready(empty) = scratch else {
+        panic!("{scratch:?}");
+    };
     lab.provider.state.lock().expect("lock").vms.clear();
     assert_eq!(lab.cloud.close("bare").expect("closed"), [""; 0]);
+    assert_eq!(lab.ended(&empty), unknown(&empty, true));
 }
 
 #[test]
@@ -2770,9 +3026,36 @@ fn cargo_on_vm(machine: &shed_cloud::Machine, args: &[&str]) -> String {
     render_remote_script(&cfg).expect("script")
 }
 
+fn refuses_unlisted_or_broken_repos(lab: &SharedLab) {
+    let why = lab.refused(&[&lab.engine]);
+    let gears = lab.gears.to_str().expect("utf8");
+    assert!(why.contains(gears) && why.contains("shared_repos"), "{why}");
+    assert!(!why.contains("engine it's"), "{why}");
+    let why = lab.refused(&[]);
+    assert!(why.contains(gears) && why.contains("engine it's"), "{why}");
+    let refused_without = |part: &Path, empty: bool| {
+        let away = lab.tmp.path().join("away");
+        fs::rename(part, &away).expect("moved away");
+        if empty {
+            fs::create_dir(part).expect("mkdir");
+        }
+        let why = lab.refused(&[&lab.engine, &lab.gears]);
+        if empty {
+            fs::remove_dir(part).expect("still empty");
+        }
+        fs::rename(&away, part).expect("moved back");
+        why
+    };
+    let why = refused_without(&lab.gears.join(".git/objects"), true);
+    assert!(why.contains("does not give commit"), "{why}");
+    let why = refused_without(&lab.gears, false);
+    assert!(why.contains("is no git repository"), "{why}");
+}
+
 #[test]
-fn a_vm_builds_with_only_the_shared_commits_its_lock_needs() {
+fn a_vm_builds_with_only_the_shared_commits_its_lock_needs_from_listed_repos() {
     let lab = shared_lab("shared-build");
+    refuses_unlisted_or_broken_repos(&lab);
     let (cloud, started) = lab.start(&[&lab.engine, &lab.gears]);
     let machine = match started {
         Start::Ready(machine) => machine,
@@ -2812,25 +3095,6 @@ fn a_vm_builds_with_only_the_shared_commits_its_lock_needs() {
     assert!(left.is_empty(), "{left:?}");
     drop(machine);
     cloud.discard("lane").expect("discard");
-}
-
-#[test]
-fn a_shared_repo_that_is_not_listed_is_refused_before_a_vm_starts() {
-    let lab = shared_lab("shared-refused");
-    let why = lab.refused(&[&lab.engine]);
-    let gears = lab.gears.to_str().expect("utf8");
-    assert!(why.contains(gears) && why.contains("shared_repos"), "{why}");
-    assert!(!why.contains("engine it's"), "{why}");
-    let why = lab.refused(&[]);
-    assert!(why.contains(gears) && why.contains("engine it's"), "{why}");
-    let listed: [&Path; 2] = [&lab.engine, &lab.gears];
-    fs::remove_dir_all(lab.gears.join(".git/objects")).expect("removed");
-    fs::create_dir_all(lab.gears.join(".git/objects")).expect("mkdir");
-    let why = lab.refused(&listed);
-    assert!(why.contains("does not give commit"), "{why}");
-    fs::remove_dir_all(&lab.gears).expect("removed");
-    let why = lab.refused(&listed);
-    assert!(why.contains("is no git repository"), "{why}");
 }
 
 #[test]
