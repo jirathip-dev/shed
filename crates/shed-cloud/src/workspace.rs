@@ -14,6 +14,9 @@ use crate::error::CloudError;
 const GIT_LIMIT: Duration = Duration::from_mins(2);
 
 const KEPT: &str = "refs/shed-cloud/";
+const UNSAVED: &str = "refs/shed-cloud/unsaved";
+
+pub(crate) const VM_MARK: &str = "SHED_VM";
 
 /// The ref that keeps `head` in the local repository until the branch holds it.
 #[must_use]
@@ -148,7 +151,15 @@ impl Tree<'_> {
 
     /// Fetches the bundle's `head` into the ref that keeps it, whatever state the worktree is in.
     pub fn keep(&self, from: &Path, head: &str) -> Result<(), CloudError> {
-        let spec = format!("+HEAD:{}", kept(head));
+        self.keep_from(from, "HEAD", head)
+    }
+
+    pub(crate) fn keep_unsaved(&self, from: &Path, commit: &str) -> Result<(), CloudError> {
+        self.keep_from(from, UNSAVED, commit)
+    }
+
+    fn keep_from(&self, from: &Path, name: &str, head: &str) -> Result<(), CloudError> {
+        let spec = format!("+{name}:{}", kept(head));
         self.git(&[
             "fetch",
             "-q",
@@ -159,7 +170,7 @@ impl Tree<'_> {
         ])?;
         if !self.keeps(head) {
             return Err(CloudError::Other(
-                "copied commits do not match the VM HEAD".to_owned(),
+                "copied commits do not match the VM's".to_owned(),
             ));
         }
         Ok(())
@@ -359,6 +370,298 @@ pub fn unpack_script(
     )
     .ok();
     Ok(s)
+}
+
+const FREEZE: &str = r#"set -e
+set -o pipefail
+export LC_ALL=C
+exec 2>&1
+listed() {
+  [ ! -d /proc/self ] || ls -l /proc/[0-9]*/cwd 2>/dev/null || true
+  ps axeww -o pid= -o ppid= -o stat= -o command=
+}
+running() {
+  listed | VM="$VM_MARK=$HOME" REPO="$(cd ~/repo 2>/dev/null && pwd -P)" SELF=$$ awk '
+    /^l/ {
+      if (!match($0, /\/proc\/[0-9]+\/cwd -> /)) next
+      split(substr($0, RSTART), part, "/")
+      at = substr($0, RSTART + RLENGTH) "/"
+      if (ENVIRON["REPO"] != "" && index(at, ENVIRON["REPO"] "/") == 1) inside[part[3]]
+      next
+    }
+    { up[$1] = $2; stat[$1] = $3 }
+    index($0 " ", " " ENVIRON["VM"] " ") { agent[$1] }
+    END {
+      for (pid = ENVIRON["SELF"]; pid in up && !(pid in own); pid = up[pid]) own[pid]
+      for (pid in inside) if (pid in up && !(pid in own)) agent[pid]
+      do {
+        more = 0
+        for (pid in up) if (!(pid in agent) && !(pid in own) && up[pid] in agent) { agent[pid]; more = 1 }
+      } while (more)
+      for (pid in agent) if (stat[pid] !~ /^[TtXZ]/) print pid
+    }'
+}
+freeze() {
+  local agent
+  for _ in 1 2 3 4 5; do
+    agent=$(running) || { echo "the machine's processes could not be listed"; return 1; }
+    [ -n "$agent" ] || return 0
+    kill -STOP $agent 2>/dev/null || true
+    sleep 0.2
+  done
+  echo "the agent could not be frozen, process" $agent "still runs"
+  return 1
+}
+"#;
+
+const UNSAVED_STEPS: &str = r#"missed=$(freeze) || [ -n "$missed" ]
+work=$HOME/.shed-unsaved
+tab=$'\t'
+line_end=$'\n'
+miss() { missed="${missed:+$missed; }$1"; }
+plain=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.untrackedCache=false
+  -c core.sparseCheckout=false -c core.quotePath=true -c core.ignoreStat=false)
+git() { command git "${plain[@]}" "$@"; }
+from_here() {
+  local optional=
+  case $path in ':(optional)'*) optional=':(optional)' path=${path#':(optional)'} ;; esac
+  case $path in '' | [/~]* | '%(prefix)/'*) ;; *) path=$PWD/$path ;; esac
+  path=$optional$path
+}
+core_settings() {
+  local entry key path
+  while IFS= read -r -d '' entry; do
+    key=${entry%%"$line_end"*}
+    case $key in core.*) ;; *) continue ;; esac
+    if [ "$key" != "$entry" ]; then
+      path=${entry#*"$line_end"}
+      [ "$key" != core.excludesfile ] || from_here
+      key="$key=$path"
+    fi
+    settings+=(-c "$key")
+  done
+}
+exact() {
+  local index=$1 top=$2
+  shift 2
+  GIT_DIR="$work/git" GIT_WORK_TREE="$top" GIT_INDEX_FILE="$work/$index" \
+    GIT_OBJECT_DIRECTORY="$own/objects" GIT_ATTR_NOSYSTEM=1 \
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null command git "${settings[@]}" "${plain[@]}" \
+    -c core.fileMode=true -c core.symlinks=true -c core.attributesFile=/dev/null \
+    -c core.autocrlf=false -c core.eol=lf -c core.safecrlf=false "$@"
+}
+convert() {
+  case $1 in
+    never) echo '* -text -ident -filter !working-tree-encoding' ;;
+    built-in) echo '* -filter' ;;
+  esac > "$work/git/info/attributes"
+}
+changed() { git diff-tree -r --name-only "$1" "$2" | sort; }
+
+staged_tree() {
+  local entry file last='' sha stage
+  export GIT_INDEX_FILE="$work/staged"
+  cp "$own/index" "$work/staged" && git ls-files -s -z > "$work/entries" || return 1
+  while IFS= read -r -d '' entry; do
+    case $entry in *" 0$tab"*) continue ;; esac
+    file=${entry#*"$tab"}
+    read -r _ sha stage <<< "${entry%%"$tab"*}"
+    [ "$file" = "$last" ] || printf '0 %s\t%s\0' "$sha" "$file" >> "$work/conflicts"
+    [ "$stage" != 2 ] || printf '%s\0' "${entry/" 2$tab"/ 0$tab}" >> "$work/conflicts"
+    last=$file
+  done < "$work/entries"
+  if [ -f "$work/conflicts" ]; then
+    git update-index -z --index-info < "$work/conflicts" && git ls-files -s -z > "$work/entries" || return 1
+  fi
+  if [ "$sparse" = true ]; then
+    git ls-files -v -z > "$work/flags" || return 1
+    while IFS= read -r -d '' entry; do
+      case $entry in [Ss]\ *) printf '%s\0' "${entry#* }" >> "$work/skipped" ;; esac
+    done < "$work/flags"
+  fi
+  git write-tree
+}
+absent() {
+  local file
+  while IFS= read -r -d '' file; do
+    [ -e "$file" ] || [ -L "$file" ] || printf '%s\0' "$file"
+  done
+}
+start_over() {
+  [ ! -f "$work/all" ] || rm "$work/all"
+  exact all "$PWD" update-index -z --index-info < "$work/entries"
+  if [ "$sparse" = true ]; then
+    absent < "$work/skipped" | exact all "$PWD" update-index -z --skip-worktree --stdin
+  fi
+}
+take() {
+  local failed=
+  if [ -n "$no_new" ] || [ ${#shut[@]} != 0 ]; then
+    exact all "$PWD" add -u --ignore-errors || failed=1
+  fi
+  if [ -z "$no_new" ]; then
+    exact all "$PWD" add -A --ignore-errors --no-warn-embedded-repo -- . "${shut[@]}" || failed=1
+  fi
+  [ -z "$failed" ] || echo "git add failed"
+}
+is_shut() {
+  local one
+  for one in "${shut[@]}"; do [ "$one" != "$1" ] || return 0; done
+  return 1
+}
+leave_out() {
+  local folder=":(top,exclude,literal)${1%/.gitignore}"
+  case $1 in
+    /*) no_new=1 ;;
+    */.gitignore) is_shut "$folder" || shut+=("$folder") ;;
+    *) no_new=1 ;;
+  esac
+}
+look_through() {
+  local line path why cannot="^warning: unable to access '(.*)': ([^']*)\$"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if [[ $line =~ $cannot ]]; then
+      path=${BASH_REMATCH[1]} why=${BASH_REMATCH[2]}
+      case $path in
+        /*) ;;
+        .gitattributes | */.gitattributes) continue ;;
+        .gitignore | */.gitignore) [ "$why" != "Too many levels of symbolic links" ] || continue ;;
+      esac
+      leave_out "$path"
+      [ "$path" != "$work/git/info/exclude" ] || path=.git/info/exclude
+      line="the ignore rules of $path, so new files they may cover are left out: $why"
+    else
+      case $line in
+        "warning: could not open directory '"*) ;;
+        "warning: "*) no_new=1 ;;
+      esac
+    fi
+    unread=${unread:-$line}
+  done
+}
+keep_reversible() {
+  local tidy
+  [ -n "$(exact all "$PWD" ls-files -- ':(glob)**/.gitattributes')" ] || return 0
+  cp "$work/all" "$work/tidy"
+  convert built-in
+  exact tidy "$PWD" add --renormalize --ignore-errors . > /dev/null 2>&1 || true
+  tidy=$(exact tidy "$PWD" write-tree)
+  if [ "$tidy" != "$tree" ]; then
+    mkdir "$work/out"
+    git diff-tree -r -z --name-only "$tree" "$tidy" > "$work/names"
+    exact tidy "$PWD" checkout-index -q -z --stdin --prefix="$work/out/" < "$work/names" || true
+    convert never
+    exact reread "$work/out" update-index -z --add --remove --stdin < "$work/names"
+    {
+      git diff-tree -r --name-only "$staged" "$tree"
+      exact reread "$work/out" ls-files -s
+      git diff-tree -r "$tree" "$tidy"
+    } | awk -F '\t' '
+      NF == 1 { new[$1]; next }
+      !/^:/ { split($1, had, " "); out[$2] = had[2]; next }
+      { split($1, was, " "); if ($2 in new && out[$2] == was[3]) print was[2] " " was[4] "\t" $2 }
+    ' | exact all "$PWD" update-index --index-info
+    tree=$(exact all "$PWD" write-tree)
+  fi
+}
+
+cd ~/repo
+[ ! -e "$work" ] || rm -rf "$work"
+mkdir -p "$work/git/objects" "$work/git/refs" "$work/git/info"
+at=$(git show -s --no-show-signature --format='%H%n%T%n%ct' HEAD)
+{ read -r head; read -r was; read -r made; } <<< "$at"
+own=.git
+[ -d .git ] || own=$(git rev-parse --absolute-git-dir)
+case $own in /*) ;; *) own=$PWD/$own ;; esac
+sparse=
+[ ! -e "$own/info/sparse-checkout" ] || sparse=$(command git config --type=bool core.sparseCheckout) || sparse=
+settings=()
+command git config --list -z > "$work/settings"
+core_settings < "$work/settings"
+echo 'ref: refs/heads/none' > "$work/git/HEAD"
+[ ${#head} = 40 ] ||
+  printf '[core]\nrepositoryFormatVersion = 1\n[extensions]\nobjectFormat = sha256\n' > "$work/git/config"
+ln -s "$own/info/exclude" "$work/git/info/exclude"
+convert never
+: > "$work/skipped"
+if ! staged=$(staged_tree 2> "$work/why"); then
+  miss "staged versions could not be recovered: $(tail -n 1 "$work/why")"
+  staged=$was
+  rm -f "$work/staged" "$work/staged.lock"
+  GIT_INDEX_FILE="$work/staged" git read-tree "$was"
+  GIT_INDEX_FILE="$work/staged" git ls-files -s -z > "$work/entries"
+  GIT_INDEX_FILE="$work/staged" git ls-files -z > "$work/skipped"
+fi
+
+shut=() no_new='' unread=''
+while :; do
+  rules="$no_new ${#shut[@]}"
+  start_over
+  take > "$work/said" 2>&1
+  look_through < "$work/said"
+  [ "$rules" != "$no_new ${#shut[@]}" ] || break
+done
+[ -z "$unread" ] || miss "not every file could be read: $unread"
+tree=$(exact all "$PWD" write-tree)
+[ "$tree" = "$staged" ] || keep_reversible
+apart=
+if [ "$staged" != "$tree" ] && [ "$staged" != "$was" ]; then
+  changed "$was" "$staged" > "$work/apart"
+  apart=$(changed "$staged" "$tree" | comm -12 "$work/apart" -)
+fi
+if [ -z "$apart" ] && [ "$tree" = "$was" ]; then
+  echo "$head clean $missed"
+  exit 0
+fi
+export GIT_AUTHOR_DATE="$made +0000"
+export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
+set -- -p "$head"
+if [ -n "$apart" ]; then
+  index=$(git commit-tree -p "$head" -m "$MESSAGE (as staged)" "$staged")
+  set -- "$@" -p "$index"
+fi
+commit=$(git commit-tree "$@" -m "$MESSAGE" "$tree")
+if [[ " $KEPT " != *" $commit "* ]]; then
+  git update-ref "$REF" "$commit"
+  git bundle create -q ~/back.bundle "$BASE..$REF"
+fi
+echo "$head $commit $missed"
+"#;
+
+pub(crate) fn freeze_script() -> String {
+    format!("VM_MARK={VM_MARK}\n{FREEZE}freeze\n")
+}
+
+pub(crate) fn unsaved_script(base: &str, message: &str, kept: &[String]) -> String {
+    let (message, base, kept) = (quote(message), quote(base), quote(&kept.join(" ")));
+    format!(
+        "VM_MARK={VM_MARK} REF={UNSAVED} MESSAGE={message} BASE={base} KEPT={kept}\n{FREEZE}{UNSAVED_STEPS}"
+    )
+}
+
+pub(crate) struct Look {
+    pub head: String,
+    pub unsaved: Option<String>,
+    pub missed: Option<String>,
+}
+
+impl Look {
+    pub(crate) fn read(said: &str) -> Option<Self> {
+        let mut words = said.lines().last()?.splitn(3, ' ');
+        let head = words.next().filter(|w| is_commit(w))?.to_owned();
+        let unsaved = match words.next()?.trim_end() {
+            "clean" => None,
+            commit if is_commit(commit) => Some(commit.to_owned()),
+            _ => return None,
+        };
+        let missed = words.next().unwrap_or_default().trim();
+        Some(Self {
+            head,
+            unsaved,
+            missed: (!missed.is_empty()).then(|| missed.to_owned()),
+        })
+    }
 }
 
 pub fn path_str(path: &Path) -> Result<&str, CloudError> {

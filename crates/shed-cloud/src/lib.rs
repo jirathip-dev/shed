@@ -8,6 +8,7 @@ pub mod provider;
 mod shared;
 pub mod workspace;
 
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -21,6 +22,7 @@ pub use error::CloudError;
 pub use ledger::{Ledger, Record, State};
 pub use provider::{CreateOrder, Provider, SpawnSpec, TunnelSpec};
 use shared::Shared;
+use workspace::Look;
 pub use workspace::{Tree, prepare_script};
 
 /// Default compute provider name.
@@ -32,6 +34,7 @@ const START_SECS: u64 = 20 * 60;
 const GRACE: Duration = Duration::from_mins(15);
 const HANDOFF_BYTES: usize = 256 * 1024;
 const LABEL: &str = "shed-cloud";
+const LAST_LOOKS: usize = 5;
 
 /// Whether `provider` is a supported compute backend name.
 #[must_use]
@@ -141,8 +144,62 @@ pub enum Start {
 pub struct Brought {
     pub head: String,
     pub commits: usize,
-    pub unsaved: bool,
     pub files: Vec<String>,
+}
+
+#[derive(Default)]
+enum Commits {
+    #[default]
+    Unknown,
+    Landed,
+    Away(String),
+}
+
+#[derive(Default)]
+struct Left {
+    commits: Commits,
+    unsaved: Vec<String>,
+    had: bool,
+    unsynced: bool,
+}
+
+impl Left {
+    fn told(&self, name: &str, lost: Option<&CloudError>) -> Option<String> {
+        let mut parts = Vec::new();
+        if let Commits::Away(why) = &self.commits {
+            parts.push(why.clone());
+        }
+        if let Some((latest, earlier)) = self.unsaved.split_last() {
+            let whose = match self.commits {
+                Commits::Unknown | Commits::Away(_) => "its".to_owned(),
+                Commits::Landed => format!("the branch has all commits of {name}, its"),
+            };
+            let latest = workspace::kept(latest);
+            let mut at = format!("{whose} uncommitted changes are kept at {latest}");
+            for one in earlier {
+                write!(at, ", an earlier version at {}", workspace::kept(one)).ok();
+            }
+            parts.push(at);
+        }
+        if let Some(e) = lost {
+            parts.push(if !self.unsaved.is_empty() {
+                format!("what that ref lacks is lost: {e}")
+            } else if self.had {
+                format!("{name} had uncommitted changes, which are lost: {e}")
+            } else {
+                format!("{name} may have had uncommitted changes, which are lost: {e}")
+            });
+        }
+        (!parts.is_empty()).then(|| parts.join("; "))
+    }
+
+    fn stays(&self, name: &str, what: &str, why: &CloudError) -> CloudError {
+        let told = self.told(name, None).map(|told| format!("; {told}"));
+        CloudError::Other(format!(
+            "{name} stays up until its TTL, its {what}: {why}{}",
+            told.unwrap_or_default()
+        ))
+    }
 }
 
 /// Summary of an orphan sweep pass.
@@ -268,6 +325,7 @@ impl<P: Provider> Cloud<P> {
                 state: State::Starting,
                 id: None,
                 created: now,
+                ended: None,
                 base: source.base.clone(),
                 head: source.base.clone(),
                 local: source.base.clone(),
@@ -275,6 +333,7 @@ impl<P: Provider> Cloud<P> {
                 refused: false,
                 note: None,
                 landed: false,
+                unsaved: Vec::new(),
             });
             Ok((name, hold))
         })
@@ -400,7 +459,6 @@ impl<P: Provider> Cloud<P> {
             return Ok(Brought {
                 head: String::new(),
                 commits: 0,
-                unsaved: false,
                 files: Vec::new(),
             });
         }
@@ -433,14 +491,13 @@ impl<P: Provider> Cloud<P> {
             .as_deref()
             .ok_or_else(|| CloudError::Other("record has no base commit".to_owned()))?;
         let left_at = record.local.as_deref().unwrap_or(base);
-        let look = "cd ~/repo && git rev-parse HEAD && GIT_OPTIONAL_LOCKS=0 git status --porcelain | wc -l";
+        let look = "cd ~/repo && git rev-parse HEAD";
         let said = self.provider.exec_ok(id, look, STEP, "reading VM branch")?;
-        let mut words = said.split_whitespace();
-        let head = words
+        let head = said
+            .split_whitespace()
             .next()
             .filter(|w| workspace::is_commit(w))
             .ok_or_else(|| CloudError::Other("the VM named no commit".to_owned()))?;
-        let unsaved = words.next() != Some("0");
         let merged = tree.has(head);
         if !merged && !tree.keeps(head) {
             let pack = format!("cd ~/repo && git bundle create -q ~/back.bundle {base}..HEAD");
@@ -460,7 +517,6 @@ impl<P: Provider> Cloud<P> {
                 .map_err(|e| CloudError::Kept {
                     reference: workspace::kept(head),
                     why: e.to_string(),
-                    unsaved,
                 })?;
         }
         if tree.head()? == head {
@@ -478,7 +534,6 @@ impl<P: Provider> Cloud<P> {
         Ok(Brought {
             head: head.to_owned(),
             commits: tree.commits(base)?,
-            unsaved,
             files: came,
         })
     }
@@ -555,18 +610,7 @@ impl<P: Provider> Cloud<P> {
         let Some(record) = records.into_iter().find(|r| r.name == name) else {
             return Ok(None);
         };
-        let (note, landed) = match self.rescue(&record) {
-            Ok(rescued) => rescued,
-            Err(e) if last => {
-                let why = format!("{name} reached its TTL and its work is lost: {e}");
-                (Some(why), false)
-            }
-            Err(e) => {
-                return Err(CloudError::Other(format!(
-                    "{name} stays up until its TTL, its commits could not be copied: {e}"
-                )));
-            }
-        };
+        let (note, landed) = self.rescue(&record, last)?;
         if note.is_some() || landed != record.landed {
             self.save(name, |r| {
                 r.note = note.clone().or(r.note.take());
@@ -576,24 +620,139 @@ impl<P: Provider> Cloud<P> {
         self.doom(name).map(|()| note.or(record.note))
     }
 
-    fn rescue(&self, record: &Record) -> Result<(Option<String>, bool), CloudError> {
+    fn rescue(&self, record: &Record, last: bool) -> Result<(Option<String>, bool), CloudError> {
         let (State::Up, Some(id)) = (record.state, &record.id) else {
             return Ok((None, record.landed));
         };
+        if record.workspace == CloudWorkspace::Scratch {
+            return Ok((None, true));
+        }
+        let name = &record.name;
+        let mut left = Left {
+            unsaved: Self::still_kept(record),
+            ..Left::default()
+        };
+        self.freeze(id).ok();
+        match self.sync_last(record, id) {
+            Ok(commits) => left.commits = commits,
+            Err(e @ CloudError::Vanished { .. }) => {
+                left.commits = Commits::Away(e.to_string());
+                return Ok((left.told(name, None), false));
+            }
+            Err(e) if last => {
+                let why = format!("the last commits of {name} did not come back: {e}");
+                left.commits = Commits::Away(why);
+                left.unsynced = true;
+            }
+            Err(e) => return Err(left.stays(name, "commits could not be copied", &e)),
+        }
+        let failed = self.keep_unsaved(record, id, &mut left, last).err();
+        let landed = matches!(left.commits, Commits::Landed);
+        match failed {
+            Some(e) if !last && !e.is_not_found() => {
+                self.save(name, |r| r.landed = landed)?;
+                Err(left.stays(name, "uncommitted changes could not be kept", &e))
+            }
+            failed => Ok((left.told(name, failed.as_ref()), landed)),
+        }
+    }
+
+    fn still_kept(record: &Record) -> Vec<String> {
+        let Some(root) = &record.worktree else {
+            return Vec::new();
+        };
+        let kept = record.unsaved.iter().filter(|c| Tree(root).keeps(c));
+        kept.cloned().collect()
+    }
+
+    fn freeze(&self, id: &str) -> Result<(), CloudError> {
+        let script = workspace::freeze_script();
+        self.provider
+            .exec_ok(id, &script, STEP, "freezing the agent")
+            .map(drop)
+    }
+
+    fn sync_last(&self, record: &Record, id: &str) -> Result<Commits, CloudError> {
         match self.bring(record, id, &[]) {
-            Ok(b) => {
-                let lost = || format!("{} had uncommitted changes, which are lost", record.name);
-                Ok((b.unsaved.then(lost), true))
-            }
-            Err(e @ CloudError::Kept { unsaved: true, .. }) => {
-                let lost = format!("{e}; its uncommitted changes are lost");
-                Ok((Some(lost), false))
-            }
-            Err(e @ (CloudError::Kept { .. } | CloudError::Vanished { .. })) => {
-                Ok((Some(e.to_string()), false))
-            }
+            Ok(_) => Ok(Commits::Landed),
+            Err(e @ CloudError::Kept { .. }) => Ok(Commits::Away(e.to_string())),
             Err(e) => Err(e),
         }
+    }
+
+    fn keep_unsaved(
+        &self,
+        record: &Record,
+        id: &str,
+        left: &mut Left,
+        last: bool,
+    ) -> Result<(), CloudError> {
+        let (Some(root), Some(base)) = (&record.worktree, &record.base) else {
+            return Err(CloudError::Other(
+                "record has no worktree or base commit".to_owned(),
+            ));
+        };
+        let tree = Tree(root);
+        for _ in 0..LAST_LOOKS {
+            let look = self.look_unsaved(record, id, base, &left.unsaved)?;
+            let mut settled = true;
+            if let Some(commit) = look.unsaved {
+                left.had = true;
+                if !tree.keeps(&commit) {
+                    settled = false;
+                    self.copy_unsaved(record, id, &tree, &commit)?;
+                }
+                left.unsaved.retain(|c| *c != commit);
+                left.unsaved.push(commit);
+                self.save(&record.name, |r| r.unsaved.clone_from(&left.unsaved))?;
+            }
+            let head = &look.head;
+            if left.unsynced || (!tree.has(head) && !tree.keeps(head)) {
+                settled = false;
+                if !left.unsynced {
+                    left.commits = Commits::Away(format!("commit {head} did not come back"));
+                }
+                left.commits = self.sync_last(&self.up(&record.key)?.0, id)?;
+                left.unsynced = false;
+            }
+            if settled || (look.missed.is_some() && !last) {
+                return look
+                    .missed
+                    .map_or(Ok(()), |why| Err(CloudError::Other(why)));
+            }
+        }
+        Err(CloudError::Other("the VM's files keep changing".to_owned()))
+    }
+
+    fn look_unsaved(
+        &self,
+        record: &Record,
+        id: &str,
+        base: &str,
+        kept: &[String],
+    ) -> Result<Look, CloudError> {
+        let message = format!("Uncommitted changes of cloud machine {}", record.name);
+        let script = workspace::unsaved_script(base, &message, kept);
+        let what = "committing uncommitted changes";
+        let said = self.provider.exec_ok(id, &script, STEP, what)?;
+        Look::read(&said).ok_or_else(|| CloudError::Other("the VM named no commit".to_owned()))
+    }
+
+    fn copy_unsaved(
+        &self,
+        record: &Record,
+        id: &str,
+        tree: &Tree<'_>,
+        commit: &str,
+    ) -> Result<(), CloudError> {
+        let bundle = self.ledger.scratch(&record.name);
+        let to = workspace::path_str(&bundle)?;
+        let copied = self
+            .provider
+            .scp(&format!("{id}:back.bundle"), to, COPY)
+            .and_then(|()| tree.keep_unsaved(&bundle, commit));
+        drop(fs::remove_file(&bundle));
+        copied
     }
 
     /// Reacquires the process hold lock for an existing VM ledger `name`.

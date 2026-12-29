@@ -10,7 +10,7 @@ use shed_proto::Provider as ProviderRecord;
 use crate::error::CloudError;
 use crate::provider::{Provider, SpawnSpec};
 use crate::shared::COPIES;
-use crate::workspace::{path_str, quote};
+use crate::workspace::{VM_MARK, path_str, quote};
 
 /// What the agent on a VM is started with.
 #[derive(Clone, Debug)]
@@ -111,6 +111,7 @@ pub fn render_remote_script(cfg: &BridgeConfig) -> Result<String, CloudError> {
          mkdir -p \"$SHED_VM_CFG\"\n",
     );
     s.push_str(LOGIN_PATH);
+    writeln!(s, "export {VM_MARK}=\"$HOME\"").ok();
     writeln!(
         s,
         "[ ! -d \"$HOME/{COPIES}\" ] || export CARGO_NET_GIT_FETCH_WITH_CLI=true"

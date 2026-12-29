@@ -31,6 +31,9 @@ pub struct Record {
     pub state: State,
     pub id: Option<String>,
     pub created: u64,
+    /// When it was found deleted; its record is kept for a day from then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<u64>,
     #[serde(default)]
     pub base: Option<String>,
     /// The VM's last commit the local repository holds, on the branch or in a kept ref.
@@ -51,6 +54,9 @@ pub struct Record {
     /// Whether the last copy before its deletion left the branch with all its commits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub landed: bool,
+    /// The commits with its uncommitted changes that the local repository keeps, the newest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsaved: Vec<String>,
 }
 
 impl Record {
@@ -136,8 +142,10 @@ impl Ledger {
         lock.lock()?;
         let mut records = self.read()?;
         let answer = edit(&mut records)?;
-        records
-            .retain(|r| r.state != State::Gone || now.saturating_sub(r.created) < KEEP_GONE_SECS);
+        records.retain_mut(|r| {
+            r.state != State::Gone
+                || now.saturating_sub(*r.ended.get_or_insert(now)) < KEEP_GONE_SECS
+        });
         let next = self.dir.join("machines.json.new");
         let mut file = OpenOptions::new()
             .write(true)

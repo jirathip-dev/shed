@@ -99,17 +99,65 @@ runs the VM's own `agy acp`.
   Commits the branch cannot take (the worktree is dirty, a local file is in the way, or its branch moved, also while
   they were being copied) are fetched all the same and kept in `refs/shed-cloud/<commit>`, and the next sync that succeeds drops the ref.
   Lanes of one worktree move its branch one at a time. When the VM drops a commit that was synced, the branch follows at the VM's next new commit. Changes nobody
-  committed on the VM are not copied.
+  committed on the VM are not synced; they are saved [when the lane ends](#uncommitted-work).
   While commits are kept, the lane's report (`reported.note` in `ls`, `get` and the `state` event) ends with
   `cloud sync: the cloud lane's commits are kept at refs/shed-cloud/<commit>, not on the branch: <why>`, after the note
   it has anyway (`end_turn; cloud sync: …`), in every state and across turns. The state does not change: a finished
   turn is `done`. The sync starts when the turn ends, so the note comes in a second `done` report, once the
   commits are copied. It goes with the next sync that succeeds, the last one when the lane closes included, also
-  when that one tells of lost uncommitted changes. The lane's terminal has the same line, and also says
+  when that one tells of uncommitted changes. The lane's terminal has the same line, and also says
   when a sync failed for another reason, which the report does not.
   A lane started in a subfolder sends and syncs the whole worktree, and its agent works in the same subfolder of
   `~/repo`; a folder git does not track starts empty there.
 - **`scratch`:** creates a clean empty `~/workspace` directory on the VM with no local git sync.
+
+### Uncommitted work
+
+Before shed deletes a `git` lane's VM, it saves what the agent had not committed: changed, new and deleted files, without
+those git ignores. They go in a commit of their own on top of the lane's last commit, kept in this repository at
+`refs/shed-cloud/<commit>`. The branch never gets it, on the VM or here, and a lane with nothing uncommitted has no such ref.
+See it with `git show <ref>`; `git cherry-pick --no-commit <ref>` takes the changes over. shed drops the ref only once a
+branch it syncs holds that commit; otherwise delete it with `git update-ref -d <ref>`.
+
+- A file staged in one version and changed or restored after that has two versions to save. Then the commit is a merge,
+  shaped as git's own stash: `<ref>` has the working files and its second parent, `<ref>^2`, the staged ones.
+  `git stash apply --index <ref>` brings both back, where a cherry-pick of a merge is refused.
+- Files are saved as they are on the VM. No clean filter runs, so a Git LFS file is saved whole, not as its pointer, and a
+  file whose change a filter drops is saved too. Line ends and encodings that `.gitattributes` sets are stored git's way
+  only when a checkout gives back the same bytes. An executable bit counts also with `core.fileMode=false`.
+- shed freezes the agent and what it started (`SIGSTOP`) before it copies the last commits, then looks again after each
+  copy, and deletes the VM only when a look finds nothing new. If the files still change after five looks, it counts as a
+  failed save, and so does an agent that cannot be frozen, or processes that cannot be listed. What the agent started is
+  every process with the `SHED_VM` variable, their descendants, and any process that works in `~/repo`. Not found is one that
+  dropped the variable, outlived its parent and works in another folder.
+- A file or folder that cannot be read, other than an ignored one, is a failed save too. At `ttl_mins` shed keeps what it
+  can read, and the note tells what it could not.
+- Ignore rules that cannot be read are a failed save as well. shed then leaves out the new files they may cover: those of
+  the folder of an unreadable `.gitignore`, or all of them for the rules of the whole repository, also when
+  `core.excludesFile` names a file inside it. Changes to files git tracks are still kept.
+- If the index is damaged, the working files are saved on their own, and the save counts as failed because the staged
+  versions are missing.
+- `core.excludesFile` counts as it does for git in `~/repo`, also when an `includeIf` for its folder or branch sets it.
+- The save runs no hook of the VM's repository, and its settings, such as `status.showUntrackedFiles` or
+  `core.ignoreStat`, hide nothing.
+  Neither does a file's `assume-unchanged` or `skip-worktree` flag. Files a sparse checkout leaves out are not taken for deleted.
+- shed remembers the refs of a save that failed later on. The note of the try that ends the VM names them too.
+- The ledger keeps a deleted VM's record, with its note, for a day after the deletion, however old the VM was.
+
+The lane's last note tells the kinds of ref apart:
+
+| The note has | Meaning |
+| --- | --- |
+| `commits are kept at refs/shed-cloud/<commit>` | The branch lacks commits of the lane. |
+| `uncommitted changes are kept at refs/shed-cloud/<commit>` | Unfinished work. |
+| `the branch has all commits of <vm>` | Every commit landed. A try that could not find out does not say so. |
+| `an earlier version at refs/shed-cloud/<commit>` | The files changed while they were copied; this is what was there before. |
+| `had uncommitted changes, which are lost: <why>` | The save failed and the VM is gone. |
+| `may have had uncommitted changes, which are lost: <why>` | The VM is gone and shed could not look whether it had any. |
+| `what that ref lacks is lost: <why>` | The ref named before it is saved, but something was not read, or a later look or copy failed. |
+| `stays up until its TTL, its uncommitted changes could not be kept: <why>` | The save failed; the sweep tries again. |
+
+A git repository the agent made inside the worktree is saved as its commit id only, not its files.
 
 ## Dependencies from other repos of this host
 
@@ -143,8 +191,8 @@ the agent makes in a copy do not come back.
 - The VM stays alive for the lifetime of the lane (multi-turn sessions remain warm without hibernation). When the
   lane exits, is killed (`shed kill`) or is removed (`shed rm`), its commits come back first and then the VM is
   deleted. What did not reach the branch is the lane's last report, also when the sweep ended the VM: the kept ref,
-  that there were uncommitted changes, or that the VM vanished and since which commit. If the commits cannot be copied
-  at all, the VM stays up and the sweep tries again until `ttl_mins`.
+  the ref of its [uncommitted changes](#uncommitted-work), or that the VM vanished and since which commit. If the commits
+  or the uncommitted changes cannot be copied at all, the VM stays up and the sweep tries again until `ttl_mins`.
 - Moving a lane to another account (`shed account use`, or `account = auto` at a limit) changes only whose token
   the proxy signs with: the agent and the VM go on. A setting that needs a restart starts the agent again on the same
   VM and session.

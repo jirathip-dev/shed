@@ -30,7 +30,14 @@ def save(st):
     state_file.write_text(json.dumps(st))
 
 def vm_env(vid):
-    return {"HOME": load()["vms"][vid]["home"], "PATH": "/usr/bin:/bin"}
+    git = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false"}
+    vm = load()["vms"][vid]
+    return {"HOME": vm["home"], "PATH": vm["programs"] + ":/usr/bin:/bin", **git}
+
+PS = '''#!/bin/sh
+shift
+[ ! -e "$HOME/.agents" ] || /bin/ps eww "$@" -p "$(cat "$HOME/.agents")" || true
+'''
 
 def own_ports(home, script):
     def real(m):
@@ -68,7 +75,13 @@ if cmd == "new":
     (home / ".bash_profile").write_text('echo welcome\nexport PATH="$HOME/login:$PATH"\n')
     if agent := os.environ.get("FAKE_CLOUD_AGENT"):
         (home / "login" / "cloud-agent").symlink_to(agent)
-    st["vms"][vid] = {"id": vid, "label": label, "home": str(home)}
+    programs = root / (vid + ".programs")
+    programs.mkdir()
+    real_git = subprocess.check_output(["git", "--exec-path"], text=True).strip()
+    (programs / "git").symlink_to(pathlib.Path(real_git) / "git")
+    (programs / "ps").write_text(PS)
+    (programs / "ps").chmod(0o755)
+    st["vms"][vid] = {"id": vid, "label": label, "home": str(home), "programs": str(programs)}
     save(st)
     print(json.dumps({"id": vid}))
 elif cmd == "info":
@@ -143,6 +156,7 @@ elif cmd == "ssh":
     st = load()
     if vid not in st["vms"]:
         sys.exit(1)
+    (pathlib.Path(vm_env(vid)["HOME"]) / ".agents").write_text(str(os.getpid()))
     os.execvpe("bash", ["bash", "-c", script], vm_env(vid))
 else:
     sys.exit(2)
@@ -360,6 +374,7 @@ fn repo(dir: &Path) -> PathBuf {
     git_in(&repo, &["init", "-q", "-b", "main"]);
     git_in(&repo, &["config", "user.name", "Tester"]);
     git_in(&repo, &["config", "user.email", "tester@example.com"]);
+    git_in(&repo, &["config", "maintenance.auto", "false"]);
     fs::write(repo.join("a.txt"), "one\n").expect("write");
     git_in(&repo, &["add", "a.txt"]);
     git_in(&repo, &["commit", "-q", "-m", "init"]);
@@ -1041,7 +1056,9 @@ fn a_lane_ended_at_its_ttl_reports_what_missed_the_branch() {
                 && note.contains(why)
         });
     }
-    assert_eq!((cloud_vm_count(&root), live_keys(&dir).len()), (0, 0));
+    eventually("no VM and no key is left", || {
+        (cloud_vm_count(&root), live_keys(&dir).len()) == (0, 0)
+    });
     assert_eq!(git_in(&repo, &["show", &format!("{kept}:b.txt")]), "two");
 }
 
@@ -1274,7 +1291,7 @@ fn a_lane_reports_the_ref_its_commit_is_kept_in_until_the_branch_has_it() {
 }
 
 #[test]
-fn a_lane_closed_after_its_commits_landed_names_no_kept_ref_though_it_lost_changes() {
+fn a_lane_closed_after_its_commits_landed_names_only_the_ref_of_its_uncommitted_changes() {
     let (dir, root, _server) = setup_cloud_lab("cloud-landed", true, false);
     let repo = repo(&dir);
     for (n, lane) in [(1, "killed"), (2, "left")] {
@@ -1293,13 +1310,20 @@ fn a_lane_closed_after_its_commits_landed_names_no_kept_ref_though_it_lost_chang
         } else {
             run_cli(&dir, &["send", lane, "leave"], true);
         }
-        eventually("the lane tells what it lost", || {
-            note(&dir, lane).contains("uncommitted changes, which are lost")
+        let mark = "its uncommitted changes are kept at ";
+        eventually("the lane names the ref of its draft", || {
+            note(&dir, lane).contains(mark)
         });
         let said = note(&dir, lane);
-        assert!(!said.contains("refs/shed-cloud/"), "{lane}: {said}");
+        assert!(!said.contains(&kept), "{lane}: {said}");
+        let (_, unsaved) = said.split_once(mark).expect("a ref");
         assert!(repo.join(&file).is_file(), "{lane}: the commit landed");
-        assert_eq!(git_in(&repo, &["for-each-ref", "refs/shed-cloud/"]), "");
+        assert!(!repo.join("draft.txt").exists(), "{lane}: off the branch");
+        let kept_draft = git_in(&repo, &["show", &format!("{unsaved}:draft.txt")]);
+        assert_eq!(kept_draft, "draft");
+        let refs = ["for-each-ref", "--format=%(refname)", "refs/shed-cloud/"];
+        assert_eq!(git_in(&repo, &refs), unsaved);
+        git_in(&repo, &["update-ref", "-d", unsaved]);
     }
     assert_eq!(cloud_vm_count(&root), 0);
 }
