@@ -141,8 +141,19 @@ runs the VM's own `agy acp`.
   (`core.hooksPath=/dev/null`), rejects symlink escapes, and never overwrites local work: neither changed files nor
   files git does not track, ignored ones such as `.env` included. The upstream ref (`cloud.upstream` of `run`) keeps
   its full name on the VM (`main`, `origin/main`); a name that is no ref is refused before a VM is started.
-  Commits the branch cannot take (the worktree is dirty, a local file is in the way, or its branch moved, also while
-  they were being copied) are fetched all the same and kept in `refs/shed-cloud/<commit>`, and the next sync that succeeds drops the ref.
+  Commits the branch cannot take (the worktree is dirty, a merge, cherry-pick or revert is not concluded, a local file is
+  in the way, or its branch moved, also while they were being copied) are fetched all the same and kept in `refs/shed-cloud/<commit>`, and the next sync that succeeds drops the ref.
+  A lane's commits go only to the branch it was started from. While another branch is checked out in the worktree, or none
+  (a detached `HEAD`, as during a rebase), a sync moves no branch: the commits are kept in the same way, and the message
+  names the lane's branch and what is checked out. That holds also for a branch that is switched or moved while a sync
+  writes its files: it takes them out again. If a local file git does not track is in the way of a file of the branch you
+  switched to, the worktree's files go back to what they were before the sync instead, and the message names the file.
+  Meanwhile the sync holds git's own lock on the worktree's index (`index.lock`),
+  so a `git merge`, `git commit` or `git add` started in that moment is refused by git and changes nothing: run it again. One
+  that came first holds the sync back, and what it staged stays. The next sync after you switch back lands them; if the lane has ended by
+  then, run `git merge <ref>` on its branch. A VM started by an older shed has no branch in the ledger, and its commits go
+  to whichever branch is checked out. A VM with no commit of its own has nothing to bring back, so its lane syncs and closes also
+  after `git commit --amend` or a rebase of the commit it started from.
   Lanes of one worktree move its branch one at a time. When the VM drops a commit that was synced, the branch follows at the VM's next new commit. Changes nobody
   committed on the VM are not synced; they are saved [when the lane ends](#uncommitted-work).
   While commits are kept, the lane's report (`reported.note` in `ls`, `get` and the `state` event) ends with
@@ -193,7 +204,7 @@ The lane's last note tells the kinds of ref apart:
 
 | The note has | Meaning |
 | --- | --- |
-| `commits are kept at refs/shed-cloud/<commit>` | The branch lacks commits of the lane. |
+| `commits are kept at refs/shed-cloud/<commit>` | The lane's branch lacks commits of the lane. |
 | `uncommitted changes are kept at refs/shed-cloud/<commit>` | Unfinished work. |
 | `the branch has all commits of <vm>` | Every commit landed. A try that could not find out does not say so. |
 | `an earlier version at refs/shed-cloud/<commit>` | The files changed while they were copied; this is what was there before. |

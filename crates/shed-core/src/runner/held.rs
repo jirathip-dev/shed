@@ -6,6 +6,8 @@ use std::process::Stdio;
 
 use rustix::process::{Pid, Signal, kill_process_group};
 
+use super::one_at_a_time;
+
 /// A process in a group of its own: dropping it ends the whole group.
 pub struct Held {
     /// The process, its stdin and stdout piped.
@@ -29,7 +31,8 @@ pub fn held(
 ) -> io::Result<Held> {
     let (program, args) = cmd.split_first().ok_or(io::ErrorKind::InvalidInput)?;
     let path = env.get("PATH").map(OsStr::new);
-    let child = tokio::process::Command::from(super::command(program, path))
+    let mut command = tokio::process::Command::from(super::command(program, path));
+    command
         .args(args)
         .current_dir(cwd)
         .envs(env)
@@ -41,8 +44,8 @@ pub fn held(
             Stdio::piped()
         } else {
             Stdio::inherit()
-        })
-        .spawn()?;
+        });
+    let child = one_at_a_time(|| command.spawn())?;
     let group = child
         .id()
         .and_then(|id| crate::proctree::terminal_pid(i32::try_from(id).ok()?));

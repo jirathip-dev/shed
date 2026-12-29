@@ -23,6 +23,7 @@ pub mod sync;
 pub use over::{Over, over};
 pub use piped::{Input, Output as Outlet, Piped, piped};
 pub use stand::{Child as Started, Killed, Run, Stand, stand_in};
+pub(crate) use start::one_at_a_time;
 use start::{command, vars};
 
 const BUSY: Duration = Duration::from_secs(2);
@@ -34,12 +35,18 @@ pub fn output<A: AsRef<OsStr>>(
 ) -> io::Result<Output> {
     let path = envs.iter().rfind(|(k, _)| *k == "PATH");
     let mut command = command(program, path.map(|(_, v)| OsStr::new(v)));
-    command.args(args).envs(envs.iter().copied());
-    let mut ran = command.output();
+    command
+        .args(args)
+        .envs(envs.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut run = || one_at_a_time(|| command.spawn())?.wait_with_output();
+    let mut ran = run();
     crate::clock::poll(BUSY, || {
         let busy = matches!(&ran, Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy);
         if busy {
-            ran = command.output();
+            ran = run();
         }
         !busy
     });
@@ -50,13 +57,14 @@ pub fn detached<A: AsRef<OsStr>>(
     program: &Path,
     args: impl IntoIterator<Item = A>,
 ) -> io::Result<Child> {
-    command(program, None)
+    let mut command = command(program, None);
+    command
         .args(args)
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+        .stderr(Stdio::null());
+    one_at_a_time(|| command.spawn())
 }
 
 pub async fn exec(
@@ -125,10 +133,10 @@ where
         }
     }
     let command = command.args(args).current_dir(cwd).envs(env);
-    let child = match stderr {
+    let child = one_at_a_time(|| match stderr {
         Some(fd) => command.stderr(fd).spawn(pts),
         None => command.spawn(pts),
-    };
+    });
     Ok(child?.id())
 }
 
@@ -147,7 +155,9 @@ pub fn pid() -> u32 {
 /// Runs `cmd` as a child on this process's stdin, stdout and stderr; its exit code, or 128 + the signal that ended it.
 pub fn child(cmd: &[String]) -> io::Result<i32> {
     let (program, args) = cmd.split_first().ok_or(io::ErrorKind::InvalidInput)?;
-    let status = command(program, None).args(args).status()?;
+    let mut command = command(program, None);
+    command.args(args);
+    let status = one_at_a_time(|| command.spawn())?.wait()?;
     let signal = status.signal().map(|s| s.saturating_add(128));
     Ok(status.code().or(signal).unwrap_or(1))
 }

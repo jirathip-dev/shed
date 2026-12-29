@@ -11,7 +11,7 @@ use rustix::process::Signal;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite};
 use tokio::sync::watch;
 
-use super::stand;
+use super::{one_at_a_time, stand};
 
 /// The input of a [`Piped`] program.
 pub type Input = Box<dyn AsyncWrite + Send + Unpin>;
@@ -136,15 +136,15 @@ pub fn piped<A: AsRef<OsStr>>(
         command.env_remove(name);
     }
     let stands = crate::host::given().is_some_and(|h| h.pid().is_some());
-    let mut child = command
+    command
         .envs(set)
         .args(args)
         .current_dir(cwd)
         .kill_on_drop(stands)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    let mut child = one_at_a_time(|| command.spawn())?;
     let kept = stand::Child::of(child.id());
     Ok(Piped {
         stdin: child.stdin.take().map(|s| -> Input { Box::new(s) }),

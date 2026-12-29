@@ -25,7 +25,7 @@ pub use provider::{CreateOrder, Provider, SpawnSpec, TunnelSpec};
 pub use setup::Setup;
 use shared::Shared;
 use workspace::Look;
-pub use workspace::{Tree, prepare_script};
+pub use workspace::{Since, Tree, prepare_script};
 
 /// Default compute provider name.
 pub const DEFAULT_PROVIDER: &str = "boat";
@@ -81,6 +81,7 @@ struct Source {
     root: PathBuf,
     inside: String,
     upstream: Option<String>,
+    branch: Option<String>,
     base: Option<String>,
     shared: Vec<Shared>,
     setup: Option<setup::Script>,
@@ -99,6 +100,7 @@ impl Source {
                 root: folder.to_owned(),
                 inside: String::new(),
                 upstream: None,
+                branch: None,
                 base: None,
                 shared: Vec::new(),
                 setup,
@@ -108,13 +110,14 @@ impl Source {
         let tree = Tree(&root);
         let upstream = tree.upstream(upstream)?;
         tree.ensure_clean()?;
-        let base = Some(tree.head()?);
+        let (branch, base) = tree.start_point()?;
         let shared = shared::find(&tree, shared_repos)?;
         Ok(Self {
             root,
             inside,
             upstream,
-            base,
+            branch: Some(branch),
+            base: Some(base),
             shared,
             setup,
         })
@@ -349,6 +352,7 @@ impl<P: Provider> Cloud<P> {
                 ended: None,
                 base: source.base.clone(),
                 head: source.base.clone(),
+                branch: source.branch.clone(),
                 local: source.base.clone(),
                 worktree: Some(source.root.clone()),
                 setup_secs: (source.setup.as_ref())
@@ -395,9 +399,9 @@ impl<P: Provider> Cloud<P> {
         }
         let top = match workspace {
             CloudWorkspace::Git => {
-                let base = source.base.as_deref();
-                let base =
-                    base.ok_or_else(|| CloudError::Other("missing base commit".to_owned()))?;
+                let from = source.branch.as_deref().zip(source.base.as_deref());
+                let from = from
+                    .ok_or_else(|| CloudError::Other("missing branch or base commit".to_owned()))?;
                 let (tree, upstream) = (Tree(&source.root), source.upstream.as_deref());
                 let bundle = self.ledger.scratch(name);
                 tree.pack(&bundle, upstream)?;
@@ -406,7 +410,7 @@ impl<P: Provider> Cloud<P> {
                     &format!("{id}:code.bundle"),
                     COPY,
                 )?;
-                let script = workspace::unpack_script(&tree, base, upstream)?;
+                let script = workspace::unpack_script(&tree, from, upstream)?;
                 self.provider
                     .exec_ok(&id, &script, STEP, "unpacking git workspace")?;
                 self.share(name, &id, &source.shared)?;
@@ -519,6 +523,7 @@ impl<P: Provider> Cloud<P> {
             .as_deref()
             .ok_or_else(|| CloudError::Other("record has no base commit".to_owned()))?;
         let left_at = record.local.as_deref().unwrap_or(base);
+        let line = record.line();
         let look = "cd ~/repo && git rev-parse HEAD";
         let said = self.provider.exec_ok(id, look, STEP, "reading VM branch")?;
         let head = said
@@ -526,8 +531,15 @@ impl<P: Provider> Cloud<P> {
             .next()
             .filter(|w| workspace::is_commit(w))
             .ok_or_else(|| CloudError::Other("the VM named no commit".to_owned()))?;
-        let merged = tree.has(head);
-        if !merged && !tree.keeps(head) {
+        let holds = |tip: &str, since: Since| match since.new {
+            0 => true,
+            _ => tip != base && tree.has(tip, head),
+        };
+        let line_tip = |since: Since| tree.tip(&line).filter(|tip| holds(tip, since));
+        let known = tree.commits(base, head).ok();
+        let merged = known.is_some_and(|c| c.new == 0 || line_tip(c).is_some());
+        let here = merged || (known.is_some() && tree.keeps(head));
+        if !here {
             let pack = format!("cd ~/repo && git bundle create -q ~/back.bundle {base}..HEAD");
             self.provider.exec_ok(id, &pack, STEP, "packing commits")?;
             let bundle = self.ledger.scratch(&record.name);
@@ -538,19 +550,27 @@ impl<P: Provider> Cloud<P> {
             )?;
             tree.keep(&bundle, head)?;
         }
+        let commits = known.map_or_else(|| tree.commits(base, head), Ok)?;
         self.save(&record.name, |r| r.head = Some(head.to_owned()))?;
         let alone = tree.alone()?;
-        if !merged && !tree.has(head) {
-            tree.forward(left_at, base, head)
+        let tip = if merged {
+            tree.tip(&line)
+        } else if let Some(tip) = line_tip(commits) {
+            Some(tip)
+        } else {
+            tree.forward(record.branch.as_deref(), left_at, head, commits)
                 .map_err(|e| CloudError::Kept {
                     reference: workspace::kept(head),
                     why: e.to_string(),
                 })?;
+            Some(head.to_owned())
+        };
+        if let Some(tip) = tip {
+            if tip == head {
+                self.save(&record.name, |r| r.local = Some(head.to_owned()))?;
+            }
+            tree.drop_merged(&tip)?;
         }
-        if tree.head()? == head {
-            self.save(&record.name, |r| r.local = Some(head.to_owned()))?;
-        }
-        tree.drop_merged()?;
         drop(alone);
         let mut came = Vec::new();
         for file in handoff_files {
@@ -561,7 +581,7 @@ impl<P: Provider> Cloud<P> {
         }
         Ok(Brought {
             head: head.to_owned(),
-            commits: tree.commits(base)?,
+            commits: commits.new,
             files: came,
         })
     }
@@ -735,7 +755,10 @@ impl<P: Provider> Cloud<P> {
                 self.save(&record.name, |r| r.unsaved.clone_from(&left.unsaved))?;
             }
             let head = &look.head;
-            if left.unsynced || (!tree.has(head) && !tree.keeps(head)) {
+            let line = record.line();
+            let landed = head == base || tree.tip_with(&line, head).is_some();
+            let here = || landed || tree.keeps(head) || tree.has(base, head);
+            if left.unsynced || !here() {
                 settled = false;
                 if !left.unsynced {
                     left.commits = Commits::Away(format!("commit {head} did not come back"));

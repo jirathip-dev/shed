@@ -39,6 +39,9 @@ pub struct Record {
     /// The VM's last commit the local repository holds, on the branch or in a kept ref.
     #[serde(default)]
     pub head: Option<String>,
+    /// The local branch it was started from, the only one its commits go to; none in a record of an older shed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     /// The commit shed last left the local branch at; the branch moved on its own when it is at another.
     #[serde(default)]
     pub local: Option<String>,
@@ -67,6 +70,11 @@ impl Record {
     #[must_use]
     pub fn live(&self) -> bool {
         matches!(self.state, State::Starting | State::Up)
+    }
+
+    pub(crate) fn line(&self) -> String {
+        let branch = self.branch.as_ref();
+        branch.map_or_else(|| "HEAD".to_owned(), |b| format!("refs/heads/{b}"))
     }
 }
 

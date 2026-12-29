@@ -5,6 +5,14 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
+
+static STARTING: Mutex<()> = Mutex::new(());
+
+pub(crate) fn one_at_a_time<T>(start: impl FnOnce() -> T) -> T {
+    let _held = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+    start()
+}
 
 pub(super) fn vars() -> Option<BTreeMap<OsString, OsString>> {
     Some(crate::host::given()?.vars().clone())
@@ -41,10 +49,13 @@ pub(super) fn command(program: impl AsRef<OsStr>, path: Option<&OsStr>) -> Comma
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::fs::File;
+    use std::path::Path;
+    use std::sync::mpsc::channel;
     use std::time::Duration;
 
-    use super::super::output;
+    use super::super::{detached, held, output, piped, sync};
     use super::*;
 
     #[test]
@@ -77,5 +88,43 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         lets_go.join().unwrap();
         assert_eq!(ran.unwrap().stdout, b"ran\n");
+    }
+    #[test]
+    fn no_program_starts_while_another_s_pipes_are_made() {
+        type Start = fn() -> bool;
+        let starts: [(&str, Start); 6] = [
+            ("output", || output("true", [""; 0], &[]).is_ok()),
+            ("detached", || {
+                detached(Path::new("/usr/bin/true"), [""; 0]).is_ok_and(|mut c| c.wait().is_ok())
+            }),
+            ("run_timeout", || {
+                sync::run_timeout("true", [""; 0], None, &[], Duration::from_mins(1)).is_ok()
+            }),
+            ("talk_timeout", || {
+                let limit = Duration::from_mins(1);
+                sync::talk_timeout("true", [""; 0], None, &[], limit, |_, _| ()).is_ok()
+            }),
+            ("held", || {
+                held::held(&["true".into()], Path::new("/"), &BTreeMap::new(), true).is_ok()
+            }),
+            ("piped", || {
+                let at = (Path::new("/"), (&[][..], &BTreeMap::new()));
+                piped("true", [""; 0], at.0, at.1).is_ok()
+            }),
+        ];
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for (name, start) in starts {
+            let (tx, rx) = channel();
+            let on = runtime.handle().clone();
+            let early = one_at_a_time(|| {
+                std::thread::spawn(move || {
+                    let _on = on.enter();
+                    tx.send(start()).ok();
+                });
+                rx.recv_timeout(Duration::from_millis(50))
+            });
+            assert!(early.is_err(), "{name} did not wait");
+            assert_eq!(rx.recv(), Ok(true), "{name}");
+        }
     }
 }

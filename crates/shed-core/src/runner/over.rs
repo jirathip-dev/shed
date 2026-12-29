@@ -9,7 +9,7 @@ use std::time::Duration;
 use rustix::process::Signal;
 use tokio::sync::watch;
 
-use super::stand;
+use super::{one_at_a_time, stand};
 use crate::host;
 
 const REAP: Duration = Duration::from_millis(1);
@@ -75,7 +75,7 @@ pub fn over<A: AsRef<OsStr>>(
     if let Some(stderr) = stderr {
         command.stderr(stderr);
     }
-    Ok(Over::Process(command.spawn()?))
+    Ok(Over::Process(one_at_a_time(|| command.spawn())?))
 }
 
 #[cfg(test)]
