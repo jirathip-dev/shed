@@ -21,17 +21,17 @@ pub enum CloudError {
     #[error("the local worktree has uncommitted changes")]
     DirtyWorktree,
     #[error("the cloud lane's commits are kept at {reference}, not on the branch: {why}")]
-    Kept {
-        reference: String,
-        why: String,
-        unsaved: bool,
-    },
+    Kept { reference: String, why: String },
     #[error(
         "{name} vanished before its last copy: any work after commit {since} did not come back"
     )]
     Vanished { name: String, since: String },
     #[error("{0}")]
     Shared(String),
+    #[error("{0}")]
+    Setup(String),
+    #[error("{0}")]
+    SetupFailed(String),
     #[error("the cloud machine has no `{0}`, the program its agent starts with")]
     NoProgram(String),
     #[error("the cloud machine is gone")]
@@ -54,7 +54,11 @@ impl CloudError {
     /// Whether this error indicates the VM was not found at the provider.
     #[must_use]
     pub fn is_not_found(&self) -> bool {
-        matches!(self, Self::Refusal { code, .. } if code.as_deref() == Some("not_found"))
+        match self {
+            Self::Vanished { .. } => true,
+            Self::Refusal { code, .. } => code.as_deref() == Some("not_found"),
+            _ => false,
+        }
     }
 
     /// Whether the provider turned the request down, rather than leaving open what became of it.

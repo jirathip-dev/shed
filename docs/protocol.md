@@ -2,7 +2,7 @@
 
 <!-- Generated from crates/shed-proto by `SHED_BLESS=1 cargo test -p shed-proto --features schema`; do not edit. -->
 
-Version: `0.6.0`, protocol `14`, oldest served `1`.
+Version: `0.7.0`, protocol `14`, oldest served `1`.
 
 Newline-delimited [JSON-RPC 2.0](https://www.jsonrpc.org/specification) over a Unix socket, mode 0600:
 `$XDG_RUNTIME_DIR/shed.sock` (macOS: `~/Library/Caches/shed/shed.sock`). One request per line, one
@@ -336,8 +336,8 @@ Keep the connection alive. Once a connection sends one, the server closes it whe
 The handshake; must come first on every connection. Another product, or a protocol range that does not overlap the server's, is refused with `SHED_VERSION`. A client's `client` names it: the server stamps it as the `source` of each terminal the connection runs (else the `tool`'s name, else `unknown`).
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"build":"4254d78","oldest":13,"product":"shed","protocol":14,"version":"0.6.0"}}
-{"jsonrpc":"2.0","id":1,"result":{"build":"4254d78","oldest":13,"product":"shed","protocol":14,"version":"0.6.0"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"build":"4254d78","oldest":13,"product":"shed","protocol":14,"version":"0.7.0"}}
+{"jsonrpc":"2.0","id":1,"result":{"build":"4254d78","oldest":13,"product":"shed","protocol":14,"version":"0.7.0"}}
 ```
 
 ### `install.back`
@@ -436,7 +436,7 @@ Every machine in the list, and those removed in the last 24 h: its target and it
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"machine.ls","params":{}}
-{"jsonrpc":"2.0","id":1,"result":[{"by":"drover","flow":{"row":"M4","since":1762416000,"state":"up"},"link":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":14,"version":"0.6.0"},"home":"/home/user","os":"linux","proxy":41234},"name":"box","ssh_config":"/home/user/box/ssh_config","target":"user@box.example"},{"by":"file","flow":{"row":"M9","since":1762416000,"state":"removed"},"name":"old","target":"user@old.example"}]}
+{"jsonrpc":"2.0","id":1,"result":[{"by":"drover","flow":{"row":"M4","since":1762416000,"state":"up"},"link":{"arch":"x86_64","flow":{"row":"L1","since":1762416000,"state":"up"},"hello":{"build":"4254d78","oldest":1,"product":"shed","protocol":14,"version":"0.7.0"},"home":"/home/user","os":"linux","proxy":41234},"name":"box","ssh_config":"/home/user/box/ssh_config","target":"user@box.example"},{"by":"file","flow":{"row":"M9","since":1762416000,"state":"removed"},"name":"old","target":"user@old.example"}]}
 ```
 
 ### `machine.rm`
@@ -562,7 +562,7 @@ The whole API as one OpenRPC document, as `shed schema` prints it (`docs/shed.op
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"rpc.discover","params":{}}
-{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.6.0","x-oldest":1,"x-protocol":14},"openrpc":"1.3.2"}}
+{"jsonrpc":"2.0","id":1,"result":{"info":{"title":"shed","version":"0.7.0","x-oldest":1,"x-protocol":14},"openrpc":"1.3.2"}}
 ```
 
 ### `run`
@@ -783,20 +783,21 @@ its processes stopped); the next send wakes it on the same session.
 {"seq":7,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"flow","flow":"terminal","id":"lane-7","from":"running","to":"exited","fact":"exit","row":"T9"}
 {"seq":8,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"stuck","flow":"terminal","id":"lane-7","state":"exited","row":"T9","why":"tree-left","tries":3}
 {"seq":9,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"phase","phase":"first_token","at_ms":1763337601800}
-{"seq":10,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"turn","prompt":"Fix the failing test"}
-{"seq":11,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"text","text":"Looking at the test"}
-{"seq":12,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"tool_call","id":"call_1","title":"Edit src/lib.rs","status":"pending","kind":"edit","locations":["/work/src/lib.rs"],"raw_input":{"file_path":"/work/src/lib.rs"}}
-{"seq":13,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"tool_call","id":"call_2","title":"cargo test","status":"failed","kind":"execute","exit_code":101,"output":{"text":"test result: FAILED. 11 passed; 1 failed","cut":20480}}
-{"seq":14,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"plan","entries":[{"content":"Fix the test","priority":"high","status":"in_progress"}]}
-{"seq":15,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"mode","mode":"default"}
-{"seq":16,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approval_request","id":"7","tool":"Edit src/lib.rs","options":[{"id":"allow","name":"Allow","kind":"allow_once"},{"id":"reject","name":"Reject","kind":"reject_once"}],"call":{"toolCallId":"call_1","kind":"edit","locations":[{"path":"/work/src/lib.rs"}]}}
-{"seq":17,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approved","option":"allow","by":"judge","decision":"allow","reason":"an edit inside the worktree"}
-{"seq":18,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"question","id":"q1","message":"Which color should the button be?","tool_call":"call_2","fields":[{"id":"color","kind":"choice","title":"Color","required":true,"options":[{"value":"blue","title":"blue"},{"value":"green","title":"green"}]},{"id":"color_note","kind":"text","title":"Other","max":200}]}
-{"seq":19,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"question_closed","id":"q1","outcome":"accept","fields":["color"]}
-{"seq":20,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"steer","prompt":"Keep the old name","id":"m-7","outcome":"joined"}
-{"seq":21,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"reply","text":"Fixed; all 12 tests pass.","stop_reason":"end_turn"}
-{"seq":22,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"session","id":"sess_1","driver":"acp","model":"opus","models":[["opus","Opus"],["haiku","Haiku"]],"model_used":"claude-opus-5-6","mode":"default","modes":[["default","Default","Ask before edits"],["plan","Plan","Plan only, no edits"]],"effort":"high","policy":"ask","policy_live":true,"takes_questions":true,"questions":[{"id":"q1","message":"Which color should the button be?","tool_call":"call_2","fields":[{"id":"color","kind":"choice","title":"Color","required":true,"options":[{"value":"blue","title":"blue"},{"value":"green","title":"green"}]},{"id":"color_note","kind":"text","title":"Other","max":200}]}],"mcp_servers":[{"headers":[{"name":"Authorization","value":"***"}],"name":"web","type":"http","url":"https://mcp.example/"}],"commands":[["review","Review the diff","files"]],"usage":{"used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}},"turn_ended":1763337600,"cache_lifetime":3600,"cache_likely":"warm","ready_ms":2400,"first_token_ms":1800,"stats":{"turns":3,"turn":{"generating_ms":2500,"tools_ms":6000,"waiting_ms":3000,"output_rate":20},"total":{"generating_ms":9000,"tools_ms":21000,"waiting_ms":3000,"output_rate":25}},"capabilities":{"images":true,"resume":true,"model":true}}
-{"seq":23,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"usage","used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}}
+{"seq":10,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"tunnel","state":"broken","why":"silent","at_ms":1763337641200}
+{"seq":11,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"turn","prompt":"Fix the failing test"}
+{"seq":12,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"text","text":"Looking at the test"}
+{"seq":13,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"tool_call","id":"call_1","title":"Edit src/lib.rs","status":"pending","kind":"edit","locations":["/work/src/lib.rs"],"raw_input":{"file_path":"/work/src/lib.rs"}}
+{"seq":14,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"tool_call","id":"call_2","title":"cargo test","status":"failed","kind":"execute","exit_code":101,"output":{"text":"test result: FAILED. 11 passed; 1 failed","cut":20480}}
+{"seq":15,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"plan","entries":[{"content":"Fix the test","priority":"high","status":"in_progress"}]}
+{"seq":16,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"mode","mode":"default"}
+{"seq":17,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approval_request","id":"7","tool":"Edit src/lib.rs","options":[{"id":"allow","name":"Allow","kind":"allow_once"},{"id":"reject","name":"Reject","kind":"reject_once"}],"call":{"toolCallId":"call_1","kind":"edit","locations":[{"path":"/work/src/lib.rs"}]}}
+{"seq":18,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"approved","option":"allow","by":"judge","decision":"allow","reason":"an edit inside the worktree"}
+{"seq":19,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"question","id":"q1","message":"Which color should the button be?","tool_call":"call_2","fields":[{"id":"color","kind":"choice","title":"Color","required":true,"options":[{"value":"blue","title":"blue"},{"value":"green","title":"green"}]},{"id":"color_note","kind":"text","title":"Other","max":200}]}
+{"seq":20,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"question_closed","id":"q1","outcome":"accept","fields":["color"]}
+{"seq":21,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"steer","prompt":"Keep the old name","id":"m-7","outcome":"joined"}
+{"seq":22,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"reply","text":"Fixed; all 12 tests pass.","stop_reason":"end_turn"}
+{"seq":23,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"session","id":"sess_1","driver":"acp","model":"opus","models":[["opus","Opus"],["haiku","Haiku"]],"model_used":"claude-opus-5-6","mode":"default","modes":[["default","Default","Ask before edits"],["plan","Plan","Plan only, no edits"]],"effort":"high","policy":"ask","policy_live":true,"takes_questions":true,"questions":[{"id":"q1","message":"Which color should the button be?","tool_call":"call_2","fields":[{"id":"color","kind":"choice","title":"Color","required":true,"options":[{"value":"blue","title":"blue"},{"value":"green","title":"green"}]},{"id":"color_note","kind":"text","title":"Other","max":200}]}],"mcp_servers":[{"headers":[{"name":"Authorization","value":"***"}],"name":"web","type":"http","url":"https://mcp.example/"}],"commands":[["review","Review the diff","files"]],"usage":{"used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}},"turn_ended":1763337600,"cache_lifetime":3600,"cache_likely":"warm","ready_ms":2400,"first_token_ms":1800,"stats":{"turns":3,"turn":{"generating_ms":2500,"tools_ms":6000,"waiting_ms":3000,"output_rate":20},"total":{"generating_ms":9000,"tools_ms":21000,"waiting_ms":3000,"output_rate":25}},"capabilities":{"images":true,"resume":true,"model":true}}
+{"seq":24,"name":"build","labels":{"issue":"7","role":"impl"},"parent":"lead","event":"usage","used":53000,"size":200000,"cost":{"amount":0.045,"currency":"USD"},"turn":{"input":100,"cache_read":900,"cache_write":1000,"output":50},"total":{"input":200,"cache_read":1800,"cache_write":2000,"output":100}}
 ```
 
 ## Changes

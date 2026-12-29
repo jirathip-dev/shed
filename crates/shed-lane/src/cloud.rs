@@ -17,28 +17,30 @@ use shed_host::call::blocking;
 use shed_host::cloud::{self, Closed, CloudOrder, kept_note};
 use shed_host::lock;
 use tunnel::Tunnel;
+#[cfg(test)]
+pub(crate) use tunnel::fake;
+pub(crate) use tunnel::{Health, Way};
 
 use crate::writer::Out;
 
 const SYNC_EVERY: Duration = Duration::from_mins(5);
 const LOOK: Duration = Duration::from_secs(30);
 
+pub(crate) type Tell = Arc<dyn Fn(Out) + Send + Sync>;
+
 #[derive(Clone)]
 pub(crate) struct Syncer {
     order: CloudOrder,
     said: Arc<Mutex<String>>,
-    tell: Arc<dyn Fn(Out) + Send + Sync>,
+    tell: Tell,
 }
 
 impl Syncer {
-    pub(crate) fn new(
-        order: &CloudOrder,
-        tell: impl Fn(Out) + Send + Sync + 'static,
-    ) -> Option<Self> {
+    pub(crate) fn new(order: &CloudOrder, tell: &Tell) -> Option<Self> {
         (order.workspace == CloudWorkspace::Git).then(|| Self {
             order: order.clone(),
             said: Arc::default(),
-            tell: Arc::new(tell),
+            tell: Arc::clone(tell),
         })
     }
 
@@ -76,7 +78,7 @@ impl Syncer {
 pub(crate) struct Vm {
     order: CloudOrder,
     cfg: BridgeConfig,
-    _tunnel: Tunnel,
+    tunnel: Tunnel,
     syncing: Option<JoinHandle<()>>,
 }
 
@@ -92,7 +94,7 @@ impl Vm {
     pub(crate) async fn open(
         order: &CloudOrder,
         (rules, program): (&Provider, Option<&String>),
-        syncer: Option<Syncer>,
+        (tell, syncer): (Tell, Option<Syncer>),
     ) -> Result<Self, String> {
         if let Some(program) = program.cloned() {
             let on = order.clone();
@@ -105,7 +107,7 @@ impl Vm {
                 return Err(e.to_string());
             }
         }
-        let tunnel = tunnel::open(order).await?;
+        let tunnel = tunnel::open(order, tell).await?;
         let cfg = BridgeConfig {
             machine_id: order.machine_id.clone(),
             workdir: order.workdir.clone(),
@@ -118,7 +120,7 @@ impl Vm {
         Ok(Self {
             order: order.clone(),
             cfg,
-            _tunnel: tunnel,
+            tunnel,
             syncing: syncer.map(|s| tokio::spawn(s.repeat())),
         })
     }
@@ -139,6 +141,27 @@ impl Vm {
         let line = [vec![program], args].concat();
         let set: BTreeMap<String, String> = set;
         Ok((line, Injected { set, unset: vec![] }, first))
+    }
+
+    pub(crate) fn way(&self) -> Way {
+        self.tunnel.way()
+    }
+
+    pub(crate) async fn lost(&self) -> String {
+        self.tunnel.lost().await
+    }
+
+    pub(crate) async fn cut_off(&self) -> Option<String> {
+        if self.way().check().await != Health::Broken {
+            return None;
+        }
+        let order = self.order.clone();
+        let there = blocking(move || {
+            let cloud = order.open_cloud()?;
+            cloud.provider().exists(&order.machine_id)
+        });
+        let gone = matches!(there.await, Ok(Ok(false)));
+        (!gone).then(|| self.tunnel.gave_up("the agent's connection ended"))
     }
 
     pub(crate) fn auth(&self) -> Option<(String, Option<Map<String, Value>>)> {

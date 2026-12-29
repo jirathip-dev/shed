@@ -92,7 +92,7 @@ impl Terminal {
         let (program, args) = cmd.split_first().ok_or(Error::EmptyCommand)?;
         let screen = history.restore(size, None)?;
         let log = Log::open(history)?;
-        let (pty, pts) = pty_process::blocking::open()?;
+        let (pty, pts) = crate::runner::one_at_a_time(pty_process::blocking::open)?;
         pty.resize(pty_process::Size::new(size.rows.max(1), size.cols.max(1)))?;
         let pid = crate::runner::pty(program, args, cwd, env, pts, stderr)?;
         let pid =

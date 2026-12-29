@@ -6,9 +6,11 @@ mod emit;
 pub mod events;
 mod output;
 mod read;
+mod tunnel;
 
 pub use change::*;
 pub use emit::*;
 pub use events::*;
 pub use output::*;
 pub use read::*;
+pub use tunnel::*;

@@ -36,6 +36,10 @@ pub trait Provider: Send + Sync {
         &[]
     }
 
+    fn exec_limit(&self, timeout: Duration) -> Duration {
+        timeout
+    }
+
     fn exec_ok(
         &self,
         id: &str,
@@ -93,6 +97,10 @@ impl Provider for Box<dyn Provider> {
 
     fn preflight_checks(&self) -> &[&str] {
         (**self).preflight_checks()
+    }
+
+    fn exec_limit(&self, timeout: Duration) -> Duration {
+        (**self).exec_limit(timeout)
     }
 }
 

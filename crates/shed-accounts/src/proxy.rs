@@ -36,6 +36,9 @@ pub type Records = Box<dyn Fn(&str) -> Option<Provider> + Send + Sync>;
 /// Told that the upstream keeps answering a key's model calls (its POSTs) with 429, and why, or with `None` as soon as it accepts one.
 pub type Refusals = Box<dyn Fn(&ProxyKey, Option<&str>) + Send + Sync>;
 
+/// What the proxy answers a request that has no live key with.
+pub const NO_KEY: &str = "unknown, revoked or ended key";
+
 const REFUSED: &str = "429";
 const NO_RETRY: &str = "x-should-retry: false\r\n";
 const KEEPS: u32 = 3;
@@ -527,7 +530,7 @@ impl Proxy {
         &self,
         req: &Request,
     ) -> Result<(ProxyKey, Provider, ProxyRecord, String), Refusal> {
-        let refused = || (401, "unknown, revoked or ended key".to_owned());
+        let refused = || (401, NO_KEY.to_owned());
         let secret = extract_secret(req).ok_or_else(refused)?;
         let key = self.keys.live(&secret).ok_or_else(refused)?;
         let provider = (self.records)(&key.provider).ok_or_else(refused)?;

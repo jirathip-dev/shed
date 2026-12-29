@@ -6,6 +6,47 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
+### Added
+
+- A repo's owner can prepare each new cloud VM before its agent starts. `[[cloud.setup]]` in `config.toml` names a `repo`, a
+  `script` of this host and a `timeout_secs` (600 unless set). The script runs after the check for logins, which runs again
+  after it, and before the code is sent. A script that lies in the repo or one of its checkouts is refused. If it fails,
+  takes too long or leaves a login, the VM is deleted, and the run falls back to the host or ends with the script's last
+  lines. Meanwhile `ls` and `get` show the lane as `starting` with the note `preparing its cloud machine`. A cloud run now
+  holds its name and id from its start: until it has its VM, a run on the host cannot take them (#975).
+- Uncommitted work of a cloud lane is no longer lost when its VM is deleted. shed freezes the agent, then saves changed, new
+  and deleted files, without ignored ones, in a commit of its own at `refs/shed-cloud/<commit>`, never on the branch, and
+  the lane's last note names it: `uncommitted changes are kept at <ref>`. A staged version that the working files lack is
+  its second parent, as in a git stash. Files are saved as they are, whatever a clean filter or `core.fileMode` makes of
+  them. If the save fails, or an agent cannot be frozen, or a file, the ignore rules or the index cannot be read, the VM
+  stays up and shed tries again until `ttl_mins`; then it keeps what it can, and the note says what is lost, and why (#976).
+- `kill`, `rm`, `get` and `ls` say as data how a cloud lane ended, in `cloud.ended`: the VM's last `commit`, whether the
+  local `branch` is `at` it, `past` it or `lacks` it, the ref it is `kept` at, whether uncommitted changes were lost
+  (`unsaved_lost`), and the `machine` with whether it is confirmed `deleted`. A field shed could not find out is absent, so
+  an error while closing never looks like a clean end. The note for people stays as it was (#982).
+
+### Fixed
+
+- A cloud lane's commits go only to the branch it was started from. While another branch is checked out, or a merge,
+  cherry-pick or revert is not concluded, they are kept at `refs/shed-cloud/<commit>` and the message says why; the next
+  sync after that lands them. A switch made while the sync writes its files counts too, and git refuses a merge or commit
+  started in that moment, so nothing it stages is lost. A sync, also one that is taken back, leaves a local file git ignores
+  as it is. Before, they landed on the branch that was checked out. A VM that made no commit now syncs and closes also
+  after the commit it started from was amended or rebased. Before, it stayed up until `ttl_mins` and its lane said its
+  work was lost (#934).
+- A cloud lane on a macOS host no longer sometimes hangs while it starts. Two programs that shed started at the same moment
+  could hand each other their pipes, and shed then waited for the end of an output that the lane's own tunnel held open.
+  shed now starts one program at a time (#934).
+- A cloud lane no longer goes silent when its way to the model breaks in the middle of a run. shed now asks the VM every
+  30 s whether the tunnel still carries requests. A tunnel that ended or hangs is ended and opened again on the same
+  port, also when its old end on the VM still holds that port; shed ends only a listener that it saw carry the tunnel. A
+  turn that a failed connection ended because of the break goes on once the tunnel is back; any other error ends it as
+  before. A prompt sent meanwhile waits for that turn. If the tunnel stays down for 10 minutes, the lane ends with `lost
+  the way to the model: …`. Each break, return and loss is a new `tunnel` event with its time, also in the session's
+  transcript, and the report's note of a working lane says that shed opens the tunnel again (#987).
+
 ## [0.6.0] - 2026-12-27
 
 ### Fixed

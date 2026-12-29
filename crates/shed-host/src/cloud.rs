@@ -168,7 +168,6 @@ mod tests {
         let why = || CloudError::Kept {
             reference: "refs/shed-cloud/abc".to_owned(),
             why: "a.txt; b.txt is in the way".to_owned(),
-            unsaved: false,
         };
         assert_eq!(kept_note(&CloudError::DirtyWorktree), None);
         let kept = kept_note(&why());

@@ -38,16 +38,31 @@ pub(crate) fn watch(registry: &Shared, term: Arc<Terminal>) {
 }
 
 pub(crate) async fn kill(registry: &Shared, name: &str) -> Result<TerminalInfo, RpcError> {
-    let term = lock(registry).kill(name)?;
-    if let Some(term) = term {
+    kill_run(registry, name, None).await
+}
+
+pub(crate) async fn kill_run(
+    registry: &Shared,
+    name: &str,
+    run: Option<&str>,
+) -> Result<TerminalInfo, RpcError> {
+    let (was, term) = {
+        let mut reg = lock(registry);
+        reg.refresh()?.settled(name)?;
+        reg.run_of(name, run)?;
+        let term = reg.kill(name)?;
+        (reg.kept(name)?, term)
+    };
+    let info = if let Some(term) = term {
         let killing = Arc::clone(&term);
         let status = blocking(move || killing.kill(registry::GRACE)).await?;
         let status = status.map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
-        lock(registry).ended(name, &term, status);
-    }
-    let info = lock(registry).saved_of(name)?;
+        lock(registry).killed(was, &term, status)
+    } else {
+        lock(registry).saved(was)
+    };
     let closed = crate::cloud::end(registry, &info).await;
-    lock(registry).left_behind(name, closed)
+    Ok(lock(registry).left_behind(info, closed))
 }
 
 async fn sample(registry: Shared, every: Duration) {

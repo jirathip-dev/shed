@@ -4,6 +4,7 @@
 mod collect;
 
 mod agents;
+mod cloud;
 mod envelope;
 mod money;
 mod rows;

@@ -4,7 +4,7 @@ use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use shed_proto::CloudWorkspace;
+use shed_proto::{CloudBranch, CloudEnded, CloudWorkspace};
 
 use crate::error::CloudError;
 
@@ -20,6 +20,19 @@ pub enum State {
     Gone,
 }
 
+/// What the last copy before a VM's deletion found; what is absent it could not tell.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outcome {
+    /// The VM's last commit.
+    pub commit: Option<String>,
+    /// Where that commit is, seen from the local branch.
+    pub branch: Option<CloudBranch>,
+    /// The ref that keeps it off the branch.
+    pub kept: Option<String>,
+    /// Whether uncommitted changes were lost.
+    pub unsaved_lost: Option<bool>,
+}
+
 /// Persisted record of a cloud VM (written before provider `create` is called).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
@@ -31,17 +44,26 @@ pub struct Record {
     pub state: State,
     pub id: Option<String>,
     pub created: u64,
+    /// When it was found deleted; its record is kept for a day from then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<u64>,
     #[serde(default)]
     pub base: Option<String>,
     /// The VM's last commit the local repository holds, on the branch or in a kept ref.
     #[serde(default)]
     pub head: Option<String>,
+    /// The local branch it was started from, the only one its commits go to; none in a record of an older shed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     /// The commit shed last left the local branch at; the branch moved on its own when it is at another.
     #[serde(default)]
     pub local: Option<String>,
     /// The local folder it was started for; in `git` mode the worktree's root, which its commits come back to.
     #[serde(default)]
     pub worktree: Option<PathBuf>,
+    /// The seconds its setup script adds to the time it may take to start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_secs: Option<u64>,
     /// Whether the provider refused to create it, so none can still appear.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refused: bool,
@@ -51,6 +73,12 @@ pub struct Record {
     /// Whether the last copy before its deletion left the branch with all its commits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub landed: bool,
+    /// The commits with its uncommitted changes that the local repository keeps, the newest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsaved: Vec<String>,
+    /// What its last copy found; absent until it is made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
 }
 
 impl Record {
@@ -58,6 +86,28 @@ impl Record {
     #[must_use]
     pub fn live(&self) -> bool {
         matches!(self.state, State::Starting | State::Up)
+    }
+
+    /// How it ended, as far as its last copy could tell.
+    #[must_use]
+    pub fn ended(&self) -> CloudEnded {
+        let found = self.outcome.clone().unwrap_or_default();
+        CloudEnded {
+            machine: self.name.clone(),
+            deleted: self.state == State::Gone,
+            commit: found.commit,
+            branch: found.branch,
+            kept: found.kept,
+            unsaved_lost: found.unsaved_lost,
+        }
+    }
+
+    pub(crate) fn line(&self) -> String {
+        self.own_line().unwrap_or_else(|| "HEAD".to_owned())
+    }
+
+    pub(crate) fn own_line(&self) -> Option<String> {
+        self.branch.as_ref().map(|b| format!("refs/heads/{b}"))
     }
 }
 
@@ -136,8 +186,10 @@ impl Ledger {
         lock.lock()?;
         let mut records = self.read()?;
         let answer = edit(&mut records)?;
-        records
-            .retain(|r| r.state != State::Gone || now.saturating_sub(r.created) < KEEP_GONE_SECS);
+        records.retain_mut(|r| {
+            r.state != State::Gone
+                || now.saturating_sub(*r.ended.get_or_insert(now)) < KEEP_GONE_SECS
+        });
         let next = self.dir.join("machines.json.new");
         let mut file = OpenOptions::new()
             .write(true)

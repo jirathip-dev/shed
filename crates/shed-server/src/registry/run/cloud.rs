@@ -2,7 +2,7 @@ use super::check;
 use crate::cloud::PreparedCloud;
 use crate::lane::launch;
 use crate::lane::order::Order;
-use crate::registry::{Entry, Registry};
+use crate::registry::{Change, Entry, Registry};
 use shed_cloud::Swept;
 use shed_proto::flow::terminal::{Action, Fact, Terminal as Table};
 use shed_proto::flow::{Do, Table as _};
@@ -10,7 +10,7 @@ use shed_proto::{CloudInfo, ErrorCode, RpcError, RunParams, TerminalInfo};
 use std::path::Path;
 
 impl Registry {
-    pub(crate) fn vet(&mut self, p: &RunParams) -> Result<Option<TerminalInfo>, RpcError> {
+    pub(super) fn vet(&mut self, p: &RunParams) -> Result<Option<TerminalInfo>, RpcError> {
         let mut p = p.clone();
         check::options(&p)?;
         crate::lane::portable::prepare(&self.path, &mut p, false)?;
@@ -21,6 +21,7 @@ impl Registry {
         check::checked(&p)?;
         self.parent(&mut p)?;
         self.tools(&mut p)?;
+        self.unreserved(&p)?;
         self.name_free(p.name.as_deref(), p.replace)?;
         Ok(None)
     }
@@ -45,7 +46,13 @@ impl Registry {
         self.entries.values().any(|e| e.live() && ours(e))
     }
 
-    pub(crate) fn lanes_without(&self, swept: &Swept) -> Vec<(String, bool)> {
+    pub(crate) fn vms_ended(&mut self) {
+        for entry in self.entries.values_mut().filter(|e| !e.live()) {
+            self.log.append(entry, Change::VmEnded);
+        }
+    }
+
+    pub(crate) fn lanes_without(&self, swept: &Swept) -> Vec<(TerminalInfo, bool)> {
         let on = |e: &&Entry| {
             let gone = if e.live() {
                 &swept.expired
@@ -56,7 +63,7 @@ impl Registry {
             crate::cloud::on_vm(&e.info) && vm.is_some_and(|vm| gone.contains(vm))
         };
         let lanes = self.entries.values().filter(on);
-        lanes.map(|e| (e.info.name.clone(), e.live())).collect()
+        lanes.map(|e| (e.view(), e.live())).collect()
     }
 }
 

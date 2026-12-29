@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 use shed_host::proto::TerminalInfo;
+use shed_host::proto::flow::Life;
 
 pub fn totals(list: &[TerminalInfo]) -> String {
     let (mut awake, mut asleep, mut agent, mut work) = (0, 0, 0, 0);
@@ -18,7 +19,15 @@ pub fn totals(list: &[TerminalInfo]) -> String {
     format!("{awake} awake, {asleep} hibernated; agent {agent}M, work {work}M\n")
 }
 
+fn preparing(t: &TerminalInfo) -> Option<&str> {
+    let note = t.reported.as_ref()?.note.as_deref();
+    note.filter(|_| t.flow.state == Life::Starting && t.pid.is_none())
+}
+
 pub fn state_word(t: &TerminalInfo) -> &str {
+    if preparing(t).is_some() {
+        return "starting";
+    }
     match (t.live(), &t.reported) {
         (true, Some(r)) if t.acp.is_some() => &r.state,
         (true, _) => "running",
@@ -77,7 +86,7 @@ pub fn table(list: &[TerminalInfo], top: bool) -> String {
         } else {
             labels.join(",")
         });
-        row.push(t.cmd.join(" "));
+        row.push(preparing(t).map_or_else(|| t.cmd.join(" "), |note| format!("({note})")));
         rows.push(row);
     }
     columns(&rows)

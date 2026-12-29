@@ -4,6 +4,7 @@ mod cloud;
 mod env;
 mod info;
 mod name;
+mod preparing;
 mod sandbox;
 mod spawn;
 pub(crate) mod tools;
@@ -11,6 +12,7 @@ pub(crate) mod tools;
 use super::{Change, Entry, Registry, log::Held, warm::recipe};
 use crate::cloud::PreparedCloud;
 use crate::lane::launch;
+pub(super) use preparing::Reserved;
 use shed_proto::{RpcError, RunParams, SOURCE, TerminalInfo};
 pub(super) use spawn::{size, spawn};
 
@@ -77,8 +79,9 @@ impl Registry {
         }
         self.parent(&mut p)?;
         let planned = self.tools(&mut p)?;
-        let (name, flow) = self.new_name(p.name.take(), p.replace)?;
-        let id = self.run_id(p.id.take());
+        let own = self.claim(&mut p, cloud.is_some())?;
+        let (name, flow) = self.new_name(own, p.replace)?;
+        let id = self.free_id(p.id.take());
         self.wire(&mut p, planned, &name)?;
         let tools = p.tools.clone();
         if let Some(spare) =

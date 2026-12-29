@@ -3,5 +3,5 @@ use crate::proto::Target;
 
 pub(super) fn call(cx: &mut Call<'_>) -> Reply {
     let reg = cx.reg()?;
-    json(&reg.get(&cx.params::<Target>()?.name)?)
+    json(&reg.shown(&cx.params::<Target>()?.name)?)
 }

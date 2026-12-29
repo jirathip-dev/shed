@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use shed_accounts::Store;
 use shed_accounts::choice::Choice;
-use shed_cloud::{Cloud, CloudError, Provider as CloudProvider, Start, Swept};
+use shed_cloud::{Cloud, CloudError, Ledger, Provider as CloudProvider, Start, Swept};
 use shed_core::clock;
 use shed_proto::{
-    CloudInfo, CloudPlace, ErrorCode, Provider, Reported, RpcError, RunParams, TerminalInfo,
+    CloudEnded, CloudInfo, CloudPlace, CloudWorkspace, ErrorCode, Provider, Reported, RpcError,
+    RunParams, TerminalInfo,
 };
 
 pub(crate) use shed_host::cloud::on_vm;
@@ -47,6 +48,20 @@ impl Ready {
         let (secret, key) = crate::flows::key::issue_local(state, (name, run), who, self.auto)?;
         (info.key_id, order.proxy_secret) = (Some(key.id), secret);
         Ok((info, order, self.hold))
+    }
+}
+
+pub(crate) struct Reservation(Shared, String);
+
+impl Reservation {
+    pub(crate) fn of(registry: &Shared, run: &str) -> Self {
+        Self(Arc::clone(registry), run.to_owned())
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        lock(&self.0).release(&self.1);
     }
 }
 
@@ -122,6 +137,24 @@ pub(crate) fn last(was: Option<Reported>, closed: Closed) -> Option<Reported> {
     }
 }
 
+pub(crate) fn ended(info: &TerminalInfo, state: &Path) -> Option<CloudInfo> {
+    let on = info.cloud.as_ref().filter(|_| on_vm(info))?;
+    if on.ended.as_ref().is_some_and(|e| e.deleted) {
+        return Some(on.clone());
+    }
+    let records = Ledger::open(&ledger_dir(state)).and_then(|l| l.read());
+    let records = records.unwrap_or_default();
+    let known = records.iter().find(|r| r.name == on.name);
+    let unknown = || CloudEnded {
+        machine: on.name.clone(),
+        ..CloudEnded::default()
+    };
+    Some(CloudInfo {
+        ended: Some(known.map_or_else(unknown, shed_cloud::Record::ended)),
+        ..on.clone()
+    })
+}
+
 #[must_use]
 pub(crate) fn ledger_dir(state: &Path) -> PathBuf {
     state.with_file_name("cloud")
@@ -174,6 +207,7 @@ fn host_fallback(cfg: &CloudConfig, p: &mut RunParams) -> PreparedCloud {
         provider: None,
         workspace: None,
         key_id: None,
+        ended: None,
     })
 }
 
@@ -227,6 +261,7 @@ fn build_ready(
         provider: Some(cfg.provider.clone()),
         workspace: Some(machine.workspace),
         key_id: None,
+        ended: None,
     };
     let order = CloudOrder {
         provider_name: cfg.provider.clone(),
@@ -254,9 +289,31 @@ fn build_ready(
     }))
 }
 
+fn shows_setup(
+    registry: &Shared,
+    p: RunParams,
+    (cfg, workspace): (&CloudConfig, CloudWorkspace),
+    source: &str,
+) -> impl Fn(&str) + Send + Sync + 'static {
+    let (registry, source) = (Arc::clone(registry), source.to_owned());
+    let provider = cfg.provider.clone();
+    move |vm| {
+        let on = CloudInfo {
+            place: CloudPlace::Cloud,
+            name: vm.to_owned(),
+            provider: Some(provider.clone()),
+            workspace: Some(workspace),
+            key_id: None,
+            ended: None,
+        };
+        lock(&registry).prepare(p.clone(), on, &source);
+    }
+}
+
 pub(crate) async fn prepare_run(
     registry: &Shared,
     p: &mut RunParams,
+    source: &str,
 ) -> Result<Option<PreparedCloud>, RpcError> {
     let Some(cloud_run) = p.cloud.clone() else {
         return Ok(None);
@@ -302,8 +359,9 @@ pub(crate) async fn prepare_run(
     let forbid = forbid_paths(&provider);
     let (cwd, workspace, upstream) = (p.cwd.clone(), cloud_run.workspace, cloud_run.upstream);
     let (cfg_c, state_c, key_c) = (cfg.clone(), state.clone(), key.clone());
+    let show = shows_setup(registry, on_account, (&cfg, workspace), source);
     let started = blocking(move || -> Result<Start, RpcError> {
-        let cloud = open_from_config(&state_c, &cfg_c)?;
+        let cloud = open_from_config(&state_c, &cfg_c)?.preparing(cfg_c.setup.clone(), show);
         Ok(cloud.start(&key_c, workspace, &cwd, upstream.as_deref(), &forbid))
     })
     .await??;
@@ -318,7 +376,7 @@ pub(crate) async fn prepare_run(
             ErrorCode::Internal,
             format!("run {run_id} still has a cloud VM; try again once it is deleted"),
         )),
-        Start::Fallback(err @ CloudError::Shared(_)) => {
+        Start::Fallback(err @ (CloudError::Shared(_) | CloudError::Setup(_))) => {
             Err(RpcError::new(ErrorCode::InvalidParams, err))
         }
         Start::Fallback(err) if fallback => {
@@ -375,6 +433,7 @@ pub(crate) fn spawn_sweeper(registry: &Shared) {
                 tell(note);
             }
             end_lanes_without(&registry, &swept).await;
+            lock(&registry).vms_ended();
             last = swept.left;
             clock::rest(SWEEP_EVERY).await;
         }
@@ -383,12 +442,13 @@ pub(crate) fn spawn_sweeper(registry: &Shared) {
 
 async fn end_lanes_without(registry: &Shared, swept: &Swept) {
     let lanes = lock(registry).lanes_without(swept);
-    for (name, live) in lanes {
-        let ended = crate::serve::kill(registry, &name).await;
-        let note = ended.ok().and_then(|info| info.reported?.note);
+    for (lane, live) in lanes {
+        let ended = crate::serve::kill_run(registry, &lane.name, Some(&lane.id)).await;
+        let info = ended.unwrap_or(lane);
+        let note = info.reported.as_ref().and_then(|r| r.note.as_ref());
         if live && !note.is_some_and(|n| n.contains(TOLD)) {
             let why = format!("{TOLD}its VM reached ttl_mins and was deleted");
-            lock(registry).left_behind(&name, Closed::failed(why)).ok();
+            lock(registry).left_behind(info, Closed::failed(why));
         }
     }
 }

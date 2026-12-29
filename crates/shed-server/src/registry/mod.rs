@@ -53,6 +53,7 @@ pub(crate) struct Registry {
     runs: u64,
     pub(crate) clients: BTreeMap<String, (u32, u64)>,
     pub(crate) slots: Arc<crate::slots::Held>,
+    preparing: BTreeMap<String, run::Reserved>,
 }
 
 impl Registry {
@@ -60,9 +61,10 @@ impl Registry {
         &self.socket
     }
 
-    pub(crate) fn saved_of(&mut self, name: &str) -> Result<TerminalInfo, RpcError> {
-        let info = self.get(name)?;
-        Ok(self.saved(info))
+    pub(crate) fn run_of(&self, name: &str, run: Option<&str>) -> Result<TerminalInfo, RpcError> {
+        let info = self.kept(name)?;
+        let ours = run.is_none_or(|run| run == info.id);
+        ours.then_some(info).ok_or_else(|| not_found(name))
     }
 
     fn new(path: &Path, socket: &Path) -> Self {
@@ -72,7 +74,10 @@ impl Registry {
             config: path.with_file_name("config.toml"),
             providers: path.with_file_name("providers"),
             socket: socket.to_owned(),
-            log: Log::default(),
+            log: Log {
+                state: path.to_owned(),
+                ..Log::default()
+            },
             stats: Stats::load(&path.with_file_name("stats.json")),
             handed: None,
             control: None,
@@ -82,12 +87,31 @@ impl Registry {
             runs: 0,
             clients: BTreeMap::new(),
             slots: crate::slots::Held::load(&path.with_file_name("slots.json")),
+            preparing: BTreeMap::new(),
         }
     }
 }
 
 fn not_found(name: &str) -> RpcError {
     RpcError::new(ErrorCode::NoSuchTerminal, name)
+}
+
+fn asked(p: &LsParams, info: &TerminalInfo) -> bool {
+    let parent = info.parent.as_ref().map(|p| &p.name);
+    (p.labels.iter()).all(|(k, v)| info.labels.get(k) == Some(v))
+        && (p.parent.is_none() || parent == p.parent.as_ref())
+}
+
+fn redact(mut info: TerminalInfo) -> TerminalInfo {
+    if info.redacted {
+        info.reported = info.reported.as_ref().and_then(crate::events::redacted);
+        info.records = info
+            .records
+            .iter()
+            .filter_map(crate::events::redacted)
+            .collect();
+    }
+    info
 }
 
 fn internal(e: impl std::fmt::Display) -> RpcError {
@@ -101,18 +125,10 @@ impl Entry {
     }
 
     fn view(&self) -> TerminalInfo {
-        let mut info = TerminalInfo {
+        let mut info = redact(TerminalInfo {
             resources: self.resources,
             ..self.info.clone()
-        };
-        if info.redacted {
-            info.reported = info.reported.as_ref().and_then(crate::events::redacted);
-            info.records = info
-                .records
-                .iter()
-                .filter_map(crate::events::redacted)
-                .collect();
-        }
+        });
         let idle = ["done", "idle", "hibernated"];
         let reported = info.reported.as_ref().map(|r| r.state.as_str());
         if let Some(s) =
@@ -135,6 +151,7 @@ impl Registry {
     }
 
     fn entry(&self, name: &str) -> Result<&Entry, RpcError> {
+        self.settled(name)?;
         self.entries.get(name).ok_or_else(|| not_found(name))
     }
 
@@ -170,21 +187,18 @@ impl Registry {
     pub(crate) fn ls(&self, p: &LsParams) -> Vec<TerminalInfo> {
         self.entries
             .values()
-            .filter(|e| {
-                p.labels
-                    .iter()
-                    .all(|(k, v)| e.info.labels.get(k) == Some(v))
-            })
-            .filter(|e| {
-                let parent = e.info.parent.as_ref().map(|p| &p.name);
-                p.parent.is_none() || parent == p.parent.as_ref()
-            })
+            .filter(|e| asked(p, &e.info))
             .map(Entry::view)
             .collect()
     }
 
     pub(crate) fn get(&self, name: &str) -> Result<TerminalInfo, RpcError> {
         Ok(self.entry(name)?.view())
+    }
+
+    pub(crate) fn kept(&self, name: &str) -> Result<TerminalInfo, RpcError> {
+        let entry = self.entries.get(name).ok_or_else(|| not_found(name))?;
+        Ok(entry.view())
     }
 
     pub(crate) fn set_labels(

@@ -24,6 +24,7 @@ struct Message {
     text: String,
     id: Option<String>,
     files: Vec<PathBuf>,
+    prompt: bool,
 }
 
 #[derive(Default)]
@@ -44,6 +45,12 @@ impl Steers {
         self.by.get_or_insert_with(|| tokio_now() + ANSWER_WITHIN);
         self.held.push(heard);
         None
+    }
+
+    fn next(&mut self) -> u64 {
+        let n = self.next;
+        self.next += 1;
+        n
     }
 
     pub(super) fn drop_held(&mut self) {
@@ -98,6 +105,12 @@ impl Lane {
     }
 
     fn tell(&self, message: &Message, outcome: SteerOutcome, reason: Option<String>) {
+        if message.prompt {
+            if let Some(why) = reason {
+                self.say(format!("shed: a prompt was not sent: {why}")).ok();
+            }
+            return;
+        }
         self.emit(EventKind::Steer {
             prompt: message.text.clone(),
             id: message.id.clone(),
@@ -106,12 +119,28 @@ impl Lane {
         });
     }
 
+    pub(super) fn prompt_later(&mut self, text: String) {
+        let message = Message {
+            text,
+            id: None,
+            files: std::mem::take(&mut self.attached),
+            prompt: true,
+        };
+        let n = self.steers.next();
+        self.steers.later.insert(n, message);
+    }
+
     pub(super) fn steer(&mut self, text: String, id: Option<String>, driver: &mut impl Driver) {
         let files = std::mem::take(&mut self.attached);
-        let message = Message { text, id, files };
-        let n = self.steers.next;
-        self.steers.next += 1;
-        if self.turns == 0 || self.restart || self.switch.is_some() {
+        let prompt = false;
+        let message = Message {
+            text,
+            id,
+            files,
+            prompt,
+        };
+        let n = self.steers.next();
+        if self.turns == 0 || self.restart || self.switch.is_some() || self.way.holds() {
             self.steers.later.insert(n, message);
             return;
         }
@@ -179,6 +208,7 @@ impl Lane {
         while self.cancel_by.is_none()
             && !self.restart
             && self.switch.is_none()
+            && !self.way.holds()
             && let Some((_, message)) = self.steers.later.pop_first()
         {
             self.tell(&message, SteerOutcome::NewTurn, None);
