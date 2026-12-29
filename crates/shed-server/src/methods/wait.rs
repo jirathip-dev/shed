@@ -99,7 +99,7 @@ async fn wait(registry: &Mutex<Registry>, p: &WaitParams) -> Result<WaitResult, 
     reg.refresh()?;
     Ok(WaitResult {
         outcome,
-        terminal: reg.get(&p.name)?,
+        terminal: reg.kept(&p.name)?,
     })
 }
 

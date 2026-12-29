@@ -53,6 +53,7 @@ pub(crate) struct Registry {
     runs: u64,
     pub(crate) clients: BTreeMap<String, (u32, u64)>,
     pub(crate) slots: Arc<crate::slots::Held>,
+    preparing: BTreeMap<String, run::Reserved>,
 }
 
 impl Registry {
@@ -61,7 +62,7 @@ impl Registry {
     }
 
     pub(crate) fn saved_of(&mut self, name: &str) -> Result<TerminalInfo, RpcError> {
-        let info = self.get(name)?;
+        let info = self.kept(name)?;
         Ok(self.saved(info))
     }
 
@@ -82,12 +83,19 @@ impl Registry {
             runs: 0,
             clients: BTreeMap::new(),
             slots: crate::slots::Held::load(&path.with_file_name("slots.json")),
+            preparing: BTreeMap::new(),
         }
     }
 }
 
 fn not_found(name: &str) -> RpcError {
     RpcError::new(ErrorCode::NoSuchTerminal, name)
+}
+
+fn asked(p: &LsParams, info: &TerminalInfo) -> bool {
+    let parent = info.parent.as_ref().map(|p| &p.name);
+    (p.labels.iter()).all(|(k, v)| info.labels.get(k) == Some(v))
+        && (p.parent.is_none() || parent == p.parent.as_ref())
 }
 
 fn internal(e: impl std::fmt::Display) -> RpcError {
@@ -135,6 +143,7 @@ impl Registry {
     }
 
     fn entry(&self, name: &str) -> Result<&Entry, RpcError> {
+        self.settled(name)?;
         self.entries.get(name).ok_or_else(|| not_found(name))
     }
 
@@ -170,21 +179,18 @@ impl Registry {
     pub(crate) fn ls(&self, p: &LsParams) -> Vec<TerminalInfo> {
         self.entries
             .values()
-            .filter(|e| {
-                p.labels
-                    .iter()
-                    .all(|(k, v)| e.info.labels.get(k) == Some(v))
-            })
-            .filter(|e| {
-                let parent = e.info.parent.as_ref().map(|p| &p.name);
-                p.parent.is_none() || parent == p.parent.as_ref()
-            })
+            .filter(|e| asked(p, &e.info))
             .map(Entry::view)
             .collect()
     }
 
     pub(crate) fn get(&self, name: &str) -> Result<TerminalInfo, RpcError> {
         Ok(self.entry(name)?.view())
+    }
+
+    pub(crate) fn kept(&self, name: &str) -> Result<TerminalInfo, RpcError> {
+        let entry = self.entries.get(name).ok_or_else(|| not_found(name))?;
+        Ok(entry.view())
     }
 
     pub(crate) fn set_labels(

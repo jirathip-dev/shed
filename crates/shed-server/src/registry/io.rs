@@ -128,6 +128,7 @@ impl Registry {
     }
 
     pub(crate) fn typed(&mut self, mut p: SendParams) -> Result<Input, RpcError> {
+        self.settled(&p.name)?;
         let term = self.input(&p.name)?;
         self.with_attachments(&mut p)?;
         let draft = Arc::clone(&self.entry(&p.name)?.draft);
@@ -135,6 +136,7 @@ impl Registry {
     }
 
     pub(crate) fn keys(&mut self, p: &KeysParams, person: bool) -> Result<Input, RpcError> {
+        self.settled(&p.name)?;
         let term = self.input(&p.name)?;
         let bytes = p
             .keys

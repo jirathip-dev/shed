@@ -28,6 +28,10 @@ pub enum CloudError {
     Vanished { name: String, since: String },
     #[error("{0}")]
     Shared(String),
+    #[error("{0}")]
+    Setup(String),
+    #[error("{0}")]
+    SetupFailed(String),
     #[error("the cloud machine has no `{0}`, the program its agent starts with")]
     NoProgram(String),
     #[error("the cloud machine is gone")]

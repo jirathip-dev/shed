@@ -38,7 +38,11 @@ pub(crate) fn watch(registry: &Shared, term: Arc<Terminal>) {
 }
 
 pub(crate) async fn kill(registry: &Shared, name: &str) -> Result<TerminalInfo, RpcError> {
-    let term = lock(registry).kill(name)?;
+    let term = {
+        let mut reg = lock(registry);
+        reg.refresh()?.settled(name)?;
+        reg.kill(name)?
+    };
     if let Some(term) = term {
         let killing = Arc::clone(&term);
         let status = blocking(move || killing.kill(registry::GRACE)).await?;

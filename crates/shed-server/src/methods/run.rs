@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::call::{Call, Reply, json};
-use crate::cloud::Undo;
+use crate::cloud::{Reservation, Undo};
 use crate::proto::{ErrorCode, RpcError, RunParams, TerminalInfo};
 use crate::{Shared, lock};
 
@@ -54,12 +54,13 @@ async fn start(
     let same = {
         let mut reg = lock(registry);
         reg.refresh()?;
-        reg.vet(&p)?
+        reg.admit(&p)?
     };
     if let Some(info) = same {
         return Ok(info);
     }
-    let prepared = crate::cloud::prepare_run(registry, &mut p).await?;
+    let _reserved = Reservation::of(registry, run);
+    let prepared = crate::cloud::prepare_run(registry, &mut p, source).await?;
     let (ran, undo) = {
         let mut reg = lock(registry);
         let undo = Undo::of(prepared.as_ref(), &reg.path, run);

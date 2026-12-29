@@ -3,7 +3,11 @@ use crate::proto::Target;
 
 pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     let Target { name } = cx.params()?;
-    let (mut info, remove) = cx.reg()?.rm(&name)?;
+    let (mut info, remove) = {
+        let mut reg = cx.reg()?;
+        reg.settled(&name)?;
+        reg.rm(&name)?
+    };
     blocking(remove).await?;
     let closed = crate::cloud::end(cx.registry, &info).await;
     info.reported = crate::cloud::last(info.reported.take(), closed);

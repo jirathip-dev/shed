@@ -45,6 +45,9 @@ pub struct Record {
     /// The local folder it was started for; in `git` mode the worktree's root, which its commits come back to.
     #[serde(default)]
     pub worktree: Option<PathBuf>,
+    /// The seconds its setup script adds to the time it may take to start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_secs: Option<u64>,
     /// Whether the provider refused to create it, so none can still appear.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refused: bool,

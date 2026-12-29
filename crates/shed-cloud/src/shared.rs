@@ -201,7 +201,7 @@ fn pins(lock: &[u8]) -> Vec<Pin> {
     all.filter_map(|p| Pin::of(&p.source?)).collect()
 }
 
-fn repository(path: &Path) -> Option<PathBuf> {
+pub(crate) fn repository(path: &Path) -> Option<PathBuf> {
     let mut named = path.as_os_str().to_owned();
     named.push(".git");
     let holds = |at: &Path| {

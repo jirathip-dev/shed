@@ -5,6 +5,7 @@ pub mod bridge;
 pub mod error;
 pub mod ledger;
 pub mod provider;
+mod setup;
 mod shared;
 pub mod workspace;
 
@@ -21,6 +22,7 @@ pub use bridge::{
 pub use error::CloudError;
 pub use ledger::{Ledger, Record, State};
 pub use provider::{CreateOrder, Provider, SpawnSpec, TunnelSpec};
+pub use setup::Setup;
 use shared::Shared;
 use workspace::Look;
 pub use workspace::{Tree, prepare_script};
@@ -81,6 +83,7 @@ struct Source {
     upstream: Option<String>,
     base: Option<String>,
     shared: Vec<Shared>,
+    setup: Option<setup::Script>,
 }
 
 impl Source {
@@ -88,8 +91,9 @@ impl Source {
         workspace: CloudWorkspace,
         folder: &Path,
         upstream: Option<&str>,
-        shared_repos: &[PathBuf],
+        (shared_repos, setups): (&[PathBuf], &[Setup]),
     ) -> Result<Self, CloudError> {
+        let setup = setup::find(folder, setups)?;
         if workspace == CloudWorkspace::Scratch {
             return Ok(Self {
                 root: folder.to_owned(),
@@ -97,6 +101,7 @@ impl Source {
                 upstream: None,
                 base: None,
                 shared: Vec::new(),
+                setup,
             });
         }
         let (root, inside) = workspace::locate(folder)?;
@@ -111,6 +116,7 @@ impl Source {
             upstream,
             base,
             shared,
+            setup,
         })
     }
 }
@@ -220,6 +226,8 @@ pub struct Cloud<P: Provider> {
     ledger: Ledger,
     clock: fn() -> u64,
     shared_repos: Vec<PathBuf>,
+    setups: Vec<Setup>,
+    on_setup: Box<dyn Fn(&str) + Send + Sync>,
 }
 
 impl<P: Provider> Cloud<P> {
@@ -236,6 +244,8 @@ impl<P: Provider> Cloud<P> {
             ledger: Ledger::open(dir)?,
             clock,
             shared_repos: Vec::new(),
+            setups: Vec::new(),
+            on_setup: Box::new(|_| ()),
         })
     }
 
@@ -243,6 +253,17 @@ impl<P: Provider> Cloud<P> {
     #[must_use]
     pub fn sharing(mut self, repos: Vec<PathBuf>) -> Self {
         self.shared_repos = repos;
+        self
+    }
+
+    /// Runs the script `setups` has for a lane's repository on each new VM, and calls `tell` with the VM's name before that.
+    #[must_use]
+    pub fn preparing(
+        mut self,
+        setups: Vec<Setup>,
+        tell: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Self {
+        (self.setups, self.on_setup) = (setups, Box::new(tell));
         self
     }
 
@@ -261,11 +282,11 @@ impl<P: Provider> Cloud<P> {
         upstream: Option<&str>,
         forbid_paths: &[String],
     ) -> Start {
-        let reserved =
-            Source::of(workspace, worktree, upstream, &self.shared_repos).and_then(|source| {
-                let (name, hold) = self.reserve(key, workspace, &source)?;
-                Ok((source, name, hold))
-            });
+        let owner = (self.shared_repos.as_slice(), self.setups.as_slice());
+        let reserved = Source::of(workspace, worktree, upstream, owner).and_then(|source| {
+            let (name, hold) = self.reserve(key, workspace, &source)?;
+            Ok((source, name, hold))
+        });
         let (source, name, hold) = match reserved {
             Ok(reserved) => reserved,
             Err(e) => return Start::Fallback(e),
@@ -330,6 +351,8 @@ impl<P: Provider> Cloud<P> {
                 head: source.base.clone(),
                 local: source.base.clone(),
                 worktree: Some(source.root.clone()),
+                setup_secs: (source.setup.as_ref())
+                    .map(|s| s.limit.saturating_add(COPY).saturating_add(STEP).as_secs()),
                 refused: false,
                 note: None,
                 landed: false,
@@ -365,6 +388,11 @@ impl<P: Provider> Cloud<P> {
         let prep = workspace::prepare_script(self.provider.preflight_checks(), forbid_paths);
         self.provider
             .exec_ok(&id, &prep, STEP, "verifying clean VM")?;
+        if let Some(setup) = &source.setup {
+            (self.on_setup)(name);
+            let scratch = self.ledger.scratch(name);
+            setup.run(&self.provider, (&id, &prep), &scratch, (COPY, STEP))?;
+        }
         let top = match workspace {
             CloudWorkspace::Git => {
                 let base = source.base.as_deref();
@@ -767,7 +795,10 @@ impl<P: Provider> Cloud<P> {
         for record in self.ledger.read()? {
             let age = now.saturating_sub(record.created);
             let limit = match record.state {
-                State::Starting => START_SECS,
+                State::Starting if record.id.is_none() => START_SECS,
+                State::Starting => START_SECS
+                    .saturating_add(record.setup_secs.unwrap_or_default())
+                    .min(self.limits.ttl.as_secs()),
                 State::Up => self.limits.ttl.as_secs(),
                 State::Doomed => 0,
                 State::Gone => continue,

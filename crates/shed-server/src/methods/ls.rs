@@ -8,7 +8,7 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     let list = cx.params::<LsParams>().and_then(|p| {
         let mut reg = lock(cx.registry);
         reg.refresh()?;
-        json(&reg.ls(&p))
+        json(&reg.listed(&p))
     });
     let Ok(Value::Array(mut list)) = list else {
         return list;

@@ -1,18 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use shed_cloud::{
-    BridgeConfig, Cloud, CloudError, CreateOrder, Limits, Provider, SpawnSpec, Start, Tree,
+    BridgeConfig, Cloud, CloudError, CreateOrder, Limits, Provider, Setup, SpawnSpec, Start, Tree,
     TunnelSpec, acp_authenticate, agent_command, open_provider, probe_script, render_remote_script,
 };
 use shed_core::clock::{PATIENCE, poll};
+use shed_core::host::{Host, within};
 use shed_core::runner::sync::run_timeout;
 use shed_proto::{CloudWorkspace, Provider as ProviderRecord, ProxyRecord, ProxyVm};
 
@@ -130,29 +132,17 @@ impl Provider for FakeProvider {
                     message: "gone".into(),
                 })?
         };
-        let home_str = home.to_string_lossy().into_owned();
-        let path = format!("{}:/usr/bin:/bin", programs(&home).display());
-        let out = run_timeout(
-            "bash",
-            ["-c", script],
-            Some(&home),
-            &[
-                ("HOME", &home_str),
-                ("PATH", &path),
-                ("GIT_TEMPLATE_DIR", ""),
-            ],
-            timeout,
-        )?;
+        if unpacks_first_commit(script) {
+            return unpack_first_commit(&home, script, timeout);
+        }
+        let out = run_on_vm(&home, script, timeout)?;
         if script.ends_with("git rev-parse HEAD") {
             let meanwhile = self.state.lock().expect("lock").on_look.take();
             if let Some(meanwhile) = meanwhile {
                 meanwhile();
             }
         }
-        Ok((
-            out.status.code().unwrap_or(1),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-        ))
+        Ok(said(&out))
     }
 
     fn scp(&self, from: &str, to: &str, _timeout: Duration) -> Result<(), CloudError> {
@@ -227,6 +217,53 @@ impl Provider for FakeProvider {
     }
 }
 
+fn run_on_vm(home: &Path, script: &str, timeout: Duration) -> std::io::Result<Output> {
+    let home_str = home.to_string_lossy();
+    let path = format!("{}:/usr/bin:/bin", programs(home).display());
+    let envs = [
+        ("HOME", &*home_str),
+        ("PATH", &path),
+        ("GIT_TEMPLATE_DIR", ""),
+    ];
+    run_timeout("bash", ["-c", script], Some(home), &envs, timeout)
+}
+
+fn said(out: &Output) -> (i32, String) {
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    (out.status.code().unwrap_or(1), text)
+}
+
+fn unpacks_first_commit(script: &str) -> bool {
+    let first = FIRST_REPO.get().map(head_in);
+    script.starts_with("set -e\ngit init -q ~/repo\n")
+        && script.matches("git fetch ").count() == 1
+        && first.is_some_and(|commit| script.contains(&format!("= '{commit}' ]")))
+}
+
+fn unpack_first_commit(
+    home: &Path,
+    script: &str,
+    timeout: Duration,
+) -> Result<(i32, String), CloudError> {
+    static UNPACKED: Mutex<BTreeMap<String, Files>> = Mutex::new(BTreeMap::new());
+    let mut unpacked = UNPACKED.lock().expect("lock");
+    let repo = home.join("repo");
+    if let Some(files) = unpacked.get(script) {
+        fs::remove_file(home.join("code.bundle"))?;
+        fs::create_dir(&repo)?;
+        put(&repo, files);
+        return Ok((0, String::new()));
+    }
+    let (code, text) = said(&run_on_vm(home, script, timeout)?);
+    if code == 0 {
+        assert_eq!(text, "");
+        let mut files = Files::new();
+        read_all(&repo, &repo, &mut files);
+        unpacked.insert(script.to_owned(), files);
+    }
+    Ok((code, text))
+}
+
 const NO_UPKEEP: &str = "[maintenance]\nauto = false\n";
 
 fn programs(home: &Path) -> PathBuf {
@@ -235,7 +272,70 @@ fn programs(home: &Path) -> PathBuf {
 
 fn real_git() -> &'static Path {
     static AT: OnceLock<PathBuf> = OnceLock::new();
-    AT.get_or_init(|| Path::new(&git_in(Path::new("/"), &["--exec-path"])).join("git"))
+    AT.get_or_init(|| {
+        let out = run_timeout("git", ["--exec-path"], None, &[], STEP).expect("git");
+        assert!(out.status.success(), "{out:?}");
+        Path::new(String::from_utf8_lossy(&out.stdout).trim()).join("git")
+    })
+}
+
+fn by_real_git<T>(run: impl FnOnce() -> T) -> T {
+    static HOST: OnceLock<Arc<Host>> = OnceLock::new();
+    let host = HOST.get_or_init(|| {
+        let mut vars: BTreeMap<_, _> = std::env::vars_os().collect();
+        let programs = real_git().parent().expect("git's folder").to_owned();
+        let path = vars.get(OsStr::new("PATH")).expect("a PATH");
+        let path = std::env::join_paths([programs].into_iter().chain(std::env::split_paths(path)));
+        vars.insert("PATH".into(), path.expect("a PATH"));
+        let at = |at: std::io::Result<PathBuf>| at.expect("a path");
+        let from = (at(std::env::current_exe()), at(std::env::current_dir()));
+        Host::new(vars, from, None)
+    });
+    within(Some(Arc::clone(host)), run)
+}
+
+struct Lanes(Cloud<FakeProvider>);
+
+impl std::ops::Deref for Lanes {
+    type Target = Cloud<FakeProvider>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Lanes {
+    fn open(
+        dir: &Path,
+        provider: FakeProvider,
+        limits: Limits,
+        clock: fn() -> u64,
+    ) -> Result<Self, CloudError> {
+        Cloud::open(dir, provider, limits, clock).map(Self)
+    }
+
+    fn start(
+        &self,
+        key: &str,
+        workspace: CloudWorkspace,
+        folder: &Path,
+        upstream: Option<&str>,
+        forbid_paths: &[String],
+    ) -> Start {
+        by_real_git(|| self.0.start(key, workspace, folder, upstream, forbid_paths))
+    }
+
+    fn bring_back(&self, key: &str, files: &[&str]) -> Result<shed_cloud::Brought, CloudError> {
+        by_real_git(|| self.0.bring_back(key, files))
+    }
+
+    fn close(&self, key: &str) -> Result<Vec<String>, CloudError> {
+        by_real_git(|| self.0.close(key))
+    }
+
+    fn sweep(&self, live: impl Fn(&str) -> bool) -> Result<shed_cloud::Swept, CloudError> {
+        by_real_git(|| self.0.sweep(live))
+    }
 }
 
 fn fake_ps(home: &Path, script: &str) {
@@ -247,7 +347,7 @@ fn fake_ps(home: &Path, script: &str) {
 
 fn git_in(dir: &Path, args: &[&str]) -> String {
     let out = run_timeout(
-        "git",
+        real_git(),
         ["-c", "maintenance.auto=false"].iter().chain(args),
         Some(dir),
         &[("GIT_TERMINAL_PROMPT", "0")],
@@ -303,9 +403,19 @@ fn put<'a>(dir: &Path, files: impl IntoIterator<Item = &'a (PathBuf, Option<Vec<
     }
 }
 
+static FIRST_REPO: OnceLock<Files> = OnceLock::new();
+
 fn init_repo(dir: &Path) {
-    static MADE: OnceLock<Files> = OnceLock::new();
-    put(dir, MADE.get_or_init(|| files_of(make_repo)));
+    put(dir, FIRST_REPO.get_or_init(|| files_of(make_repo)));
+}
+
+fn head_in(files: &Files) -> String {
+    let at = Path::new(".git/refs/heads/feature");
+    let found = files.iter().find(|(name, _)| name == at);
+    let text = found.and_then(|(_, text)| text.as_deref());
+    String::from_utf8_lossy(text.expect("the branch"))
+        .trim()
+        .to_owned()
 }
 
 fn commit_first_work(vm_repo: &Path) -> String {
@@ -353,7 +463,7 @@ fn git_mode_bundles_fast_forwards_protects_dirty_tree_and_rejects_symlinks() {
     fs::create_dir_all(&repo).expect("mkdir");
     init_repo(&repo);
     let provider = FakeProvider::new(&tmp.path().join("vms"));
-    let cloud = Cloud::open(
+    let cloud = Lanes::open(
         &tmp.path().join("ledger"),
         provider.clone(),
         default_limits(),
@@ -412,7 +522,7 @@ fn scratch_mode_machine_limits_and_orphan_sweep_work() {
         ttl: Duration::from_hours(2),
         max_machines: 1,
     };
-    let cloud = Cloud::open(
+    let cloud = Lanes::open(
         &tmp.path().join("ledger"),
         provider.clone(),
         limits,
@@ -452,7 +562,7 @@ fn scratch_mode_machine_limits_and_orphan_sweep_work() {
 fn sweep_refuses_to_mark_gone_until_provider_confirms_not_found() {
     let tmp = TempDir::new("sweep-confirm");
     let provider = FakeProvider::new(&tmp.path().join("vms"));
-    let cloud = Cloud::open(
+    let cloud = Lanes::open(
         &tmp.path().join("ledger"),
         provider.clone(),
         default_limits(),
@@ -627,7 +737,7 @@ fn crash_recovery_sweep_deletes_unrecorded_starting_vm_by_label() {
     let provider = FakeProvider::new(&tmp.path().join("vms"));
     let ledger_dir = tmp.path().join("ledger");
     let cloud =
-        Cloud::open(&ledger_dir, provider.clone(), default_limits(), test_clock).expect("open");
+        Lanes::open(&ledger_dir, provider.clone(), default_limits(), test_clock).expect("open");
     let name = format!("lane-crash-{}", test_clock());
     let label = format!("shed-cloud={name}");
     let created_id = provider
@@ -654,6 +764,7 @@ fn crash_recovery_sweep_deletes_unrecorded_starting_vm_by_label() {
                 head: None,
                 local: None,
                 worktree: None,
+                setup_secs: None,
                 refused: false,
                 note: None,
                 landed: false,
@@ -675,54 +786,34 @@ fn crash_recovery_sweep_deletes_unrecorded_starting_vm_by_label() {
 
 #[test]
 fn git_mode_refuses_non_fast_forward_and_preserves_dirty_local_edits_on_sync() {
-    let tmp = TempDir::new("git-safety");
-    let repo = tmp.path().join("repo");
-    fs::create_dir_all(&repo).expect("mkdir");
-    init_repo(&repo);
-    let provider = FakeProvider::new(&tmp.path().join("vms"));
-    let cloud = Cloud::open(
-        &tmp.path().join("ledger"),
-        provider.clone(),
-        default_limits(),
-        test_clock,
-    )
-    .expect("open");
-    let machine = match cloud.start("lane-ff", CloudWorkspace::Git, &repo, None, &[]) {
-        Start::Ready(m) => m,
-        Start::Fallback(e) => panic!("{e}"),
-    };
-    let vm_repo = provider.vm_home(&machine.id).join("repo");
-    fs::write(vm_repo.join("vm.txt"), "new\n").expect("write");
-    git_in(&vm_repo, &["add", "vm.txt"]);
-    git_in(&vm_repo, &["commit", "-q", "-m", "vm work"]);
+    let (lab, machine, work) = git_lab("git-safety");
+    let vm_repo = lab.provider.vm_home(&machine.id).join("repo");
+    let GitLab { repo, cloud, .. } = &lab;
     fs::write(repo.join("hello.txt"), "local-edit\n").expect("dirty local");
-    let work = head_of(&vm_repo);
-    let err = cloud.bring_back("lane-ff", &[]).expect_err("a dirty tree");
+    let err = cloud.bring_back("lane", &[]).expect_err("a dirty tree");
     let kept = format!("refs/shed-cloud/{work}");
     assert!(err.to_string().contains(&kept), "{err}");
-    assert_eq!(git_in(&repo, &["show", &format!("{kept}:vm.txt")]), "new");
+    assert_eq!(git_in(repo, &["show", &format!("{kept}:vm.txt")]), "new");
     assert_eq!(
         fs::read_to_string(repo.join("hello.txt")).expect("kept"),
         "local-edit\n"
     );
-    git_in(&repo, &["checkout", "--", "hello.txt"]);
-    let brought = cloud.bring_back("lane-ff", &[]).expect("clean now");
+    git_in(repo, &["checkout", "--", "hello.txt"]);
+    let brought = cloud.bring_back("lane", &[]).expect("clean now");
     assert_eq!(brought.head, work);
-    assert_eq!(git_in(&repo, &["for-each-ref", "refs/shed-cloud"]), "");
+    assert_eq!(git_in(repo, &["for-each-ref", "refs/shed-cloud"]), "");
 
     git_in(&vm_repo, &["checkout", "-q", "--orphan", "rewritten"]);
     fs::write(vm_repo.join("orphan.txt"), "rewritten\n").expect("write");
     git_in(&vm_repo, &["add", "orphan.txt"]);
     git_in(&vm_repo, &["commit", "-q", "-m", "orphan"]);
-    let err = cloud
-        .bring_back("lane-ff", &[])
-        .expect_err("non-ff refused");
+    let err = cloud.bring_back("lane", &[]).expect_err("non-ff refused");
     assert!(
         err.to_string().contains("fast-forward") || err.to_string().contains("bundle"),
         "{err}"
     );
     drop(machine);
-    cloud.discard("lane-ff").expect("discard");
+    cloud.discard("lane").expect("discard");
 }
 
 fn refusal(code: &str) -> CloudError {
@@ -757,7 +848,7 @@ fn a_definite_refusal_frees_its_slot_and_an_unclear_one_waits() {
             ..default_limits()
         };
         let ledger = tmp.path().join("ledger");
-        let cloud = Cloud::open(&ledger, provider.clone(), limits, test_clock).expect("open");
+        let cloud = Lanes::open(&ledger, provider.clone(), limits, test_clock).expect("open");
         let start = |key| cloud.start(key, CloudWorkspace::Scratch, tmp.path(), None, &[]);
         let why = fail.to_string();
         provider.state.lock().expect("lock").fail_create = Some(fail);
@@ -784,7 +875,7 @@ fn an_upstream_ref_keeps_its_name_on_the_vm() {
         max_machines: 9,
         ..default_limits()
     };
-    let cloud = Cloud::open(&ledger, provider.clone(), limits, test_clock).expect("open");
+    let cloud = Lanes::open(&ledger, provider.clone(), limits, test_clock).expect("open");
     let start = |key: &str, up| cloud.start(key, CloudWorkspace::Git, &repo, Some(up), &[]);
     for bad in ["no-such-ref", "--all", old.as_str()] {
         assert!(matches!(start("lane", bad), Start::Fallback(_)), "{bad}");
@@ -835,7 +926,7 @@ struct GitLab {
     tmp: TempDir,
     repo: PathBuf,
     provider: FakeProvider,
-    cloud: Cloud<FakeProvider>,
+    cloud: Lanes,
 }
 
 fn git_lab(tag: &str) -> (GitLab, shed_cloud::Machine, String) {
@@ -843,22 +934,18 @@ fn git_lab(tag: &str) -> (GitLab, shed_cloud::Machine, String) {
 }
 
 fn git_lab_in(tag: &str, inside: &str) -> (GitLab, shed_cloud::Machine, String) {
-    let part = |repo: &Path| {
-        if !inside.is_empty() {
-            write(&repo.join(inside), "README", "a part\n");
-            git_in(repo, &["add", "."]);
-            git_in(repo, &["commit", "-q", "-m", "a subfolder"]);
-        }
-    };
-    let (lab, machine) = started_lab(tag, inside, part);
+    if inside.is_empty() {
+        let (lab, machine) = ready_lab(tag);
+        let work = commit_first_work(&lab.provider.vm_home(&machine.id).join("repo"));
+        return (lab, machine, work);
+    }
+    let (lab, machine) = started_lab(tag, inside, |repo| {
+        write(&repo.join(inside), "README", "a part\n");
+        git_in(repo, &["add", "."]);
+        git_in(repo, &["commit", "-q", "-m", "a subfolder"]);
+    });
     let vm_repo = lab.provider.vm_home(&machine.id).join("repo");
-    let at = vm_repo.join(inside).canonicalize().expect("a folder");
-    assert_eq!(machine.workdir, at);
-    let work = if inside.is_empty() {
-        commit_first_work(&vm_repo)
-    } else {
-        commit(&vm_repo, "vm.txt", "new\n")
-    };
+    let work = commit(&vm_repo, "vm.txt", "new\n");
     (lab, machine, work)
 }
 
@@ -867,25 +954,43 @@ fn started_lab(
     inside: &str,
     prepare: impl FnOnce(&Path),
 ) -> (GitLab, shed_cloud::Machine) {
-    let tmp = TempDir::new(tag);
-    let repo = tmp.path().join("repo");
-    fs::create_dir_all(&repo).expect("mkdir");
-    init_repo(&repo);
-    prepare(&repo);
-    let provider = FakeProvider::new(&tmp.path().join("vms"));
-    let ledger = tmp.path().join("ledger");
-    let cloud = Cloud::open(&ledger, provider.clone(), default_limits(), test_clock).expect("open");
-    let folder = repo.join(inside);
-    let machine = match cloud.start("lane", CloudWorkspace::Git, &folder, None, &[]) {
-        Start::Ready(m) => m,
-        Start::Fallback(e) => panic!("{e}"),
+    let lab = GitLab::new(tag);
+    prepare(&lab.repo);
+    let machine = lab.start(CloudWorkspace::Git, &lab.repo.join(inside));
+    let at = lab.provider.vm_home(&machine.id).join("repo").join(inside);
+    assert_eq!(machine.workdir, at.canonicalize().expect("a folder"));
+    (lab, machine)
+}
+
+fn ready_lab(tag: &str) -> (GitLab, shed_cloud::Machine) {
+    static REAL: OnceLock<(shed_cloud::Record, Files)> = OnceLock::new();
+    let (real, files) = REAL.get_or_init(|| {
+        let (lab, machine) = started_lab("real", "", |_| {});
+        let vm_repo = lab.provider.vm_home(&machine.id).join("repo");
+        let mut files = Files::new();
+        read_all(&vm_repo, &vm_repo, &mut files);
+        let records = lab.ledger().read().expect("read");
+        (records.into_iter().next().expect("its record"), files)
+    });
+    let lab = GitLab::new(tag);
+    let mut machine = lab.start(CloudWorkspace::Scratch, &lab.repo);
+    fs::remove_dir(&machine.workdir).expect("an empty folder");
+    let vm_repo = lab.provider.vm_home(&machine.id).join("repo");
+    fs::create_dir(&vm_repo).expect("mkdir");
+    put(&vm_repo, files);
+    machine.workspace = CloudWorkspace::Git;
+    machine.workdir = vm_repo.canonicalize().expect("a folder");
+    let as_real = |r: &mut shed_cloud::Record| {
+        *r = shed_cloud::Record {
+            name: r.name.clone(),
+            id: r.id.clone(),
+            created: r.created,
+            worktree: Some(lab.repo.canonicalize().expect("a folder")),
+            ..real.clone()
+        };
     };
-    let lab = GitLab {
-        tmp,
-        repo,
-        provider,
-        cloud,
-    };
+    let changed = lab.ledger().update(test_clock(), &machine.name, as_real);
+    changed.expect("changed");
     (lab, machine)
 }
 
@@ -1006,7 +1111,7 @@ fn staged_versions_are_kept_beside_a_conflict_once_the_index_can_be_read() {
     git_in(&vm_repo, &["checkout", "-q", "feature"]);
     git_in(&vm_repo, &["reset", "-q", "--hard", &base]);
     let work = commit(&vm_repo, "vm.txt", "ours\n");
-    let merge = run_timeout("git", ["merge", &other], Some(&vm_repo), &[], STEP);
+    let merge = run_timeout(real_git(), ["merge", &other], Some(&vm_repo), &[], STEP);
     assert!(!merge.expect("ran").status.success(), "a conflict");
     write(&vm_repo, "hello.txt", "staged\n");
     write(&vm_repo, "both.txt", "staged\n");
@@ -1096,11 +1201,11 @@ impl Drop for Writer {
 
 #[test]
 fn an_agent_and_what_it_started_without_its_variables_are_frozen_before_their_work_is_saved() {
-    let (lab, machine) = started_lab("unsaved-writer", "", |_| {});
+    let (lab, machine) = ready_lab("unsaved-writer");
     let home = lab.provider.vm_home(&machine.id);
     let write_on = "import os, sys, time
 open('../' + sys.argv[1], 'w').write(str(os.getpid()))
-for n in range(30000): open(sys.argv[1], 'w').write(str(n)); time.sleep(0.005)";
+for n in range(30000): open(sys.argv[1], 'w').write(str(n)); time.sleep(0.02)";
     let start = "import subprocess, sys
 bare = ['env', '-i', sys.executable, '-c', sys.argv[1]]
 subprocess.Popen([*bare, 'child'])
@@ -1119,7 +1224,12 @@ exec(bare[-1])";
     let pid = |w| fs::read_to_string(home.join(w)).ok().map(Writer);
     let _started: Vec<_> = writers[1..].iter().filter_map(pid).collect();
     assert!(up, "a writer never wrote");
+    let ours = "if mkdir ~/listed 2>/dev/null; then exec /bin/ps \"$@\"; fi
+shift; for at in ~/agent ~/child ~/loose; do [ ! -e $at ] || set -- \"$@\" -p $(cat $at); done
+exec /bin/ps eww \"$@\"";
+    fake_ps(&home, ours);
     let notes = lab.cloud.close("lane").expect("closed");
+    assert!(home.join("listed").is_dir(), "no look at every process");
     for writer in writers {
         let kept = format!("{}:{writer}", unsaved_ref(&notes[0]));
         let kept = git_in(&lab.repo, &["show", &kept]);
@@ -1129,7 +1239,7 @@ exec(bare[-1])";
 
 #[test]
 fn an_agent_is_frozen_before_its_last_commit_is_read() {
-    let (lab, machine) = started_lab("commit-frozen", "", |_| {});
+    let (lab, machine) = ready_lab("commit-frozen");
     let work = head_of(&lab.repo);
     let home = lab.provider.vm_home(&machine.id);
     let on_go = "import os, subprocess, time
@@ -1160,7 +1270,7 @@ input()";
 
 #[test]
 fn a_save_fails_while_the_agent_may_still_write_and_keeps_what_it_can_at_the_ttl() {
-    let (lab, machine) = started_lab("not-frozen", "", |_| {});
+    let (lab, machine) = ready_lab("not-frozen");
     let home = lab.provider.vm_home(&machine.id);
     let survivor = "could not be frozen, process 99999999 still runs";
     for (ps, why) in [
@@ -1395,7 +1505,7 @@ fn a_save_that_cannot_read_or_copy_everything_leaves_ignored_files_out_and_is_tr
 #[test]
 fn a_ref_saved_before_a_failed_copy_is_told_by_the_try_that_ends_the_vm() {
     for vanishes in [false, true] {
-        let (lab, machine) = started_lab("unsaved-retry", "", |_| {});
+        let (lab, machine) = ready_lab("unsaved-retry");
         let vm_repo = lab.provider.vm_home(&machine.id).join("repo");
         write(&vm_repo, "draft.txt", "first\n");
         let (late, provider) = (vm_repo.clone(), lab.provider.clone());
@@ -1426,7 +1536,7 @@ fn a_ref_saved_before_a_failed_copy_is_told_by_the_try_that_ends_the_vm() {
 
 #[test]
 fn a_vm_whose_uncommitted_work_cannot_be_kept_stays_until_its_ttl_and_no_longer() {
-    let (lab, machine) = started_lab("unsaved-cut", "", |_| {});
+    let (lab, machine) = ready_lab("unsaved-cut");
     let work = head_of(&lab.repo);
     let vm_repo = lab.provider.vm_home(&machine.id).join("repo");
     write(&vm_repo, "draft.txt", "draft\n");
@@ -1493,42 +1603,44 @@ fn a_sweep_brings_an_orphans_commits_back_and_leaves_a_live_lane_alone() {
     assert!(!lab.provider.exists(&id).expect("exists"));
 }
 
-fn refuses_to_replace_untracked(inside: &str) {
+fn refuses_to_replace_untracked(inside: &str, cases: &[(&str, &str)]) {
     let (lab, machine, _) = git_lab_in("ignored", inside);
     let vm_repo = lab.provider.vm_home(&machine.id).join("repo");
     write(&lab.repo, ".git/info/exclude", ".env\n*cache\n");
-    for (local, theirs) in [
-        (".env", ".env"),
-        (" a-cache", " a-cache"),
-        ("a-cache", "a-cache/entry"),
-        ("b-cache/entry", "b-cache"),
-    ] {
+    let sync = || lab.cloud.bring_back("lane", &[]);
+    for (local, theirs) in cases {
         write(&lab.repo, local, "mine\n");
         let work = commit(&vm_repo, theirs, "theirs\n");
-        let sync = || lab.cloud.bring_back("lane", &[]);
         let err = sync().expect_err("in the way").to_string();
         assert!(err.contains(&work) && err.contains("in the way"), "{err}");
         let mine = fs::read_to_string(lab.repo.join(local)).expect("kept");
         assert_eq!(mine, "mine\n");
         let top = local.split('/').next().expect("a name");
         fs::rename(lab.repo.join(top), lab.tmp.path().join(top)).expect("moved");
-        assert_eq!(sync().expect("free now").head, work);
     }
     let work = commit(&vm_repo, "README", "of the root\n");
-    let brought = lab.cloud.bring_back("lane", &[]);
-    assert_eq!(brought.expect("nothing in the way").head, work);
-    let text = fs::read_to_string(lab.repo.join("README")).expect("read");
-    assert_eq!(text, "of the root\n");
+    assert_eq!(sync().expect("nothing in the way").head, work);
+    let read = |name: &str| fs::read_to_string(lab.repo.join(name)).expect("read");
+    for (_, theirs) in cases {
+        assert_eq!(read(theirs), "theirs\n");
+    }
+    assert_eq!(read("README"), "of the root\n");
 }
 
 #[test]
 fn a_sync_never_replaces_a_local_file_git_does_not_track() {
-    refuses_to_replace_untracked("");
+    let cases = [
+        (".env", ".env"),
+        (" a-cache", " a-cache"),
+        ("a-cache", "a-cache/entry"),
+        ("b-cache/entry", "b-cache"),
+    ];
+    refuses_to_replace_untracked("", &cases);
 }
 
 #[test]
 fn a_sync_of_a_subfolder_s_lane_checks_the_whole_worktree() {
-    refuses_to_replace_untracked("sub/it's deep");
+    refuses_to_replace_untracked("sub/it's deep", &[(".env", ".env")]);
 }
 
 #[test]
@@ -1579,6 +1691,33 @@ fn syncing_goes_on_after_the_vm_drops_a_synced_commit() {
 }
 
 impl GitLab {
+    fn new(tag: &str) -> Self {
+        let tmp = TempDir::new(tag);
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).expect("mkdir");
+        init_repo(&repo);
+        let provider = FakeProvider::new(&tmp.path().join("vms"));
+        let ledger = tmp.path().join("ledger");
+        let cloud = Lanes::open(&ledger, provider.clone(), default_limits(), test_clock);
+        Self {
+            tmp,
+            repo,
+            provider,
+            cloud: cloud.expect("open"),
+        }
+    }
+
+    fn start(&self, workspace: CloudWorkspace, folder: &Path) -> shed_cloud::Machine {
+        match self.cloud.start("lane", workspace, folder, None, &[]) {
+            Start::Ready(m) => m,
+            Start::Fallback(e) => panic!("{e}"),
+        }
+    }
+
+    fn ledger(&self) -> shed_cloud::Ledger {
+        shed_cloud::Ledger::open(&self.tmp.path().join("ledger")).expect("ledger")
+    }
+
     fn agent(&self, machine: &shed_cloud::Machine, cmd: &[&str]) -> Running {
         let cfg = BridgeConfig {
             machine_id: machine.id.clone(),
@@ -1601,14 +1740,14 @@ impl GitLab {
         Running(agent.spawn().expect("ran"))
     }
 
-    fn at_ttl(&self) -> Cloud<FakeProvider> {
+    fn at_ttl(&self) -> Lanes {
         let two_days = Limits {
             ttl: Duration::from_hours(48),
             ..default_limits()
         };
         let ledger = self.tmp.path().join("ledger");
         let clock = || test_clock() + 48 * 3600;
-        Cloud::open(&ledger, self.provider.clone(), two_days, clock).expect("open")
+        Lanes::open(&ledger, self.provider.clone(), two_days, clock).expect("open")
     }
 
     fn sweep_at_ttl(&self) -> shed_cloud::Swept {
@@ -1689,7 +1828,7 @@ fn a_sync_moves_the_branch_only_while_no_other_does() {
     let kept = format!("refs/shed-cloud/{theirs}");
     let (brought, mine) = std::thread::scope(|scope| {
         let sync = scope.spawn(|| lab.cloud.bring_back("lane", &[]));
-        let there = || Tree(&lab.repo).keeps(&theirs);
+        let there = || by_real_git(|| Tree(&lab.repo).keeps(&theirs));
         assert!(poll(PATIENCE, there), "{kept} never came");
         let mine = commit(&lab.repo, "mine.txt", "mine\n");
         other.unlock().expect("unlocked");
@@ -1712,7 +1851,7 @@ fn a_lane_does_not_undo_what_another_brought_to_the_same_worktree() {
     );
     let (ledger, provider) = (lab.tmp.path().join("ledger"), lab.provider.clone());
     lab.during_copy(move || {
-        let cloud = Cloud::open(&ledger, provider, default_limits(), test_clock).expect("open");
+        let cloud = Lanes::open(&ledger, provider, default_limits(), test_clock).expect("open");
         cloud.bring_back("second", &[]).expect("the first to land");
     });
     lab.keeps_mine(cloud.bring_back("lane", &[]), &mine, &theirs);
@@ -1799,8 +1938,10 @@ fn cargo_crate(repo: &Path, name: &str, version: &str, needs: &str, code: &str) 
         "[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \"2021\"\n\n[dependencies]\n{needs}"
     );
     write(repo, "src/lib.rs", code);
+    write(repo, "Cargo.toml", &manifest);
     git_in(repo, &["add", "-A"]);
-    commit(repo, "Cargo.toml", &manifest)
+    git_in(repo, &["commit", "-q", "-m", name]);
+    head_of(repo)
 }
 
 fn shared_lab(tag: &str) -> SharedLab {
@@ -1852,11 +1993,11 @@ fn shared_lab(tag: &str) -> SharedLab {
 }
 
 impl SharedLab {
-    fn start(&self, listed: &[&Path]) -> (Cloud<FakeProvider>, Start) {
+    fn start(&self, listed: &[&Path]) -> (Lanes, Start) {
         let at = self.tmp.path().join("ledger");
-        let cloud = Cloud::open(&at, self.provider.clone(), default_limits(), test_clock);
+        let cloud = Lanes::open(&at, self.provider.clone(), default_limits(), test_clock);
         let listed = listed.iter().map(|p| (*p).to_owned()).collect();
-        let cloud = cloud.expect("open").sharing(listed);
+        let cloud = Lanes(cloud.expect("open").0.sharing(listed));
         let started = cloud.start("lane", CloudWorkspace::Git, &self.app, None, &[]);
         (cloud, started)
     }
@@ -1979,7 +2120,7 @@ fn a_lock_with_nothing_of_this_host_sends_nothing_more() {
     commit(&repo, "Cargo.lock", &lock);
     let provider = FakeProvider::new(&tmp.path().join("vms"));
     let ledger = tmp.path().join("ledger");
-    let cloud = Cloud::open(&ledger, provider.clone(), default_limits(), test_clock);
+    let cloud = Lanes::open(&ledger, provider.clone(), default_limits(), test_clock);
     let cloud = cloud.expect("open");
     let Start::Ready(machine) = cloud.start("lane", CloudWorkspace::Git, &repo, None, &[]) else {
         panic!("no VM");
@@ -1988,4 +2129,285 @@ fn a_lock_with_nothing_of_this_host_sends_nothing_more() {
     assert!(!home.join(".shed-repos").exists());
     let config = fs::read_to_string(home.join(".gitconfig")).expect("read");
     assert!(!config.contains("insteadOf"), "{config}");
+}
+
+struct SetupLab {
+    tmp: TempDir,
+    repo: PathBuf,
+    provider: FakeProvider,
+    told: Arc<Mutex<Vec<String>>>,
+}
+
+fn replace(at: &Path, text: &str) {
+    let new = at.with_extension("new");
+    fs::write(&new, text).expect("write");
+    fs::rename(new, at).expect("replaced");
+}
+
+impl SetupLab {
+    fn new(tag: &str) -> Self {
+        let tmp = TempDir::new(tag);
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).expect("mkdir");
+        init_repo(&repo);
+        let provider = FakeProvider::new(&tmp.path().join("vms"));
+        let told = Arc::default();
+        Self {
+            tmp,
+            repo,
+            provider,
+            told,
+        }
+    }
+
+    fn script(&self, text: &str) -> PathBuf {
+        let at = self.tmp.path().join("setup.sh");
+        replace(&at, text);
+        at
+    }
+
+    fn setup(&self, script: &Path, timeout_secs: u64) -> Setup {
+        Setup {
+            repo: self.repo.clone(),
+            script: script.to_owned(),
+            timeout_secs,
+        }
+    }
+
+    fn open(&self, clock: fn() -> u64) -> Lanes {
+        self.open_for(default_limits().ttl, clock)
+    }
+
+    fn open_for(&self, ttl: Duration, clock: fn() -> u64) -> Lanes {
+        let ledger = self.tmp.path().join("ledger");
+        let limits = Limits {
+            ttl,
+            ..default_limits()
+        };
+        Lanes::open(&ledger, self.provider.clone(), limits, clock).expect("open")
+    }
+
+    fn start(&self, folder: &Path, workspace: CloudWorkspace, setups: Vec<Setup>) -> Start {
+        let told = Arc::clone(&self.told);
+        let named: Vec<_> = setups.iter().map(|s| s.script.clone()).collect();
+        let tell = move |vm: &str| {
+            told.lock().expect("lock").push(vm.to_owned());
+            for script in &named {
+                replace(script, "echo replaced after its check; exit 9\n");
+            }
+        };
+        let cloud = Lanes(self.open(test_clock).0.preparing(setups, tell));
+        cloud.start("lane", workspace, folder, None, &["~/.agent/login".into()])
+    }
+
+    fn refused(&self, setups: Vec<Setup>) -> CloudError {
+        self.refused_in(&self.repo, setups)
+    }
+
+    fn refused_in(&self, folder: &Path, setups: Vec<Setup>) -> CloudError {
+        match self.start(folder, CloudWorkspace::Scratch, setups) {
+            Start::Ready(m) => panic!("{} started", m.name),
+            Start::Fallback(e) => e,
+        }
+    }
+
+    fn vms(&self) -> (u64, usize) {
+        let st = self.provider.state.lock().expect("lock");
+        (st.next_id, st.vms.len())
+    }
+}
+
+#[test]
+fn a_repository_s_setup_script_prepares_its_vm_before_the_code_is_there() {
+    let lab = SetupLab::new("setup");
+    let tree = lab.tmp.path().join("tree");
+    let at = tree.to_str().expect("utf8");
+    git_in(&lab.repo, &["worktree", "add", "-q", "-b", "lane", at]);
+    let setups = || {
+        let script = lab.script("ls ~ > ~/seen\necho ready\n");
+        let mode = fs::Permissions::from_mode(0o400);
+        fs::set_permissions(&script, mode).expect("chmod");
+        vec![lab.setup(&script, 60)]
+    };
+    for (nth, workspace) in [CloudWorkspace::Git, CloudWorkspace::Scratch]
+        .into_iter()
+        .enumerate()
+    {
+        let Start::Ready(machine) = lab.start(&tree, workspace, setups()) else {
+            panic!("{workspace:?}: no VM");
+        };
+        let home = lab.provider.vm_home(&machine.id);
+        let read = |name: &str| fs::read_to_string(home.join(name)).expect("the script ran");
+        let seen = read("seen");
+        assert!(!seen.contains("repo") && !seen.contains("code"), "{seen}");
+        let left = fs::read_dir(&home).expect("home").flatten();
+        let left = left.filter(|f| f.file_name().to_string_lossy().starts_with("shed-setup"));
+        assert_eq!(left.count(), 0);
+        let told = lab.told.lock().expect("lock").clone();
+        assert_eq!((told.len(), told.last()), (nth + 1, Some(&machine.name)));
+        drop(machine);
+        lab.open(test_clock).discard("lane").expect("deleted");
+        NOW_CLOCK.fetch_add(1, Ordering::SeqCst);
+    }
+    let other = lab.tmp.path().join("other");
+    let no_repo = lab.tmp.path().join("plain");
+    for dir in [&other, &no_repo] {
+        fs::create_dir_all(dir).expect("mkdir");
+    }
+    init_repo(&other);
+    for folder in [&other, &no_repo] {
+        let plain = lab.start(folder, CloudWorkspace::Scratch, setups());
+        let Start::Ready(machine) = plain else {
+            panic!("no VM");
+        };
+        assert!(!lab.provider.vm_home(&machine.id).join("seen").exists());
+        drop(machine);
+        lab.open(test_clock).discard("lane").expect("deleted");
+        NOW_CLOCK.fetch_add(1, Ordering::SeqCst);
+    }
+    assert_eq!(lab.told.lock().expect("lock").len(), 2);
+}
+
+#[test]
+fn a_setup_script_that_fails_hangs_or_leaves_a_login_ends_its_vm_with_the_reason() {
+    let lab = SetupLab::new("setup-bad");
+    let bad = [
+        (
+            "echo first; echo no disk >&2; exit 3",
+            60,
+            "exited 3: first\nno disk",
+        ),
+        (
+            "echo waiting; exec sleep 30",
+            1,
+            "did not end (timeout_secs = 1; ): waiting",
+        ),
+        (
+            "echo hurried; echo 0 >~/shed-setup.code; exec sleep 30",
+            1,
+            "was cut off (timeout_secs = 1; ): hurried",
+        ),
+        (
+            "mkdir ~/.agent; touch ~/.agent/login",
+            60,
+            "a login file: ~/.agent/login",
+        ),
+        ("mkdir ~/.ssh; touch ~/.ssh/id_new", 60, "a login file: "),
+        ("exit 45", 60, "exited 45 and printed nothing"),
+    ];
+    for (nth, (script, secs, why)) in (1..).zip(bad) {
+        let script = lab.script(script);
+        let e = lab.refused(vec![lab.setup(&script, secs)]);
+        assert!(matches!(e, CloudError::SetupFailed(_)), "{e:?}");
+        let said = e.to_string();
+        assert!(why.split("; ").all(|part| said.contains(part)), "{said}");
+        assert_eq!(lab.vms(), (nth, 0));
+        NOW_CLOCK.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn a_setup_script_a_lane_could_change_is_refused_before_a_vm_starts() {
+    use std::os::unix::fs::symlink;
+    let lab = SetupLab::new("setup-own");
+    let host = lab.script("true\n");
+    let dir = lab.tmp.path();
+    let tree = dir.join("tree");
+    let at = tree.to_str().expect("utf8");
+    git_in(&lab.repo, &["worktree", "add", "-q", "-b", "lane", at]);
+    for own in [&lab.repo, &tree] {
+        fs::write(own.join("setup.sh"), "true\n").expect("write");
+        symlink(&host, own.join("out")).expect("link");
+    }
+    symlink(tree.join("setup.sh"), dir.join("in")).expect("link");
+    symlink("tree/out", dir.join("through")).expect("link");
+    symlink("loop", dir.join("loop")).expect("link");
+    fs::write(dir.join("linked"), "true\n").expect("write");
+    fs::hard_link(dir.join("linked"), tree.join("copy")).expect("link");
+    let cases = [
+        (lab.repo.join("setup.sh"), "its own repository"),
+        (lab.repo.join(".git/config"), "its own repository"),
+        (tree.join("setup.sh"), "its own repository"),
+        (tree.join("out"), "its own repository"),
+        (tree.join("../setup.sh"), "its own repository"),
+        (dir.join("in"), "its own repository"),
+        (dir.join("through"), "its own repository"),
+        (dir.join("loop"), "too many symbolic links"),
+        (dir.join("linked"), "has another hard link"),
+        (dir.join("missing"), "cannot be read"),
+        (dir.to_owned(), "is no file"),
+    ];
+    for (script, why) in cases {
+        let e = lab.refused(vec![lab.setup(&script, 60)]);
+        assert!(matches!(e, CloudError::Setup(_)), "{e:?}");
+        assert!(e.to_string().contains(why), "{}: {e}", script.display());
+    }
+    let twice = lab.refused(vec![lab.setup(&host, 60), lab.setup(&host, 60)]);
+    assert!(twice.to_string().contains("more than once"), "{twice}");
+    let mut gone = lab.setup(&host, 60);
+    gone.repo = dir.join("no-repo");
+    let gone = lab.refused(vec![gone]);
+    assert!(gone.to_string().contains("no git repository"), "{gone}");
+    assert_eq!(lab.vms(), (0, 0));
+}
+
+#[test]
+fn a_setup_script_in_a_checkout_git_does_not_list_or_cannot_read_is_refused() {
+    let lab = SetupLab::new("setup-apart");
+    let dir = lab.tmp.path();
+    let (admin, tree) = (dir.join("admin"), dir.join("tree"));
+    let at = admin.to_str().expect("utf8");
+    git_in(&lab.repo, &["init", "-q", "--separate-git-dir", at]);
+    let at = tree.to_str().expect("utf8");
+    git_in(&lab.repo, &["worktree", "add", "-q", "-b", "lane", at]);
+    let listed = git_in(&lab.repo, &["worktree", "list", "--porcelain"]);
+    assert!(!listed.contains("/repo\n"), "{listed}");
+    let inside = lab.repo.join("setup.sh");
+    fs::write(&inside, "true\n").expect("write");
+    for folder in [&lab.repo, &tree] {
+        let e = lab.refused_in(folder, vec![lab.setup(&inside, 60)]);
+        assert!(e.to_string().contains("its own repository"), "{e}");
+    }
+
+    let host = lab.script("true\n");
+    let unread = |why: &str| {
+        let e = lab.refused(vec![lab.setup(&host, 60)]);
+        assert!(matches!(e, CloudError::Setup(_)), "{e:?}");
+        assert!(e.to_string().contains(why), "{e}");
+    };
+    git_in(&lab.repo, &["config", "worktree.guessRemote", "neither"]);
+    unread("git worktree failed");
+    fs::write(admin.join("HEAD"), "damaged\n").expect("write");
+    unread("git rev-parse failed");
+    assert_eq!(lab.vms(), (0, 0));
+}
+
+#[test]
+fn a_sweep_gives_a_starting_vm_the_time_of_its_setup_script_up_to_the_ttl() {
+    let hour = Duration::from_hours(1);
+    let clocks: [fn() -> u64; 2] = [|| test_clock() + 25 * 60, || test_clock() + 3600];
+    swept_while_set_up("setup-sweep", hour, 3000, clocks);
+    let short = Duration::from_mins(5);
+    let clocks: [fn() -> u64; 2] = [|| test_clock() + 4 * 60, || test_clock() + 5 * 60];
+    swept_while_set_up("setup-short", short, 240, clocks);
+}
+
+fn swept_while_set_up(tag: &str, ttl: Duration, secs: u64, clocks: [fn() -> u64; 2]) {
+    let lab = SetupLab::new(tag);
+    let script = lab.script("true\n");
+    let [early, late] = clocks.map(|clock| lab.open_for(ttl, clock));
+    let swept: Arc<Mutex<Vec<usize>>> = Arc::default();
+    let seen = Arc::clone(&swept);
+    let sweep = move |_: &str| {
+        for cloud in [&early, &late] {
+            let gone = cloud.sweep(|_| false).expect("swept").gone.len();
+            seen.lock().expect("lock").push(gone);
+        }
+    };
+    let setups = vec![lab.setup(&script, secs)];
+    let cloud = Lanes(lab.open_for(ttl, test_clock).0.preparing(setups, sweep));
+    let started = cloud.start("lane", CloudWorkspace::Scratch, &lab.repo, None, &[]);
+    assert!(matches!(started, Start::Fallback(_)), "it reached its TTL");
+    assert_eq!(*swept.lock().expect("lock"), [0, 1]);
+    assert_eq!(lab.vms(), (1, 0));
 }

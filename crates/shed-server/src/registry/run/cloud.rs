@@ -10,7 +10,7 @@ use shed_proto::{CloudInfo, ErrorCode, RpcError, RunParams, TerminalInfo};
 use std::path::Path;
 
 impl Registry {
-    pub(crate) fn vet(&mut self, p: &RunParams) -> Result<Option<TerminalInfo>, RpcError> {
+    pub(super) fn vet(&mut self, p: &RunParams) -> Result<Option<TerminalInfo>, RpcError> {
         let mut p = p.clone();
         check::options(&p)?;
         crate::lane::portable::prepare(&self.path, &mut p, false)?;
@@ -21,6 +21,7 @@ impl Registry {
         check::checked(&p)?;
         self.parent(&mut p)?;
         self.tools(&mut p)?;
+        self.unreserved(&p)?;
         self.name_free(p.name.as_deref(), p.replace)?;
         Ok(None)
     }

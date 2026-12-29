@@ -53,8 +53,53 @@ shared_repos = ["/path/to/engine.git"]
 - `bin`: path of the provider's CLI. Unset, it is `$SHED_CLOUD_BIN`, else the `provider` name found on `PATH`.
 - `api_key`: the provider's API key, handed to that CLI in its environment and never sent to the VM. Unset, it is
   `$SHED_CLOUD_API_KEY`; with neither, the CLI uses its own login on the host.
+- `[[cloud.setup]]`: a script that prepares each new VM of a repo ([below](#preparing-the-vm-with-your-own-script)).
 - `shared_repos`: the git repositories of this host that a VM may get copies of, as absolute paths on this host. Empty by
   default ([below](#dependencies-from-other-repos-of-this-host)).
+
+## Preparing the VM with your own script
+
+A new VM is a plain machine. If a repo's tests need more, such as a tool or a system setting, name a script of this host
+for that repo. A repo without an entry gets no script.
+
+```toml
+[[cloud.setup]]
+repo = "/path/to/repo.git"
+script = "/path/to/setup.sh"
+timeout_secs = 600
+```
+
+- `repo` is a git repository on this host. Lanes in any worktree of it count, and so do `scratch` lanes started in one. A
+  clone is another repository. Give each repo one entry.
+- `script` is copied to the VM and runs there as the VM's user, in the home folder, with no input. Start it with a `#!`
+  line; without one bash runs it. The agent finds a tool that a login shell has on its `PATH`, for example in
+  `/usr/local/bin`.
+- `timeout_secs` is 600 unless set. It must be less than `ttl_mins`, because setup counts towards the VM's lifetime.
+- The script runs once for each VM, after the check for logins and before the code is sent. The check runs again after it.
+- It gets no login, key or variable of the host. Its text is on the VM, so do not write a secret in it.
+- The script must be outside the repo: a lane can change what is in there. shed refuses a path that leads through the repo
+  or one of its checkouts, also by a symbolic link, and a script with a second hard link anywhere. It reads the script when it checks it, before a VM is started, and
+  sends that text: a later change of the file counts from the next run on.
+- A wrong entry, such as a missing script, refuses the run before a VM is started, and the run does not fall back to the
+  host. The same goes for a repo that git cannot read, because shed then cannot tell which script it needs.
+- If the script exits with an error, takes too long or leaves a login, the VM is deleted. The run then falls back to the
+  host or ends with the script's last lines as its reason, like any VM that did not start.
+- While the script runs, `ls` and `get` show the lane as `starting` with the note `preparing its cloud machine`; the table
+  of `ls` has the note in place of the command. The lane cannot be read, sent to or killed until it has started. With
+  `--replace` that holds for its name: the exited terminal answers again only if the new lane does not start.
+- A cloud run holds its name and `--id` from its start, with or without a script. Until it has its VM or has failed, any
+  other run with that name, and a run on the host with that id, is refused. A cloud retry with that id waits for it.
+
+This script hides the processes of other users, for tests that read every process:
+
+```sh
+#!/bin/sh
+set -eu
+sudo mount -o remount,hidepid=2 /proc
+```
+
+shed's tunnel, copies and deletion need no process of another user. With `hidepid=2` shed cannot see what the agent started
+with `sudo` either, so [the last save](#uncommitted-work) does not freeze it.
 
 ## The tunnel
 

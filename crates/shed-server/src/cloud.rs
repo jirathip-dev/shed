@@ -9,7 +9,8 @@ use shed_accounts::choice::Choice;
 use shed_cloud::{Cloud, CloudError, Provider as CloudProvider, Start, Swept};
 use shed_core::clock;
 use shed_proto::{
-    CloudInfo, CloudPlace, ErrorCode, Provider, Reported, RpcError, RunParams, TerminalInfo,
+    CloudInfo, CloudPlace, CloudWorkspace, ErrorCode, Provider, Reported, RpcError, RunParams,
+    TerminalInfo,
 };
 
 pub(crate) use shed_host::cloud::on_vm;
@@ -47,6 +48,20 @@ impl Ready {
         let (secret, key) = crate::flows::key::issue_local(state, (name, run), who, self.auto)?;
         (info.key_id, order.proxy_secret) = (Some(key.id), secret);
         Ok((info, order, self.hold))
+    }
+}
+
+pub(crate) struct Reservation(Shared, String);
+
+impl Reservation {
+    pub(crate) fn of(registry: &Shared, run: &str) -> Self {
+        Self(Arc::clone(registry), run.to_owned())
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        lock(&self.0).release(&self.1);
     }
 }
 
@@ -254,9 +269,30 @@ fn build_ready(
     }))
 }
 
+fn shows_setup(
+    registry: &Shared,
+    p: RunParams,
+    (cfg, workspace): (&CloudConfig, CloudWorkspace),
+    source: &str,
+) -> impl Fn(&str) + Send + Sync + 'static {
+    let (registry, source) = (Arc::clone(registry), source.to_owned());
+    let provider = cfg.provider.clone();
+    move |vm| {
+        let on = CloudInfo {
+            place: CloudPlace::Cloud,
+            name: vm.to_owned(),
+            provider: Some(provider.clone()),
+            workspace: Some(workspace),
+            key_id: None,
+        };
+        lock(&registry).prepare(p.clone(), on, &source);
+    }
+}
+
 pub(crate) async fn prepare_run(
     registry: &Shared,
     p: &mut RunParams,
+    source: &str,
 ) -> Result<Option<PreparedCloud>, RpcError> {
     let Some(cloud_run) = p.cloud.clone() else {
         return Ok(None);
@@ -302,8 +338,9 @@ pub(crate) async fn prepare_run(
     let forbid = forbid_paths(&provider);
     let (cwd, workspace, upstream) = (p.cwd.clone(), cloud_run.workspace, cloud_run.upstream);
     let (cfg_c, state_c, key_c) = (cfg.clone(), state.clone(), key.clone());
+    let show = shows_setup(registry, on_account, (&cfg, workspace), source);
     let started = blocking(move || -> Result<Start, RpcError> {
-        let cloud = open_from_config(&state_c, &cfg_c)?;
+        let cloud = open_from_config(&state_c, &cfg_c)?.preparing(cfg_c.setup.clone(), show);
         Ok(cloud.start(&key_c, workspace, &cwd, upstream.as_deref(), &forbid))
     })
     .await??;
@@ -318,7 +355,7 @@ pub(crate) async fn prepare_run(
             ErrorCode::Internal,
             format!("run {run_id} still has a cloud VM; try again once it is deleted"),
         )),
-        Start::Fallback(err @ CloudError::Shared(_)) => {
+        Start::Fallback(err @ (CloudError::Shared(_) | CloudError::Setup(_))) => {
             Err(RpcError::new(ErrorCode::InvalidParams, err))
         }
         Start::Fallback(err) if fallback => {
