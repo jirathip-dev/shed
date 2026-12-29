@@ -98,16 +98,41 @@ set -eu
 sudo mount -o remount,hidepid=2 /proc
 ```
 
-shed's tunnel, copies and deletion need no process of another user. With `hidepid=2` shed cannot see what the agent started
+shed's copies and deletion need no process of another user; the tunnel does only to [free its port](#the-tunnel), with `sudo`. With `hidepid=2` shed cannot see what the agent started
 with `sudo` either, so [the last save](#uncommitted-work) does not freeze it.
 
 ## The tunnel
 
 The lane opens a loopback port on the host that reaches `proxy.sock`, and the provider's CLI forwards the same port
 number on the VM to it (`boat forward --reverse`). Each lane has a port of its own. The number is the same at both ends
-because Boat 1.0.180 reads `--local` and `--remote` the other way round than its help says. The agent starts only after a request made on the VM got the proxy's answer;
-if none does within 90 s the lane ends with the CLI's last line as its reason. While the lane lives, a tunnel that
-ends is started again.
+because Boat 1.0.180 reads `--local` and `--remote` the other way round than its help says. The agent starts only after a request made on the VM got the proxy's own answer, not that of another server there;
+if none does within 90 s the lane ends with the CLI's last line as its reason. While the lane lives, shed keeps
+the tunnel working:
+
+- Every 30 s shed makes the same request on the VM. Two in a row without an answer, or the end of the CLI, is a break. A hung
+  tunnel shows within about a minute.
+- shed ends the broken tunnel with all its processes, ends its old end on the VM if that still listens on the port, and
+  opens it again on the same port, so the agent's settings stay right. With each answer shed notes which process on the
+  VM takes the connections to `127.0.0.1` on that port and when it started, if that was the same before the request and
+  after the answer, and ends only that one. A listener on
+  another address, such as `[::1]`, is not the tunnel's. If more than one process could have answered, also when they
+  share one listener, shed notes none and ends none. To see it the VM needs `ss` or `lsof`, and `sudo` without a password
+  where the listener is not the agent user's. shed never ends another listener, the agent, what the agent started, or a
+  process they run under. If such a process holds the port, the tunnel stays broken. So it does if a tunnel ended before
+  its first answer and its old end stays.
+- While it is broken, the report's note of a working lane says so, and silence does not count as `no response`. A turn that ends
+  because of the break is not over: once the tunnel is back, shed tells the agent to go on, once for each break, in the same
+  turn. The `reply` then has only the text since. Such an end is an error, or a reply whose last line is an error, that tells of
+  a failed connection and names no destination but `127.0.0.1`, or `localhost`, on the tunnel's port; `[::1]` is another
+  one. Any other error or answer ends the turn as before. What the ended prompt still asked, a form or an approval, is closed, also if it came after the error.
+- If the agent tells of a failed connection and shed knows of no break, the turn waits while shed looks at the tunnel,
+  for up to about 3 minutes if the VM is slow to answer. `cancel` works meanwhile, and a new prompt waits until the turn
+  ended or went on. If the tunnel works, or shed cannot find out, the turn ends as the agent said.
+- If the VM cannot be asked at all, for example when this host is offline, shed leaves the tunnel alone until it can ask again.
+- After 10 minutes without a working tunnel the lane ends with state `error` and the reason
+  `lost the way to the model: …`. So does a lane whose agent's connection ends with an error while the tunnel is broken.
+- Each break, return and loss is a [`tunnel` event](../protocol.md) with its time and kind (`ended`, `silent` or `unreachable`),
+  also in the session's transcript, without the CLI's own words, which can hold addresses.
 
 ## The agent on the VM
 

@@ -1,8 +1,9 @@
 use super::judge::Judge;
+use super::way::Watched;
 use super::writer::{Missed, Out, Writer};
 use super::{Lane, Start, turn_idle_timeout, writer};
 use crate::Error;
-use crate::cloud::{self, Syncer, Vm};
+use crate::cloud::{self, Syncer, Tell, Vm};
 use crate::drivers::{acp, stream};
 use shed_accounts::env::Injected;
 use shed_client::Conn;
@@ -259,15 +260,13 @@ pub(super) fn run(
     let missed = Missed::default();
     let _lent = writer::lend(master, &lent, Arc::clone(&missed.told))?;
     let (out, outs) = unbounded_channel();
-    let syncer = order.cloud.as_ref().and_then(|vm| {
-        let out = out.downgrade();
-        let tell = move |said| {
-            if let Some(out) = out.upgrade() {
-                out.send(said).ok();
-            }
-        };
-        Syncer::new(vm, tell)
+    let weak = out.downgrade();
+    let tell: Tell = Arc::new(move |said| {
+        if let Some(out) = weak.upgrade() {
+            out.send(said).ok();
+        }
     });
+    let syncer = (order.cloud.as_ref()).and_then(|vm| Syncer::new(vm, &tell));
     let writer = make_writer(order, (name, cwd), tty, missed, syncer.clone());
     let (typed, mut inputs) = unbounded_channel();
     let runtime = runtime()?;
@@ -288,8 +287,9 @@ pub(super) fn run(
             return turns(&mut lane, agent, &mut inputs, (order, cwd), None).await;
         };
         let hold = cloud::hold(cloud);
-        let ran = match Vm::open(cloud, (&lane.rules, agent.1.first()), syncer).await {
-            Ok(vm) => turns(&mut lane, agent, &mut inputs, (order, cwd), Some(&vm)).await,
+        let told = (tell, syncer);
+        let ran = match Vm::open(cloud, (&lane.rules, agent.1.first()), told).await {
+            Ok(vm) => on_vm(&mut lane, agent, &mut inputs, (order, cwd), &vm).await,
             Err(why) => Err(Error::Acp(why)),
         };
         lane.closed(ran, cloud::finish(cloud, hold).await)
@@ -305,6 +305,32 @@ pub(super) fn run(
     });
     runtime.shutdown_background();
     result
+}
+
+async fn on_vm(
+    lane: &mut Lane,
+    agent: (&mut Launch, &mut Vec<String>),
+    inputs: &mut UnboundedReceiver<Input>,
+    at: (&Order, &Path),
+    vm: &Vm,
+) -> Result<i32, Error> {
+    lane.way = Watched::on(vm.way());
+    let ran = tokio::select! {
+        ran = turns(lane, agent, inputs, at, Some(vm)) => ran,
+        why = vm.lost() => Err(Error::Acp(why)),
+    };
+    match ran {
+        Ok(code) if code != 0 => match vm.cut_off().await {
+            Some(why) => Err(Error::Acp(why)),
+            None => Ok(code),
+        },
+        Err(e) => {
+            lane.undelivered("the lane ended before the agent said whether it took the message");
+            lane.withdraw(None);
+            Err(e)
+        }
+        ran => ran,
+    }
 }
 
 async fn turns(

@@ -1690,6 +1690,42 @@
             "properties": {
               "event": {
                 "type": "string",
+                "const": "tunnel"
+              },
+              "state": {
+                "$ref": "#/components/schemas/TunnelState",
+                "description": "What became of it."
+              },
+              "why": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TunnelBreak"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "How it broke; absent on `restored`."
+              },
+              "at_ms": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "When shed saw it, in milliseconds since the Unix epoch."
+              }
+            },
+            "required": [
+              "event",
+              "state",
+              "at_ms"
+            ],
+            "description": "The way from a cloud lane's machine to the model broke, works again, or is lost, which ends the lane.\n\nThe agent of a cloud lane reaches its model through a tunnel to this host. shed asks the machine every 30 s\nwhether it still does, and sends an event only when that changed, never with an address or an account."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
                 "const": "turn"
               },
               "prompt": {
@@ -9242,6 +9278,46 @@
         ],
         "description": "The end of what a command printed, at most 8 KiB of it, as its agent gives it: it may hold secrets and terminal\nescapes. The line ends after the last line are left out."
       },
+      "TunnelState": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "broken",
+            "description": "It stopped working; shed opens it again."
+          },
+          {
+            "type": "string",
+            "const": "restored",
+            "description": "It works again."
+          },
+          {
+            "type": "string",
+            "const": "lost",
+            "description": "It stayed broken, so the lane ends."
+          }
+        ],
+        "description": "What became of a cloud lane's tunnel, in a `tunnel` event."
+      },
+      "TunnelBreak": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "ended",
+            "description": "Its process on this host ended."
+          },
+          {
+            "type": "string",
+            "const": "silent",
+            "description": "Its process runs, but the machine gets no answer through it."
+          },
+          {
+            "type": "string",
+            "const": "unreachable",
+            "description": "The machine could not be asked."
+          }
+        ],
+        "description": "How a cloud lane's tunnel broke, in a `tunnel` event."
+      },
       "Event": {
         "type": "object",
         "properties": {
@@ -9930,6 +10006,42 @@
               "status"
             ],
             "description": "ACP: a tool call started or changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "tunnel"
+              },
+              "state": {
+                "$ref": "#/components/schemas/TunnelState",
+                "description": "What became of it."
+              },
+              "why": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TunnelBreak"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "How it broke; absent on `restored`."
+              },
+              "at_ms": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "When shed saw it, in milliseconds since the Unix epoch."
+              }
+            },
+            "required": [
+              "event",
+              "state",
+              "at_ms"
+            ],
+            "description": "The way from a cloud lane's machine to the model broke, works again, or is lost, which ends the lane.\n\nThe agent of a cloud lane reaches its model through a tunnel to this host. shed asks the machine every 30 s\nwhether it still does, and sends an event only when that changed, never with an address or an account."
           },
           {
             "type": "object",
@@ -12022,6 +12134,42 @@
               "status"
             ],
             "description": "ACP: a tool call started or changed."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "tunnel"
+              },
+              "state": {
+                "$ref": "#/components/schemas/TunnelState",
+                "description": "What became of it."
+              },
+              "why": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TunnelBreak"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "How it broke; absent on `restored`."
+              },
+              "at_ms": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "When shed saw it, in milliseconds since the Unix epoch."
+              }
+            },
+            "required": [
+              "event",
+              "state",
+              "at_ms"
+            ],
+            "description": "The way from a cloud lane's machine to the model broke, works again, or is lost, which ends the lane.\n\nThe agent of a cloud lane reaches its model through a tunnel to this host. shed asks the machine every 30 s\nwhether it still does, and sends an event only when that changed, never with an address or an account."
           },
           {
             "type": "object",

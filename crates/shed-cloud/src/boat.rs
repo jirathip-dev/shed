@@ -110,7 +110,7 @@ impl Provider for Boat {
     fn exec(&self, id: &str, script: &str, timeout: Duration) -> Result<(i32, String), CloudError> {
         let secs = timeout.as_secs().to_string();
         let args = ["exec", id, "--timeout", &secs, "--", "bash", "-lc", script];
-        let (_, stdout, stderr) = self.call(&args, timeout.saturating_add(EXEC_GRACE))?;
+        let (_, stdout, stderr) = self.call(&args, self.exec_limit(timeout))?;
         let Some(answer) = last_json(&stdout).filter(|v| v.get("exitCode").is_some()) else {
             return Err(refusal(&args, &stdout, &stderr));
         };
@@ -124,6 +124,10 @@ impl Provider for Boat {
             })?;
         let said = text_at(&answer, "/stdout").unwrap_or_default();
         Ok((code, said))
+    }
+
+    fn exec_limit(&self, timeout: Duration) -> Duration {
+        timeout.saturating_add(EXEC_GRACE)
     }
 
     fn scp(&self, from: &str, to: &str, timeout: Duration) -> Result<(), CloudError> {

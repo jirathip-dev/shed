@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use shed_cloud::{
     BridgeConfig, Cloud, CloudError, CreateOrder, Limits, Provider, Setup, SpawnSpec, Start, Tree,
-    TunnelSpec, acp_authenticate, agent_command, open_provider, probe_script, render_remote_script,
+    TunnelSpec, acp_authenticate, agent_command, free_port_script, open_provider, probe_script,
+    render_remote_script, tunnel_ends,
 };
 use shed_core::clock::{PATIENCE, poll};
 use shed_core::host::{Host, within};
@@ -245,6 +246,7 @@ fn run_on_vm(home: &Path, script: &str, timeout: Duration) -> std::io::Result<Ou
         ("HOME", &*home_str),
         ("PATH", &path),
         ("GIT_TEMPLATE_DIR", ""),
+        LOCALE,
         NO_SYSTEM,
     ];
     run_timeout("bash", ["-c", script], Some(home), &envs, timeout)
@@ -344,10 +346,11 @@ fn pack_once(home: &Path, script: &str, timeout: Duration) -> Result<(i32, Strin
     Ok((code, text))
 }
 
+const LOCALE: (&str, &str) = ("LANG", "en_US.UTF-8");
 const NO_PS: &str = "/usr/bin/true";
 const NO_SYSTEM: (&str, &str) = ("GIT_CONFIG_NOSYSTEM", "1");
 const LEAN: [(&str, &str); 2] = [NO_SYSTEM, ("LC_ALL", "C")];
-const NO_UPKEEP: &str = "[maintenance]\nauto = false\n[pack]\nthreads = 1\n";
+const NO_UPKEEP: &str = "[maintenance]\nauto = false\n[pack]\nthreads = 1\n[core]\nfsync = none\n";
 
 fn programs(home: &Path) -> PathBuf {
     home.with_extension("bin")
@@ -822,9 +825,23 @@ fn the_tunnel_command_has_one_port_at_both_ends() {
 }
 
 #[test]
-fn the_probe_passes_only_when_an_http_server_answers() {
+fn the_probe_passes_only_when_the_token_proxy_answers_and_names_what_listens() {
     use std::io::Read as _;
-    let probe = |answer: Option<&'static str>| {
+    let tmp = TempDir::new("probe");
+    let holder = tmp.path().join("holder");
+    let ss = format!(
+        "#!/bin/sh\necho \"LISTEN 0 9 127.0.0.1:${{2##*:}} 0.0.0.0:* users:((\\\"sshd\\\",pid=$(cat '{}'),fd=9))\"\n",
+        holder.display()
+    );
+    for (name, script) in [("ss", &*ss), ("sudo", "#!/bin/sh\nshift\nexec \"$@\"\n")] {
+        let at = tmp.path().join(name);
+        fs::write(&at, script).expect("written");
+        fs::set_permissions(&at, fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let path = format!("{}:/usr/bin:/bin", tmp.path().display());
+    let probe = |answer: Option<&'static str>, taken: bool| {
+        fs::write(&holder, std::process::id().to_string()).expect("written");
+        let holder = holder.clone();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bound");
         let port = listener.local_addr().expect("addr").port();
         let server = answer.map(|answer| {
@@ -835,22 +852,195 @@ fn the_probe_passes_only_when_an_http_server_answers() {
                     stream.read_exact(&mut byte).expect("read");
                     asked.push(byte[0]);
                 }
+                if taken {
+                    fs::write(&holder, "1").expect("written");
+                }
                 stream.write_all(answer.as_bytes()).expect("answered");
                 asked
             })
         });
-        let script = probe_script(port);
+        let script = probe_script(port, "no live key");
         let limit = Duration::from_secs(30);
-        let out = run_timeout("bash", ["-c", &script], None, &[], limit).expect("ran");
+        let out =
+            run_timeout("bash", ["-c", &script], None, &[("PATH", &path)], limit).expect("ran");
         if let Some(server) = server {
             let asked = server.join().expect("served");
             assert!(asked.starts_with(b"GET / HTTP/1.1\r\n"), "{asked:?}");
         }
-        out.status.success()
+        let ends = tunnel_ends(&String::from_utf8_lossy(&out.stdout));
+        let here = format!("{}:", std::process::id());
+        assert!(ends.iter().all(|end| end.starts_with(&here)), "{ends:?}");
+        (out.status.success(), ends.len())
     };
-    assert!(probe(Some("HTTP/1.1 401 Refused\r\n\r\n")));
-    assert!(!probe(Some("SSH-2.0\r\n")));
-    assert!(!probe(None));
+    let proxy = "HTTP/1.1 401 Refused\r\n\r\n{\"message\":\"no live key\"}";
+    assert_eq!(probe(Some(proxy), false), (true, 1));
+    let taken = probe(Some(proxy), true);
+    assert_eq!(taken, (true, 0), "another process took the port meanwhile");
+    let other = "HTTP/1.1 200 OK\r\n\r\nanother server\n";
+    assert_eq!(probe(Some(other), false), (false, 0), "a service of the VM");
+    assert_eq!(probe(Some("SSH-2.0\r\n"), false), (false, 0));
+    assert_eq!(probe(None, false), (false, 0));
+}
+
+#[test]
+fn only_whole_lines_of_the_probe_name_what_listens() {
+    let said = "welcome\nshed-tunnel-end 12:345\nshed-tunnel-end 13:Mon_Dec_1\n\
+                shed-tunnel-end 14:\nshed-tunnel-end 15:1'; reboot\nshed-tunnel-end\n";
+    assert_eq!(tunnel_ends(said), ["12:345", "13:Mon_Dec_1"]);
+}
+
+fn fake_vm(home: &Path) -> String {
+    let programs = home.join("programs");
+    fs::create_dir_all(&programs).expect("mkdir");
+    let write = |name: &str, script: &str| {
+        let at = programs.join(name);
+        fs::write(&at, format!("#!/bin/sh\n{script}\n")).expect("written");
+        fs::set_permissions(&at, fs::Permissions::from_mode(0o755)).expect("chmod");
+    };
+    write("sudo", "shift\nexec \"$@\"");
+    write(
+        "ps",
+        "[ \"$1\" = axeww ] || exec /bin/ps \"$@\"\ncat \"$HOME/table\"",
+    );
+    write(
+        "ss",
+        "[ \"$2\" = 'sport = :4000' ] || exit 2\nwhile read -r at pids; do\n\
+         users=\nfor pid in $pids; do\n\
+         kill -0 $pid 2>/dev/null && users=\"$users,(\\\"sshd\\\",pid=$pid,fd=9)\"\ndone\n\
+         [ -n \"$pids\" ] && [ -z \"$users\" ] ||\n\
+         echo \"LISTEN 0 9 $at:4000 0.0.0.0:* ${users:+users:(${users#,})}\"\n\
+         done < \"$HOME/held\"",
+    );
+    format!("{}:/usr/bin:/bin", programs.display())
+}
+
+fn born(pid: u32) -> String {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat"));
+    if let Ok(stat) = stat {
+        let (_, after) = stat.rsplit_once(") ").expect("a name");
+        return after.split(' ').nth(19).expect("a start").to_owned();
+    }
+    let args = ["-o", "lstart=", "-p", &pid.to_string()].map(str::to_owned);
+    let env = [("LC_ALL", "C")];
+    let out = run_timeout("/bin/ps", args, None, &env, PATIENCE).expect("ran");
+    let words = String::from_utf8_lossy(&out.stdout).into_owned();
+    words.split_whitespace().collect::<Vec<_>>().join("_")
+}
+
+#[test]
+fn a_listener_that_only_shares_the_tunnels_port_number_is_never_recorded_or_ended() {
+    let tmp = TempDir::new("shared-port");
+    let path = fake_vm(tmp.path());
+    let home = tmp.path().to_str().expect("utf8");
+    let run = |script: &str| {
+        let env = [("HOME", home), ("PATH", path.as_str())];
+        run_timeout("bash", ["-c", script], None, &env, PATIENCE).expect("ran")
+    };
+    let probed = probe_script(4000, "no live key");
+    let (lists, _) = probed
+        .split_once("\nheld=")
+        .expect("what lists the holders");
+    let listed = format!("{lists}\nends");
+    for (rows, sure) in [
+        ("127.0.0.1 TUNNEL\n[::1] OTHER\n", true),
+        ("* TUNNEL\n10.0.0.1 OTHER\n", true),
+        ("127.0.0.1 TUNNEL\n[::] OTHER\n", false),
+        ("127.0.0.1 TUNNEL OTHER\n", false),
+        ("127.0.0.1 OTHER TUNNEL\n", false),
+    ] {
+        let mut both = [(); 2].map(|()| {
+            let mut sleep = std::process::Command::new("sleep");
+            sleep.arg("60").spawn().expect("a listener")
+        });
+        let ids = [both[0].id(), both[1].id()];
+        let held = rows
+            .replace("TUNNEL", &ids[0].to_string())
+            .replace("OTHER", &ids[1].to_string());
+        fs::write(tmp.path().join("held"), held).expect("written");
+        let table = format!("1 0 init\n{} 1 sshd\n{} 1 db\n", ids[0], ids[1]);
+        fs::write(tmp.path().join("table"), table).expect("written");
+        let ends = ids.map(|id| format!("{id}:{}", born(id)));
+        let said = run(&listed);
+        let recorded = tunnel_ends(&String::from_utf8_lossy(&said.stdout));
+        assert_eq!(recorded, ends[..usize::from(sure)], "{rows}");
+        let script = free_port_script(4000, &ends);
+        let freed = std::thread::scope(|on| {
+            let ran = on.spawn(|| run(&script).status.success());
+            poll(PATIENCE, || {
+                both[0].try_wait().expect("waited");
+                ran.is_finished()
+            });
+            ran.join().expect("joined")
+        });
+        let ended = both.each_mut().map(|one| {
+            let ended = one.try_wait().expect("waited").is_some();
+            one.kill().ok();
+            one.wait().expect("reaped");
+            ended
+        });
+        assert_eq!((freed, ended), (sure, [sure, false]), "{rows}");
+    }
+    fs::write(tmp.path().join("held"), "127.0.0.1\n").expect("written");
+    let hidden = run(&free_port_script(4000, &["1:1".to_owned()]));
+    assert!(!hidden.status.success(), "whose it is cannot be seen");
+}
+
+#[test]
+fn freeing_the_port_ends_only_the_tunnels_old_end_and_never_what_the_agent_needs() {
+    let tmp = TempDir::new("free-port");
+    let path = fake_vm(tmp.path());
+    let home = tmp.path().to_str().expect("utf8");
+    let free = |table: &dyn Fn(u32) -> String, ends: &dyn Fn(u32) -> Vec<String>| {
+        let mut holder = std::process::Command::new("sleep");
+        let mut holder = holder.arg("60").spawn().expect("a holder");
+        let held = format!("127.0.0.1 {}\n", holder.id());
+        fs::write(tmp.path().join("held"), held).expect("written");
+        fs::write(tmp.path().join("table"), table(holder.id())).expect("written");
+        let ends = ends(holder.id());
+        let reaped = std::thread::scope(|on| {
+            let ran = on.spawn(|| {
+                let env = [("HOME", home), ("PATH", path.as_str())];
+                let limit = Duration::from_secs(30);
+                let script = free_port_script(4000, &ends);
+                run_timeout("bash", ["-c", &script], None, &env, limit).expect("ran")
+            });
+            let mut ended = false;
+            poll(PATIENCE, || {
+                ended = ended || holder.try_wait().expect("waited").is_some();
+                ran.is_finished()
+            });
+            (ran.join().expect("joined").status.success(), ended)
+        });
+        holder.kill().ok();
+        holder.wait().expect("reaped");
+        reaped
+    };
+    let old =
+        |held: u32| format!("1 0 init\n{held} 1 sshd: old\n7 1 sshd: agent\n8 7 node SHED_VM=/h\n");
+    let proven = |held: u32| vec!["1:1".to_owned(), format!("{held}:{}", born(held))];
+    assert_eq!(free(&old, &proven), (true, true), "an old end is ended");
+    let none = |_: u32| Vec::new();
+    assert_eq!(
+        free(&old, &none),
+        (false, false),
+        "nothing says whose it is"
+    );
+    let other = |held: u32| vec![format!("{}:{}", held + 1, born(held))];
+    assert_eq!(free(&old, &other), (false, false), "another process");
+    let reused = |held: u32| vec![format!("{held}:1")];
+    assert_eq!(free(&old, &reused), (false, false), "a reused process id");
+    let shared = |held: u32| format!("1 0 init\n{held} 1 sshd: agent\n8 {held} node SHED_VM=/h\n");
+    assert_eq!(
+        free(&shared, &proven),
+        (false, false),
+        "the agent runs under it"
+    );
+    let child = |held: u32| format!("1 0 init\n8 1 node SHED_VM=/h\n{held} 8 a server\n");
+    assert_eq!(
+        free(&child, &proven),
+        (false, false),
+        "the agent started it"
+    );
 }
 
 #[test]

@@ -20,9 +20,11 @@ impl Lane {
             return Ok(());
         }
         match input {
+            Input::Prompt(text) if self.way.holds() => self.prompt_later(text),
             Input::Prompt(text) => {
                 if self.turns == 0 {
                     self.reply.clear();
+                    self.way.turn_starts();
                 }
                 (self.ended, self.children) = (None, Vec::new());
                 self.open.clear();
@@ -31,7 +33,7 @@ impl Lane {
                     prompt: text.clone(),
                     agent: self.own.iter().copied().collect(),
                 });
-                self.state_under("working", None);
+                self.state_under("working", self.way.note());
                 self.prompting();
                 let text = match &self.portable {
                     Some((_, history)) => format!(
@@ -108,6 +110,10 @@ impl Lane {
         if let Stop::Yes = driver.cancel()? {
             self.restart = true;
         }
+        if self.way.let_go() {
+            self.cancelled();
+            return Ok(());
+        }
         self.withdraw(None);
         if self.restart && self.turns > 0 {
             self.finish_cancel();
@@ -132,12 +138,19 @@ impl Lane {
             self.cancel_by = None;
             self.steers.drop_held();
             (self.turns, self.auth_checked) = (0, 0);
+            self.way.let_go();
             let text = std::mem::take(&mut self.reply);
             self.emit(EventKind::Reply {
                 text,
                 stop_reason: "cancelled".to_owned(),
             });
         }
+    }
+
+    pub(super) fn cancelled(&mut self) {
+        let restart = self.restart;
+        self.finish_cancel();
+        self.restart = restart;
     }
 
     fn finish_cancel(&mut self) {

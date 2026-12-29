@@ -1,5 +1,6 @@
 use super::judge::Decision;
 use super::output::Tail;
+use super::way::Ended;
 use super::writer::Out;
 use super::{Ask, Driver, Failed, Heard, Lane, Policy, Tool};
 use serde_json::{Map, Value};
@@ -83,18 +84,16 @@ impl Lane {
                 tokens,
                 meta,
             } => {
-                self.turns = self.turns.saturating_sub(1);
-                if self.turns == 0 {
-                    self.cancel_by = None;
-                }
-                self.awaits = self.awaits.filter(|p| *p == Phase::Ready);
-                if let Some(failed) = error {
-                    return self.fail(failed, driver);
-                }
-                if self.turns == 0 {
-                    self.unask(driver)?;
-                }
-                self.turn_end(stop, tokens, meta.as_ref());
+                let ended = Ended {
+                    stop,
+                    error,
+                    tokens,
+                    meta,
+                };
+                return match self.cut_off(ended, driver)? {
+                    Some(ended) => self.turn_over(ended, driver),
+                    None => Ok(()),
+                };
             }
             Heard::Steered(n, answer) => return self.steered((n, answer), driver).await,
             Heard::Skipped(why) => {
@@ -111,6 +110,26 @@ impl Lane {
         Ok(())
     }
 
+    pub(super) fn turn_over(
+        &mut self,
+        ended: Ended,
+        driver: &mut impl Driver,
+    ) -> Result<(), String> {
+        self.turns = self.turns.saturating_sub(1);
+        if self.turns == 0 {
+            self.cancel_by = None;
+        }
+        self.awaits = self.awaits.filter(|p| *p == Phase::Ready);
+        if let Some(failed) = ended.error {
+            return self.fail(failed, driver);
+        }
+        if self.turns == 0 {
+            self.unask(driver)?;
+        }
+        self.turn_end(ended.stop, ended.tokens, ended.meta.as_ref());
+        Ok(())
+    }
+
     pub(super) fn turn_end(
         &mut self,
         stop_reason: String,
@@ -119,6 +138,7 @@ impl Lane {
     ) {
         self.auth_checked = 0;
         let text = std::mem::take(&mut self.reply);
+        self.way.turn_starts();
         let now = shed_core::clock::unix_now();
         let limited = self.rules.limit_reply(&text, now).map(|(_, at)| at);
         let stop = stop_reason.clone();
@@ -139,6 +159,9 @@ impl Lane {
     }
 
     pub(super) fn tool(&mut self, tool: Tool) {
+        if tool.parent.is_none() && !self.titles.contains_key(&tool.id) {
+            self.way.message_ends(self.reply.len());
+        }
         let id = tool.id;
         let (title, kind) = (self.titles.get(&id).cloned()).unwrap_or((id.clone(), None));
         let title = tool.title.unwrap_or(title);
@@ -252,6 +275,10 @@ impl Lane {
         Ok(())
     }
 
+    pub(super) fn awaited(&self) -> bool {
+        !self.waiting() && self.turns > 0 && self.open.is_empty() && !self.way.pauses()
+    }
+
     pub(super) fn next_wake(
         &self,
         polled: tokio::time::Instant,
@@ -263,17 +290,16 @@ impl Lane {
         if self.ended.is_some() && self.pid.is_some() {
             soon(polled + std::time::Duration::from_secs(5));
         }
-        if !self.waiting() {
-            if self.turns > 0 && self.open.is_empty() {
-                soon(self.heard + self.idle);
-            } else if self.turns == 0
-                && typing
-                && (resumed || self.prompted)
-                && ["done", "idle"].contains(&self.last.0.as_str())
-                && let Some(d) = self.sleep_after
-            {
-                soon(self.heard + d);
-            }
+        if self.awaited() {
+            soon(self.heard + self.idle);
+        } else if !self.waiting()
+            && self.turns == 0
+            && typing
+            && (resumed || self.prompted)
+            && ["done", "idle"].contains(&self.last.0.as_str())
+            && let Some(d) = self.sleep_after
+        {
+            soon(self.heard + d);
         }
         at
     }

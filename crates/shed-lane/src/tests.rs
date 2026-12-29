@@ -1032,3 +1032,270 @@ async fn a_message_the_agent_hands_back_goes_before_one_that_waited_for_the_rest
     ];
     assert_eq!(shown(&mut outs), want);
 }
+
+const LOOK: Duration = Duration::from_mins(3);
+
+fn refused() -> Step {
+    hear(Heard::TurnEnd {
+        stop: "error".into(),
+        error: Some("API Error: Connection refused".to_owned().into()),
+        tokens: None,
+        meta: None,
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_connection_waits_for_a_look_begun_after_it_and_then_ends_as_the_agent_said() {
+    for (answers, after) in [(true, 100), (false, LOOK.as_secs())] {
+        let (way, looks) = cloud::fake::Looks::way(LOOK);
+        let steps = vec![refused(), Step::Wait(after + 1)];
+        let (mut lane, mut driver, mut inputs, mut outs) =
+            harness("go", vec![steps], Provider::default(), false);
+        lane.way = way::Watched::on(way);
+        let before = shed_core::clock::tokio_now();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let asked = shed_core::clock::tokio_now();
+        let drove = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+        let look = async {
+            shed_core::clock::rest(Duration::from_secs(50)).await;
+            looks.worked(before);
+            shed_core::clock::rest(Duration::from_secs(50)).await;
+            if answers {
+                looks.worked(asked);
+            }
+        };
+        let ended = async {
+            loop {
+                match outs.recv().await {
+                    Some(Out::State(r)) if r.state != "working" => return (r, asked.elapsed()),
+                    Some(Out::Say(said)) if said.contains("could not find out") => {
+                        assert!(!answers, "{said}");
+                    }
+                    Some(_) => {}
+                    None => panic!("the turn did not end"),
+                }
+            }
+        };
+        let (_, (), (last, took)) = tokio::join!(drove, look, ended);
+        assert_eq!(last.state, "error");
+        assert_eq!(last.note.as_deref(), Some("API Error: Connection refused"));
+        assert_eq!(took, Duration::from_secs(after));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_look_that_finds_the_way_broken_says_so_and_the_turn_goes_on_once_it_is_back() {
+    let (way, looks) = cloud::fake::Looks::way(LOOK);
+    let first = vec![tool("pending"), refused()];
+    let turns = vec![first, vec![text("there"), end(1), Step::Wait(1)]];
+    let (mut lane, mut driver, mut inputs, mut outs) =
+        harness("go", turns, Provider::default(), false);
+    lane.way = way::Watched::on(way);
+    let drove = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+    let look = async {
+        shed_core::clock::rest(Duration::from_mins(1)).await;
+        looks.broke();
+        shed_core::clock::rest(Duration::from_mins(1)).await;
+        looks.worked(shed_core::clock::tokio_now());
+    };
+    let (drove, ()) = tokio::join!(drove, look);
+    assert_eq!(drove, Ok(false));
+    let broke = Some("the way to the model broke; shed opens it again");
+    let want = [
+        state("working", None),
+        state("running", Some("Write notes.txt")),
+        state("working", broke),
+        state("working", None),
+        state("done", Some("end_turn")),
+    ];
+    assert_eq!(states(&mut outs), want);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_waits_for_a_look_at_the_tunnel_can_be_cancelled() {
+    let (way, _looks) = cloud::fake::Looks::way(LOOK);
+    let steps = vec![
+        refused(),
+        Step::Wait(5),
+        Step::Type(Input::Cancel),
+        Step::Wait(1),
+    ];
+    let (mut lane, mut driver, mut inputs, mut outs) =
+        harness("go", vec![steps], Provider::default(), false);
+    lane.way = way::Watched::on(way);
+    let before = shed_core::clock::tokio_now();
+    let drove = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+    assert_eq!(drove.await, Ok(false));
+    assert_eq!(before.elapsed(), Duration::from_secs(6));
+    let want = [state("working", None), state("done", Some("cancelled"))];
+    assert_eq!(states(&mut outs), want);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_that_the_agents_failed_connection_overtakes_still_ends_the_turn_as_cancelled() {
+    for broken in [false, true] {
+        let (way, looks) = cloud::fake::Looks::way(LOOK);
+        let steps = vec![
+            Step::Type(Input::Cancel),
+            Step::Wait(1),
+            refused(),
+            Step::Wait(1),
+        ];
+        let (mut lane, mut driver, mut inputs, mut outs) =
+            harness("go", vec![steps], Provider::default(), false);
+        lane.way = way::Watched::on(way);
+        if broken {
+            looks.broke();
+        }
+        let drove = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+        assert_eq!(drove.await, Ok(false), "the agent needs no restart");
+        let last = states(&mut outs).pop();
+        assert_eq!(last, Some(state("done", Some("cancelled"))));
+    }
+}
+
+async fn on_way(
+    turns: Vec<Vec<Step>>,
+    act: impl AsyncFnOnce(cloud::fake::Looks),
+) -> UnboundedReceiver<Out> {
+    let (way, looks) = cloud::fake::Looks::way(LOOK);
+    let (mut lane, mut driver, mut inputs, outs) = harness("go", turns, Provider::default(), false);
+    lane.way = way::Watched::on(way);
+    let drove = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+    let (drove, ()) = tokio::join!(drove, act(looks));
+    assert_eq!(drove, Ok(false));
+    outs
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_prompt_sent_while_a_turn_waits_for_the_tunnel_starts_once_that_turn_is_resolved() {
+    const SAID: &str = "one.API Error: Connection refused";
+    let next = || Step::Type(Input::Prompt("next".into()));
+    let secs = Duration::from_secs;
+    let two = || vec![text("two"), end(1), Step::Wait(1)];
+    let works = async |looks: cloud::fake::Looks| {
+        shed_core::clock::rest(secs(5)).await;
+        looks.worked(shed_core::clock::tokio_now());
+        shed_core::clock::rest(secs(5)).await;
+    };
+
+    let replied = vec![text(SAID), end(1), Step::Wait(1), next(), Step::Wait(60)];
+    let mut outs = on_way(vec![replied, two()], works).await;
+    let said = format!("reply {SAID} (end_turn)");
+    let want = ["turn go", &said, "turn next", "reply two (end_turn)"];
+    assert_eq!(
+        shown(&mut outs),
+        want,
+        "a look is pending, and finds no break"
+    );
+
+    let failed = vec![text("one"), refused(), next(), Step::Wait(60)];
+    let mut outs = on_way(vec![failed, two()], works).await;
+    let refusal = state("error", Some("API Error: Connection refused"));
+    let working = || state("working", None);
+    let done = state("done", Some("end_turn"));
+    assert_eq!(states(&mut outs), [working(), refusal, working(), done]);
+
+    let breaks = async |looks: cloud::fake::Looks| {
+        looks.broke();
+        works(looks).await;
+    };
+    for sent in [next(), steer("next")] {
+        let joins = matches!(sent, Step::Type(Input::Steer { .. }));
+        let first = vec![text("one"), refused(), Step::Wait(1), sent, Step::Wait(60)];
+        let rest = vec![text("rest"), end(1), text("two"), end(1), Step::Wait(1)];
+        let mut outs = on_way(vec![first, Vec::new(), rest], breaks).await;
+        let mut want = vec!["turn go", "turn next"];
+        want.extend(["reply rest (end_turn)", "reply two (end_turn)"]);
+        if joins {
+            want.insert(1, "NewTurn next");
+        }
+        assert_eq!(shown(&mut outs), want, "the break is known");
+    }
+
+    for broken in [false, true] {
+        let cancel = Step::Type(Input::Cancel);
+        let first = vec![text("one"), refused(), Step::Wait(1), next(), cancel];
+        let cancelled = async |looks: cloud::fake::Looks| {
+            if broken {
+                looks.broke();
+            }
+            shed_core::clock::rest(secs(5)).await;
+        };
+        let mut outs = on_way(vec![first, two()], cancelled).await;
+        let ended = "reply one (cancelled)";
+        let want = ["turn go", ended, "turn next", "reply two (end_turn)"];
+        assert_eq!(shown(&mut outs), want, "broken: {broken}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_error_at_the_end_of_a_reply_counts_however_the_agent_cuts_its_text() {
+    let said = "I read the files.API Error: Connection refused";
+    let breaks = async |looks: cloud::fake::Looks| {
+        looks.broke();
+        shed_core::clock::rest(Duration::from_secs(5)).await;
+        looks.worked(shed_core::clock::tokio_now());
+        shed_core::clock::rest(Duration::from_secs(5)).await;
+    };
+    let one_by_one: Vec<_> = said.split_inclusive(|_| true).collect();
+    let halves = (0..said.len()).map(|at| Vec::from(<[&str; 2]>::from(said.split_at(at))));
+    for cut in halves.chain([one_by_one]) {
+        let mut first: Vec<_> = cut.iter().map(|part| text(part)).collect();
+        first.push(end(1));
+        let turns = vec![first, vec![text("on"), end(1), Step::Wait(1)]];
+        let mut outs = on_way(turns, breaks).await;
+        let want = ["turn go", "reply on (end_turn)"];
+        assert_eq!(shown(&mut outs), want, "{cut:?}");
+    }
+    let called = vec![
+        text("Let me look"),
+        tool("completed"),
+        text("API Error: Conn"),
+        text("ection refused"),
+        end(1),
+    ];
+    let turns = vec![called, vec![text("on"), end(1), Step::Wait(1)]];
+    let mut outs = on_way(turns, breaks).await;
+    assert_eq!(shown(&mut outs), ["turn go", "reply on (end_turn)"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_ended_prompt_sends_late_does_not_outlive_the_wait_for_the_tunnel() {
+    let late = |mut steps: Vec<Step>| {
+        let ask = hear(Heard::Ask(Ask {
+            id: "a1".into(),
+            title: Some("rm notes".into()),
+            tool_call: "t".into(),
+            options: Vec::new(),
+            call: None,
+            parent: None,
+        }));
+        steps.extend([ask, Step::Wait(60)]);
+        steps
+    };
+    let secs = Duration::from_secs;
+    let done = Some(state("done", Some("end_turn")));
+
+    let turns = vec![
+        late(vec![refused(), Step::Wait(1), tool("pending")]),
+        vec![text("two"), end(1), Step::Wait(1)],
+    ];
+    let outs = on_way(turns, async |looks| {
+        looks.broke();
+        shed_core::clock::rest(secs(5)).await;
+        looks.worked(shed_core::clock::tokio_now());
+    });
+    assert_eq!(states(&mut outs.await).pop(), done, "the turn goes on");
+
+    let turns = vec![late(vec![
+        text("API Error: Connection refused"),
+        end(1),
+        Step::Wait(1),
+    ])];
+    let outs = on_way(turns, async |looks| {
+        shed_core::clock::rest(secs(5)).await;
+        looks.worked(shed_core::clock::tokio_now());
+    });
+    assert_eq!(states(&mut outs.await).pop(), done, "the turn ends as said");
+}

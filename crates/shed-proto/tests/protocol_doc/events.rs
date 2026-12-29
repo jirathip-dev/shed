@@ -1,4 +1,4 @@
-use shed_proto::{EventKind, Phase, flow::FlowName};
+use shed_proto::{EventKind, Phase, TunnelBreak, TunnelState, flow::FlowName};
 
 use crate::terminal::{RESOURCES, done};
 
@@ -34,6 +34,11 @@ pub(crate) fn terminal_events() -> Vec<EventKind> {
         EventKind::Phase {
             phase: Phase::FirstToken,
             at_ms: 1_763_337_601_800,
+        },
+        EventKind::Tunnel {
+            state: TunnelState::Broken,
+            why: Some(TunnelBreak::Silent),
+            at_ms: 1_763_337_641_200,
         },
     ]
 }

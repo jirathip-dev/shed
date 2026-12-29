@@ -36,14 +36,26 @@ def vm_env(vid):
     return {"HOME": vm["home"], "PATH": vm["programs"] + ":/usr/bin:/bin", **git}
 
 PS = '''#!/bin/sh
+[ "$1" = axeww ] || exec /bin/ps "$@"
 shift
 [ ! -e "$HOME/.agents" ] || /bin/ps eww "$@" -p "$(cat "$HOME/.agents")" || true
+'''
+
+SUDO = '''#!/bin/sh
+shift
+exec "$@"
+'''
+
+SS = '''#!/bin/sh
+for a; do at=${a##*:}; done
+pid=$(cat "$HOME/.ports/$at.held") && kill -0 "$pid" && echo "LISTEN 0 9 127.0.0.1:$at 0.0.0.0:* users:((\\"sshd\\",pid=$pid,fd=9))"
 '''
 
 def own_ports(home, script):
     def real(m):
         kept = pathlib.Path(home) / ".ports" / m.group(1)
         return "/dev/tcp/127.0.0.1/" + (kept.read_text() if kept.exists() else "1")
+    script = script.replace("read -r -t 10 ", "read -r -t 2 ")
     return re.sub(r"/dev/tcp/127\.0\.0\.1/(\d+)", real, script)
 
 def run(argv, cwd, env):
@@ -98,8 +110,9 @@ if cmd == "new":
     programs.mkdir()
     (programs / "git").symlink_to(os.environ["FAKE_CLOUD_GIT"])
     (home / "login" / "python3").symlink_to(os.path.realpath(sys.executable))
-    (programs / "ps").write_text(PS)
-    (programs / "ps").chmod(0o755)
+    for name, script in (("ps", PS), ("sudo", SUDO), ("ss", SS)):
+        (programs / name).write_text(script)
+        (programs / name).chmod(0o755)
     st["vms"][vid] = {"id": vid, "label": label, "home": str(home), "programs": str(programs)}
     save(st)
     print(json.dumps({"id": vid}))
@@ -128,6 +141,11 @@ elif cmd == "delete":
     print(json.dumps({"deleted": True}))
 elif cmd == "exec":
     vid = args[1]
+    while (root / "slow").exists():
+        time.sleep(0.02)
+    if (root / "offline").exists():
+        print(json.dumps({"code": "network", "error": "no answer from vm.example as someone"}))
+        sys.exit(1)
     st = load()
     if vid not in st["vms"]:
         print(json.dumps({"code": "not_found", "error": "gone"}))
@@ -151,6 +169,8 @@ elif cmd == "forward":
     import socket, threading
     if os.environ.get("FAKE_CLOUD_NO_TUNNEL") == "1":
         sys.exit("no route to the sandbox")
+    if (root / "no-route").exists():
+        sys.exit("no answer from vm.example as someone")
     if args[1] not in load()["vms"] or "--reverse" not in args:
         sys.exit("no such vm")
     names = ["--local", "--remote"]
@@ -164,10 +184,18 @@ elif cmd == "forward":
             b.shutdown(socket.SHUT_WR)
         except OSError:
             pass
-    door = socket.create_server(("127.0.0.1", 0))
     ports = pathlib.Path(vm_env(args[1])["HOME"]) / ".ports"
     ports.mkdir(exist_ok=True)
-    (ports / str(at)).write_text(str(door.getsockname()[1]))
+    kept, holder = ports / str(at), os.getpid()
+    door = socket.create_server(("127.0.0.1", int(kept.read_text()) if kept.exists() else 0))
+    if (root / "linger").exists():
+        import subprocess
+        old = subprocess.Popen(["/bin/sleep", "300"], pass_fds=[door.fileno()], start_new_session=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        holder = old.pid
+    (ports / f"{at}.held").write_text(str(holder))
+    kept.write_text(str(door.getsockname()[1]))
+    (root / "forward.pid").write_text(str(os.getpid()))
     while True:
         far, _ = door.accept()
         near = socket.create_connection(("127.0.0.1", to))
@@ -235,6 +263,13 @@ def call(path, body=None, wait=30):
     except urllib.error.HTTPError as e:
         return f"{e.code} {e.read().decode()}"
 
+def patient(word):
+    while True:
+        try:
+            return call(word)
+        except OSError:
+            time.sleep(0.2)
+
 def unlisted():
     login = pathlib.Path(os.environ["CLOUDTEST_HOME"]) / "auth.json"
     picked = json.loads(login.read_text())["tokens"].get("account_id") if login.exists() else None
@@ -270,6 +305,8 @@ for line in sys.stdin:
         result = {"configOptions": options()}
     elif method == "session/prompt":
         word = params["prompt"][0]["text"].split()[0]
+        with open(pathlib.Path.home() / "prompts", "a") as log:
+            log.write(word + "\n")
         if word == "leave":
             sys.exit(0)
         if word == "hang":
@@ -280,7 +317,23 @@ for line in sys.stdin:
             until("open")
             call("hello", b"{}")
             until("end")
-        said = call(word)
+        if word in ("frail", "quits", "misset"):
+            try:
+                if (pathlib.Path.home() / "cut").exists():
+                    raise ConnectionRefusedError(61, "Connection refused")
+                call(word)
+            except OSError as e:
+                why = "invalid configuration: no such model" if word == "misset" else f"API Error: {e}"
+                until(word)
+                if word != "quits":
+                    send({"id": msg["id"], "error": {"code": -32603, "message": why}})
+                else:
+                    chunk = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": why}}
+                    send({"method": "session/update", "params": {"sessionId": "s-1", "update": chunk}})
+                    send({"id": msg["id"], "result": {"stopReason": "end_turn"}})
+                (pathlib.Path.home() / "gave-up").touch()
+                continue
+        said = patient(word) if word == "patient" else call(word)
         text = said if word == "limit" else f"{said}\n{json.dumps(how)}"
         chunk = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
         send({"method": "session/update", "params": {"sessionId": "s-1", "update": chunk}})
@@ -381,11 +434,14 @@ fn run_cli(dir: &Path, args: &[&str], expect_ok: bool) -> (Output, String) {
     (out, text)
 }
 
+const LOCALE: (&str, &str) = ("LANG", "en_US.UTF-8");
+
 fn git_in(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(args)
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env(LOCALE.0, LOCALE.1)
         .output()
         .expect("git");
     assert!(out.status.success(), "git {args:?}: {out:?}");
@@ -554,6 +610,7 @@ fn record_lab(
         ("FAKE_CLOUD_GIT", real_git()),
         ("FAKE_CLOUD_ROOT", root_s.as_str()),
         ("FAKE_CLOUD_AGENT", agent.as_str()),
+        LOCALE,
     ];
     let env = [&vm, env].concat();
     let server = Server::with_env(&dir, "3600", &env);
@@ -1000,6 +1057,8 @@ fn a_lane_with_no_way_to_the_proxy_ends_with_its_reason_and_its_vm() {
     let ended = json_of(&dir, &["get", "--json", "nt"]);
     let note = ended["reported"]["note"].as_str().unwrap_or_default();
     assert!(note.contains("no route to the sandbox"), "{ended}");
+    let argv = fs::read_to_string(root.join("argv.log")).expect("the provider's calls");
+    assert!(argv.contains("forward") && !argv.contains("kill -KILL"));
     assert_eq!(cloud_vm_count(&root), 0);
     eventually("the key ends", || {
         server.1.advance(std::time::Duration::from_secs(30));
@@ -1411,6 +1470,12 @@ fn vm_commit(vm_repo: &Path, file: &str) -> String {
     format!("refs/shed-cloud/{head}")
 }
 
+fn merge_between_syncs(repo: &Path, commit: &str) {
+    let one_sync_at_a_time = fs::File::open(repo).expect("the worktree");
+    one_sync_at_a_time.lock().expect("no sync runs");
+    git_in(repo, &["merge", "-q", "--no-edit", commit]);
+}
+
 #[test]
 fn a_lane_reports_the_ref_its_commit_is_kept_in_until_the_branch_has_it() {
     let (dir, root, server) = setup_cloud_lab("cloud-kept", true, false);
@@ -1459,7 +1524,7 @@ fn a_lane_reports_the_ref_its_commit_is_kept_in_until_the_branch_has_it() {
         fs::remove_file(file).expect("closed");
     }
     busy();
-    git_in(&repo, &["merge", "-q", "--no-edit", &kept]);
+    merge_between_syncs(&repo, &kept);
     server.1.advance(std::time::Duration::from_mins(5));
     eventually("only the kept ref goes", || {
         let said = note(&dir, "two");
@@ -1477,7 +1542,7 @@ fn a_lane_reports_the_ref_its_commit_is_kept_in_until_the_branch_has_it() {
     eventually("the first lane's next commit is kept", || {
         note(&dir, "one").contains(&kept)
     });
-    git_in(&repo, &["merge", "-q", "--no-edit", &kept]);
+    merge_between_syncs(&repo, &kept);
     let killed = json_of(&dir, &["kill", "--json", "one"]);
     assert_eq!(killed["reported"]["note"], "end_turn", "{killed}");
     let ended = &killed["cloud"]["ended"];
@@ -1780,4 +1845,291 @@ fn a_failed_setup_ends_the_run_with_its_last_lines_or_moves_it_to_the_host() {
     fs::write(repo.join(".git/HEAD"), "damaged\n").expect("write");
     refused("git rev-parse failed");
     assert!(!root.join("fake-vm-3").exists());
+}
+
+struct Broken<'a> {
+    dir: &'a Path,
+    root: &'a Path,
+    pace: Pace<'a>,
+}
+
+impl<'a> Broken<'a> {
+    fn lane(dir: &'a Path, root: &'a Path, server: &'a Server) -> Self {
+        on_scratch(dir, "tl", &[], true);
+        turn(dir, "tl", "hello");
+        let pace = Pace::of(server, root);
+        Self { dir, root, pace }
+    }
+
+    fn signal(&self, signal: rustix::process::Signal) {
+        let pid = fs::read_to_string(self.root.join("forward.pid")).expect("a pid");
+        let pid = rustix::process::Pid::from_raw(pid.parse().expect("a number"));
+        rustix::process::kill_process(pid.expect("a pid"), signal).expect("signalled");
+    }
+
+    fn set(&self, what: &str, on: bool) {
+        let at = self.root.join(what);
+        if on {
+            fs::write(at, "").expect("written");
+        } else {
+            fs::remove_file(at).expect("removed");
+        }
+    }
+
+    fn until(&mut self, what: &str, done: impl Fn(&Value) -> bool) -> Value {
+        let mut lane = Value::Null;
+        eventually(what, || {
+            self.pace.advance();
+            lane = info(self.dir, "tl");
+            done(&lane)
+        });
+        lane
+    }
+
+    fn noted(&mut self, note: &'static str) {
+        self.until(note, |lane| {
+            lane["reported"]["note"].as_str().unwrap_or_default() == note
+        });
+    }
+
+    fn prompts(&self) -> Vec<String> {
+        let log = fs::read_to_string(self.root.join("fake-vm-1/prompts"));
+        let log = log.expect("the agent's prompts");
+        log.lines().map(str::to_owned).collect()
+    }
+
+    fn done(&mut self) {
+        let lane = self.until("the turn ends", |lane| {
+            lane["reported"]["state"] != "working"
+        });
+        assert_eq!(lane["reported"]["state"], "done", "{lane}");
+    }
+
+    fn told(&mut self, breaks: usize, replies: usize) -> Vec<Value> {
+        let mut told = Vec::new();
+        eventually("the events", || {
+            self.pace.advance();
+            told = self.events();
+            of(&told, "tunnel").len() >= breaks && of(&told, "reply").len() >= replies
+        });
+        told
+    }
+
+    fn events(&self) -> Vec<Value> {
+        let mut client = Conn::connect(&Paths::in_dir(self.dir).socket).expect("connect");
+        let since = EventsParams {
+            since: Some(0),
+            ..EventsParams::default()
+        };
+        let _: Value = client.call(Method::Events, &since).expect("events");
+        let (reader, writer) = client.split();
+        let wait = Some(std::time::Duration::from_millis(500));
+        reader.get_ref().set_read_timeout(wait).expect("timeout");
+        let lines = reader.lines().map_while(Result::ok);
+        let told = lines.map(|l| serde_json::from_str(&l).expect("event JSON"));
+        let told = told.filter(|e: &Value| e["name"] == "tl").collect();
+        drop(writer);
+        told
+    }
+}
+
+fn of<'a>(told: &'a [Value], event: &str) -> Vec<&'a Value> {
+    told.iter().filter(|e| e["event"] == event).collect()
+}
+
+fn breaks(told: &[Value]) -> Vec<String> {
+    let mut last = 0;
+    let said = of(told, "tunnel").into_iter().map(|e| {
+        let at = e["at_ms"].as_u64().expect("a time");
+        assert!(at >= last, "{e}");
+        last = at;
+        let why = e["why"].as_str().map(|w| format!(" {w}"));
+        format!(
+            "{}{}",
+            e["state"].as_str().unwrap_or_default(),
+            why.unwrap_or_default()
+        )
+    });
+    said.collect()
+}
+
+const BROKE: &str = "the way to the model broke; shed opens it again";
+
+#[test]
+fn a_tunnel_that_ends_hangs_or_leaves_its_port_taken_is_opened_again_in_the_same_turn() {
+    use rustix::process::Signal;
+    let (dir, root, server) = cloud_lab("cloud-tunnel", true, &[]);
+    let mut lane = Broken::lane(&dir, &root, &server);
+    lane.set("linger", true);
+    for (times, (how, linger)) in (1..).zip([
+        (Signal::KILL, true),
+        (Signal::KILL, false),
+        (Signal::STOP, false),
+    ]) {
+        lane.signal(how);
+        run_cli(&dir, &["send", "tl", "patient"], true);
+        lane.done();
+        lane.told(2 * times, 1 + times);
+        if linger {
+            lane.set("linger", false);
+        }
+    }
+    let told = lane.told(6, 4);
+    let ended = ["broken ended", "restored"];
+    let all = [&ended[..], &ended, &["broken silent", "restored"]].concat();
+    assert_eq!(breaks(&told), all);
+    assert_eq!((of(&told, "turn").len(), of(&told, "reply").len()), (4, 4));
+    let argv = fs::read_to_string(root.join("argv.log")).expect("the provider's calls");
+    let ports = argv.lines().filter(|l| l.contains("\"forward\""));
+    let ports: std::collections::BTreeSet<_> = ports.collect();
+    assert_eq!(ports.len(), 1, "each on the same port: {ports:?}");
+    run_cli(&dir, &["kill", "tl"], true);
+}
+
+#[test]
+fn a_turn_the_broken_tunnel_ends_goes_on_once_and_one_that_another_error_ends_does_not() {
+    let (dir, root, server) = cloud_lab("cloud-tunnel-turn", true, &[]);
+    let mut lane = Broken::lane(&dir, &root, &server);
+    let gives_up = root.join("fake-vm-1/gave-up");
+    let words = ["frail", "quits", "frail", "quits", "misset"];
+    for (word, late) in words.into_iter().zip([false, false, true, true, true]) {
+        lane.set("no-route", true);
+        lane.signal(rustix::process::Signal::KILL);
+        run_cli(&dir, &["send", "tl", word], true);
+        lane.noted(BROKE);
+        if late {
+            lane.set("no-route", false);
+            lane.noted("");
+        }
+        let gate = format!("fake-vm-1/{word}");
+        lane.set(&gate, true);
+        eventually("the agent gives up", || gives_up.exists());
+        fs::remove_file(&gives_up).expect("removed");
+        lane.set(&gate, false);
+        if !late {
+            lane.set("no-route", false);
+        }
+        if word != "misset" {
+            lane.done();
+        }
+    }
+    let ended = lane.until("the turn ends", |lane| {
+        lane["reported"]["state"] != "working"
+    });
+    assert_eq!(ended["reported"]["state"], "error", "{ended}");
+    let note = ended["reported"]["note"].as_str().unwrap_or_default();
+    assert!(note.contains("invalid configuration"), "{ended}");
+    let told = lane.told(10, 5);
+    assert_eq!(breaks(&told), ["broken ended", "restored"].repeat(5));
+    let replies = of(&told, "reply");
+    assert_eq!((of(&told, "turn").len(), replies.len()), (6, 5));
+    for reply in replies {
+        let text = reply["text"].as_str().unwrap_or_default();
+        assert!(text.contains("signed with tok-work"), "{reply}");
+        assert!(!text.contains("API Error"), "{reply}");
+    }
+    let resumed = ["frail", "Your", "quits", "Your"].repeat(2);
+    assert_eq!(
+        lane.prompts(),
+        [&["hello"], &resumed[..], &["misset"]].concat()
+    );
+    run_cli(&dir, &["kill", "tl"], true);
+}
+
+#[test]
+fn a_connection_failure_waits_for_a_slow_look_at_the_tunnel_and_the_lane_says_it_broke() {
+    let (dir, root, server) = cloud_lab("cloud-tunnel-slow", true, &[]);
+    let mut lane = Broken::lane(&dir, &root, &server);
+    lane.set("fake-vm-1/cut", true);
+    lane.set("offline", true);
+    lane.set("slow", true);
+    run_cli(&dir, &["send", "tl", "frail"], true);
+    fs::write(root.join("fake-vm-1/frail"), "").expect("written");
+    let gives_up = root.join("fake-vm-1/gave-up");
+    eventually("the agent gives up", || gives_up.exists());
+    for _ in 0..5 {
+        server.1.jump(std::time::Duration::from_secs(9));
+        let held = info(&dir, "tl");
+        assert_eq!(held["reported"]["state"], "working", "{held}");
+    }
+    lane.set("slow", false);
+    lane.noted(BROKE);
+    lane.set("fake-vm-1/cut", false);
+    lane.set("offline", false);
+    lane.done();
+    let told = lane.told(2, 2);
+    assert_eq!(breaks(&told), ["broken unreachable", "restored"]);
+    assert_eq!(lane.prompts(), ["hello", "frail", "Your"]);
+    run_cli(&dir, &["kill", "tl"], true);
+}
+
+#[test]
+fn a_turn_the_broken_tunnel_ended_can_be_cancelled_before_it_goes_on() {
+    let (dir, root, server) = cloud_lab("cloud-tunnel-cancel", true, &[]);
+    let mut lane = Broken::lane(&dir, &root, &server);
+    lane.set("no-route", true);
+    lane.signal(rustix::process::Signal::KILL);
+    run_cli(&dir, &["send", "tl", "frail"], true);
+    lane.noted(BROKE);
+    fs::write(root.join("fake-vm-1/frail"), "").expect("written");
+    let gives_up = root.join("fake-vm-1/gave-up");
+    eventually("the agent gives up", || gives_up.exists());
+    run_cli(&dir, &["cancel", "tl"], true);
+    lane.noted("cancelled");
+    lane.set("no-route", false);
+    lane.told(2, 2);
+    assert!(turn(&dir, "tl", "hello").contains("signed with tok-work"));
+    let told = lane.told(2, 3);
+    assert_eq!((of(&told, "turn").len(), of(&told, "reply").len()), (3, 3));
+    run_cli(&dir, &["kill", "tl"], true);
+}
+
+#[test]
+fn a_tunnel_that_stays_down_ends_the_lane_with_its_reason_and_no_address() {
+    let (dir, root, server) = cloud_lab("cloud-tunnel-lost", true, &[]);
+    let mut lane = Broken::lane(&dir, &root, &server);
+    lane.set("no-route", true);
+    lane.signal(rustix::process::Signal::KILL);
+    run_cli(&dir, &["send", "tl", "patient"], true);
+    lane.noted(BROKE);
+    server.1.jump(std::time::Duration::from_mins(10));
+    let ended = lane.until("the lane ends", |lane| lane["flow"]["state"] == "gone");
+    let report = &ended["reported"];
+    let why = report["note"].as_str().unwrap_or_default();
+    assert_eq!(report["state"], "error", "{ended}");
+    assert!(
+        why.contains("lost the way to the model: the tunnel ended"),
+        "{why}"
+    );
+    let kept = fs::read_to_string(dir.join("sessions/s-1.jsonl")).expect("the transcript");
+    let told = kept
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("event JSON"));
+    let told: Vec<Value> = told.collect();
+    assert_eq!(breaks(&told), ["broken ended", "lost ended"]);
+    let all = format!("{kept}{ended}{:?}", lane.events());
+    assert!(
+        !all.contains("vm.example") && !all.contains("someone"),
+        "{all}"
+    );
+    assert_eq!(cloud_vm_count(&root), 0);
+}
+
+#[test]
+fn a_machine_that_cannot_be_asked_for_a_while_keeps_its_tunnel() {
+    use rustix::process::Signal;
+    let (dir, root, server) = cloud_lab("cloud-tunnel-offline", true, &[]);
+    let mut lane = Broken::lane(&dir, &root, &server);
+    lane.set("offline", true);
+    lane.signal(Signal::STOP);
+    run_cli(&dir, &["send", "tl", "patient"], true);
+    lane.noted(BROKE);
+    lane.signal(Signal::CONT);
+    lane.set("offline", false);
+    lane.done();
+    let told = lane.told(2, 2);
+    assert_eq!(breaks(&told), ["broken unreachable", "restored"]);
+    let argv = fs::read_to_string(root.join("argv.log")).expect("the provider's calls");
+    assert_eq!(argv.matches("\"forward\"").count(), 1);
+    run_cli(&dir, &["kill", "tl"], true);
 }

@@ -112,6 +112,18 @@ impl Lane {
         Ok(())
     }
 
+    pub(super) fn close_asked(&mut self, driver: &mut impl Driver) -> Result<(), String> {
+        let asked = self.waiting();
+        for (id, ..) in std::mem::take(&mut self.asks) {
+            driver.approve(&id, None)?;
+        }
+        self.unask(driver)?;
+        if asked {
+            self.settle();
+        }
+        Ok(())
+    }
+
     fn show_questions(&self) {
         let shown = EventKind::Session(Box::new(self.shown.clone()));
         self.send(Out::Emit(shown)).ok();

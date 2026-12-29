@@ -9,6 +9,7 @@ mod drivers;
 mod hear;
 mod input;
 mod judge;
+mod lost;
 mod output;
 mod providers;
 mod question;
@@ -16,6 +17,7 @@ mod setting;
 mod stats;
 mod steer;
 mod tools;
+mod way;
 mod writer;
 
 pub use bridge::{bridge, stand};
@@ -88,6 +90,7 @@ pub(crate) struct Lane {
     switch: Option<Switch>,
     attached: Vec<PathBuf>,
     steers: steer::Steers,
+    way: way::Watched,
 }
 
 impl Lane {
@@ -135,6 +138,7 @@ impl Lane {
             switch: None,
             attached: Vec::new(),
             steers: steer::Steers::default(),
+            way: way::Watched::default(),
         }
     }
 
@@ -195,6 +199,7 @@ impl Lane {
     fn fail(&mut self, failed: Failed, driver: &mut impl Driver) -> Result<(), String> {
         self.cancel_by = None;
         self.turns = 0;
+        self.way.let_go();
         self.steers.drop_held();
         self.undelivered("the turn failed before the agent said whether it took the message");
         let cancelled = self.cancel(driver);
@@ -306,6 +311,7 @@ impl Lane {
                     None => typing = false,
                 },
                 () = &mut gone => return Ok(false),
+                health = self.way.turned() => self.way_turned(health, driver)?,
                 () = &mut timer, if armed.is_some() => {
                     armed = None;
                     if self.stirred.swap(false, Ordering::Relaxed) {
@@ -316,7 +322,7 @@ impl Lane {
                         self.settle();
                     }
                     let quiet = tokio_now() - self.heard;
-                    if !self.waiting() && self.turns > 0 && self.open.is_empty() && quiet >= self.idle {
+                    if self.awaited() && quiet >= self.idle {
                         self.fail("no response".to_owned().into(), driver)?;
                     } else if !self.waiting() && self.turns == 0 && typing
                         && (start.resumed || self.prompted)

@@ -5,6 +5,7 @@ mod limit;
 mod permission;
 mod picks;
 mod signed_out;
+mod tunnel;
 mod usage;
 mod watchdog;
 
