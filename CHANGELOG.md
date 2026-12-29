@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
 ### Added
 
 - A repo's owner can prepare each new cloud VM before its agent starts. `[[cloud.setup]]` in `config.toml` names a `repo`, a
