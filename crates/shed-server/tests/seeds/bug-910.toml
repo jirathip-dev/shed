@@ -1,0 +1,104 @@
+bug = 910
+kind = "world"
+
+[[world]]
+name = "swapped"
+env = { FAKE_CLOUD_SWAPPED = "1" }
+cloud = {}
+run = ["run", "--json", "--cwd", "{dir}/work", "--acp", "cloudtest", "--cloud", "--workspace", "scratch", "--no-fallback-local", "--account", "work"]
+step = [
+  { lane = ["one"] },
+  { lane = ["two"] },
+  { turn = ["one", "hello"], said = { like = "signed with tok-work*" } },
+  { turn = ["two", "hello"], said = { like = "signed with tok-work*" } },
+  { read = "{root}/argv.log", calls = { with = "forward", ends = 2 } },
+  { shed = ["kill", "one"] },
+  { shed = ["kill", "two"] },
+]
+
+[[world]]
+name = "no-agent"
+env = { FAKE_CLOUD_AGENT = "" }
+cloud = {}
+run = ["run", "--json", "--cwd", "{dir}/work", "--acp", "cloudtest", "--cloud", "--workspace", "scratch", "--no-fallback-local", "--account", "work"]
+step = [
+  { lane = ["na"], get.na = { "/flow/state" = "gone", "/reported/note" = { like = "*has no `cloud-agent`*" } } },
+  { read = "{root}/argv.log", said = { like = '*"new"*', unlike = '*"forward"*' } },
+  { read = "{root}/state.json", json = { "/next" = 1, "/vms/fake-vm-1" = { gone = true } } },
+]
+
+[[world]]
+name = "session-pick"
+cloud.vm = 'env = { CLOUDTEST_OPTIONS = "1" }'
+run = ["run", "--json", "--cwd", "{dir}/work", "--acp", "cloudtest", "--cloud", "--workspace", "scratch", "--no-fallback-local"]
+step = [
+  { lane = ["sp", "--account", "work", "--model", "smart", "--effort", "low"] },
+  { turn = ["sp", "hello"], json."/model" = "smart" },
+  { call = { method = "acp.set", params = { name = "sp", effort = "high", confirm = true } }, said = '"restarted"' },
+  { turn = ["sp", "hello"], json = { "/model" = "smart", "/loaded" = true } },
+  { shed = ["account", "use", "cloudtest", "work"] },
+  { fails = true, lane = ["no", "--account", "work", "--model", "unheard-of"], said = { like = "*lists no model unheard-of*" } },
+  { fails = true, lane = ["no", "--account", "auto", "--model", "unheard-of"], said = { like = "*lists no model unheard-of*" } },
+  { read = "{root}/state.json", json."/next" = 1 },
+  { shed = ["kill", "sp"] },
+]
+
+[[world]]
+name = "session-effort"
+cloud.vm = "session_effort = true"
+run = ["run", "--json", "--cwd", "{dir}/work", "--acp", "cloudtest", "--cloud", "--workspace", "scratch", "--no-fallback-local", "--account", "work"]
+step = [
+  { lane = ["se", "--effort", "high"], get.se = { "/flow/state" = "gone", "/reported/note" = { like = "*offers no effort option to set high*" } } },
+  { read = "{root}/state.json", json = { "/next" = 1, "/vms/fake-vm-1" = { gone = true } } },
+]
+
+[[world]]
+name = "refused-calls"
+cloud = {}
+run = ["run", "--json", "--cwd", "{dir}/work", "--acp", "cloudtest", "--cloud", "--workspace", "scratch", "--no-fallback-local", "--account", "work"]
+step = [
+  { lane = ["cb"] },
+  { shed = ["send", "cb", "busy"], get.cb = { "/reported/state" = "working", "/reported/note" = { like = "*429 Too Many Requests RESOURCE_EXHAUSTED quota is out*" } } },
+  { write = ["{root}/fake-vm-1/open", ""], get.cb = { "/reported/state" = "working", "/reported/note" = { gone = true } } },
+  { write = ["{root}/fake-vm-1/end", ""], get.cb = { "/reported/state" = "done" } },
+  { shed = ["kill", "cb"] },
+]
+
+[[world]]
+name = "repick"
+cloud.vm = '''
+session_effort = true
+env = { CLOUDTEST_OPTIONS = "effort" }
+'''
+run = ["run", "--json", "--cwd", "{dir}/work", "--acp", "cloudtest", "--cloud", "--workspace", "scratch", "--no-fallback-local", "--account", "work"]
+step = [
+  { lane = ["rp", "--model", "smart", "--effort", "high"] },
+  { turn = ["rp", "hello"], json = { "/model" = "smart", "/effort" = "high" } },
+  { shed = ["model", "rp", "typo"] },
+  { shed = ["wait", "rp", "--output", "no such model", "--timeout", "20"] },
+  { shed = ["send", "rp", "hang"] },
+  { shed = ["cancel", "rp"] },
+  { ticks = 5, get.rp = { "/reported/state" = { unlike = "working" } } },
+  { turn = ["rp", "hello"], json = { "/loaded" = true, "/model" = "smart", "/effort" = "high" } },
+  { shed = ["model", "rp", "plain"], get.rp = { "/session/model" = "plain" } },
+  { shed = ["send", "rp", "hang"] },
+  { shed = ["cancel", "rp"] },
+  { ticks = 5, get.rp = { "/reported/state" = { unlike = "working" } } },
+  { turn = ["rp", "hello"], json = { "/loaded" = true, "/model" = "plain", "/effort" = { gone = true } } },
+  { fails = true, shed = ["wait", "rp", "--output", "goes on without", "--timeout", "1"] },
+  { shed = ["model", "rp", "smart"], get.rp = { "/session/model" = "smart" } },
+  { call = { method = "acp.set", params = { name = "rp", effort = "high" } }, said = '"live"' },
+  { shed = ["send", "rp", "hang"] },
+  { shed = ["cancel", "rp"] },
+  { ticks = 5, get.rp = { "/reported/state" = { unlike = "working" } } },
+  { turn = ["rp", "hello"], json = { "/loaded" = true, "/model" = "smart", "/effort" = "high" } },
+  { write = ["{root}/fake-vm-1/retired", ""] },
+  { shed = ["send", "rp", "hang"] },
+  { shed = ["cancel", "rp"] },
+  { ticks = 5, get.rp = { "/reported/state" = { unlike = "working" } } },
+  { turn = ["rp", "hello"], json = { "/loaded" = true, "/model" = "plain", "/effort" = { gone = true } } },
+  { shed = ["wait", "rp", "--output", "goes on without its model pick", "--timeout", "20"] },
+  { shed = ["wait", "rp", "--output", "goes on without its effort pick", "--timeout", "20"] },
+  { read = "{root}/state.json", json."/next" = 1 },
+  { shed = ["kill", "rp"] },
+]

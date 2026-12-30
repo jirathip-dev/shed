@@ -154,7 +154,7 @@ mod tests {
     }
 
     #[test]
-    fn a_corrupt_record_drops_only_its_own_pair() {
+    fn bug_847_a_corrupt_record_drops_only_its_own_pair() {
         let ask = |n| format!(r#"{{"event":"turn","prompt":"u{n}"}}"#);
         let reply = |n| format!(r#"{{"event":"reply","text":"a{n}","stop_reason":"end_turn"}}"#);
         let pairs = |bytes: &[u8]| {

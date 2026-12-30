@@ -1,6 +1,5 @@
 mod attach;
 mod capabilities;
-mod effort;
 mod fork;
 mod golden;
 mod hibernate;
@@ -120,7 +119,7 @@ fn registry(dir: &Path) -> PathBuf {
     path
 }
 
-fn events_until(dir: &Path, run: &str, last: impl Fn(&Value) -> bool) -> Vec<String> {
+pub(crate) fn events_until(dir: &Path, run: &str, last: impl Fn(&Value) -> bool) -> Vec<String> {
     let mut client = Conn::connect(&Paths::in_dir(dir).socket).expect("connect");
     let params = EventsParams {
         labels: [("run".to_owned(), run.to_owned())].into(),
@@ -149,7 +148,7 @@ fn events_until(dir: &Path, run: &str, last: impl Fn(&Value) -> bool) -> Vec<Str
     panic!("the events ended early: {lines:?}");
 }
 
-fn is_state(state: &str) -> impl Fn(&Value) -> bool {
+pub(crate) fn is_state(state: &str) -> impl Fn(&Value) -> bool {
     move |e| e["event"] == "state" && e["state"] == state
 }
 

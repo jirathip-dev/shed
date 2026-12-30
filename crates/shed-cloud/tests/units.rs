@@ -2347,7 +2347,7 @@ fn a_local_commit_made_while_the_commits_land_is_put_back() {
 }
 
 #[test]
-fn a_branch_switched_to_while_the_commits_land_gets_none_of_them() {
+fn bug_934_a_branch_switched_to_while_the_commits_land_gets_none_of_them() {
     let meanwhile = "git symbolic-ref HEAD refs/heads/other";
     let (tmp, [base, at, theirs]) = moving_repo("switch-in-move", true, meanwhile);
     let repo = tmp.path();

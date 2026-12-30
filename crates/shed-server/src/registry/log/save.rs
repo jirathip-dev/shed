@@ -229,7 +229,7 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test]
-    async fn a_save_begun_before_a_handover_never_replaces_the_state_it_leaves() {
+    async fn bug_899_a_save_begun_before_a_handover_never_replaces_the_state_it_leaves() {
         let path = dir("handover-save").join("state.json");
         let mut reg = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
         let term = sleeper(&mut reg, "sh");

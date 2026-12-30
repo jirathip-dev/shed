@@ -95,7 +95,7 @@ async fn exec_with_a_slot_runs_only_once_admitted() {
 const WAIT_S: u64 = 100_000;
 
 #[tokio::test(start_paused = true)]
-async fn an_exec_in_line_leaves_it_when_its_connection_closes_and_never_runs() {
+async fn bug_848_an_exec_in_line_leaves_it_when_its_connection_closes_and_never_runs() {
     let (reg, [mut a, b]) = line_of_one("slot-exec-gone").await;
     let ran = lock(&reg).path.with_file_name("ran");
     assert_eq!(take(&mut a, "a", 0).await["admitted"], true);

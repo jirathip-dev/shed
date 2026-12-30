@@ -1,0 +1,54 @@
+bug = 933
+kind = "world"
+
+[[world]]
+name = "ends"
+run = ["run"]
+every = "provider"
+step = [
+  { lane = ["p{n}", "--acp", "{id}", "--", "fake-acp"], get."p{n}" = { "/session/id" = "sess-1" } },
+  { shed = ["send", "p{n}", "unauth"], get."p{n}" = { "/reported/state" = "error", "/reported/note" = "auth: Authentication required" } },
+]
+
+[[world]]
+name = "marks"
+run = ["run"]
+every = "provider_with_accounts"
+step = [
+  { write = ["{dir}/k", "k"] },
+  { shed = ["account", "add", "{agent}", "w{n}", "--token-file", "{dir}/k"] },
+  { lane = ["p{n}", "--acp", "{id}", "--account", "w{n}", "--", "fake-acp"], get."p{n}" = { "/session/id" = "sess-1" } },
+  { shed = ["send", "p{n}", "unauth"], get."p{n}" = { "/reported/state" = "error", "/reported/note" = "auth: Authentication required" } },
+  { until = true, read = "{dir}/accounts/accounts.json", json."/{agent}~1w{n}/unauthed/session" = "p{n}" },
+]
+
+[[world]]
+name = "starts"
+run = ["run"]
+over = [
+  { file = "codex-expired", id = "codex-acp", agent = "codex", says = "Authentication required" },
+  { file = "codex-refused", id = "codex-acp", agent = "codex", says = "Your access token could not be refreshed. Please log out and sign in again." },
+  { file = "gemini-none", id = "gemini", agent = "gemini", says = "Gemini API key is missing or not configured." },
+]
+step = [
+  { shed = ["account", "add", "{agent}", "{file}"] },
+  { lane = ["o{n}", "--acp", "{id}", "--account", "{file}", "--", "python3", "{tests}/replay.py", "{tests}/fixtures/signed-out/{file}.jsonl"], get."o{n}" = { "/reported/state" = "error", "/reported/note" = { like = "auth: *{says}*" } } },
+  { until = true, read = "{dir}/accounts/accounts.json", json."/{agent}~1{file}/unauthed/session" = "o{n}" },
+]
+
+[[world]]
+name = "turns"
+run = ["run"]
+over = [
+  { file = "gemini-key", id = "gemini", agent = "gemini", says = "API_KEY_INVALID" },
+  { file = "opencode-key", id = "opencode", agent = "deepseek", says = "Authentication Fails, Your api key: ****-000 is invalid" },
+  { file = "pi-acp-key", id = "pi-acp", agent = "deepseek", says = "Authentication Fails, Your api key: ****-000 is invalid" },
+]
+step = [
+  { write = ["{dir}/k", "k"] },
+  { shed = ["account", "add", "{agent}", "{file}", "--token-file", "{dir}/k"] },
+  { lane = ["o{n}", "--acp", "{id}", "--account", "{file}", "--", "python3", "{tests}/replay.py", "{tests}/fixtures/signed-out/{file}.jsonl"] },
+  { shed = ["wait", "o{n}", "--output", "ACP session ready", "--timeout", "60"] },
+  { shed = ["send", "o{n}", "Reply with the single word: pong"], get."o{n}" = { "/reported/state" = "error", "/reported/note" = { like = "auth: *{says}*" } } },
+  { until = true, read = "{dir}/accounts/accounts.json", json."/{agent}~1{file}/unauthed/session" = "o{n}" },
+]

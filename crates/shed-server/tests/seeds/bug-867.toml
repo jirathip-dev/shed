@@ -1,5 +1,6 @@
 bug = 867
 kind = "folded_letters"
+wrappers = ["{}", "[{}]", "(?:{}|{})", "(?:{})", "{}+", "0*{}", "0|{}"]
 cases = [
   { letter = "k", as = ["k", "K", "\u212A"], not = ["x", "\u0138"] },
   { letter = "K", as = ["k", "K", "\u212A"], not = ["x"] },

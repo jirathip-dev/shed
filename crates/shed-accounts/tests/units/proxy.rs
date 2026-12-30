@@ -170,7 +170,8 @@ async fn an_oversized_or_malformed_body_is_refused_before_upstream() {
 }
 
 #[tokio::test]
-async fn a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_reaches_upstream() {
+async fn bug_956_a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_reaches_upstream()
+ {
     let dir = Temp::new("proxy-signed");
     let (port, seen) = upstream("200 OK");
     let (state, socket) = served(&dir.0, &record(port));

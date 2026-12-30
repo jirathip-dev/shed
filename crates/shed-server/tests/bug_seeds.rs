@@ -16,7 +16,7 @@ use shed_core::proctree::{ProcessInfo, tree};
 use shed_core::redact::redact;
 use shed_core::screen::{Screen, Size};
 use shed_host::stale_lock;
-use shed_pattern::{Flags, Pattern};
+use shed_pattern::{Finder, Flags, Pattern};
 use shed_proto::flow::{
     Table, Tracker, account as account_flow, drain, key, link, machine, terminal,
 };
@@ -68,6 +68,7 @@ enum SeedCase {
     StaleLock(StaleLockSeed),
     WireFields(WireFieldsSeed),
     ProcessTree(ProcessTreeSeed),
+    World(WorldSeed),
     FoldedLetters(FoldedLettersSeed),
     ScriptReads(ScriptReadsSeed),
     KeyLiterals(KeyLiteralsSeed),
@@ -76,7 +77,13 @@ enum SeedCase {
 }
 
 #[derive(Deserialize)]
+struct WorldSeed {
+    world: Vec<toml::Table>,
+}
+
+#[derive(Deserialize)]
 struct FoldedLettersSeed {
+    wrappers: Vec<String>,
     cases: Vec<FoldedLetter>,
 }
 
@@ -764,18 +771,28 @@ fn run_folded_letters(s: &FoldedLettersSeed) {
         ignore_case,
         ..Flags::default()
     };
-    for c in &s.cases {
-        let ways = [
-            c.letter.clone(),
-            format!("[{}]", c.letter),
-            format!("(?:{0}|{0})", c.letter),
-        ];
-        for way in &ways {
+    let plain = ('a'..='z').flat_map(|lower| {
+        let both = [lower, lower.to_ascii_uppercase()].map(String::from);
+        let other = if lower == 'z' { "y" } else { "z" };
+        both.clone().map(|letter| FoldedLetter {
+            letter,
+            r#as: both.to_vec(),
+            not: vec![other.to_owned()],
+        })
+    });
+    let plain: Vec<_> = plain.collect();
+    for c in s.cases.iter().chain(&plain) {
+        for way in s.wrappers.iter().map(|w| w.replace("{}", &c.letter)) {
             let [exact, folded] =
-                [false, true].map(|f| Pattern::with(way, folds(f)).expect("a pattern"));
+                [false, true].map(|f| Pattern::with(&way, folds(f)).expect("a pattern"));
+            let finder = Finder::new(folded.needles(), true);
             for text in &c.r#as {
-                let within = format!("a {text}.");
+                let within = format!("- {text}.");
                 assert!(folded.is_match(&within), "{way} on {within}");
+                let line = finder
+                    .as_ref()
+                    .is_none_or(|f| f.find(within.as_bytes(), 0).is_some());
+                assert!(line, "{way}: no needle in {within}");
                 assert_eq!(exact.is_match(text), *text == c.letter, "{way} on {text}");
             }
             for text in &c.not {
@@ -1008,6 +1025,12 @@ fn run_limit_quoted(s: &LimitQuotedSeed) {
     assert!(seen > 1, "{seen} limit messages in the records");
 }
 
+fn run_world(bug: u64, s: &WorldSeed) {
+    let runner = Path::new(env!("CARGO_MANIFEST_DIR")).join("../shed/tests/it/world.rs");
+    assert!(runner.is_file(), "bug {bug}: shed-cli's tests play a world");
+    assert!(!s.world.is_empty(), "bug {bug}: no world");
+}
+
 async fn execute_seed(path: &Path) -> u64 {
     let raw = fs::read_to_string(path).expect("read seed");
     let seed: SeedFile = toml::from_str(&raw).expect("parse seed");
@@ -1033,6 +1056,7 @@ async fn execute_seed(path: &Path) -> u64 {
         SeedCase::StaleLock(s) => run_stale_lock(s),
         SeedCase::WireFields(s) => run_wire_fields(s),
         SeedCase::ProcessTree(s) => run_process_tree(s),
+        SeedCase::World(s) => run_world(seed.bug, s),
         SeedCase::FoldedLetters(s) => run_folded_letters(s),
         SeedCase::ScriptReads(s) => run_script_reads(s),
         SeedCase::KeyLiterals(s) => run_key_literals(s),
@@ -1062,7 +1086,7 @@ async fn deterministic_bug_seed_corpus_runs_every_seed() {
         [
             90, 116, 125, 195, 241, 295, 301, 308, 385, 395, 403, 405, 408, 486, 487, 504, 740,
             759, 763, 767, 781, 806, 811, 817, 822, 830, 836, 837, 838, 842, 844, 852, 860, 867,
-            869, 876, 883, 894, 929, 961
+            869, 876, 883, 894, 910, 917, 929, 931, 933, 961
         ]
     );
 }

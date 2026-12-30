@@ -449,7 +449,7 @@ fn events(dir: &Path) -> impl Iterator<Item = Value> {
     })
 }
 
-fn turn(dir: &Path, name: &str, text: &str) -> String {
+pub(crate) fn turn(dir: &Path, name: &str, text: &str) -> String {
     let mut seen = events(dir);
     run_cli(dir, &["send", name, text], true);
     let mut reply = String::new();
@@ -480,7 +480,7 @@ fn run_cli(dir: &Path, args: &[&str], expect_ok: bool) -> (Output, String) {
 
 const LOCALE: (&str, &str) = ("LANG", "en_US.UTF-8");
 
-fn git_in(dir: &Path, args: &[&str]) -> String {
+pub(crate) fn git_in(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(args)
         .current_dir(dir)
@@ -517,7 +517,7 @@ fn fake_provider(dir: &Path) -> PathBuf {
     bin
 }
 
-fn repo(dir: &Path) -> PathBuf {
+pub(crate) fn repo(dir: &Path) -> PathBuf {
     let repo = dir.join("repo");
     fs::create_dir_all(&repo).expect("repo");
     git_in(&repo, &["init", "-q", "-b", "main"]);
@@ -623,7 +623,7 @@ fn cloud_lab(name: &str, enabled: bool, env: &[(&str, &str)]) -> (PathBuf, PathB
     record_lab(name, enabled, env, ("", ""))
 }
 
-fn record_lab(
+pub(crate) fn record_lab(
     name: &str,
     enabled: bool,
     env: &[(&str, &str)],
@@ -1396,44 +1396,6 @@ fn note(dir: &Path, name: &str) -> String {
 }
 
 #[test]
-fn bug_910_two_lanes_start_when_the_provider_reads_the_tunnel_s_ports_the_other_way_round() {
-    let swapped = [("FAKE_CLOUD_SWAPPED", "1")];
-    let (dir, root, _server) = cloud_lab("cloud-swapped", true, &swapped);
-    for name in ["one", "two"] {
-        on_scratch(&dir, name, &[], true);
-    }
-    for name in ["one", "two"] {
-        assert!(turn(&dir, name, "hello").contains("signed with tok-work"));
-    }
-    let argv = fs::read_to_string(root.join("argv.log")).expect("the provider's calls");
-    let calls = argv
-        .lines()
-        .map(|l| serde_json::from_str::<Vec<String>>(l).expect("argv"));
-    let ports: std::collections::BTreeSet<String> = calls
-        .filter(|c| c.iter().any(|a| a == "forward"))
-        .map(|c| c.last().expect("a port").clone())
-        .collect();
-    assert_eq!(ports.len(), 2, "each lane has its own port: {ports:?}");
-    for name in ["one", "two"] {
-        run_cli(&dir, &["kill", name], true);
-    }
-}
-
-#[test]
-fn bug_910_a_vm_without_the_agent_s_program_ends_the_lane_with_its_name() {
-    let (dir, root, _server) = cloud_lab("cloud-no-agent", true, &[("FAKE_CLOUD_AGENT", "")]);
-    on_scratch(&dir, "na", &[], true);
-    eventually("the lane gives up", || {
-        info(&dir, "na")["flow"]["state"] == "gone"
-    });
-    let why = note(&dir, "na");
-    assert!(why.contains("has no `cloud-agent`"), "{why}");
-    let argv = fs::read_to_string(root.join("argv.log")).expect("the provider's calls");
-    assert!(!argv.contains("\"forward\""), "it waited for a tunnel");
-    assert_eq!(cloud_vm_count(&root), 0);
-}
-
-#[test]
 fn bug_910_the_picks_and_no_other_variable_of_the_host_reach_the_vm() {
     let model = ("model_env = \"CLOUDTEST_MODEL\"", "");
     let host = [("HOST_ONLY", "1")];
@@ -1462,70 +1424,7 @@ fn bug_910_the_picks_and_no_other_variable_of_the_host_reach_the_vm() {
     run_cli(&dir, &["kill", "cp"], true);
 }
 
-#[test]
-fn a_model_the_session_sets_is_set_on_the_vm_again_after_a_restart() {
-    let vm = ("", "env = { CLOUDTEST_OPTIONS = \"1\" }");
-    let (dir, root, _server) = record_lab("cloud-session-pick", true, &[], vm);
-    on_scratch(&dir, "sp", &["--model", "smart", "--effort", "low"], true);
-    assert_eq!(how(&turn(&dir, "sp", "hello"))["model"], "smart");
-    let mut client = Conn::connect(&Paths::in_dir(&dir).socket).expect("connect");
-    let set = serde_json::json!({"name": "sp", "effort": "high", "confirm": true});
-    let set: Value = client.call(Method::Set, &set).expect("set");
-    assert_eq!(set, "restarted");
-    let again = how(&turn(&dir, "sp", "hello"));
-    assert_eq!(
-        (&again["model"], &again["loaded"]),
-        (&"smart".into(), &true.into())
-    );
-
-    run_cli(&dir, &["account", "use", "cloudtest", "work"], true);
-    for account in ["work", "auto"] {
-        let more = ["--model", "unheard-of", "--account", account];
-        let cwd = dir.join("work");
-        let refused = run_lane(&dir, &cwd, "scratch", &more, false);
-        let said = String::from_utf8_lossy(&refused.stderr);
-        assert!(
-            said.contains("lists no model unheard-of"),
-            "{account}: {said}"
-        );
-    }
-    assert!(!root.join("fake-vm-2").exists(), "a refused pick made a VM");
-    run_cli(&dir, &["kill", "sp"], true);
-}
-
-#[test]
-fn an_effort_the_vm_s_agent_takes_from_its_session_never_becomes_an_argument() {
-    let vm = ("", "session_effort = true");
-    let (dir, root, _server) = record_lab("cloud-session-effort", true, &[], vm);
-    on_scratch(&dir, "se", &["--effort", "high"], true);
-    eventually("the lane gives up", || {
-        info(&dir, "se")["flow"]["state"] == "gone"
-    });
-    let why = note(&dir, "se");
-    assert!(why.contains("offers no effort option to set high"), "{why}");
-    assert_eq!(cloud_vm_count(&root), 0);
-}
-
-#[test]
-fn a_lane_whose_calls_keep_getting_429_says_so_until_one_goes_through() {
-    let (dir, root, _server) = setup_cloud_lab("cloud-429", true, false);
-    on_scratch(&dir, "cb", &[], true);
-    run_cli(&dir, &["send", "cb", "busy"], true);
-    let state = || info(&dir, "cb")["reported"]["state"].clone();
-    eventually("the lane says why it waits", || {
-        note(&dir, "cb").contains("429 Too Many Requests RESOURCE_EXHAUSTED quota is out")
-    });
-    assert_eq!(state(), "working");
-    let home = root.join("fake-vm-1");
-    fs::write(home.join("open"), "").expect("opened");
-    eventually("the note goes", || note(&dir, "cb").is_empty());
-    assert_eq!(state(), "working");
-    fs::write(home.join("end"), "").expect("ended");
-    eventually("the turn ends", || state() == "done");
-    run_cli(&dir, &["kill", "cb"], true);
-}
-
-fn vm_commit(vm_repo: &Path, file: &str) -> String {
+pub(crate) fn vm_commit(vm_repo: &Path, file: &str) -> String {
     fs::write(vm_repo.join(file), "from the vm\n").expect("vm write");
     git_in(vm_repo, &["add", file]);
     git_in(vm_repo, &["commit", "-q", "-m", file]);
@@ -1533,189 +1432,10 @@ fn vm_commit(vm_repo: &Path, file: &str) -> String {
     format!("refs/shed-cloud/{head}")
 }
 
-fn merge_between_syncs(repo: &Path, commit: &str) {
+pub(crate) fn merge_between_syncs(repo: &Path, commit: &str) {
     let one_sync_at_a_time = fs::File::open(repo).expect("the worktree");
     one_sync_at_a_time.lock().expect("no sync runs");
     git_in(repo, &["merge", "-q", "--no-edit", commit]);
-}
-
-#[test]
-fn bug_917_a_lane_reports_the_ref_its_commit_is_kept_in_until_the_branch_has_it() {
-    let (dir, root, server) = setup_cloud_lab("cloud-kept", true, false);
-    let repo = repo(&dir);
-    let state = |lane: &str| info(&dir, lane)["reported"]["state"].clone();
-    for lane in ["one", "two"] {
-        let on = ["--name", lane, "--account", "work"];
-        run_lane(&dir, &repo, "git", &on, true);
-    }
-    let vm = |n: u32| root.join(format!("fake-vm-{n}"));
-    vm_commit(&vm(1).join("repo"), "one.txt");
-    let kept = vm_commit(&vm(2).join("repo"), "two.txt");
-    turn(&dir, "one", "hello");
-    eventually("the first commit lands", || repo.join("one.txt").is_file());
-    turn(&dir, "two", "hello");
-    eventually("the second lane names the kept ref", || {
-        let said = note(&dir, "two");
-        said.starts_with("end_turn; cloud sync: ") && said.contains(&kept)
-    });
-    assert_eq!(state("two"), "done");
-    assert_eq!(note(&dir, "one"), "end_turn");
-
-    let quota = "quota is out";
-    let busy = || {
-        run_cli(&dir, &["send", "two", "busy"], true);
-        eventually("the refusal comes first, the kept ref after it", || {
-            let said = note(&dir, "two");
-            (said.find(quota), said.find(&kept)) > (Some(0), Some(0))
-                && said.find(quota) < said.find(&kept)
-        });
-        assert_eq!(state("two"), "working");
-    };
-    let (open, end) = (vm(2).join("open"), vm(2).join("end"));
-    busy();
-    fs::write(&open, "").expect("opened");
-    eventually("only the refusal goes", || {
-        let said = note(&dir, "two");
-        said.starts_with("cloud sync: ") && said.contains(&kept)
-    });
-    assert_eq!(state("two"), "working");
-    fs::write(&end, "").expect("ended");
-    eventually("the turn ends", || state("two") == "done");
-    assert!(note(&dir, "two").contains(&kept), "{}", note(&dir, "two"));
-
-    for file in [&open, &end] {
-        fs::remove_file(file).expect("closed");
-    }
-    busy();
-    merge_between_syncs(&repo, &kept);
-    server.1.jump(std::time::Duration::from_mins(5));
-    eventually("only the kept ref goes", || {
-        let said = note(&dir, "two");
-        said.contains(quota) && !said.contains(&kept)
-    });
-    for file in [&open, &end] {
-        fs::write(file, "").expect("opened");
-    }
-    eventually("the turn ends as any other", || {
-        note(&dir, "two") == "end_turn"
-    });
-
-    let kept = vm_commit(&vm(1).join("repo"), "more.txt");
-    turn(&dir, "one", "hello");
-    eventually("the first lane's next commit is kept", || {
-        note(&dir, "one").contains(&kept)
-    });
-    merge_between_syncs(&repo, &kept);
-    let killed = json_of(&dir, &["kill", "--json", "one"]);
-    assert_eq!(killed["reported"]["note"], "end_turn", "{killed}");
-    let ended = &killed["cloud"]["ended"];
-    assert_eq!(ended["branch"], "past", "{ended}");
-    assert_eq!(ended["kept"], Value::Null, "{ended}");
-    assert_eq!(git_in(&repo, &["for-each-ref", "refs/shed-cloud/"]), "");
-    run_cli(&dir, &["kill", "two"], true);
-}
-
-#[test]
-fn a_lane_closed_after_its_commits_landed_names_only_the_ref_of_its_uncommitted_changes() {
-    let (dir, root, _server) = setup_cloud_lab("cloud-landed", true, false);
-    let repo = repo(&dir);
-    for (n, lane) in [(1, "killed"), (2, "left")] {
-        let on = ["--name", lane, "--account", "work"];
-        run_lane(&dir, &repo, "git", &on, true);
-        let vm_repo = root.join(format!("fake-vm-{n}/repo"));
-        let (file, draft) = (format!("{lane}.txt"), vm_repo.join("draft.txt"));
-        let kept = vm_commit(&vm_repo, &file);
-        fs::write(repo.join(&file), "mine\n").expect("in the way");
-        turn(&dir, lane, "hello");
-        eventually("the commit is kept", || note(&dir, lane).contains(&kept));
-        fs::remove_file(repo.join(&file)).expect("out of the way");
-        fs::write(&draft, "draft\n").expect("a draft");
-        if lane == "killed" {
-            run_cli(&dir, &["kill", lane], true);
-        } else {
-            run_cli(&dir, &["send", lane, "leave"], true);
-        }
-        let mark = "its uncommitted changes are kept at ";
-        eventually("the lane names the ref of its draft", || {
-            note(&dir, lane).contains(mark)
-        });
-        let said = note(&dir, lane);
-        assert!(!said.contains(&kept), "{lane}: {said}");
-        let mut ended = Value::Null;
-        eventually("the lane is over", || {
-            ended = json_of(&dir, &["get", "--json", lane])["cloud"]["ended"].clone();
-            ended["deleted"] == true
-        });
-        assert_eq!(ended["branch"], "at", "{lane}: {ended}");
-        assert_eq!(ended["unsaved_lost"], false, "{lane}: {ended}");
-        let (_, unsaved) = said.split_once(mark).expect("a ref");
-        assert!(repo.join(&file).is_file(), "{lane}: the commit landed");
-        assert!(!repo.join("draft.txt").exists(), "{lane}: off the branch");
-        let kept_draft = git_in(&repo, &["show", &format!("{unsaved}:draft.txt")]);
-        assert_eq!(kept_draft, "draft");
-        let refs = ["for-each-ref", "--format=%(refname)", "refs/shed-cloud/"];
-        assert_eq!(git_in(&repo, &refs), unsaved);
-        git_in(&repo, &["update-ref", "-d", unsaved]);
-    }
-    assert_eq!(cloud_vm_count(&root), 0);
-}
-
-fn restarted_by_a_cancel(dir: &Path, server: &Server, name: &str) -> Value {
-    run_cli(dir, &["send", name, "hang"], true);
-    run_cli(dir, &["cancel", name], true);
-    eventually("the hung turn is cancelled", || {
-        server.1.advance(std::time::Duration::from_secs(5));
-        info(dir, name)["reported"]["state"] != "working"
-    });
-    let again = how(&turn(dir, name, "hello"));
-    assert_eq!(again["loaded"], true, "{again}");
-    again
-}
-
-#[test]
-fn a_restart_sets_only_the_picks_the_agent_took_and_outlives_one_it_dropped() {
-    let vm = "session_effort = true\nenv = { CLOUDTEST_OPTIONS = \"effort\" }";
-    let (dir, root, server) = record_lab("cloud-repick", true, &[], ("", vm));
-    on_scratch(&dir, "rp", &["--model", "smart", "--effort", "high"], true);
-    let runs = |seen: &Value| (seen["model"].clone(), seen["effort"].clone());
-    let smart = ("smart".into(), "high".into());
-    assert_eq!(runs(&how(&turn(&dir, "rp", "hello"))), smart);
-
-    let shown = |what: &str, secs: &str, ok: bool| {
-        run_cli(
-            &dir,
-            &["wait", "rp", "--output", what, "--timeout", secs],
-            ok,
-        )
-        .0
-    };
-    let model = || json_of(&dir, &["get", "--json", "rp"])["session"]["model"].clone();
-    run_cli(&dir, &["model", "rp", "typo"], true);
-    shown("no such model", "20", true);
-    assert_eq!(runs(&restarted_by_a_cancel(&dir, &server, "rp")), smart);
-
-    run_cli(&dir, &["model", "rp", "plain"], true);
-    eventually("the agent takes the model", || model() == "plain");
-    let plain = ("plain".into(), Value::Null);
-    assert_eq!(runs(&restarted_by_a_cancel(&dir, &server, "rp")), plain);
-    let told = shown("goes on without", "1", false);
-    assert!(!told.status.success(), "{told:?}");
-
-    run_cli(&dir, &["model", "rp", "smart"], true);
-    eventually("the agent takes the model back", || model() == "smart");
-    let set = serde_json::json!({"name": "rp", "effort": "high"});
-    let mut client = Conn::connect(&Paths::in_dir(&dir).socket).expect("connect");
-    let set: Value = client.call(Method::Set, &set).expect("set");
-    assert_eq!(set, "live");
-    assert_eq!(runs(&restarted_by_a_cancel(&dir, &server, "rp")), smart);
-
-    fs::write(root.join("fake-vm-1/retired"), "").expect("retired");
-    assert_eq!(runs(&restarted_by_a_cancel(&dir, &server, "rp")), plain);
-    for what in ["model", "effort"] {
-        shown(&format!("goes on without its {what} pick"), "20", true);
-    }
-    assert_eq!(cloud_vm_count(&root), 1);
-    run_cli(&dir, &["kill", "rp"], true);
 }
 
 fn signed_in_lab(name: &str, list: &str, account_id: Option<&str>) -> (PathBuf, PathBuf, Server) {

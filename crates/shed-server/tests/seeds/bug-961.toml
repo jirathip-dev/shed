@@ -10,6 +10,7 @@ quoted = [
   "1. {}",
   "```\n{}\n```",
   "The page now says {}",
+  "It shows `{}`.",
   "1. The text \"{}\" is wrong.\n\nVERDICT: FAIL",
   "{}\n\nThat is the line the parser looks for.",
 ]

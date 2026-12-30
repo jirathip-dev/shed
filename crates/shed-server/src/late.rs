@@ -65,7 +65,7 @@ async fn waited(reg: &Arc<Mutex<Registry>>, wait: serde_json::Value) -> serde_js
 }
 
 #[tokio::test]
-async fn a_program_that_ends_before_its_last_output_is_read_is_matched_on_it() {
+async fn bug_899_a_program_that_ends_before_its_last_output_is_read_is_matched_on_it() {
     let (reg, say) = ended_before_its_words("wait-words").await;
     let wait = serde_json::json!({"name": "t", "output": "the reason"});
     let mut waits = pin!(waited(&reg, wait));

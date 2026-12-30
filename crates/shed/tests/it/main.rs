@@ -31,6 +31,7 @@ mod stale_lock;
 mod steady;
 mod stream;
 mod update;
+mod world;
 
 fn python_agent() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_acp.py")

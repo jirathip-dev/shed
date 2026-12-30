@@ -1,0 +1,56 @@
+bug = 917
+kind = "world"
+
+[[world]]
+name = "kept"
+cloud = {}
+run = ["run", "--json", "--cwd", "{dir}/repo", "--acp", "cloudtest", "--cloud", "--workspace", "git", "--no-fallback-local", "--account", "work"]
+step = [
+  { lane = ["one"] },
+  { lane = ["two"] },
+  { commit = ["fake-vm-1", "one.txt"] },
+  { commit = ["fake-vm-2", "two.txt"], as = "kept" },
+  { turn = ["one", "hello"] },
+  { until = true, read = "{dir}/repo/one.txt", said = "from the vm" },
+  { turn = ["two", "hello"], get = { two = { "/reported/state" = "done", "/reported/note" = { like = "end_turn; cloud sync: *{kept}*" } }, one = { "/reported/note" = "end_turn" } } },
+  { shed = ["send", "two", "busy"], get.two = { "/reported/state" = "working", "/reported/note" = { like = "*quota is out*{kept}*" } } },
+  { write = ["{root}/fake-vm-2/open", ""], get.two = { "/reported/state" = "working", "/reported/note" = { like = "cloud sync: *{kept}*" } } },
+  { write = ["{root}/fake-vm-2/end", ""], get.two = { "/reported/state" = "done", "/reported/note" = { like = "*{kept}*" } } },
+  { remove = "{root}/fake-vm-2/open" },
+  { remove = "{root}/fake-vm-2/end" },
+  { shed = ["send", "two", "busy"], get.two = { "/reported/state" = "working", "/reported/note" = { like = "*quota is out*{kept}*" } } },
+  { merge = "{kept}" },
+  { clock = 300, get.two = { "/reported/note" = { like = "*quota is out*", unlike = "*{kept}*" } } },
+  { write = ["{root}/fake-vm-2/open", ""] },
+  { write = ["{root}/fake-vm-2/end", ""], get.two = { "/reported/note" = "end_turn" } },
+  { commit = ["fake-vm-1", "more.txt"], as = "kept" },
+  { turn = ["one", "hello"], get.one = { "/reported/note" = { like = "*{kept}*" } } },
+  { merge = "{kept}" },
+  { shed = ["kill", "--json", "one"], json = { "/reported/note" = "end_turn", "/cloud/ended/branch" = "past", "/cloud/ended/kept" = { gone = true } } },
+  { git = ["for-each-ref", "refs/shed-cloud/"], said = "" },
+  { shed = ["kill", "two"] },
+]
+
+[[world]]
+name = "landed"
+cloud = {}
+run = ["run", "--json", "--cwd", "{dir}/repo", "--acp", "cloudtest", "--cloud", "--workspace", "git", "--no-fallback-local", "--account", "work"]
+over = [
+  { vm = "fake-vm-1", lane = "killed", end = "kill", more = "--json" },
+  { vm = "fake-vm-2", lane = "left", end = "send", more = "leave" },
+]
+step = [
+  { lane = ["{lane}"] },
+  { commit = ["{vm}", "{lane}.txt"], as = "kept" },
+  { write = ["{dir}/repo/{lane}.txt", "mine\n"] },
+  { turn = ["{lane}", "hello"], get."{lane}" = { "/reported/note" = { like = "*{kept}*" } } },
+  { remove = "{dir}/repo/{lane}.txt" },
+  { write = ["{root}/{vm}/repo/draft.txt", "draft\n"] },
+  { shed = ["{end}", "{lane}", "{more}"], get."{lane}" = { "/reported/note" = { like = "*its uncommitted changes are kept at refs/shed-cloud/*", unlike = "*{kept}*" }, "/cloud/ended/deleted" = true, "/cloud/ended/branch" = "at", "/cloud/ended/unsaved_lost" = false } },
+  { read = "{dir}/repo/{lane}.txt", said = "from the vm" },
+  { absent = "{dir}/repo/draft.txt" },
+  { git = ["for-each-ref", "--format=%(refname)", "refs/shed-cloud/"], said = { like = "refs/shed-cloud/*", unlike = "*\n*" }, as = "draft", get."{lane}" = { "/reported/note" = { like = "*its uncommitted changes are kept at {draft}" } } },
+  { git = ["show", "{draft}:draft.txt"], said = "draft" },
+  { git = ["update-ref", "-d", "{draft}"] },
+  { read = "{root}/state.json", json."/vms/{vm}" = { gone = true } },
+]
