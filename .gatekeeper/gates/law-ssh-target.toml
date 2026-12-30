@@ -1,0 +1,9 @@
+about = "Kani proof: every machine's ssh target of up to 3 bytes is accepted only when it is one plain word that ssh cannot read as an option, with no ASCII space, control character, quote or backslash, and a machine name only of [A-Za-z0-9_-]"
+fix = "fix bad_target or bad_name in crates/shed-host/src/machines.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-host --lib --exact --harness machines::laws::an_accepted_ssh_target_is_one_plain_word_and_no_option"
+setup = ["rust"]
+paths = ["crates/shed-host/src/machines.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-host/src/machines.rs"]

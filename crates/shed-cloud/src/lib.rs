@@ -21,6 +21,7 @@ pub use bridge::{
     render_remote_script, tunnel_ends,
 };
 pub use error::CloudError;
+use ledger::START_SECS;
 pub use ledger::{Ledger, Outcome, Record, State};
 pub use provider::{CreateOrder, Provider, SpawnSpec, TunnelSpec};
 pub use setup::Setup;
@@ -33,7 +34,6 @@ pub const DEFAULT_PROVIDER: &str = "boat";
 
 const STEP: Duration = Duration::from_mins(2);
 const COPY: Duration = Duration::from_mins(3);
-const START_SECS: u64 = 20 * 60;
 const GRACE: Duration = Duration::from_mins(15);
 const HANDOFF_BYTES: usize = 256 * 1024;
 const LABEL: &str = "shed-cloud";
@@ -881,14 +881,8 @@ impl<P: Provider> Cloud<P> {
         let mut swept = Swept::default();
         for record in self.ledger.read()? {
             let age = now.saturating_sub(record.created);
-            let limit = match record.state {
-                State::Starting if record.id.is_none() => START_SECS,
-                State::Starting => START_SECS
-                    .saturating_add(record.setup_secs.unwrap_or_default())
-                    .min(self.limits.ttl.as_secs()),
-                State::Up => self.limits.ttl.as_secs(),
-                State::Doomed => 0,
-                State::Gone => continue,
+            let Some(limit) = record.lasts(self.limits.ttl.as_secs()) else {
+                continue;
             };
             let last = age >= limit;
             let hold = if last || live(&record.key) {

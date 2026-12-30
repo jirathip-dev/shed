@@ -251,6 +251,9 @@ impl Store {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;

@@ -9,6 +9,7 @@ use shed_proto::{CloudBranch, CloudEnded, CloudWorkspace};
 use crate::error::CloudError;
 
 const KEEP_GONE_SECS: u64 = 24 * 3600;
+pub(crate) const START_SECS: u64 = 20 * 60;
 
 /// Lifecycle state of a cloud VM in the local ledger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,7 +82,29 @@ pub struct Record {
     pub outcome: Option<Outcome>,
 }
 
+fn keeps(state: State, ended: &mut Option<u64>, now: u64) -> bool {
+    state != State::Gone || now.saturating_sub(*ended.get_or_insert(now)) < KEEP_GONE_SECS
+}
+
+fn lasts(state: State, made: bool, setup_secs: Option<u64>, ttl: u64) -> Option<u64> {
+    match state {
+        State::Starting if !made => Some(START_SECS),
+        State::Starting => Some(
+            START_SECS
+                .saturating_add(setup_secs.unwrap_or_default())
+                .min(ttl),
+        ),
+        State::Up => Some(ttl),
+        State::Doomed => Some(0),
+        State::Gone => None,
+    }
+}
+
 impl Record {
+    pub(crate) fn lasts(&self, ttl: u64) -> Option<u64> {
+        lasts(self.state, self.id.is_some(), self.setup_secs, ttl)
+    }
+
     /// Whether this record is currently starting or running.
     #[must_use]
     pub fn live(&self) -> bool {
@@ -186,10 +209,7 @@ impl Ledger {
         lock.lock()?;
         let mut records = self.read()?;
         let answer = edit(&mut records)?;
-        records.retain_mut(|r| {
-            r.state != State::Gone
-                || now.saturating_sub(*r.ended.get_or_insert(now)) < KEEP_GONE_SECS
-        });
+        records.retain_mut(|r| keeps(r.state, &mut r.ended, now));
         let next = self.dir.join("machines.json.new");
         let mut file = OpenOptions::new()
             .write(true)
@@ -218,5 +238,48 @@ impl Ledger {
             edit(record);
             Ok(record.clone())
         })
+    }
+}
+
+#[cfg(kani)]
+mod laws {
+    use super::{KEEP_GONE_SECS, START_SECS, State, keeps, lasts};
+
+    fn any_state() -> State {
+        match kani::any::<u8>() % 4 {
+            0 => State::Starting,
+            1 => State::Up,
+            2 => State::Doomed,
+            _ => State::Gone,
+        }
+    }
+
+    #[kani::proof]
+    fn only_a_machine_gone_for_a_day_is_forgotten() {
+        let (state, was, now) = (any_state(), kani::any::<Option<u64>>(), kani::any::<u64>());
+        let mut ended = was;
+        let kept = keeps(state, &mut ended, now);
+        if state == State::Gone {
+            assert_eq!(ended, Some(was.unwrap_or(now)));
+            let since = was.unwrap_or(now);
+            assert_eq!(kept, now < since || now - since < KEEP_GONE_SECS);
+        } else {
+            assert!(kept);
+            assert_eq!(ended, was);
+        }
+        let later = kani::any_where(|t: &u64| *t >= now);
+        assert!(kept || !keeps(state, &mut ended, later));
+    }
+
+    #[kani::proof]
+    fn every_machine_not_gone_has_a_time_limit() {
+        let (state, made, setup, ttl) = (any_state(), kani::any(), kani::any(), kani::any());
+        let limit = lasts(state, made, setup, ttl);
+        assert_eq!(limit.is_none(), state == State::Gone);
+        if let Some(limit) = limit {
+            assert!(limit <= if made { ttl } else { ttl.max(START_SECS) });
+            assert!(state != State::Doomed || limit == 0);
+            assert!(state != State::Up || limit == ttl);
+        }
     }
 }

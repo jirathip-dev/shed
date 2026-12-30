@@ -110,7 +110,10 @@ async fn linked(
     let (Some(term), Some(remote)) = (term, remote) else {
         return login;
     };
-    let shown = |t: &shed_core::Terminal| remote.read(&t.screen()).is_some();
+    let shown = |t: &shed_core::Terminal| {
+        let read = remote.read(&t.screen());
+        read.is_some_and(|(_, code)| code.is_some() || remote.code.is_none())
+    };
     term.wait_until(shown, Some(clock::now() + LINK)).await.ok();
     if let Some((link, code)) = remote.read(&term.screen()) {
         (login.link, login.code) = (Some(link), code);
@@ -333,5 +336,44 @@ mod tests {
         assert_eq!(token(&state), "sk-test-its-own");
         let ends = store.reading(&provider, "work").ends;
         assert_eq!(ends.map(|e| e.on).as_deref(), Some("2026-01-01"));
+    }
+
+    #[tokio::test]
+    async fn a_device_login_whose_code_comes_after_its_link_answers_with_both() {
+        let (say, said) = std::sync::mpsc::channel::<&str>();
+        let said = Mutex::new(Some(said));
+        let says = move |run: runner::Run| {
+            let mut tty = fs::File::from(std::os::fd::OwnedFd::from(run.line));
+            for words in said.lock().unwrap().take().unwrap() {
+                std::io::Write::write_all(&mut tty, words.as_bytes()).unwrap();
+            }
+            0
+        };
+        let host = host::Host::new([].into(), ("".into(), "/".into()), None);
+        let term = host::within(Some(host), || {
+            runner::stand_in("login", Arc::new(says));
+            let (env, size): ([(&str, &str); 0], _) = ([], Size { rows: 24, cols: 80 });
+            Arc::new(Terminal::spawn(&["login"], Path::new("/"), env, size).unwrap())
+        });
+        let remote = RemoteLogin {
+            command: None,
+            link: "https://fake.example/device".into(),
+            code: Some("one-time code".into()),
+            answer: LoginAnswer::None,
+        };
+        say.send("Open https://fake.example/device\r\n").unwrap();
+        let link = |t: &Terminal| t.screen().contains(&remote.link);
+        let patience = Some(clock::now() + clock::PATIENCE);
+        let woke = term.wait_until(link, patience).await;
+        assert!(matches!(woke, Ok(Wake::Matched)), "{woke:?}");
+        let login = linked("login".into(), Some(Arc::clone(&term)), Some(&remote));
+        let mut login = std::pin::pin!(login);
+        let early = clock::timeout(Duration::ZERO, &mut login).await;
+        assert!(early.is_err(), "it waits for the code");
+        say.send("Enter this one-time code\r\n   ABCD-1234\r\n")
+            .unwrap();
+        let login = login.await;
+        assert_eq!(login.link.as_ref(), Some(&remote.link));
+        assert_eq!(login.code.as_deref(), Some("ABCD-1234"));
     }
 }

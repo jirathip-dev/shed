@@ -1,0 +1,9 @@
+about = "Kani proof: for token counts up to 255 each, Tokens::cache_share is the exact floor of the cached share of all input in percent, at most 100, and none only when there was no input"
+fix = "fix Tokens::cache_share in crates/shed-proto-acp/src/usage.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-proto-acp --lib --exact --harness usage::laws::cache_share_is_the_exact_floor_percentage"
+setup = ["rust"]
+paths = ["crates/shed-proto-acp/src/usage.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-proto-acp/src/usage.rs"]

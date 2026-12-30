@@ -128,6 +128,23 @@ impl Store {
     }
 }
 
+#[cfg(kani)]
+mod laws {
+    use super::{SLOWEST, Unanswered};
+
+    #[kani::proof]
+    fn the_next_check_is_due_in_one_to_thirty_minutes() {
+        let (at, tries): (u64, u32) = (kani::any(), kani::any());
+        let due = Unanswered { at, tries }.retry_at();
+        assert!(due >= at.saturating_add(60));
+        assert!(due <= at.saturating_add(SLOWEST));
+        let more = kani::any_where(|n: &u32| *n >= tries);
+        assert!(Unanswered { at, tries: more }.retry_at() >= due);
+        let later = kani::any_where(|t: &u64| *t >= at);
+        assert!(Unanswered { at: later, tries }.retry_at() >= due);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;

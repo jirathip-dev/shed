@@ -18,6 +18,16 @@ pub(crate) struct Began {
     turn: u64,
 }
 
+impl Began {
+    fn overtaken(&self, turn: u64) -> bool {
+        turn > self.turn
+    }
+}
+
+fn later(last: u64, saved: u64) -> u64 {
+    saved.max(last).saturating_add(1)
+}
+
 fn unauthed(provider: &Provider, was: &Reading, now: &Reading) -> Option<Unauthed> {
     let mark = was.unauthed.clone();
     mark.filter(|u| [was, now].iter().all(|r| !u.cleared(provider, r, None)))
@@ -25,7 +35,7 @@ fn unauthed(provider: &Provider, was: &Reading, now: &Reading) -> Option<Unauthe
 
 impl Reading {
     pub(crate) fn drifted(&mut self, drift: Drift, began: &Began) {
-        if self.drift_turn <= began.turn {
+        if !began.overtaken(self.drift_turn) {
             (self.drift, self.drift_turn) = (Some(drift), began.turn);
         }
     }
@@ -37,7 +47,7 @@ impl Store {
         let folder = self.folder(provider, name)?;
         let reading = self.known(provider, name)?;
         let saved = reading.turn.max(reading.drift_turn);
-        *last = saved.max(*last).saturating_add(1);
+        *last = later(*last, saved);
         let file = self.token_file(provider, name);
         let asked = token::info(&file, None)
             .filter(|t| provider.balance.is_some() && reading.rejected != Some(t.saved_at));
@@ -164,7 +174,7 @@ impl Store {
                 return;
             }
             let was = all.entry(key).or_default();
-            if was.turn <= began.turn {
+            if !began.overtaken(was.turn) {
                 learn(was);
             }
         })
@@ -207,6 +217,34 @@ impl Store {
             now.unauthed = unauthed(provider, was, &now);
             *was = now;
         })
+    }
+}
+
+#[cfg(kani)]
+mod laws {
+    use super::{Began, later};
+
+    fn began(turn: u64) -> Began {
+        Began {
+            folder: None,
+            id: None,
+            key: None,
+            at: kani::any(),
+            turn,
+        }
+    }
+
+    #[kani::proof]
+    fn a_check_loses_only_to_one_that_began_after_it() {
+        let (last, saved, since): (u64, u64, u64) = (kani::any(), kani::any(), kani::any());
+        kani::assume(last < u64::MAX - 1 && saved < u64::MAX - 1 && since < u64::MAX);
+        let first = began(later(last, saved));
+        assert!(!first.overtaken(saved) && !first.overtaken(first.turn));
+        let second = began(later(first.turn, since));
+        assert!(first.overtaken(second.turn));
+        assert!(!second.overtaken(first.turn));
+        let done: u64 = kani::any();
+        assert_eq!(first.overtaken(done), done > first.turn);
     }
 }
 

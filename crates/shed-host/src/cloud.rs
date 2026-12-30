@@ -159,6 +159,9 @@ pub fn on_vm(info: &TerminalInfo) -> bool {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::{kept_note, split_kept, told, vm_key, with_kept};
     use shed_cloud::CloudError;
