@@ -1,28 +1,21 @@
 use std::collections::BTreeMap;
 
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use shed_record::Record;
+use shed_record::record;
 
 /// `machine.stats` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct StatsParams {
     /// Add the kept samples taken after this time (unix seconds) as `history`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
     /// Add the processes using the most CPU and the most memory, this many of each.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top: Option<u32>,
     /// Ask this machine, over its held link.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
 }
 
 /// One process, as `terminal.procs` and `machine.stats`'s `top` report it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct Proc {
     /// Its id.
     pub pid: i32,
@@ -42,7 +35,6 @@ pub struct Proc {
     /// Its command line.
     pub command: String,
     /// `machine.stats`: the terminal whose process tree holds it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<String>,
     /// `terminal.procs`: the agent's own process, not work it started.
     #[serde(default)]
@@ -50,8 +42,7 @@ pub struct Proc {
 }
 
 /// One sample of a machine's health.
-#[derive(Debug, Clone, Default, PartialEq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default)]
 pub struct Sample {
     /// When it was taken, unix seconds.
     pub at: u64,
@@ -60,6 +51,7 @@ pub struct Sample {
     /// Percent of memory not available.
     pub mem_pressure_pct: u64,
     /// macOS: the kernel's memory pressure level (`kern.memorystatus_vm_pressure_level`).
+    #[record(null)]
     pub mem_level: Option<MemLevel>,
     /// Memory available without swapping, MiB.
     #[serde(default)]
@@ -86,8 +78,7 @@ pub struct Sample {
 }
 
 /// The kernel's memory pressure level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MemLevel {
     /// No pressure.
@@ -99,8 +90,7 @@ pub enum MemLevel {
 }
 
 /// `machine.stats` result: a sample taken now, and the kept ones after `since`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Serialize, Deserialize)]
 pub struct MachineStats {
     /// Now.
     #[serde(flatten)]

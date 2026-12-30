@@ -39,7 +39,7 @@ impl Lane {
         total.waiting_ms = total.waiting_ms.saturating_add(turn.waiting_ms);
         total.output_rate = rate(self.rated);
         (stats.turns, stats.turn) = (stats.turns.saturating_add(1), turn);
-        self.emit(EventKind::Session(Box::new(self.shown.clone())));
+        self.show();
     }
 
     pub(super) fn show_usage(&mut self) {

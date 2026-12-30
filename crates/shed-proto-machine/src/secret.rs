@@ -2,7 +2,7 @@
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
-use shed_record::Record;
+use shed_record::{Record, record};
 
 /// `secret.set` params, whose `Debug` leaves the value out.
 #[derive(Clone, Default, PartialEq, Eq, Record)]
@@ -28,24 +28,20 @@ impl std::fmt::Debug for SecretSet {
 }
 
 /// `secret.rm` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SecretName {
     /// The secret's name.
     pub name: String,
     /// The caller's part of the store; none: shed's own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
 }
 
 /// One of shed's own secrets in `secret.ls`: its name, never its value.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct SavedSecret {
     /// The secret's name.
     pub name: String,
     /// When it was saved, when the store says.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_at: Option<u64>,
 }

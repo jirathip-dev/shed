@@ -8,10 +8,10 @@ use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 
 use rustix::process::Signal;
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 
-use super::{one_at_a_time, stand};
+use super::{capture, one_at_a_time, stand};
 
 /// The input of a [`Piped`] program.
 pub type Input = Box<dyn AsyncWrite + Send + Unpin>;
@@ -63,15 +63,9 @@ impl Piped {
 
     /// Closes its input, reads its outputs to their end and waits for its own.
     pub async fn output(mut self) -> io::Result<std::process::Output> {
-        async fn all(from: Option<Output>) -> io::Result<Vec<u8>> {
-            let mut bytes = Vec::new();
-            if let Some(mut from) = from {
-                from.read_to_end(&mut bytes).await?;
-            }
-            Ok(bytes)
-        }
         let (out, err) = (self.stdout.take(), self.stderr.take());
-        let (status, stdout, stderr) = tokio::try_join!(self.wait(), all(out), all(err))?;
+        let (status, stdout, stderr) =
+            tokio::try_join!(self.wait(), capture(out, u64::MAX), capture(err, u64::MAX))?;
         Ok(std::process::Output {
             status,
             stdout,

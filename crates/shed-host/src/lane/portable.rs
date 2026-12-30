@@ -2,16 +2,13 @@ use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 
-use shed_proto::{ErrorCode, EventKind, RpcError, RunParams, SteerOutcome};
+use crate::call::invalid;
+use shed_proto::{EventKind, RpcError, RunParams, SteerOutcome};
 
 use super::sessions;
 
 const TAIL: u64 = 512 * 1024;
 const BUDGET: usize = 16 * 1024;
-
-fn bad(message: &str) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, message)
-}
 
 pub fn prepare(
     state: &Path,
@@ -31,11 +28,11 @@ pub fn prepare(
         || run.replace
         || run.warm
     {
-        return Err(bad(
+        return Err(invalid(
             "portable_from needs a fresh local agent without resume, fork, replace or warm",
         ));
     }
-    let missing = || bad("no readable portable history in this workspace");
+    let missing = || invalid("no readable portable history in this workspace");
     let record = sessions::read(state, id).ok_or_else(missing)?;
     if record.id != *id
         || !run.cwd.is_absolute()

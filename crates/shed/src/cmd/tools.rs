@@ -5,20 +5,13 @@ use anyhow::Context as _;
 use clap::Subcommand;
 use shed_client::Calls as _;
 use shed_host::proto::{CheckParams, CheckReply, Tools, Via};
-use shed_host::runner::ExitCode;
 
-use crate::cx::{Cx, On};
+use crate::cx::{Cx, On, exit, json_file};
 
 pub const ON: On = On::No;
 
-#[derive(clap::Args)]
-pub struct Args {
-    #[command(subcommand)]
-    action: Action,
-}
-
 #[derive(Subcommand)]
-enum Action {
+pub enum Args {
     Check {
         #[arg(long, value_name = "ID")]
         agent: String,
@@ -47,17 +40,16 @@ fn said(reply: &CheckReply) -> String {
     out
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
-    let Action::Check {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
+    let Args::Check {
         agent,
         cwd,
         no_default_mcp,
         trust_project,
         file,
-    } = args.action;
+    } = args;
     let tools: Tools = match &file {
-        Some(path) => serde_json::from_slice(&std::fs::read(path)?)
-            .with_context(|| format!("{}: not a tools list", path.display()))?,
+        Some(path) => json_file(path, "a tools list")?,
         None => Tools::default(),
     };
     let here = shed_host::host::cwd().context("current directory")?;
@@ -70,9 +62,5 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         trust_project,
     })?;
     cx.print(&reply, || said(&reply))?;
-    Ok(if reply.missing.is_empty() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    exit(i32::from(!reply.missing.is_empty()))
 }

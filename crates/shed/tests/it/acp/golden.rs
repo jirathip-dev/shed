@@ -180,7 +180,8 @@ fn recorded_sessions_of_three_agents_read_and_draw_as_the_same_blocks() {
         golden(&format!("acp-{agent}.events.jsonl"), &json);
         let mut preview = Preview::default();
         for e in read.events.clone() {
-            preview.push(e.kind);
+            let wanted = Preview::wants(&e.kind);
+            assert_eq!(preview.push(e.kind), wanted);
         }
         let colour = preview.draw(80, true, usize::MAX).join("\n") + "\n";
         golden(&format!("acp-{agent}.80.txt"), &colour);

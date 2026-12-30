@@ -9,7 +9,7 @@ mod sandbox;
 mod spawn;
 pub(crate) mod tools;
 
-use super::{Change, Entry, Registry, log::Held, warm::recipe};
+use super::{Change, Registry, log::Held, warm::recipe};
 use crate::cloud::PreparedCloud;
 use crate::lane::launch;
 pub(super) use preparing::Reserved;
@@ -17,14 +17,6 @@ use shed_proto::{RpcError, RunParams, SOURCE, TerminalInfo};
 pub(super) use spawn::{size, spawn};
 
 impl Registry {
-    pub(crate) fn runs(&self, id: &str, account: &str) -> u32 {
-        let on = |e: &&Entry| {
-            let info = &e.info;
-            e.live() && info.acp.as_deref() == Some(id) && info.account.as_deref() == Some(account)
-        };
-        u32::try_from(self.entries.values().filter(on).count()).unwrap_or(u32::MAX)
-    }
-
     pub(crate) fn run_counts(&self, id: &str) -> std::collections::HashMap<&str, u32> {
         let mut counts = std::collections::HashMap::new();
         for e in self.entries.values() {

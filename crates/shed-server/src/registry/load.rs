@@ -214,14 +214,13 @@ mod tests {
         let status = term.kill(GRACE).unwrap();
         registry.ended("lane", &term, status);
         let entry = registry.entries.get_mut("lane").unwrap();
-        for change in [
-            Change::Note("[shed] child exited 0".into()),
-            Change::Spare("recipe".into()),
-            Change::Auto,
-            Change::Emit(EventKind::Mode { mode: "ask".into() }, false),
-        ] {
-            registry.log.append(entry, change);
-        }
+        registry.log.set(entry, |held| {
+            held.notes.push("[shed] child exited 0".into());
+            held.recipe = Some("recipe".into());
+            held.info.auto = true;
+        });
+        let mode = EventKind::Mode { mode: "ask".into() };
+        registry.log.append(entry, Change::Emit(mode, false));
         let (all, seq) = (LsParams::default(), registry.log.events.seq());
         write_state(&path, &registry.state_file()).unwrap();
         let mut again = load();

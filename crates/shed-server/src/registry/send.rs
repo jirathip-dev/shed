@@ -1,17 +1,14 @@
 use super::Registry;
+use crate::call::invalid;
 use crate::input::{DRAFT_WAIT, Sent, Turn};
 use shed_core::Terminal;
 use shed_proto::{ErrorCode, Input, RpcError, SendParams, TerminalInfo};
 use std::sync::Arc;
 
-fn bad(why: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, why.into())
-}
-
 fn inputs(p: &mut SendParams) -> Result<Vec<Input>, RpcError> {
     let text = std::mem::take(&mut p.text);
     let mut inputs = if text.starts_with('\x1e') {
-        shed_proto::unframe(&text).ok_or_else(|| bad("text is not whole frames"))?
+        shed_proto::unframe(&text).ok_or_else(|| invalid("text is not whole frames"))?
     } else {
         vec![Input::Prompt(text)]
     };
@@ -30,13 +27,13 @@ fn steerable(info: &TerminalInfo) -> Result<(), RpcError> {
     let name = &info.name;
     if info.acp.is_none() {
         let why = format!("{name} is not an ACP terminal, so it has no turn to join");
-        return Err(bad(why));
+        return Err(invalid(why));
     }
     let session = info.session.as_ref().filter(|s| !s.id.is_empty());
-    let session = session.ok_or_else(|| bad(format!("{name}'s ACP session is not ready")))?;
+    let session = session.ok_or_else(|| invalid(format!("{name}'s ACP session is not ready")))?;
     if session.driver == "stream" || session.capabilities.steer != Some(true) {
         let why = format!("{name}'s agent takes no message into a running turn (capability steer)");
-        return Err(bad(why));
+        return Err(invalid(why));
     }
     Ok(())
 }

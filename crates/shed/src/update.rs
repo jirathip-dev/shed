@@ -49,8 +49,8 @@ fn unreachable(url: &str, why: &dyn fmt::Display) -> Unreachable {
     Unreachable(format!("update source {url}: {why}"))
 }
 
-fn get(url: &str) -> Result<String, Unreachable> {
-    let ran = runner::output("curl", ["-fsSL", url], &[]);
+fn curl<const N: usize>(url: &str, args: [&str; N]) -> Result<String, Unreachable> {
+    let ran = runner::output("curl", args, &[]);
     let ran = ran.map_err(|e| unreachable(url, &format!("curl: {e}")))?;
     if !ran.status.success() {
         let err = String::from_utf8_lossy(&ran.stderr);
@@ -59,15 +59,12 @@ fn get(url: &str) -> Result<String, Unreachable> {
     Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
 }
 
+fn get(url: &str) -> Result<String, Unreachable> {
+    curl(url, ["-fsSL", url])
+}
+
 fn github_get(url: &str) -> Result<String, Unreachable> {
-    let args = ["-sSL", "--compressed", "-w", "\n%{http_code}", url];
-    let ran = runner::output("curl", args, &[]);
-    let ran = ran.map_err(|e| unreachable(url, &format!("curl: {e}")))?;
-    if !ran.status.success() {
-        let err = String::from_utf8_lossy(&ran.stderr);
-        return Err(unreachable(url, &err.trim()));
-    }
-    let said = String::from_utf8_lossy(&ran.stdout);
+    let said = curl(url, ["-sSL", "--compressed", "-w", "\n%{http_code}", url])?;
     let (body, code) = said.rsplit_once('\n').unwrap_or(("", &said));
     if code == "200" {
         return Ok(body.to_owned());

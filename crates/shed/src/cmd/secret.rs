@@ -4,21 +4,14 @@ use std::io::Read as _;
 use clap::Subcommand;
 use shed_client::Calls as _;
 use shed_host::proto::SavedSecret;
-use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 use crate::out;
 
 pub const ON: On = On::No;
 
-#[derive(clap::Args)]
-pub struct Args {
-    #[command(subcommand)]
-    action: Action,
-}
-
 #[derive(Subcommand)]
-enum Action {
+pub enum Args {
     Set {
         name: String,
         #[arg(long, value_name = "SCOPE")]
@@ -41,10 +34,10 @@ fn table(list: &[SavedSecret]) -> String {
     out
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let shed = cx.server.connect(None)?;
-    match args.action {
-        Action::Set { name, scope } => {
+    match args {
+        Args::Set { name, scope } => {
             let mut value = String::new();
             out::stdin().read_to_string(&mut value)?;
             if value.ends_with('\n') {
@@ -53,14 +46,14 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             shed.secret_set(scope.as_deref(), &name, value)?;
             out::line(format_args!("{name} saved"));
         }
-        Action::Ls => {
+        Args::Ls => {
             let list = shed.secrets()?;
             cx.print(&list, || table(&list))?;
         }
-        Action::Rm { name, scope } => {
+        Args::Rm { name, scope } => {
             shed.secret_rm(scope.as_deref(), &name)?;
             out::line(format_args!("{name} removed"));
         }
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }

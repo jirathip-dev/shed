@@ -1,22 +1,16 @@
 use std::fs::{self, File};
 use std::io::{self, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Component, Path, PathBuf};
 
 use shed_proto::{ErrorCode, RpcError, Upload, UploadParams};
+
+use crate::call::{invalid, io_error};
 
 fn folder(state: &Path, name: &str) -> PathBuf {
     state
         .with_file_name("uploads")
         .join(format!("{name}.files"))
-}
-
-fn bad(why: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, why)
-}
-
-fn io_error(e: io::Error) -> RpcError {
-    RpcError::new(ErrorCode::Io, e)
 }
 
 pub fn remove(state: &Path, name: &str) {
@@ -33,7 +27,7 @@ pub fn file(state: &Path, name: &str, handle: &str) -> Result<PathBuf, RpcError>
     if plain && path.is_file() {
         Ok(path)
     } else {
-        Err(bad(format!("{name} has no upload {handle:?}")))
+        Err(invalid(format!("{name} has no upload {handle:?}")))
     }
 }
 
@@ -45,11 +39,7 @@ fn start(dir: &Path, file: &str) -> Result<(PathBuf, String, File), RpcError> {
             _ => '_',
         })
         .collect();
-    let made = fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir);
-    made.map_err(io_error)?;
+    crate::files::private_dir(dir).map_err(io_error)?;
     for n in 1_u64.. {
         let handle = format!("{n}-{base}");
         let path = dir.join(&handle);
@@ -59,7 +49,7 @@ fn start(dir: &Path, file: &str) -> Result<(PathBuf, String, File), RpcError> {
             opened => return Ok((path, handle, opened.map_err(io_error)?)),
         }
     }
-    Err(bad("no free upload name"))
+    Err(invalid("no free upload name"))
 }
 
 pub fn save(state: &Path, p: UploadParams, cap: u64) -> Result<Upload, RpcError> {
@@ -70,11 +60,11 @@ pub fn save(state: &Path, p: UploadParams, cap: u64) -> Result<Upload, RpcError>
             (path, handle, opened.map_err(io_error)?)
         }
         (None, Some(name)) => start(&folder(state, &p.name), &name)?,
-        (None, None) => return Err(bad("upload needs a file or a handle")),
+        (None, None) => return Err(invalid("upload needs a file or a handle")),
     };
     let had = saved.metadata().map_err(io_error)?.len();
     if p.offset != had {
-        return Err(bad(format!(
+        return Err(invalid(format!(
             "{handle}: offset {} but {had} bytes are saved",
             p.offset
         )));

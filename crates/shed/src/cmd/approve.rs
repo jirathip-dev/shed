@@ -1,5 +1,4 @@
 use shed_client::Calls as _;
-use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 
@@ -13,9 +12,8 @@ pub struct Args {
     request: Option<String>,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let name = cx.server.name(args.name);
     let (option, request) = (args.option, args.request);
-    cx.to_acp(&name, |c| c.approve(&name, &option, request.as_deref()))?;
-    Ok(ExitCode::SUCCESS)
+    cx.to_acp(&name, |c| c.approve(&name, &option, request.as_deref()))
 }

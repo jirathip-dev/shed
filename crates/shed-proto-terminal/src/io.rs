@@ -1,37 +1,30 @@
 use std::collections::BTreeMap;
 
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
-use shed_record::Record;
+use shed_record::record;
 
 /// `ls` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct LsParams {
     /// Only terminals carrying every one of these labels.
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
     /// Only the children of this terminal.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
 }
 
 /// `get`, `kill` and `rm` params: the terminal's name.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct Target {
     /// The terminal's name.
     pub name: String,
 }
 
 /// `read` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct ReadParams {
     /// The terminal's name.
     pub name: String,
     /// Only the last N lines.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<usize>,
     /// Scrollback and screen instead of the screen alone.
     #[serde(default)]
@@ -40,19 +33,15 @@ pub struct ReadParams {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub events: bool,
     /// With `events`: only those before this `seq`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<u64>,
     /// With `events`: only the last N.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub n: Option<usize>,
     /// Only what came after this `cursor` of an earlier `read` (ACP: the events after its `seq`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<Cursor>,
 }
 
 /// A place in a terminal's output, as `read` returns it.
-#[derive(Debug, Clone, Default, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Copy, Eq)]
 pub struct Cursor {
     /// The lines that have scrolled off the screen so far (ACP: the transcript's last `seq`).
     pub seq: u64,
@@ -61,8 +50,7 @@ pub struct Cursor {
 }
 
 /// `send` and `terminal.input` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct SendParams {
     /// The terminal's name (`terminal` in `terminal.input`).
     #[serde(alias = "terminal")]
@@ -76,13 +64,11 @@ pub struct SendParams {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_paste: bool,
     /// `send`: seconds after a person's last key that their unsent line holds the send (default 60, 0 off).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_wait: Option<u64>,
     /// `send`, ACP: the message joins the running turn, else it starts one; a `steer` event says which.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steer: bool,
     /// `send` with `steer`: the caller's own name for this message, which its `steer` event carries.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// Files `upload` saved for this terminal, by `handle`, sent with the text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -90,16 +76,13 @@ pub struct SendParams {
 }
 
 /// `upload` params: one chunk of a file for a terminal's prompts.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct UploadParams {
     /// The terminal's name.
     pub name: String,
     /// A new upload: the file's name, which its `handle` ends with.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     /// The upload this chunk continues: an earlier chunk's `handle`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
     /// Where the chunk starts: the bytes saved so far (0 for a new upload).
     #[serde(default)]
@@ -109,8 +92,7 @@ pub struct UploadParams {
 }
 
 /// `upload` result.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct Upload {
     /// The upload's handle: the next chunk's `handle` and an entry of `send`'s `attachments`.
     pub handle: String,
@@ -119,8 +101,7 @@ pub struct Upload {
 }
 
 /// `keys` and `terminal.keys` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct KeysParams {
     /// The terminal's name (`terminal` in `terminal.keys`).
     #[serde(alias = "terminal")]
@@ -130,8 +111,7 @@ pub struct KeysParams {
 }
 
 /// `resize` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct ResizeParams {
     /// The terminal's name.
     pub name: String,

@@ -94,11 +94,8 @@ impl Registry {
                 continue;
             }
             let usage = proctree::usage(&tree);
-            let own = |p: &&ProcessInfo| {
-                Some(p.pid) == entry.info.pid
-                    || entry.agent.as_ref().is_none_or(|a| a.contains(&p.pid))
-            };
-            let agent: u64 = tree.iter().filter(own).map(|p| p.rss_bytes).sum();
+            let own = tree.iter().filter(|p| entry.own(p.pid));
+            let agent: u64 = own.map(|p| p.rss_bytes).sum();
             let acp = entry.info.acp.is_some();
             let (then, cpu) = entry.sampled;
             let wall = now.saturating_duration_since(then).as_micros().max(1);

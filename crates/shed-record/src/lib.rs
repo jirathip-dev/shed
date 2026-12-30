@@ -8,7 +8,7 @@ use serde::de::{
     MapAccess, SeqAccess, VariantAccess as _, Visitor,
 };
 use serde::ser::{SerializeStruct, Serializer};
-pub use shed_record_derive::Record;
+pub use shed_record_derive::{Record, record};
 
 /// A struct with named fields, as a table.
 pub trait Record: Sized {

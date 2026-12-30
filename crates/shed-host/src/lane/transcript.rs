@@ -80,35 +80,23 @@ impl Preview {
         }
     }
 
-    /// Adds an event; `false` when it draws nothing.
     pub fn say(&mut self, line: String) {
         self.blocks.push(Err(line));
     }
 
+    /// Adds an event; `false` when it draws nothing.
     pub fn push(&mut self, kind: EventKind) -> bool {
-        match &kind {
-            EventKind::ToolCall { id, .. } if self.tools.contains_key(id) => {
-                let at = self.tools.get(id).copied();
-                if let Some(block) = at.and_then(|at| self.blocks.get_mut(at)) {
+        if !Self::wants(&kind) {
+            return false;
+        }
+        if let EventKind::ToolCall { id, .. } = &kind {
+            if let Some(&at) = self.tools.get(id) {
+                if let Some(block) = self.blocks.get_mut(at) {
                     *block = Ok(kind);
                 }
                 return true;
             }
-            EventKind::ToolCall { id, .. } => _ = self.tools.insert(id.clone(), self.blocks.len()),
-            EventKind::Reply { text, .. } if text.is_empty() => return false,
-            EventKind::Steer {
-                outcome: SteerOutcome::NewTurn,
-                ..
-            } => return false,
-            EventKind::Turn { .. }
-            | EventKind::Steer { .. }
-            | EventKind::Reply { .. }
-            | EventKind::Plan { .. }
-            | EventKind::ApprovalRequest { .. }
-            | EventKind::Approved { .. }
-            | EventKind::Question(_)
-            | EventKind::QuestionClosed { .. } => {}
-            _ => return false,
+            self.tools.insert(id.clone(), self.blocks.len());
         }
         self.blocks.push(Ok(kind));
         true

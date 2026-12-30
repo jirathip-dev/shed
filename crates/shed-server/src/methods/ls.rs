@@ -1,15 +1,10 @@
 use serde_json::Value;
 
 use crate::call::{Call, Reply, json};
-use crate::lock;
 use crate::proto::LsParams;
 
 pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
-    let list = cx.params::<LsParams>().and_then(|p| {
-        let mut reg = lock(cx.registry);
-        reg.refresh()?;
-        json(&reg.listed(&p))
-    });
+    let list = cx.params::<LsParams>().and_then(|p| json(&cx.reg()?.listed(&p)));
     let Ok(Value::Array(mut list)) = list else {
         return list;
     };

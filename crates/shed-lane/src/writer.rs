@@ -323,7 +323,7 @@ impl Writer {
             transcript.write_all(scratch).ok();
             transcript.write_all(b"\n").ok();
         }
-        Preview::wants(&kind) && self.preview.push(kind)
+        self.preview.push(kind)
     }
 
     fn restamp(&mut self) {
@@ -374,9 +374,7 @@ impl Writer {
                 continue;
             };
             push_emit(calls, &self.name, line.trim().as_bytes(), true);
-            if Preview::wants(&kind) {
-                self.preview.push(kind);
-            }
+            self.preview.push(kind);
         }
     }
 

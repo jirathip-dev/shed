@@ -9,7 +9,7 @@ use shed_core::{Wake, clock, runner};
 
 use super::{home, login_running, open};
 use crate::Shared;
-use crate::call::{Call, blocking};
+use crate::call::{Call, blocking, invalid, io_error};
 use crate::lock;
 use crate::proto::{
     Account, AccountAnswer, AccountLogin, ErrorCode, Login, LoginAnswer, Provider, RemoteLogin,
@@ -35,7 +35,7 @@ pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcEr
     };
     let Some(line) = line else {
         let why = format!("{} has no login command for that", provider.agent);
-        return Err(RpcError::new(ErrorCode::InvalidParams, why));
+        return Err(invalid(why));
     };
     let prefix = token.map(|t| t.prefix.clone());
     let registry = lock(cx.registry).path.clone();
@@ -145,7 +145,7 @@ async fn no_browser(
         Ok::<_, std::io::Error>(())
     })
     .await?
-    .map_err(|e| RpcError::new(ErrorCode::Io, e.to_string()))?;
+    .map_err(io_error)?;
     Ok(env)
 }
 
@@ -153,12 +153,11 @@ pub(crate) async fn answer(cx: &Call<'_>, p: AccountAnswer) -> Result<(), RpcErr
     let (_, provider) = open(cx, &p.provider).await?;
     let Some(remote) = provider.remote_login else {
         let why = format!("{} has no remote login", provider.agent);
-        return Err(RpcError::new(ErrorCode::InvalidParams, why));
+        return Err(invalid(why));
     };
     let text = p.answer.trim();
     if text.is_empty() || text.chars().any(char::is_control) {
-        let why = "the answer is one line of text";
-        return Err(RpcError::new(ErrorCode::InvalidParams, why));
+        return Err(invalid("the answer is one line of text"));
     }
     let Some(terminal) = login_running(&*cx.reg()?, &p.provider, &p.name) else {
         let why = format!("no login runs for {}/{}", p.provider, p.name);
@@ -181,7 +180,7 @@ pub(crate) async fn answer(cx: &Call<'_>, p: AccountAnswer) -> Result<(), RpcErr
                 "{}'s login takes no answer: finish the link's page",
                 provider.agent
             );
-            Err(RpcError::new(ErrorCode::InvalidParams, why))
+            Err(invalid(why))
         }
     }
 }
@@ -190,7 +189,7 @@ async fn callback(address: &str) -> Result<(), RpcError> {
     let local = ["http://localhost:", "http://127.0.0.1:"];
     if !local.iter().any(|l| address.starts_with(l)) {
         let why = "a callback is a http://localhost: or http://127.0.0.1: address";
-        return Err(RpcError::new(ErrorCode::InvalidParams, why));
+        return Err(invalid(why));
     }
     let cmd = [
         "curl",
@@ -212,9 +211,9 @@ async fn callback(address: &str) -> Result<(), RpcError> {
                 "the login took no callback: {}",
                 String::from_utf8_lossy(&err).trim()
             );
-            Err(RpcError::new(ErrorCode::InvalidParams, why))
+            Err(invalid(why))
         }
-        Err(e) => Err(RpcError::new(ErrorCode::Io, e.to_string())),
+        Err(e) => Err(io_error(e)),
     }
 }
 

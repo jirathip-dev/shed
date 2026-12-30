@@ -2,9 +2,8 @@ use std::path::PathBuf;
 
 use shed_client::Calls as _;
 use shed_host::proto::ExecParams;
-use shed_host::runner::ExitCode;
 
-use crate::cx::{Cx, On, stdin_bytes};
+use crate::cx::{Cx, On, exit, stdin_bytes};
 use crate::out;
 
 pub const ON: On = On::Link;
@@ -23,7 +22,7 @@ pub struct Args {
     cmd: Vec<String>,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let server = &cx.server;
     let here = server.on.is_none().then(PathBuf::new);
     let params = ExecParams {
@@ -41,5 +40,5 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     };
     let done = server.connect(None)?.exec(&params)?;
     out::raw(cx.json, &done, &done.stdout, &done.stderr)?;
-    Ok(ExitCode::from(u8::try_from(done.code).unwrap_or(1)))
+    exit(done.code)
 }

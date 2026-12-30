@@ -7,7 +7,6 @@ enum Kind {
         /// What became of it.
         state: crate::TunnelState,
         /// How it broke; absent on `restored`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<crate::TunnelBreak>,
         /// When shed saw it, in milliseconds since the Unix epoch.
         at_ms: u64,

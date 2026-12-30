@@ -139,7 +139,7 @@ async fn a_removal_whose_logout_ends_late_leaves_the_account_added_meanwhile() {
     std::fs::write(reg.providers.join("key.toml"), record).unwrap();
     let mut records = crate::accounts::records_in(&reg.providers).into_iter();
     let provider = records.find(|p| p.id == "key").unwrap();
-    let store = shed_accounts::Store::beside(&reg.path);
+    let store = reg.store();
     let reg = Arc::new(Mutex::new(reg));
     let id = || store.reading(&provider, "work").id;
     asked(&reg, Method::AccountAdd).await.unwrap();

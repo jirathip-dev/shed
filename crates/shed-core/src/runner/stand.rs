@@ -7,7 +7,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::PathBuf;
 use std::process::ExitStatus;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use rustix::process::Signal;
@@ -89,11 +89,7 @@ pub(super) fn found(cmd: Vec<OsString>, mut vars: BTreeMap<OsString, OsString>) 
     let file = program.rsplit('/').next().unwrap_or_default();
     let names = [program, file].map(|p| [p.to_owned(), format!("{p} {first}")]);
     let stand = {
-        let stands = host
-            .stands()
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let stands = crate::lock(&host.stands().0);
         names
             .iter()
             .flatten()
@@ -131,7 +127,7 @@ fn table() -> MutexGuard<'static, Table> {
         exits: BTreeMap::new(),
         children: BTreeMap::new(),
     });
-    TABLE.lock().unwrap_or_else(PoisonError::into_inner)
+    crate::lock(&TABLE)
 }
 
 struct Ends(i32, i32, watch::Sender<Option<ExitStatus>>);

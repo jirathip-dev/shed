@@ -1,4 +1,3 @@
-use std::io::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,26 +6,18 @@ use shed_core::clock;
 use shed_host::cloud::split_kept;
 use tokio::task::JoinHandle;
 
-use super::{flowed, home, records_in, refresh};
-use crate::call::blocking;
+use super::{by_record, flowed, home, refresh};
+use crate::call::{blocking, tell};
 use crate::changes::Changes;
 use crate::proto::{Account, Provider, Reported, TerminalInfo};
 use crate::registry::Registry;
-use crate::{Shared, lock, providers};
+use crate::{Shared, lock};
 
 const BEAT: Duration = Duration::from_mins(1);
 
 pub(crate) async fn noted(registry: &Shared, changes: &Changes) {
-    let (dir, path) = {
-        let reg = lock(registry);
-        (reg.providers.clone(), reg.path.clone())
-    };
-    let read = move || {
-        let store = Store::beside(&path);
-        let all = records_in(&dir).into_iter().map(|r| (store.ls(&r), r));
-        all.collect::<Vec<_>>()
-    };
-    let Ok(all) = blocking(read).await else {
+    let paths = lock(registry).paths();
+    let Ok(all) = blocking(move || by_record(&paths)).await else {
         return;
     };
     let now = {
@@ -54,16 +45,11 @@ pub(crate) async fn beat(registry: Shared, changes: Arc<Changes>) {
 }
 
 async fn round(registry: &Shared, changes: &Changes) -> Vec<JoinHandle<()>> {
-    let (dir, path) = {
-        let reg = lock(registry);
-        (reg.providers.clone(), reg.path.clone())
-    };
-    let store = Store::beside(&path);
+    let paths = lock(registry).paths();
+    let store = Store::beside(&paths.state);
     let read = move || {
-        let store = Store::beside(&path);
-        let all: Vec<_> = (records_in(&dir).into_iter())
-            .map(|r| (store.ls(&r), r))
-            .collect();
+        let store = Store::beside(&paths.state);
+        let all = by_record(&paths);
         for (_, record) in &all {
             store.sweep(record);
         }
@@ -92,7 +78,7 @@ fn warn_ending(store: &Store, all: &[(Vec<Account>, Provider)], now: u64) {
     for (accounts, record) in all {
         for a in accounts {
             if let Ok(Some(why)) = store.ending(record, &a.name, now) {
-                writeln!(std::io::stderr(), "shed serve: {why}").ok();
+                tell(why);
             }
         }
     }
@@ -124,7 +110,7 @@ fn record_reported(
         return None;
     }
     let acp = info.acp.as_deref()?;
-    let catalog = providers::Catalog::load(&reg.providers).0;
+    let catalog = reg.catalog();
     let mut provider = catalog
         .by_id(acp)
         .filter(|p| unauthed || p.config_dir_var.is_some())
@@ -134,7 +120,7 @@ fn record_reported(
         .clone()
         .unwrap_or_else(|| shed_accounts::store::DEFAULT.to_owned());
     let now = clock::unix_now();
-    let store = Store::beside(&reg.path);
+    let store = reg.store();
     if unauthed {
         let marked = store.unauthed(&provider, &name, id.as_deref(), &info.name, now);
         marked.ok();

@@ -1,19 +1,18 @@
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use sha2::{Digest as _, Sha256};
-use shed_core::runner;
+use shed_core::runner::ExitStatus;
 use shed_proto::{Account, CredentialsRecord, Drift, ErrorCode, Provider, RpcError};
 
-use super::LIMIT;
+use super::{LIMIT, exec};
 use crate::store::Store;
 
 const KEYCHAIN: Duration = Duration::from_secs(10);
 
-pub(crate) fn service(record: &CredentialsRecord, folder: Option<&Path>) -> String {
+fn service(record: &CredentialsRecord, folder: Option<&Path>) -> String {
     let Some(folder) = folder else {
         return record.service.clone();
     };
@@ -24,6 +23,18 @@ pub(crate) fn service(record: &CredentialsRecord, folder: Option<&Path>) -> Stri
     });
     let short: String = hex.chars().take(record.folder_hash).collect();
     format!("{}-{short}", record.service)
+}
+
+pub(crate) async fn keychain(
+    record: &CredentialsRecord,
+    folder: Option<&Path>,
+    limit: u64,
+) -> io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+    let service = service(record, folder);
+    let cmd: Vec<String> = (record.keychain.iter())
+        .map(|a| a.replace("{service}", &service))
+        .collect();
+    exec(&cmd, Vec::new(), KEYCHAIN, limit).await
 }
 
 fn file(record: &CredentialsRecord, folder: Option<&Path>, home: &Path) -> PathBuf {
@@ -88,12 +99,7 @@ pub(super) async fn compare(
     let Ok(file) = std::fs::read(file).map(|b| Sha256::digest(b.trim_ascii_end())) else {
         return Drift::Clear;
     };
-    let service = service(record, folder);
-    let cmd: Vec<String> = (record.keychain.iter())
-        .map(|a| a.replace("{service}", &service))
-        .collect();
-    let env = BTreeMap::new();
-    match runner::exec(&cmd, Path::new("/"), &env, Vec::new(), KEYCHAIN, LIMIT).await {
+    match keychain(record, folder, LIMIT).await {
         Ok((status, out, _)) if status.success() => {
             if Sha256::digest(out.trim_ascii_end()) == file {
                 Drift::Clear

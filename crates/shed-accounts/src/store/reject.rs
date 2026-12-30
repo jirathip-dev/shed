@@ -2,7 +2,7 @@ use shed_core::clock;
 use shed_proto::{Account, Provider, RpcError};
 
 use super::reading::hold;
-use super::{Reading, Store};
+use super::{Reading, Store, key_of};
 use crate::token::{self, Token};
 
 impl Reading {
@@ -84,13 +84,16 @@ impl Store {
         id: Option<&str>,
         token: &Token,
     ) -> Result<bool, RpcError> {
-        let key = format!("{}/{name}", provider.agent);
         let mut fresh = false;
         self.update(|all| {
             if !self.holds(provider, name, token) || !self.is_still(all, provider, name, id) {
                 return;
             }
-            fresh = self.refuse(provider, name, all.entry(key).or_default());
+            fresh = self.refuse(
+                provider,
+                name,
+                all.entry(key_of(provider, name)).or_default(),
+            );
         })?;
         Ok(fresh)
     }

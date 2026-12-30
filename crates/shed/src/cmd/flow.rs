@@ -4,20 +4,13 @@ use anyhow::Context as _;
 use clap::Subcommand;
 use shed_client::Calls as _;
 use shed_host::proto::{Report, ReportParams, when};
-use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 
 pub const ON: On = On::Link;
 
-#[derive(clap::Args)]
-pub struct Args {
-    #[command(subcommand)]
-    action: Action,
-}
-
 #[derive(Subcommand)]
-enum Action {
+pub enum Args {
     Report {
         #[arg(long, default_value = "7d", value_name = "SPAN")]
         since: String,
@@ -36,14 +29,13 @@ fn text(report: &Report) -> String {
     out
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
-    let Action::Report { since } = args.action;
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
+    let Args::Report { since } = args;
     let span = when(&format!("in {since}"), 0).context("--since takes a span: 7d, 12h, 30m")?;
     let params = ReportParams {
         since: Some(shed_host::clock::unix_now().saturating_sub(span)),
         machine: cx.server.machine(),
     };
     let report = cx.server.connect(None)?.flow_report(&params)?;
-    cx.print(&report, || text(&report))?;
-    Ok(ExitCode::SUCCESS)
+    cx.print(&report, || text(&report))
 }

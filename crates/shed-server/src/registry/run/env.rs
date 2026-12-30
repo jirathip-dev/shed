@@ -23,7 +23,7 @@ impl Registry {
     }
 
     fn clear_stale_lock(&self, acp: Option<&str>, vars: &[(String, String)]) -> Option<EventKind> {
-        let catalog = crate::providers::Catalog::load(&self.providers).0;
+        let catalog = self.catalog();
         let record = catalog.by_id(acp?)?;
         let folder = crate::providers::config_folder(record, vars)?;
         crate::stale_lock::clear(record, &folder)

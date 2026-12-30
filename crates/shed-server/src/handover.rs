@@ -1,8 +1,7 @@
 use std::ffi::OsString;
-use std::fs::{DirBuilder, File, TryLockError};
+use std::fs::{File, TryLockError};
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use shed_core::{Detached, Terminal, runner};
 pub(crate) use shed_host::fds::{BATCH, hand_over, take_over};
+use shed_host::files::private_dir;
 use shed_proto::{BUILD, ErrorCode, Handover, HandoverCheckParams, HandoverParams, Method};
 use shed_proto::{OLDEST_PROTOCOL, Request, RpcError};
 use tokio::sync::mpsc::UnboundedSender;
@@ -70,7 +70,7 @@ pub fn preflight(paths: &Paths) -> Result<String, Error> {
 
 pub(crate) fn hold(paths: &Paths, inherits: bool) -> Result<File, Error> {
     if let Some(dir) = paths.state.parent() {
-        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        private_dir(dir)?;
     }
     let held = File::create(paths.state.with_extension("lock"))?;
     let within = if inherits { DRAIN } else { Duration::ZERO };

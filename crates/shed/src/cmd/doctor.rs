@@ -1,9 +1,8 @@
 use std::fmt::Write as _;
 
 use shed_host::proto::CheckStatus;
-use shed_host::runner::ExitCode;
 
-use crate::cx::{Cx, On};
+use crate::cx::{Cx, On, exit};
 use crate::service;
 
 pub const ON: On = On::No;
@@ -11,7 +10,7 @@ pub const ON: On = On::No;
 #[derive(clap::Args)]
 pub struct Args {}
 
-pub fn run(cx: &Cx<'_>, _: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, _: Args) -> anyhow::Result<()> {
     let checks = service::doctor(cx.paths)?;
     cx.print(&checks, || {
         let mut text = String::new();
@@ -25,10 +24,6 @@ pub fn run(cx: &Cx<'_>, _: Args) -> anyhow::Result<ExitCode> {
         }
         text
     })?;
-    let ok = checks.iter().all(|c| c.status != CheckStatus::Fail);
-    Ok(if ok {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    let failed = checks.iter().any(|c| c.status == CheckStatus::Fail);
+    exit(i32::from(failed))
 }

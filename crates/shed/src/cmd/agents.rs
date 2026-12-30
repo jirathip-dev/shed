@@ -1,6 +1,5 @@
 use clap::Subcommand;
 use shed_host::proto::{AgentInfo, AgentsParams, Method, SessionRecord, SessionsLsParams};
-use shed_host::runner::ExitCode;
 use shed_host::{agents, lane};
 
 use crate::cx::{Cx, On};
@@ -31,7 +30,7 @@ enum Action {
     },
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let paths = cx.paths;
     let line = |a: &agents::Agent| format!("{} {} ({})\n", a.id, a.version, a.distribution);
     if cx.server.on.is_some() && args.action.is_some() {
@@ -89,6 +88,5 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
                 list.iter().map(row).collect()
             })
         }
-    }?;
-    Ok(ExitCode::SUCCESS)
+    }
 }

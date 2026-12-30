@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::files;
 use crate::proto::{ModelsParams, SeenModels};
 
 #[derive(Serialize, Deserialize)]
@@ -40,10 +41,7 @@ pub fn record(
         seen,
     });
     all.sort_by(|a, b| (&a.agent, &a.account).cmp(&(&b.agent, &b.account)));
-    let path = file(state);
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_vec_pretty(&all)?)?;
-    fs::rename(&tmp, &path)
+    files::replace(&file(state), &serde_json::to_vec_pretty(&all)?)
 }
 
 pub fn listed(state: &Path, (agent, account): (&str, &str), model: &str) -> Result<(), String> {

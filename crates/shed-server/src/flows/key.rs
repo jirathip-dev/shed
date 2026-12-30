@@ -10,6 +10,7 @@ use shed_proto::flow::{FlowName, FlowReport, Life};
 use shed_proto::{ErrorCode, Event, EventKind, Method, ProxyKey, RpcError, TerminalInfo};
 
 use super::{Driven, Fold, placed};
+use crate::call::invalid;
 use crate::links::Links;
 use crate::{Shared, lock};
 
@@ -24,7 +25,7 @@ fn flying() -> Arc<Flying> {
     shed_core::host::own()
 }
 
-fn is_live(k: &ProxyKey) -> bool {
+pub(crate) fn is_live(k: &ProxyKey) -> bool {
     k.flow.as_ref().is_some_and(|f| f.state != State::Ended)
 }
 
@@ -115,10 +116,7 @@ pub(crate) fn end_lost(state: &Path, running: impl Fn(&str) -> bool) {
 pub(crate) fn revoke(state: &Path, id: &str) -> Result<(), RpcError> {
     let keys = Keys::beside(state);
     let Some(key) = keys.ls().into_iter().find(|k| k.id == id) else {
-        return Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            format!("no key {id}"),
-        ));
+        return Err(invalid(format!("no key {id}")));
     };
     step(&keys, &key, Fact::Revoke, None);
     Ok(())

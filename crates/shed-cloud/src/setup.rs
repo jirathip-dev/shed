@@ -151,7 +151,7 @@ fn folders(folder: &Path, own: &Repo) -> Result<BTreeSet<FileId>, CloudError> {
 
 fn outside(script: &Path, own: &Repo, folders: &BTreeSet<FileId>) -> Result<Vec<u8>, CloudError> {
     let named = script.display();
-    let refuse = |why: String| CloudError::Setup(format!("the setup script {named} {why}"));
+    let refuse = |why: &str| CloudError::Setup(format!("the setup script {named} {why}"));
     let parts = |path: &Path| -> Vec<OsString> {
         let parts = path.components().map(Component::as_os_str);
         parts.map(OsStr::to_owned).collect()
@@ -165,18 +165,18 @@ fn outside(script: &Path, own: &Repo, folders: &BTreeSet<FileId>) -> Result<Vec<
         }
         let next = at.join(&part);
         let meta =
-            fs::symlink_metadata(&next).map_err(|e| refuse(format!("cannot be read: {e}")))?;
+            fs::symlink_metadata(&next).map_err(|e| refuse(&format!("cannot be read: {e}")))?;
         let checkout = meta.is_dir() && present(&next.join(".git"))?;
         if folders.contains(&(meta.dev(), meta.ino()))
             || (checkout && Repo::of(&next)?.common == own.common)
         {
             let why = "is reached through its own repository, which a lane can change";
-            return Err(refuse(why.to_owned()));
+            return Err(refuse(why));
         }
         if meta.is_symlink() {
             links += 1;
             if links > MOST_LINKS {
-                return Err(refuse("has too many symbolic links".to_owned()));
+                return Err(refuse("has too many symbolic links"));
             }
             for part in parts(&fs::read_link(&next)?).into_iter().rev() {
                 left.push_front(part);
@@ -186,15 +186,15 @@ fn outside(script: &Path, own: &Repo, folders: &BTreeSet<FileId>) -> Result<Vec<
         }
     }
     if !fs::metadata(&at)?.is_file() {
-        return Err(refuse("is no file".to_owned()));
+        return Err(refuse("is no file"));
     }
     let mut text = Vec::new();
     let meta = fs::File::open(&at)
         .and_then(|mut file| file.read_to_end(&mut text).and_then(|_| file.metadata()))
-        .map_err(|e| refuse(format!("cannot be read: {e}")))?;
+        .map_err(|e| refuse(&format!("cannot be read: {e}")))?;
     if meta.nlink() > 1 {
         let why = "has another hard link, through which a lane may change it; name a copy of it";
-        return Err(refuse(why.to_owned()));
+        return Err(refuse(why));
     }
     Ok(text)
 }

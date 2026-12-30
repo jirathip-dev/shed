@@ -7,6 +7,7 @@ use shed_proto::{ErrorCode, RpcError};
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::time::Instant;
 
+use crate::call::internal;
 use crate::{Shared, lock};
 
 pub(crate) const DRAFT_WAIT: u64 = 60;
@@ -92,10 +93,14 @@ pub(crate) fn working(term: &Terminal, turn: Turn) {
 
 async fn write(term: Arc<Terminal>, bytes: Vec<u8>) -> Result<(), RpcError> {
     let wrote = crate::call::blocking(move || term.write(&bytes)).await?;
-    wrote.map_err(|e| RpcError::new(ErrorCode::Internal, e))
+    wrote.map_err(internal)
 }
 
 impl Input {
+    pub(crate) fn framed(term: &Arc<Terminal>, input: &shed_proto::Input) -> Self {
+        Self::Now(Arc::clone(term), shed_proto::frame(input).into_bytes())
+    }
+
     pub(crate) async fn write(self) -> Result<(), RpcError> {
         match self {
             Self::Now(term, bytes) => write(term, bytes).await,

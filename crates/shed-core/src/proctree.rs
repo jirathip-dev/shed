@@ -5,6 +5,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::runner::stand;
+use rustix::io::Errno;
 use rustix::process::{
     Pid, Signal, kill_process, kill_process_group, test_kill_process, test_kill_process_group,
 };
@@ -154,8 +155,7 @@ impl<T: Clone> Shared<T> {
     }
 
     fn get(&self, scan: impl Fn() -> io::Result<T>) -> io::Result<T> {
-        let lock = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut scans = lock();
+        let mut scans = crate::lock(&self.0);
         let mine = scans.started + 1;
         loop {
             if let Some(last) = scans.last.as_ref().filter(|_| scans.done >= mine) {
@@ -170,7 +170,7 @@ impl<T: Clone> Shared<T> {
             scans.started += 1;
             drop(scans);
             let ran = scan().map_err(|e| (e.kind(), e.to_string()));
-            scans = lock();
+            scans = crate::lock(&self.0);
             (scans.done, scans.last) = (scans.started, Some(ran));
             self.1.notify_all();
         }
@@ -179,17 +179,10 @@ impl<T: Clone> Shared<T> {
 
 #[cfg(any(not(target_os = "linux"), test))]
 fn parse_ps(line: &str) -> Option<ProcessInfo> {
-    let mut it = line.split_whitespace();
-    let id = it.next()?;
-    let parent = it.next()?;
-    let group = it.next()?;
-    let rss = it.next()?;
-    let time = it.next()?;
-    let etime = it.next()?;
-    let stat = it.next()?;
-    if it.next().is_some() {
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    let &[id, parent, group, rss, time, etime, stat] = fields.as_slice() else {
         return None;
-    }
+    };
     Some(ProcessInfo {
         pid: id.parse().ok()?,
         ppid: parent.parse().ok()?,
@@ -219,6 +212,14 @@ fn parse_cpu_time(s: &str) -> Option<Duration> {
     Some(Duration::from_secs(days * 86_400 + secs) + Duration::from_millis(centis * 10))
 }
 
+#[cfg(target_os = "linux")]
+fn cmdline(pid: i32) -> Option<String> {
+    let args = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let args = String::from_utf8_lossy(&args).replace('\0', " ");
+    let args = args.trim();
+    (!args.is_empty()).then(|| args.to_owned())
+}
+
 /// The command line of process `pid` and how long it has run; `None` once it has exited, reaped or not.
 #[cfg(target_os = "linux")]
 #[must_use]
@@ -226,8 +227,7 @@ pub fn command(pid: i32) -> Option<(String, Duration)> {
     if stand::is(pid) {
         return stand::command(pid);
     }
-    let args = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    let args = String::from_utf8_lossy(&args).replace('\0', " ");
+    let args = cmdline(pid)?;
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let fields = stat.rsplit_once(") ")?.1;
     let started = fields.split(' ').nth(19)?.parse::<u64>().ok()?;
@@ -235,8 +235,7 @@ pub fn command(pid: i32) -> Option<(String, Duration)> {
     let up = uptime.split_once('.')?.0.parse::<u64>().ok()?;
     let ticks = rustix::param::clock_ticks_per_second().max(1);
     let age = Duration::from_secs(up.saturating_sub(started / ticks));
-    let args = args.trim();
-    (!args.is_empty()).then(|| (args.to_owned(), age))
+    Some((args, age))
 }
 
 /// The command line of process `pid` and how long it has run; `None` once it has exited, reaped or not.
@@ -263,15 +262,7 @@ pub fn command(pid: i32) -> Option<(String, Duration)> {
 #[must_use]
 pub fn commands(pids: &[i32]) -> BTreeMap<i32, String> {
     let (mut out, pids) = stood_in(pids);
-    for p in pids {
-        if let Ok(args) = std::fs::read(format!("/proc/{p}/cmdline")) {
-            let text = String::from_utf8_lossy(&args).replace('\0', " ");
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                out.insert(p, trimmed.to_owned());
-            }
-        }
-    }
+    out.extend(pids.into_iter().filter_map(|p| Some((p, cmdline(p)?))));
     out
 }
 
@@ -325,26 +316,22 @@ pub fn tree(procs: &[ProcessInfo], root: i32, known: &BTreeSet<i32>) -> Vec<Proc
     if terminal_pid(root).is_none() {
         return Vec::new();
     }
-    let mut children: HashMap<i32, Vec<usize>> = HashMap::new();
+    let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
     let mut pids: BTreeSet<i32> = BTreeSet::new();
     let mut queue: VecDeque<i32> = VecDeque::new();
-    for (idx, p) in procs.iter().enumerate() {
+    for p in procs {
         if p.zombie || terminal_pid(p.pid).is_none() {
             continue;
         }
-        children.entry(p.ppid).or_default().push(idx);
+        children.entry(p.ppid).or_default().push(p.pid);
         if (p.pid == root || p.pgid == root || known.contains(&p.pid)) && pids.insert(p.pid) {
             queue.push_back(p.pid);
         }
     }
     while let Some(parent) = queue.pop_front() {
-        if let Some(kids) = children.get(&parent) {
-            for &idx in kids {
-                if let Some(child) = procs.get(idx)
-                    && pids.insert(child.pid)
-                {
-                    queue.push_back(child.pid);
-                }
+        for &child in children.get(&parent).into_iter().flatten() {
+            if pids.insert(child) {
+                queue.push_back(child);
             }
         }
     }
@@ -399,28 +386,25 @@ impl Target {
         let pid = pid.as_raw_nonzero().get();
         stand::is(pid).then_some((pid, group))
     }
+
+    fn probe(self) -> rustix::io::Result<()> {
+        if let Some((pid, group)) = self.thread() {
+            return stand::lives(pid, group).then_some(()).ok_or(Errno::SRCH);
+        }
+        match self {
+            Self::Group(pid) => test_kill_process_group(pid),
+            Self::Process(pid) => test_kill_process(pid),
+        }
+    }
 }
 
 impl Signals for SystemSignals {
     fn alive(&self, target: Target) -> bool {
-        if let Some((pid, group)) = target.thread() {
-            return stand::lives(pid, group);
-        }
-        match target {
-            Target::Group(pid) => test_kill_process_group(pid).is_ok(),
-            Target::Process(pid) => test_kill_process(pid).is_ok(),
-        }
+        target.probe().is_ok()
     }
 
     fn gone(&self, target: Target) -> bool {
-        if let Some((pid, group)) = target.thread() {
-            return !stand::lives(pid, group);
-        }
-        let found = match target {
-            Target::Group(pid) => test_kill_process_group(pid),
-            Target::Process(pid) => test_kill_process(pid),
-        };
-        found == Err(rustix::io::Errno::SRCH)
+        target.probe() == Err(Errno::SRCH)
     }
 
     fn send(&self, target: Target, signal: Signal) {

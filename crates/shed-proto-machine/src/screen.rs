@@ -1,18 +1,14 @@
 //! The `screen.watch` stream and the `terminal.*` methods a person's client uses.
 
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use shed_record::Record;
+use shed_record::record;
 
 /// `screen.watch` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct WatchParams {
     /// The terminal's name.
     pub terminal: String,
     /// The `seq` of the last update the client applied: no full screen first if nothing changed since.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
 }
 
@@ -21,8 +17,7 @@ pub struct WatchParams {
 /// as runs of cells with one pen: `fg` and `bg` (a palette index 0–255, or `[r, g, b]`; `null` is the default),
 /// `bold`, `italic`, `underline` and `inverse`. Trailing blank default cells are dropped, so a blank row has no
 /// runs. `full` marks an update that carries every row: the first, and the one after a resize.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 pub struct ScreenUpdate {
     /// The screen's change count it shows; pass it as `since` when watching again.
     pub seq: u64,
@@ -41,8 +36,7 @@ pub struct ScreenUpdate {
 }
 
 /// One row of a [`ScreenUpdate`].
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 pub struct Line {
     /// The row, from 0.
     pub row: u16,
@@ -51,8 +45,7 @@ pub struct Line {
 }
 
 /// Consecutive cells with the same pen; `null` colours are the terminal's defaults.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "the four SGR attributes are independent flags"
@@ -61,8 +54,10 @@ pub struct Run {
     /// The cells' characters.
     pub text: String,
     /// Foreground.
+    #[record(null)]
     pub fg: Option<Color>,
     /// Background.
+    #[record(null)]
     pub bg: Option<Color>,
     /// Bold.
     pub bold: bool,
@@ -75,8 +70,7 @@ pub struct Run {
 }
 
 /// A colour: a palette index (0–15 the named colours, up to 255 the xterm palette) or `[r, g, b]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Color {
     /// A palette index.
@@ -86,11 +80,10 @@ pub enum Color {
 }
 
 /// `terminal.resize` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct TerminalResizeParams {
     /// The terminal's name; default the one this connection watches.
-    #[serde(default, alias = "name", skip_serializing_if = "Option::is_none")]
+    #[serde(alias = "name")]
     pub terminal: Option<String>,
     /// Columns, at least 1.
     pub cols: u16,
@@ -99,8 +92,7 @@ pub struct TerminalResizeParams {
 }
 
 /// `terminal.readonly` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct TerminalParams {
     /// The terminal's name.
     pub terminal: String,

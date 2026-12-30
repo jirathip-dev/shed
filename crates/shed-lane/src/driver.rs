@@ -115,7 +115,7 @@ impl From<Failed> for shed_host::Error {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(crate) struct Tool {
     pub id: String,
     pub title: Option<String>,

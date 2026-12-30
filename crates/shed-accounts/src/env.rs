@@ -40,8 +40,9 @@ impl Injected {
             let why = format!("env sets {var}, which a run on an account gets from the account");
             return Err(RpcError::new(ErrorCode::InvalidParams, why));
         }
+        let agent = &provider.agent;
         if provider.config_dir_var.is_none() && provider.token_var.is_none() {
-            let why = format!("{} has no config folder or key variable", provider.agent);
+            let why = format!("{agent} has no config folder or key variable");
             return Err(RpcError::new(ErrorCode::NoAccount, why));
         }
         let Opened {
@@ -51,17 +52,11 @@ impl Injected {
             token,
         } = store.opened(provider, name)?;
         if let Some(file) = account.setup.first() {
-            let why = format!(
-                "{}/{name} holds {file}: a setup, not a login",
-                provider.agent
-            );
+            let why = format!("{agent}/{name} holds {file}: a setup, not a login");
             return Err(RpcError::new(ErrorCode::AccountSetup, why));
         }
         if let Some(at) = account.limited_until {
-            let why = format!(
-                "{}/{name} is limited until {at} (unix seconds)",
-                provider.agent
-            );
+            let why = format!("{agent}/{name} is limited until {at} (unix seconds)");
             return Err(RpcError::new(ErrorCode::AccountLimited, why));
         }
         let key_only = provider.config_dir_var.is_none();
@@ -71,9 +66,8 @@ impl Injected {
             Setup::None
         };
         if key_only && matches!(setup, Setup::Refused) {
-            let p = &provider.agent;
             let why = format!(
-                "the upstream refused {p}/{name}'s key: `shed account add {p} {name} --token-file <file>`"
+                "the upstream refused {agent}/{name}'s key: `shed account add {agent} {name} --token-file <file>`"
             );
             return Err(RpcError::new(ErrorCode::AccountSignedOut, why));
         }

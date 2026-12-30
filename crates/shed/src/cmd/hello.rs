@@ -1,8 +1,7 @@
 use shed_client::Conn;
 use shed_host::Paths;
-use shed_host::runner::ExitCode;
 
-use crate::cx::{Cx, On};
+use crate::cx::{Cx, On, exit};
 use crate::out;
 
 pub const ON: On = On::No;
@@ -10,13 +9,13 @@ pub const ON: On = On::No;
 #[derive(clap::Args)]
 pub struct Args {}
 
-pub fn run(cx: &Cx<'_>, _: Args) -> ExitCode {
+pub fn run(cx: &Cx<'_>, _: Args) -> anyhow::Result<()> {
     out::line(format_args!("shed {}", shed_host::proto::LONG_VERSION));
-    if let Some(why) = other_build(cx.paths) {
-        out::err(why);
-        return ExitCode::FAILURE;
-    }
-    ExitCode::SUCCESS
+    let Some(why) = other_build(cx.paths) else {
+        return Ok(());
+    };
+    out::err(why);
+    exit(1)
 }
 
 fn other_build(paths: &Paths) -> Option<String> {

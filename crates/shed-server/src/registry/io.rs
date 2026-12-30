@@ -1,12 +1,13 @@
 use super::read::{last_lines, read_screen};
-use super::{Registry, account::still_refused, internal, load::history, run::size};
+use super::{Registry, account::still_refused, load::history, run::size};
+use crate::call::{internal, invalid};
 use crate::input::Input;
 use crate::lane::sessions;
 use shed_core::{Child, Report, STATES, Size, Terminal};
 use shed_host::older;
 use shed_proto::{
-    ChildProc, ErrorCode, KeysParams, Logged, ReadParams, ReadResult, Reported, ResizeParams,
-    RpcError, SendParams, StateParams, TerminalInfo,
+    ChildProc, KeysParams, Logged, ReadParams, ReadResult, Reported, ResizeParams, RpcError,
+    SendParams, StateParams, TerminalInfo,
 };
 use std::fs;
 use std::sync::Arc;
@@ -143,7 +144,7 @@ impl Registry {
             .iter()
             .map(|k| shed_core::keys::encode(k))
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
+            .map_err(invalid)?;
         let bytes = bytes.concat();
         Ok(if person {
             Input::Typed(term, bytes, Arc::clone(&self.entry(&p.name)?.draft))
@@ -154,10 +155,7 @@ impl Registry {
 
     pub(crate) fn resize(&self, p: &ResizeParams) -> Result<(), RpcError> {
         if p.rows == 0 || p.cols == 0 {
-            return Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                "rows and cols must be at least 1",
-            ));
+            return Err(invalid("rows and cols must be at least 1"));
         }
         let size = Size {
             rows: p.rows,
@@ -171,10 +169,7 @@ impl Registry {
         let lane = crate::lane::LANE_STATES.contains(&p.report.state.as_str());
         let acp = self.entry(&p.name)?.info.acp.is_some() && lane;
         if !acp && !STATES.contains(&p.report.state.as_str()) {
-            return Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                "state must be working, blocked, done or error",
-            ));
+            return Err(invalid("state must be working, blocked, done or error"));
         }
         let was = self.live(&p.name)?.report();
         self.report(&p.name, still_refused(was, p.report))

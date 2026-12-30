@@ -21,7 +21,7 @@ mod way;
 mod writer;
 
 pub use bridge::{bridge, stand};
-pub(crate) use bridge::{echo, stop};
+pub(crate) use bridge::{echo, start, stop};
 pub(crate) use driver::{Ask, Driver, Failed, Heard, Opened, Start, Stop, Tool};
 pub use drivers::acp::close;
 pub use tools::config;
@@ -151,6 +151,11 @@ impl Lane {
         self.send(Out::Emit(kind)).ok();
     }
 
+    fn end_reply(&mut self, stop_reason: &str) {
+        let (text, stop_reason) = (std::mem::take(&mut self.reply), stop_reason.to_owned());
+        self.emit(EventKind::Reply { text, stop_reason });
+    }
+
     fn phase(&self, phase: Phase) {
         let at_ms = shed_core::clock::unix_ms();
         self.emit(EventKind::Phase { phase, at_ms });
@@ -215,15 +220,13 @@ impl Lane {
         };
         if let Some((_, resets)) = limit {
             self.auth_checked = 0;
-            let (text, stop_reason) = (std::mem::take(&mut self.reply), "rate_limited".to_owned());
-            self.emit(EventKind::Reply { text, stop_reason });
+            self.end_reply("rate_limited");
             self.limited(resets);
             return cancelled;
         }
         if auth.is_some() {
             self.auth_checked = 0;
-            let (text, stop_reason) = (std::mem::take(&mut self.reply), "auth_error".to_owned());
-            self.emit(EventKind::Reply { text, stop_reason });
+            self.end_reply("auth_error");
         }
         self.state(
             "error",
@@ -324,9 +327,7 @@ impl Lane {
                     let quiet = tokio_now() - self.heard;
                     if self.awaited() && quiet >= self.idle {
                         self.fail("no response".to_owned().into(), driver)?;
-                    } else if !self.waiting() && self.turns == 0 && typing
-                        && (start.resumed || self.prompted)
-                        && ["done", "idle"].contains(&self.last.0.as_str())
+                    } else if self.may_sleep(typing, start.resumed)
                         && self.sleep_after.is_some_and(|d| quiet >= d)
                     {
                         return Ok(true);
@@ -338,9 +339,7 @@ impl Lane {
 }
 
 pub(crate) fn turn_idle_timeout() -> Duration {
-    let secs = shed_host::config::var("SHED_TURN_IDLE_TIMEOUT")
-        .map_or(1800, |s| s.parse().unwrap_or(1800));
-    Duration::from_secs(secs)
+    Duration::from_secs(shed_host::config::parsed("SHED_TURN_IDLE_TIMEOUT").unwrap_or(1800))
 }
 
 #[cfg(test)]

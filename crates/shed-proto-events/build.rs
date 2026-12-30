@@ -31,8 +31,7 @@ fn events() -> Result<String, String> {
     let (acp, names) = kinds("src/events/acp")?;
     Ok(format!(
         "/// What an [`Event`] reports; the `event` field names it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = \"schema\", derive(JsonSchema))]
+#[record(Default, Eq, Serialize, Deserialize)]
 #[serde(tag = \"event\", rename_all = \"snake_case\")]
 pub enum EventKind {{
 {server}{acp}}}

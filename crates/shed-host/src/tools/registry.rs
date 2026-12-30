@@ -1,16 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write as _;
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::call::{internal, invalid};
 use serde::{Deserialize, Serialize};
 use shed_proto::tools::Source;
 use shed_proto::{
-    ErrorCode, MCP_SECRET_SCOPE, McpServerEntry, McpServerInfo, Ref, RpcError, looks_like_a_key,
+    MCP_SECRET_SCOPE, McpServerEntry, McpServerInfo, Ref, RpcError, looks_like_a_key,
 };
+
+use crate::files;
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -22,14 +25,6 @@ struct McpFile {
     servers: Vec<McpServerEntry>,
 }
 
-fn bad(what: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, what)
-}
-
-fn internal(what: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, what)
-}
-
 #[must_use]
 pub fn file(state: &Path) -> PathBuf {
     state.with_file_name("mcp-servers.json")
@@ -37,27 +32,21 @@ pub fn file(state: &Path) -> PathBuf {
 
 pub fn entries(state: &Path) -> Result<Vec<McpServerEntry>, RpcError> {
     let path = file(state);
-    match fs::read(&path) {
-        Ok(bytes) => {
-            let mut file: McpFile = serde_json::from_slice(&bytes)
-                .map_err(|e| internal(format!("{}: {e}", path.display())))?;
-            file.servers.sort_by(|a, b| a.name.cmp(&b.name));
-            Ok(file.servers)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(internal(format!("{}: {e}", path.display()))),
-    }
+    let failed = |e: std::io::Error| internal(format!("{}: {e}", path.display()));
+    let Some(bytes) = files::found(fs::read(&path)).map_err(failed)? else {
+        return Ok(Vec::new());
+    };
+    let file = serde_json::from_slice::<McpFile>(&bytes);
+    let mut servers = file.map_err(|e| failed(e.into()))?.servers;
+    servers.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(servers)
 }
 
 fn save(state: &Path, mut servers: Vec<McpServerEntry>) -> Result<(), RpcError> {
     servers.sort_by(|a, b| a.name.cmp(&b.name));
     let path = file(state);
     if let Some(dir) = path.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(internal)?;
+        files::private_dir(dir).map_err(internal)?;
     }
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_file_name(format!("mcp-servers.{}.{seq}.tmp", crate::runner::pid()));
@@ -81,54 +70,48 @@ fn save(state: &Path, mut servers: Vec<McpServerEntry>) -> Result<(), RpcError> 
 
 fn validate(state: &Path, entry: &McpServerEntry) -> Result<(), RpcError> {
     if !crate::agents::safe(&entry.name) {
-        return Err(bad(format!(
+        return Err(invalid(format!(
             "{:?} is not a server name: use A-Z, a-z, 0-9, '.', '_' and '-' (not starting with '.')",
             entry.name
         )));
     }
+    let refused =
+        |why: std::fmt::Arguments<'_>| Err(invalid(format!("server {}: {why}", entry.name)));
     if let Some(scope) = entry.keys.as_deref() {
         crate::secrets::scoped(state, Some(scope))?;
     }
     match &entry.source {
         Source::Stdio { command, .. } if command.trim().is_empty() => {
-            return Err(bad(format!("server {}: empty command", entry.name)));
+            return refused(format_args!("empty command"));
         }
         Source::Http { url, .. } | Source::Sse { url, .. } if url.trim().is_empty() => {
-            return Err(bad(format!("server {}: empty url", entry.name)));
+            return refused(format_args!("empty url"));
         }
         _ => {}
     }
     if let Some(why) = entry.source.bad_endpoint() {
-        return Err(bad(format!("server {}: {why}", entry.name)));
+        return refused(format_args!("{why}"));
     }
     if let Some(field) = entry.source.credential() {
-        return Err(bad(format!(
-            "server {}: {field} holds what looks like a key; save it with `shed secret set --scope {MCP_SECRET_SCOPE}` and pass it as a `secret:NAME` header or env var",
-            entry.name
-        )));
+        return refused(format_args!(
+            "{field} holds what looks like a key; save it with `shed secret set --scope {MCP_SECRET_SCOPE}` and pass it as a `secret:NAME` header or env var"
+        ));
     }
     for (field, value) in entry.source.refs() {
         if field.trim().is_empty() {
-            return Err(bad(format!("server {}: empty key name", entry.name)));
+            return refused(format_args!("empty key name"));
         }
         match value {
             Ref::Secret(s) if s.trim().is_empty() => {
-                return Err(bad(format!(
-                    "server {}: {field} has an empty secret name",
-                    entry.name
-                )));
+                return refused(format_args!("{field} has an empty secret name"));
             }
             Ref::Env(e) if e.trim().is_empty() => {
-                return Err(bad(format!(
-                    "server {}: {field} has an empty env name",
-                    entry.name
-                )));
+                return refused(format_args!("{field} has an empty env name"));
             }
             Ref::Plain(p) if looks_like_a_key(p) => {
-                return Err(bad(format!(
-                    "server {}: {field} looks like a secret; save it with `shed secret set --scope {MCP_SECRET_SCOPE}` and reference it as `secret:NAME`",
-                    entry.name
-                )));
+                return refused(format_args!(
+                    "{field} looks like a secret; save it with `shed secret set --scope {MCP_SECRET_SCOPE}` and reference it as `secret:NAME`"
+                ));
             }
             Ref::Secret(_) | Ref::Env(_) | Ref::Plain(_) => {}
         }
@@ -138,10 +121,7 @@ fn validate(state: &Path, entry: &McpServerEntry) -> Result<(), RpcError> {
         .as_ref()
         .is_some_and(|list| list.iter().any(|t| t.trim().is_empty()))
     {
-        return Err(bad(format!(
-            "server {}: empty tool name in tools",
-            entry.name
-        )));
+        return refused(format_args!("empty tool name in tools"));
     }
     Ok(())
 }
@@ -219,8 +199,7 @@ pub fn list(state: &Path) -> Result<Vec<McpServerInfo>, RpcError> {
 pub fn set(state: &Path, entry: &McpServerEntry) -> Result<McpServerInfo, RpcError> {
     validate(state, entry)?;
     let _guard = crate::lock(&WRITE_LOCK);
-    let mut cache = BTreeMap::new();
-    let info = to_info(state, entry, &mut cache)?;
+    let info = to_info(state, entry, &mut BTreeMap::new())?;
     let mut all = entries(state)?;
     if let Some(slot) = all.iter_mut().find(|e| e.name == entry.name) {
         *slot = entry.clone();
@@ -235,12 +214,10 @@ pub fn enable(state: &Path, name: &str, enabled: bool) -> Result<McpServerInfo, 
     let _guard = crate::lock(&WRITE_LOCK);
     let mut all = entries(state)?;
     let Some(slot) = all.iter_mut().find(|e| e.name == name) else {
-        return Err(bad(format!("unknown mcp server {name:?}")));
+        return Err(invalid(format!("unknown mcp server {name:?}")));
     };
     slot.enabled = enabled;
-    let updated = slot.clone();
-    let mut cache = BTreeMap::new();
-    let info = to_info(state, &updated, &mut cache)?;
+    let info = to_info(state, slot, &mut BTreeMap::new())?;
     save(state, all)?;
     Ok(info)
 }

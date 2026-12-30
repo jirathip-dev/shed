@@ -13,7 +13,11 @@ use shed_cloud::{
 };
 use shed_proto::CloudWorkspace;
 
+use super::CloudOrder;
 use crate::temp::temp_dir;
+
+type Opened = Result<Cloud<Box<dyn Provider>>, CloudError>;
+const _: fn(&CloudOrder) -> Opened = CloudOrder::open_cloud;
 
 const KEYS: [&str; 3] = ["a", "b", "c"];
 const MOST: usize = 2;

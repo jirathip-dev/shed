@@ -19,9 +19,7 @@ pub(crate) fn listen(
     state: &Path,
 ) -> std::io::Result<()> {
     let at = crate::sandbox::inside(state);
-    let folder = at.parent().unwrap_or(state);
-    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
-        .create(folder)?;
+    shed_host::files::private_dir(at.parent().unwrap_or(state))?;
     let listener = crate::serve::bind(&at)?;
     let (registry, links) = (Arc::clone(registry), Arc::clone(links));
     tokio::spawn(async move { crate::serve::accept(&listener, &registry, &links, true).await });

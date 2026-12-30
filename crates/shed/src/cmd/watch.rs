@@ -1,5 +1,3 @@
-use shed_host::runner::ExitCode;
-
 use crate::args::label;
 use crate::cx::{Cx, On};
 
@@ -11,7 +9,6 @@ pub struct Args {
     labels: Vec<(String, String)>,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
-    crate::watch::watch(&cx.server, args.labels.into_iter().collect())?;
-    Ok(ExitCode::SUCCESS)
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
+    crate::watch::watch(&cx.server, args.labels.into_iter().collect())
 }

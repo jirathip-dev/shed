@@ -1,13 +1,10 @@
 use std::collections::BTreeMap;
 
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
 use serde_json::Value;
-use shed_record::Record;
+use shed_record::record;
 
 /// How the status command's output reads; without it, exit 0 is signed in and the output is the status.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 #[serde(deny_unknown_fields)]
 pub struct StatusRead {
     /// The output's format.
@@ -19,12 +16,12 @@ pub struct StatusRead {
     pub who: Vec<String>,
     /// The key that names how it signed in.
     #[serde(default)]
+    #[record(null)]
     pub how: Option<String>,
 }
 
 /// A status command's output format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum StatusFormat {
     /// One JSON object.
@@ -32,8 +29,7 @@ pub enum StatusFormat {
 }
 
 /// The usage probe: the command that prints an account's usage, and how its lines read.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 #[serde(deny_unknown_fields)]
 pub struct UsageProbe {
     /// The command.
@@ -52,12 +48,12 @@ pub struct UsageProbe {
     pub windows: Vec<WindowRead>,
     /// The text the line that says paid extra usage is in use starts with; none: the probe does not say.
     #[serde(default)]
+    #[record(null)]
     pub extra: Option<String>,
 }
 
 /// How one usage window's line reads.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WindowRead {
     /// The window's name.
@@ -71,8 +67,7 @@ pub struct WindowRead {
 }
 
 /// The balance probe: the API that answers an account's balance for its key, and where the answer holds it.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BalanceProbe {
     /// The URL.
@@ -88,8 +83,7 @@ pub struct BalanceProbe {
 }
 
 /// The setup token: the command that makes one, how it starts and how long it lasts.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 #[serde(deny_unknown_fields)]
 pub struct TokenSetup {
     /// The command that prints a new token.
@@ -101,25 +95,25 @@ pub struct TokenSetup {
 }
 
 /// A login the owner finishes on another device: the sign-in link it prints, and how the answer comes back.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteLogin {
     /// The command that logs in this way; the record's `login` when unset.
     #[serde(default)]
+    #[record(null)]
     pub command: Option<String>,
     /// The text the sign-in link starts with.
     pub link: String,
     /// Text on the line before the one-time code the link's page asks for.
     #[serde(default)]
+    #[record(null)]
     pub code: Option<String>,
     /// How the answer comes back.
     pub answer: LoginAnswer,
 }
 
 /// How the answer to a remote login comes back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum LoginAnswer {
     /// The code the link's page shows, typed into the waiting login.
@@ -146,8 +140,7 @@ impl RemoteLogin {
 }
 
 /// Refresh request body format for interactive OAuth tokens.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Default, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum OAuthRefreshFormat {
     /// `application/x-www-form-urlencoded` fields.
@@ -158,8 +151,7 @@ pub enum OAuthRefreshFormat {
 }
 
 /// Interactive OAuth credential source and local refresh specification on the host.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ProxyOAuth {
     /// Relative path to the login JSON file inside the account folder (or default folder).
@@ -169,28 +161,20 @@ pub struct ProxyOAuth {
     /// JSON pointer to the refresh token inside the file.
     pub refresh_token: String,
     /// Optional JSON pointer to the token expiry (unix seconds, unix ms, or RFC3339).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
     /// Optional JSON pointer to an account or project identifier.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
     /// Optional upstream header name populated with `account_id`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id_header: Option<String>,
     /// Optional JSON pointer to the token refresh URL inside the file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_uri_pointer: Option<String>,
     /// Default token refresh URL when `token_uri_pointer` is unset or missing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh_url: Option<String>,
     /// Optional JSON pointer to `client_id` inside the file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id_pointer: Option<String>,
     /// Static OAuth `client_id` used when `client_id_pointer` is unset or missing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
     /// Optional JSON pointer to `client_secret` inside the file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_secret_pointer: Option<String>,
     /// Encoding of the OAuth refresh POST body (`form` or `json`).
     #[serde(default)]
@@ -201,8 +185,7 @@ pub struct ProxyOAuth {
 }
 
 /// Proxy translation mode.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Default, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProxyMode {
     /// Forward allowed HTTP paths directly to `upstream`.
@@ -213,8 +196,7 @@ pub enum ProxyMode {
 }
 
 /// How a throwaway remote VM configures the agent to reach the forwarded loopback proxy.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ProxyVm {
     /// Remote command to run the ACP agent on the VM when no explicit command is given; its program is looked up on a login shell's `PATH`, and a pick's arguments follow its last word.
@@ -230,16 +212,13 @@ pub struct ProxyVm {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub files: BTreeMap<String, String>,
     /// ACP `authenticate` method id sent right after `initialize` (e.g. `gateway`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acp_auth_method: Option<String>,
     /// JSON object template for ACP `authenticate` `_meta` (`{port}` and `{key}` expanded).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acp_auth_meta: Option<String>,
 }
 
 /// The token proxy: where a run on another machine's calls go, and how they are signed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ProxyRecord {
     /// The provider's API.
@@ -261,23 +240,19 @@ pub struct ProxyRecord {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub strip: Vec<String>,
     /// Local path answered synthetically with a fresh dummy JWT so remote clients never sign out.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub synthetic_refresh_path: Option<String>,
     /// Optional request/response translation mode.
     #[serde(default)]
     pub mode: ProxyMode,
     /// Interactive OAuth token source and local refresh config on the host.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth: Option<ProxyOAuth>,
     /// How the agent on a throwaway VM is set up to reach the proxy.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vm: Option<ProxyVm>,
 }
 
 /// Where a login lives besides its status command: a file in the config folder and a keychain item, whose
 /// sha256 are compared for drift.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 #[serde(deny_unknown_fields)]
 pub struct CredentialsRecord {
     /// The file under the config folder.

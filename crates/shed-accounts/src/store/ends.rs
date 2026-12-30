@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use shed_proto::{AccountEnd, EndPhase, Provider, RpcError, TokenInfo, day_start};
 
-use super::{DAY, Store, bad};
+use super::{DAY, Store, bad, key_of};
 
 /// The owner's end date for an account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,9 +36,8 @@ impl Store {
         if on.is_some_and(|d| day_start(d).is_none()) {
             return Err(bad("an end date is YYYY-MM-DD"));
         }
-        let key = format!("{}/{name}", provider.agent);
         self.update(|all| {
-            let reading = all.entry(key).or_default();
+            let reading = all.entry(key_of(provider, name)).or_default();
             let same = |e: &&Ends| Some(e.on.as_str()) == on;
             let warned = reading.ends.as_ref().filter(same).is_some_and(|e| e.warned);
             reading.ends = on.map(|on| Ends {
@@ -62,7 +61,7 @@ impl Store {
         let Some(end) = account.ends.filter(|e| e.phase != EndPhase::Ends) else {
             return Ok(None);
         };
-        let key = format!("{}/{name}", provider.agent);
+        let key = key_of(provider, name);
         let mut fresh = false;
         self.update(|all| {
             let held = all.get_mut(&key).and_then(|r| r.ends.as_mut());
@@ -71,8 +70,8 @@ impl Store {
             }
         })?;
         let why = format!(
-            "account {}/{name} ends {}: auto no longer picks it; sign in again or set a later date",
-            provider.agent, end.on
+            "account {key} ends {}: auto no longer picks it; sign in again or set a later date",
+            end.on
         );
         Ok(fresh.then_some(why))
     }

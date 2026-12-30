@@ -26,9 +26,11 @@ or the CLI; the server puts it behind a socket; the binary only parses arguments
 
 `shed-proto` re-exports its parts, one crate per area (`shed-proto-flow`, `-acp`, `-machine`, `-accounts`, `-agents`,
 `-terminal`, `-events`), so `cargo check` builds them side by side and a crate that needs one area waits for that one
-only. A plain record there derives `shed_record::Record`: it reads serde's own `#[serde(...)]` attributes but
-writes a table that `shed-record` walks, which costs the compiler about a third of serde's derive. An enum with data, or
-a record with `flatten`, keeps serde's. `shed-server` never depends on `shed-lane`: `shed serve` passes it three
+only. A wire type there is declared with `#[shed_record::record(...)]`, which adds the derives every one has and leaves an
+`Option` field out while it is `None`; a field marked `#[record(null)]` is sent as `null`. A plain record derives
+`shed_record::Record`: it reads serde's own `#[serde(...)]` attributes but writes a table that `shed-record` walks,
+which costs the compiler about a third of serde's derive. An enum with data, or a record with `flatten`, lists serde's
+`Serialize` and `Deserialize` instead. `shed-server` never depends on `shed-lane`: `shed serve` passes it three
 functions in `Hooks`. `close` ends a gone terminal's ACP session and `config` writes the MCP servers in the form an
 agent's record reads, both from the bridge; `doctor` runs the checks `shed doctor` prints, from the binary.
 

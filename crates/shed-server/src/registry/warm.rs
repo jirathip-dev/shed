@@ -87,7 +87,7 @@ impl Registry {
         };
         self.run(p, source).ok()?;
         let entry = self.entries.get_mut(&name)?;
-        self.log.append(entry, Change::Spare(recipe));
+        self.log.set(entry, |held| held.recipe = Some(recipe));
         Some(name)
     }
 

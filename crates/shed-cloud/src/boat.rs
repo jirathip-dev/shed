@@ -34,10 +34,8 @@ impl Boat {
         let mut full = Vec::with_capacity(args.len() + 1);
         full.push("--json");
         full.extend_from_slice(args);
-        let mut envs: Vec<(&str, &str)> = vec![("BOAT_NO_UPDATE", "1")];
-        if let Some(key) = self.api_key.as_deref() {
-            envs.push(("BOAT_API_KEY", key));
-        }
+        let env = self.base_env();
+        let envs: Vec<_> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let out = run_timeout(&self.bin, &full, None, &envs, limit).map_err(|e| {
             let message = e.to_string();
             match e.kind() {
@@ -45,10 +43,7 @@ impl Boat {
                     program: self.bin.display().to_string(),
                     message,
                 },
-                _ => CloudError::CommandFailed {
-                    command: format!("boat {}", verb(args)),
-                    message,
-                },
+                _ => CloudError::failed("boat", args, message),
             }
         })?;
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -56,15 +51,17 @@ impl Boat {
         Ok((out.status.success(), stdout, stderr))
     }
 
-    fn ask(&self, args: &[&str], limit: Duration) -> Result<Value, CloudError> {
+    fn done(&self, args: &[&str], limit: Duration) -> Result<String, CloudError> {
         let (ok, stdout, stderr) = self.call(args, limit)?;
         if !ok {
             return Err(refusal(args, &stdout, &stderr));
         }
-        last_json(&stdout).ok_or_else(|| CloudError::CommandFailed {
-            command: format!("boat {}", verb(args)),
-            message: "printed no JSON".to_owned(),
-        })
+        Ok(stdout)
+    }
+
+    fn ask(&self, args: &[&str], limit: Duration) -> Result<Value, CloudError> {
+        last_json(&self.done(args, limit)?)
+            .ok_or_else(|| CloudError::failed("boat", args, "printed no JSON"))
     }
 
     fn base_env(&self) -> BTreeMap<String, String> {
@@ -101,10 +98,7 @@ impl Provider for Boat {
             order.label,
         ];
         let made = self.ask(&args, CREATE)?;
-        text_at(&made, "/id").ok_or_else(|| CloudError::CommandFailed {
-            command: "boat new".to_owned(),
-            message: "gave no machine id".to_owned(),
-        })
+        text_at(&made, "/id").ok_or_else(|| CloudError::failed("boat", &args, "gave no machine id"))
     }
 
     fn exec(&self, id: &str, script: &str, timeout: Duration) -> Result<(i32, String), CloudError> {
@@ -118,10 +112,7 @@ impl Provider for Boat {
             .get("exitCode")
             .and_then(Value::as_i64)
             .and_then(|c| i32::try_from(c).ok())
-            .ok_or_else(|| CloudError::CommandFailed {
-                command: "boat exec".to_owned(),
-                message: "command was cut off".to_owned(),
-            })?;
+            .ok_or_else(|| CloudError::failed("boat", &args, "command was cut off"))?;
         let said = text_at(&answer, "/stdout").unwrap_or_default();
         Ok((code, said))
     }
@@ -131,22 +122,14 @@ impl Provider for Boat {
     }
 
     fn scp(&self, from: &str, to: &str, timeout: Duration) -> Result<(), CloudError> {
-        let args = ["scp", from, to];
-        let (ok, stdout, stderr) = self.call(&args, timeout)?;
-        if !ok {
-            return Err(refusal(&args, &stdout, &stderr));
-        }
-        Ok(())
+        self.done(&["scp", from, to], timeout).map(drop)
     }
 
     fn delete(&self, id: &str) -> Result<(), CloudError> {
-        let args = ["delete", id, "--yes"];
-        let (ok, stdout, stderr) = self.call(&args, DELETE)?;
-        if ok {
-            return Ok(());
+        match self.done(&["delete", id, "--yes"], DELETE) {
+            Err(e) if !e.is_not_found() => Err(e),
+            _ => Ok(()),
         }
-        let err = refusal(&args, &stdout, &stderr);
-        if err.is_not_found() { Ok(()) } else { Err(err) }
     }
 
     fn exists(&self, id: &str) -> Result<bool, CloudError> {
@@ -160,21 +143,16 @@ impl Provider for Boat {
     fn list_labelled(&self, label: &str) -> Result<Vec<String>, CloudError> {
         let answer = self.ask(&["list", "--label", label], QUICK)?;
         if answer.pointer("/pageInfo/hasMore") != Some(&Value::Bool(false)) {
-            return Err(CloudError::Other(
-                "provider cut its machine list short".to_owned(),
-            ));
+            return Err(CloudError::other("provider cut its machine list short"));
         }
         let all = answer
             .get("sandboxes")
             .and_then(Value::as_array)
-            .ok_or_else(|| {
-                CloudError::Other("provider list returned no sandboxes array".to_owned())
-            })?;
+            .ok_or_else(|| CloudError::other("provider list returned no sandboxes array"))?;
         all.iter()
             .map(|one| {
-                text_at(one, "/id").ok_or_else(|| {
-                    CloudError::Other("provider listed a machine without an id".to_owned())
-                })
+                text_at(one, "/id")
+                    .ok_or_else(|| CloudError::other("provider listed a machine without an id"))
             })
             .collect()
     }
@@ -206,10 +184,6 @@ impl Provider for Boat {
     }
 }
 
-fn verb<'a>(args: &[&'a str]) -> &'a str {
-    args.first().copied().unwrap_or_default()
-}
-
 fn text_at(value: &Value, pointer: &str) -> Option<String> {
     Some(value.pointer(pointer)?.as_str()?.to_owned())
 }
@@ -232,7 +206,7 @@ fn refusal(args: &[&str], stdout: &str, stderr: &str) -> CloudError {
     };
     CloudError::Refusal {
         provider: "boat".to_owned(),
-        command: verb(args).to_owned(),
+        command: args.first().copied().unwrap_or_default().to_owned(),
         code: field("/code"),
         message: field("/error").unwrap_or_else(|| tail(raw)),
     }

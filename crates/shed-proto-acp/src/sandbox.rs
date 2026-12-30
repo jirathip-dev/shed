@@ -2,13 +2,10 @@
 
 use std::path::PathBuf;
 
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
-use shed_record::Record;
+use shed_record::record;
 
 /// `run`'s and `exec`'s `sandbox`: the caller's folders and hosts; shed adds the system's, the agent's and its own denies.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Sandbox {
     /// Folders and files it may read, besides the system's own.
@@ -30,17 +27,16 @@ pub struct Sandbox {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mach: Vec<String>,
     /// Its own temp folder; default one shed makes for it in its state folder.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tmp: Option<PathBuf>,
 }
 
 /// An agent record's `[sandbox]`: what the agent itself needs inside, `~` for home and `{config}` for the run's
 /// config folder (its account's, else the record's `default_folder`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct SandboxNeeds {
     /// The variable `srt` takes the run's temp folder from.
+    #[record(null)]
     pub tmp_var: Option<String>,
     /// Folders and files it reads.
     pub read: Vec<String>,

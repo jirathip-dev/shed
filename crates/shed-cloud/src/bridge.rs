@@ -173,9 +173,7 @@ pub fn acp_authenticate(cfg: &BridgeConfig) -> Option<(String, Option<Map<String
     let method = vm.acp_auth_method.clone()?;
     let meta = vm.acp_auth_meta.as_deref().and_then(|tpl| {
         let expanded = expand_vars(tpl, cfg, "");
-        serde_json::from_str::<Value>(&expanded)
-            .ok()
-            .and_then(|v| v.as_object().cloned())
+        serde_json::from_str(&expanded).ok()
     });
     Some((method, meta))
 }
@@ -186,16 +184,11 @@ pub fn render_remote_script(cfg: &BridgeConfig) -> Result<String, CloudError> {
         .provider
         .proxy
         .as_ref()
-        .ok_or_else(|| CloudError::Other("provider has no [proxy] configuration".to_owned()))?;
-    let cmd = if !cfg.remote_cmd.is_empty() {
-        &cfg.remote_cmd
-    } else if let Some(vm_cmd) = proxy.vm.as_ref().map(|v| &v.cmd).filter(|c| !c.is_empty()) {
-        vm_cmd
-    } else {
-        return Err(CloudError::Other(
-            "no remote ACP agent command configured".to_owned(),
-        ));
-    };
+        .ok_or_else(|| CloudError::other("provider has no [proxy] configuration"))?;
+    let vm_cmd = proxy.vm.as_ref().map(|v| &v.cmd);
+    let cmd = ([Some(&cfg.remote_cmd), vm_cmd].into_iter().flatten())
+        .find(|c| !c.is_empty())
+        .ok_or_else(|| CloudError::other("no remote ACP agent command configured"))?;
     let workdir = quote(path_str(&cfg.workdir)?);
     let mut s = String::from(
         "set -eu\n\
@@ -204,38 +197,31 @@ pub fn render_remote_script(cfg: &BridgeConfig) -> Result<String, CloudError> {
          mkdir -p \"$SHED_VM_CFG\"\n",
     );
     s.push_str(LOGIN_PATH);
-    writeln!(s, "export {VM_MARK}=\"$HOME\"").ok();
+    export(&mut s, VM_MARK, "\"$HOME\"");
     writeln!(
         s,
         "[ ! -d \"$HOME/{COPIES}\" ] || export CARGO_NET_GIT_FETCH_WITH_CLI=true"
     )
     .ok();
     if !proxy.base_url_var.is_empty() {
-        writeln!(
-            s,
-            "export {}=http://127.0.0.1:{}",
-            proxy.base_url_var, cfg.port
-        )
-        .ok();
+        let url = format!("http://127.0.0.1:{}", cfg.port);
+        export(&mut s, &proxy.base_url_var, &url);
     }
     if !proxy.key_var.is_empty() {
-        writeln!(s, "export {}={}", proxy.key_var, quote(&cfg.proxy_secret)).ok();
+        export(&mut s, &proxy.key_var, &quote(&cfg.proxy_secret));
     }
-    if let Some(dir_var) = cfg.provider.config_dir_var.as_deref()
-        && !dir_var.is_empty()
-    {
-        writeln!(s, "export {dir_var}=\"$SHED_VM_CFG\"").ok();
+    if let Some(dir_var) = (cfg.provider.config_dir_var.as_ref()).filter(|v| !v.is_empty()) {
+        export(&mut s, dir_var, "\"$SHED_VM_CFG\"");
     }
     let jwt = b64::dummy_jwt(&cfg.proxy_secret);
     if let Some(vm) = &proxy.vm {
         write_vm_files(&mut s, &vm.files, cfg, &jwt);
         for (k, v) in &vm.env {
-            let expanded = expand_vars(v, cfg, &jwt);
-            writeln!(s, "export {k}={}", quote_in_vm(&expanded)).ok();
+            export(&mut s, k, &quote_in_vm(&expand_vars(v, cfg, &jwt)));
         }
     }
     for (k, v) in &cfg.picks {
-        writeln!(s, "export {k}={}", quote(v)).ok();
+        export(&mut s, k, &quote(v));
     }
     writeln!(s, "mkdir -p {workdir} && cd {workdir}").ok();
     s.push_str("exec");
@@ -245,6 +231,10 @@ pub fn render_remote_script(cfg: &BridgeConfig) -> Result<String, CloudError> {
     }
     s.push('\n');
     Ok(s)
+}
+
+fn export(s: &mut String, name: &str, value: &str) {
+    writeln!(s, "export {name}={value}").ok();
 }
 
 fn quote_in_vm(text: &str) -> String {

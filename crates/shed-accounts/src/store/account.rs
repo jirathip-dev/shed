@@ -59,9 +59,7 @@ impl Store {
         name: &str,
         now: u64,
     ) -> Result<Account, RpcError> {
-        let key = format!("{}/{name}", provider.agent);
-        let reading = self.readings().remove(&key).unwrap_or_default();
-        self.account_with(provider, name, now, reading)
+        self.account_with(provider, name, now, self.reading(provider, name))
     }
 
     pub(super) fn account_with(

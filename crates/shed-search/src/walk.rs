@@ -7,7 +7,7 @@ use std::thread;
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
-use crate::{Error, Limit, Limits, Over};
+use crate::{Error, Limit, Limits};
 
 const BINARY_PROBE: usize = 8192;
 const PARALLEL_MIN: usize = 16;
@@ -15,21 +15,18 @@ const BATCH_SIZE: usize = 128;
 const MAX_THREADS: usize = 8;
 const MAX_RESERVE: usize = 16 << 20;
 
-pub(crate) fn read(path: &Path, max: u64) -> Result<Vec<u8>, Error> {
+pub(crate) fn read(path: &Path, limits: &Limits) -> Result<Vec<u8>, Error> {
     let io = |e: std::io::Error| Error::Io(format!("{}: {e}", path.display()));
     let file = fs::File::open(path).map_err(io)?;
     let size = file.metadata().map_err(io)?.len();
-    if size > max {
-        let at = path.display().to_string();
-        return Err(Error::Limit(Over {
-            limit: Limit::Bytes,
-            max,
-            at,
-        }));
+    if size > limits.bytes {
+        return Err(limits.over(Limit::Bytes, &path.display().to_string()));
     }
     let cap = usize::try_from(size).unwrap_or(0).min(MAX_RESERVE);
     let mut bytes = Vec::with_capacity(cap);
-    file.take(max).read_to_end(&mut bytes).map_err(io)?;
+    file.take(limits.bytes)
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
     Ok(bytes)
 }
 
@@ -46,20 +43,13 @@ struct Candidate {
     rel: String,
 }
 
-enum FileRead {
-    Skip(u64),
-    OverBytes(u64),
-    Text(u64),
-}
+type Work<'a, T> = dyn Fn(&str, &[u8], &dyn Fn() -> bool) -> Option<T> + Sync + 'a;
+type Collect<'a, T> = dyn FnMut(&str, T) -> Result<(), Error> + 'a;
 
-struct Processed<T> {
-    size: u64,
-    outcome: Option<T>,
-}
-
-struct Runner<'r, Work, Collect> {
-    work: &'r Work,
-    collect: &'r mut Collect,
+enum Outcome<T> {
+    Skipped,
+    Expired,
+    Found(T),
 }
 
 struct PathGlob {
@@ -139,8 +129,10 @@ fn set_len(rule: &str) -> Option<usize> {
     }
 }
 
-struct Walk<'a> {
+struct Walk<'a, T> {
     tree: &'a Tree<'a>,
+    work: &'a Work<'a, T>,
+    collect: &'a mut Collect<'a, T>,
     globs: Vec<PathGlob>,
     rules: Vec<Gitignore>,
     files: usize,
@@ -150,16 +142,11 @@ struct Walk<'a> {
     threads: usize,
 }
 
-pub(crate) fn walk_parallel<T, Work, Collect>(
-    tree: &Tree<'_>,
-    work: &Work,
-    collect: &mut Collect,
-) -> Result<usize, Error>
-where
-    Work: Fn(&str, &[u8], &dyn Fn() -> bool) -> Option<T> + Sync,
-    T: Send,
-    Collect: FnMut(&str, T) -> Result<(), Error>,
-{
+pub(crate) fn walk_parallel<'a, T: Send>(
+    tree: &'a Tree<'a>,
+    work: &'a Work<'a, T>,
+    collect: &'a mut Collect<'a, T>,
+) -> Result<usize, Error> {
     let io = |e: std::io::Error| Error::Io(format!("{}: {e}", tree.root.display()));
     let root = fs::canonicalize(tree.root).map_err(io)?;
     let threads = thread::available_parallelism()
@@ -172,6 +159,8 @@ where
     globs.retain(|g| !g.rule.is_empty());
     let mut w = Walk {
         tree,
+        work,
+        collect,
         globs,
         rules: Vec::new(),
         files: 0,
@@ -180,19 +169,18 @@ where
         buf: Vec::new(),
         threads,
     };
-    let mut runner = Runner { work, collect };
     if root.is_file() {
         let name = root.file_name().unwrap_or_default().to_string_lossy();
-        w.enqueue(root.clone(), name.into_owned(), &mut runner)?;
+        w.enqueue(root.clone(), name.into_owned())?;
     } else {
         w.above(&root);
-        w.dir(&root, "", None, &mut runner)?;
+        w.dir(&root, "", None)?;
     }
-    w.flush(&mut runner)?;
+    w.flush()?;
     Ok(w.files)
 }
 
-impl Walk<'_> {
+impl<T: Send> Walk<'_, T> {
     fn above(&mut self, root: &Path) {
         let Some(top) = root.ancestors().find(|d| d.join(".git").exists()) else {
             return;
@@ -234,11 +222,7 @@ impl Walk<'_> {
 
     fn check(&self, at: &str) -> Result<(), Error> {
         if (self.tree.expired)() {
-            return Err(over(
-                Limit::Deadline,
-                self.tree.limits.deadline.as_secs(),
-                at,
-            ));
+            return Err(self.tree.limits.over(Limit::Deadline, at));
         }
         Ok(())
     }
@@ -250,18 +234,7 @@ impl Walk<'_> {
         }
     }
 
-    fn dir<T, Work, Collect>(
-        &mut self,
-        dir: &Path,
-        rel: &str,
-        dir_glob: Option<usize>,
-        runner: &mut Runner<'_, Work, Collect>,
-    ) -> Result<(), Error>
-    where
-        Work: Fn(&str, &[u8], &dyn Fn() -> bool) -> Option<T> + Sync,
-        T: Send,
-        Collect: FnMut(&str, T) -> Result<(), Error>,
-    {
+    fn dir(&mut self, dir: &Path, rel: &str, dir_glob: Option<usize>) -> Result<(), Error> {
         self.check(rel)?;
         let io = |e: std::io::Error| Error::Io(format!("{}: {e}", dir.display()));
         let mut entries: Vec<_> = fs::read_dir(dir).map_err(io)?.flatten().collect();
@@ -286,174 +259,124 @@ impl Walk<'_> {
                     self.drops(at) && self.globs.iter().skip(at).all(|g| g.drops)
                 });
                 if !dropped {
-                    self.dir(&path, &format!("{rel}{name}/"), glob, runner)?;
+                    self.dir(&path, &format!("{rel}{name}/"), glob)?;
                 }
             } else if kind.is_file() && self.wanted(&path, dir_glob) {
-                self.enqueue(path, format!("{rel}{name}"), runner)?;
+                self.enqueue(path, format!("{rel}{name}"))?;
             }
         }
         self.rules.truncate(kept);
         Ok(())
     }
 
-    fn enqueue<T, Work, Collect>(
-        &mut self,
-        path: PathBuf,
-        rel: String,
-        runner: &mut Runner<'_, Work, Collect>,
-    ) -> Result<(), Error>
-    where
-        Work: Fn(&str, &[u8], &dyn Fn() -> bool) -> Option<T> + Sync,
-        T: Send,
-        Collect: FnMut(&str, T) -> Result<(), Error>,
-    {
+    fn enqueue(&mut self, path: PathBuf, rel: String) -> Result<(), Error> {
         self.check(&rel)?;
         self.pending.push(Candidate { path, rel });
         let remaining = self.tree.limits.files.saturating_sub(self.files);
         let cap = BATCH_SIZE.min(remaining.max(1));
         if self.pending.len() >= cap {
-            self.flush(runner)?;
+            self.flush()?;
         }
         Ok(())
     }
 
-    fn flush<T, Work, Collect>(
-        &mut self,
-        runner: &mut Runner<'_, Work, Collect>,
-    ) -> Result<(), Error>
-    where
-        Work: Fn(&str, &[u8], &dyn Fn() -> bool) -> Option<T> + Sync,
-        T: Send,
-        Collect: FnMut(&str, T) -> Result<(), Error>,
-    {
-        if self.pending.is_empty() {
-            return Ok(());
-        }
+    fn flush(&mut self) -> Result<(), Error> {
         let batch = std::mem::take(&mut self.pending);
         if batch.len() <= PARALLEL_MIN || self.threads <= 1 {
-            return self.flush_seq(batch, runner);
+            return self.flush_seq(&batch);
         }
-        self.flush_par(batch, runner)
+        self.flush_par(&batch)
     }
 
-    fn flush_seq<T, Work, Collect>(
-        &mut self,
-        batch: Vec<Candidate>,
-        runner: &mut Runner<'_, Work, Collect>,
-    ) -> Result<(), Error>
-    where
-        Work: Fn(&str, &[u8], &dyn Fn() -> bool) -> Option<T>,
-        Collect: FnMut(&str, T) -> Result<(), Error>,
-    {
-        let limits = self.tree.limits;
+    fn flush_seq(&mut self, batch: &[Candidate]) -> Result<(), Error> {
         for cand in batch {
-            self.files += 1;
-            if self.files > limits.files {
-                let max = u64::try_from(limits.files).unwrap_or(u64::MAX);
-                return Err(over(Limit::Files, max, &cand.rel));
-            }
-            let room = limits.bytes.saturating_sub(self.bytes);
-            let read = read_text_file(&cand.path, room, &mut self.buf);
-            let size = match read {
-                FileRead::Skip(s) | FileRead::OverBytes(s) | FileRead::Text(s) => s,
-            };
-            self.bytes = self.bytes.saturating_add(size);
-            if self.bytes > limits.bytes {
-                return Err(over(Limit::Bytes, limits.bytes, &cand.rel));
-            }
-            if matches!(read, FileRead::Text(_)) {
-                let Some(item) = (runner.work)(&cand.rel, &self.buf, self.tree.expired) else {
-                    return Err(over(Limit::Deadline, limits.deadline.as_secs(), &cand.rel));
-                };
-                (runner.collect)(&cand.rel, item)?;
-            }
+            self.count(&cand.rel)?;
+            let (room, expired) = (self.room(), self.tree.expired);
+            let (size, outcome) = look(self.work, cand, room, &mut self.buf, expired);
+            self.settle(&cand.rel, size, outcome)?;
         }
         Ok(())
     }
 
-    fn flush_par<T, Work, Collect>(
-        &mut self,
-        batch: Vec<Candidate>,
-        runner: &mut Runner<'_, Work, Collect>,
-    ) -> Result<(), Error>
-    where
-        Work: Fn(&str, &[u8], &dyn Fn() -> bool) -> Option<T> + Sync,
-        T: Send,
-        Collect: FnMut(&str, T) -> Result<(), Error>,
-    {
-        let limits = self.tree.limits;
-        let room = limits.bytes.saturating_sub(self.bytes);
-        let workers = self.threads.min(batch.len());
-        let next = AtomicUsize::new(0);
-        let work = runner.work;
-        let chunks: Vec<Vec<(usize, Processed<T>)>> = thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(workers);
-            for _ in 0..workers {
-                let batch_ref = &batch;
-                let next_ref = &next;
-                handles.push(scope.spawn(move || {
-                    let mut buf = Vec::new();
-                    let mut out = Vec::new();
-                    let never = || false;
-                    loop {
-                        let idx = next_ref.fetch_add(1, Ordering::Relaxed);
-                        let Some(cand) = batch_ref.get(idx) else {
-                            break;
-                        };
-                        let read = read_text_file(&cand.path, room, &mut buf);
-                        let processed = match read {
-                            FileRead::Skip(size) | FileRead::OverBytes(size) => Processed {
-                                size,
-                                outcome: None,
-                            },
-                            FileRead::Text(size) => Processed {
-                                size,
-                                outcome: work(&cand.rel, &buf, &never),
-                            },
-                        };
-                        out.push((idx, processed));
-                    }
-                    out
-                }));
+    fn flush_par(&mut self, batch: &[Candidate]) -> Result<(), Error> {
+        let (work, room, next) = (self.work, self.room(), AtomicUsize::new(0));
+        let worker = || {
+            let (mut buf, mut done) = (Vec::new(), Vec::new());
+            loop {
+                let at = next.fetch_add(1, Ordering::Relaxed);
+                let Some(cand) = batch.get(at) else {
+                    return done;
+                };
+                done.push((at, look(work, cand, room, &mut buf, &|| false)));
             }
-            handles.into_iter().filter_map(|h| h.join().ok()).collect()
-        });
-        let mut slots: Vec<Option<Processed<T>>> = (0..batch.len()).map(|_| None).collect();
-        for chunk in chunks {
-            for (idx, processed) in chunk {
-                if let Some(slot) = slots.get_mut(idx) {
-                    *slot = Some(processed);
+        };
+        let mut slots: Vec<_> = batch.iter().map(|_| None).collect();
+        thread::scope(|scope| {
+            let workers = 0..self.threads.min(batch.len());
+            let workers: Vec<_> = workers.map(|_| scope.spawn(worker)).collect();
+            for (at, done) in workers.into_iter().filter_map(|w| w.join().ok()).flatten() {
+                if let Some(slot) = slots.get_mut(at) {
+                    *slot = Some(done);
                 }
             }
-        }
-        for (cand, slot) in batch.into_iter().zip(slots) {
-            self.files += 1;
-            if self.files > limits.files {
-                let max = u64::try_from(limits.files).unwrap_or(u64::MAX);
-                return Err(over(Limit::Files, max, &cand.rel));
-            }
-            let Some(processed) = slot else {
-                continue;
-            };
-            self.bytes = self.bytes.saturating_add(processed.size);
-            if self.bytes > limits.bytes {
-                return Err(over(Limit::Bytes, limits.bytes, &cand.rel));
-            }
-            if let Some(item) = processed.outcome {
-                (runner.collect)(&cand.rel, item)?;
+        });
+        for (cand, slot) in batch.iter().zip(slots) {
+            self.count(&cand.rel)?;
+            if let Some((size, outcome)) = slot {
+                self.settle(&cand.rel, size, outcome)?;
             }
         }
         Ok(())
+    }
+
+    fn room(&self) -> u64 {
+        self.tree.limits.bytes.saturating_sub(self.bytes)
+    }
+
+    fn count(&mut self, rel: &str) -> Result<(), Error> {
+        self.files += 1;
+        if self.files > self.tree.limits.files {
+            return Err(self.tree.limits.over(Limit::Files, rel));
+        }
+        Ok(())
+    }
+
+    fn settle(&mut self, rel: &str, size: u64, outcome: Outcome<T>) -> Result<(), Error> {
+        let limits = self.tree.limits;
+        self.bytes = self.bytes.saturating_add(size);
+        if self.bytes > limits.bytes {
+            return Err(limits.over(Limit::Bytes, rel));
+        }
+        match outcome {
+            Outcome::Skipped => Ok(()),
+            Outcome::Expired => Err(limits.over(Limit::Deadline, rel)),
+            Outcome::Found(item) => (self.collect)(rel, item),
+        }
     }
 }
 
-fn read_text_file(path: &Path, max_bytes: u64, buf: &mut Vec<u8>) -> FileRead {
+fn look<T>(
+    work: &Work<'_, T>,
+    cand: &Candidate,
+    room: u64,
+    buf: &mut Vec<u8>,
+    expired: &dyn Fn() -> bool,
+) -> (u64, Outcome<T>) {
+    let (size, text) = read_text_file(&cand.path, room, buf);
+    if !text {
+        return (size, Outcome::Skipped);
+    }
+    let found = work(&cand.rel, buf, expired);
+    (size, found.map_or(Outcome::Expired, Outcome::Found))
+}
+
+fn read_text_file(path: &Path, max_bytes: u64, buf: &mut Vec<u8>) -> (u64, bool) {
     let Ok(mut file) = fs::File::open(path) else {
-        return FileRead::Skip(0);
+        return (0, false);
     };
     let size = file.metadata().map_or(0, |m| m.len());
     if size > max_bytes {
-        return FileRead::OverBytes(size);
+        return (size, false);
     }
     buf.clear();
     let probe = usize::try_from(size)
@@ -462,10 +385,10 @@ fn read_text_file(path: &Path, max_bytes: u64, buf: &mut Vec<u8>) -> FileRead {
     buf.reserve(probe);
     let probe_u64 = u64::try_from(BINARY_PROBE).unwrap_or(8192);
     if file.by_ref().take(probe_u64).read_to_end(buf).is_err() {
-        return FileRead::Skip(size);
+        return (size, false);
     }
     if memchr::memchr(0, buf).is_some() {
-        return FileRead::Skip(size);
+        return (size, false);
     }
     if buf.len() >= BINARY_PROBE {
         let rem = usize::try_from(size)
@@ -474,16 +397,8 @@ fn read_text_file(path: &Path, max_bytes: u64, buf: &mut Vec<u8>) -> FileRead {
             .min(MAX_RESERVE);
         buf.reserve(rem);
         if file.read_to_end(buf).is_err() {
-            return FileRead::Skip(size);
+            return (size, false);
         }
     }
-    FileRead::Text(size)
-}
-
-fn over(limit: Limit, max: u64, at: &str) -> Error {
-    Error::Limit(Over {
-        limit,
-        max,
-        at: at.to_owned(),
-    })
+    (size, true)
 }

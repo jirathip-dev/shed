@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use shed_accounts::Store;
 use shed_proto::BUILD;
 use shed_proto::flow::{
     Flow, FlowReport, Mode, Report, Step, Table, Tracker, Within, account::Account, key::Key,
@@ -59,11 +58,11 @@ pub(crate) fn report(state: &Path, since: Option<u64>, now: u64) -> Report {
     let since = since.unwrap_or(now.saturating_sub(WEEK));
     let kept = counts(state);
     let flows = vec![
-        fresh::<Terminal>(&kept, Mode::Drive),
-        fresh::<Link>(&kept, Mode::Drive),
-        fresh::<Machine>(&kept, Mode::Drive),
+        fresh::<Terminal>(&kept),
+        fresh::<Link>(&kept),
+        fresh::<Machine>(&kept),
         account::held().report(),
-        fresh::<Key>(&kept, Mode::Drive),
+        fresh::<Key>(&kept),
     ];
     Report {
         build: BUILD.to_owned(),
@@ -102,11 +101,11 @@ fn count<T: Table>(report: &mut FlowReport, step: &Step<T>, fact: &str) {
     report.never_seen.retain(|f| f != fact);
 }
 
-fn fresh<T: Table>(kept: &[FlowReport], mode: Mode) -> FlowReport {
+fn fresh<T: Table>(kept: &[FlowReport]) -> FlowReport {
     let report = kept.iter().find(|r| r.flow == T::NAME).cloned();
     let report = report.unwrap_or_else(|| FlowReport {
         flow: T::NAME,
-        mode,
+        mode: Mode::Drive,
         subjects: 0,
         fired: BTreeMap::new(),
         never_seen: (T::FACTS.iter().filter(|f| **f != T::GAVE_UP))
@@ -115,7 +114,10 @@ fn fresh<T: Table>(kept: &[FlowReport], mode: Mode) -> FlowReport {
         unexpected: BTreeMap::new(),
         stuck: BTreeMap::new(),
     });
-    FlowReport { mode, ..report }
+    FlowReport {
+        mode: Mode::Drive,
+        ..report
+    }
 }
 
 pub(crate) struct Driven<T: Table> {
@@ -169,7 +171,7 @@ impl<T: Table> Driven<T> {
 }
 
 pub(crate) fn driven<T: Table>() -> Arc<Mutex<FlowReport>> {
-    Arc::new(Mutex::new(fresh::<T>(&[], Mode::Drive)))
+    Arc::new(Mutex::new(fresh::<T>(&[])))
 }
 
 pub(crate) fn placed<S>(state: S, since: u64) -> Flow<S> {
@@ -254,14 +256,8 @@ fn reports(registry: &Shared, links: &Links) -> Vec<FlowReport> {
 }
 
 async fn accounts(registry: &Shared) {
-    let state = lock(registry).path.clone();
-    let dir = lock(registry).providers.clone();
-    let read = move || {
-        let store = Store::beside(&state);
-        let records = crate::accounts::records_in(&dir).into_iter();
-        records.map(|r| (store.ls(&r), r)).collect::<Vec<_>>()
-    };
-    let Ok(accounts) = blocking(read).await else {
+    let paths = lock(registry).paths();
+    let Ok(accounts) = blocking(move || crate::accounts::by_record(&paths)).await else {
         return;
     };
     let reg = lock(registry);
@@ -273,10 +269,10 @@ async fn accounts(registry: &Shared) {
 pub(crate) async fn run(registry: Shared, links: Arc<Links>) {
     let state = lock(&registry).path.clone();
     let kept = counts(&state);
-    links.resume(&fresh::<Link>(&kept, Mode::Drive));
-    *lock(&lock(&registry).life) = fresh::<Terminal>(&kept, Mode::Drive);
-    account::held().resume(&fresh::<Account>(&kept, Mode::Drive));
-    key::resume(&fresh::<Key>(&kept, Mode::Drive), &state);
+    links.resume(&fresh::<Link>(&kept));
+    *lock(&lock(&registry).life) = fresh::<Terminal>(&kept);
+    account::held().resume(&fresh::<Account>(&kept));
+    key::resume(&fresh::<Key>(&kept), &state);
     for n in 0u64.. {
         shed_core::clock::rest(Duration::from_secs(1)).await;
         let now = shed_core::clock::unix_now();

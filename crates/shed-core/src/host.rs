@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
 use crate::clock::Hands;
@@ -137,7 +137,7 @@ pub fn own<T: Default + Send + Sync + 'static>() -> Arc<T> {
         Some(host) => &host.kept,
         None => PROCESS.get_or_init(Kept::default),
     };
-    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut kept = crate::lock(kept);
     let one = kept.entry(TypeId::of::<T>());
     let one = Arc::clone(one.or_insert_with(|| Arc::<T>::default()));
     one.downcast().unwrap_or_default()

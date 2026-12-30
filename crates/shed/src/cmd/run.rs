@@ -5,10 +5,9 @@ use serde_json::{Map, Value};
 use shed_client::Calls as _;
 use shed_host::lane::Policy;
 use shed_host::proto::{CloudRun, CloudWorkspace, Parent, RunParams, Sandbox};
-use shed_host::runner::ExitCode;
 
 use crate::args::{label, mem, policy, sandbox, size};
-use crate::cx::{Cx, On};
+use crate::cx::{Cx, On, json_file};
 
 pub const ON: On = On::Link;
 
@@ -102,7 +101,7 @@ struct ParentArgs {
     notify: bool,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let server = &cx.server;
     let cwd = match (&server.on, args.cwd) {
         (None, cwd) => {
@@ -113,17 +112,11 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         (Some(m), _) => bail!("with --on, pass --cwd as an absolute path on {}", m.name),
     };
     let mcp_servers = match &args.mcp {
-        Some(file) => serde_json::from_slice(&std::fs::read(file)?)
-            .with_context(|| format!("{}: not a JSON list", file.display()))?,
+        Some(file) => json_file(file, "a JSON list")?,
         None => Vec::new(),
     };
-    let tools = match &args.tools {
-        Some(file) => Some(
-            serde_json::from_slice(&std::fs::read(file)?)
-                .with_context(|| format!("{}: not a tools list", file.display()))?,
-        ),
-        None => None,
-    };
+    let tools = args.tools.map(|file| json_file(&file, "a tools list"));
+    let tools = tools.transpose()?;
     let params = RunParams {
         name: args.name,
         id: args.id,
@@ -171,19 +164,13 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         account: args.account,
         cloud: args.cloud.then_some(CloudRun {
             workspace: args.workspace,
-            fallback_local: if args.fallback_local {
-                Some(true)
-            } else if args.no_fallback_local {
-                Some(false)
-            } else {
-                None
-            },
+            fallback_local: (args.fallback_local || args.no_fallback_local)
+                .then_some(args.fallback_local),
             upstream: None,
         }),
     };
     let info = server.connect(Some(args.autostart))?.run(&params)?;
-    cx.print(&info, || format!("{}\n", info.name))?;
-    Ok(ExitCode::SUCCESS)
+    cx.print(&info, || format!("{}\n", info.name))
 }
 
 fn workspace(s: &str) -> Result<CloudWorkspace, String> {

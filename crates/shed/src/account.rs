@@ -1,11 +1,27 @@
 use std::fmt::Write as _;
 
 use shed_host::proto::flow::account::State;
-use shed_host::proto::{Account, AuthError, stamp};
-use shed_host::runner::ExitCode;
+use shed_host::proto::{Account, AccountName, AuthError, stamp};
 
 use crate::cx::Cx;
 use crate::out::age;
+
+#[derive(clap::Args)]
+pub struct Named {
+    provider: String,
+    name: String,
+}
+
+impl Named {
+    pub fn on(self, cx: &Cx<'_>) -> AccountName {
+        AccountName {
+            provider: self.provider,
+            name: self.name,
+            file_at: None,
+            machine: cx.server.machine(),
+        }
+    }
+}
 
 pub fn table(list: &[Account], now: u64) -> String {
     let ago = |at: u64| format!("{} ago", age(now.saturating_sub(at)));
@@ -61,10 +77,9 @@ pub fn table(list: &[Account], now: u64) -> String {
     out
 }
 
-pub fn shown(cx: &Cx<'_>, account: &Account) -> anyhow::Result<ExitCode> {
+pub fn shown(cx: &Cx<'_>, account: &Account) -> anyhow::Result<()> {
     let now = shed_host::clock::unix_now();
-    cx.print(account, || table(std::slice::from_ref(account), now))?;
-    Ok(ExitCode::SUCCESS)
+    cx.print(account, || table(std::slice::from_ref(account), now))
 }
 
 #[cfg(test)]

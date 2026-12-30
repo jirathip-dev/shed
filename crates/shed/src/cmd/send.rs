@@ -6,7 +6,6 @@ use shed_client::proto::{
     Event, EventKind, EventsParams, Input, Method, SendParams, SteerOutcome, frame,
 };
 use shed_client::{Calls as _, Conn, Streamed};
-use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 
@@ -26,7 +25,7 @@ pub struct Args {
     steer: bool,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let mut params = SendParams {
         name: cx.server.name(args.name),
         text: args.text,
@@ -46,11 +45,10 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     } else {
         client.send(&params)?;
     }
-    cx.print(&json!({}), String::new)?;
-    Ok(ExitCode::SUCCESS)
+    cx.done()
 }
 
-fn steer(cx: &Cx<'_>, client: &Conn, mut params: SendParams) -> anyhow::Result<ExitCode> {
+fn steer(cx: &Cx<'_>, client: &Conn, mut params: SendParams) -> anyhow::Result<()> {
     let session = client.get(&params.name)?.session;
     if session.is_none_or(|s| s.capabilities.steer != Some(true)) {
         let name = &params.name;
@@ -90,8 +88,7 @@ fn steer(cx: &Cx<'_>, client: &Conn, mut params: SendParams) -> anyhow::Result<E
                     }
                 };
                 let sent = json!({"outcome": outcome});
-                cx.print(&sent, || format!("{name} {said}\n"))?;
-                return Ok(ExitCode::SUCCESS);
+                return cx.print(&sent, || format!("{name} {said}\n"));
             }
             EventKind::Exited { .. } | EventKind::Killed if of == *name => {
                 bail!("{name} ended before it said what became of the message");

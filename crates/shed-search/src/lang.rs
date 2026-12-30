@@ -5,33 +5,23 @@ mod script;
 
 use shed_proto_machine::{Kind, Lang, Symbol};
 
+const EXTENSIONS: [(Lang, &[&str]); 6] = [
+    (Lang::Rust, &["rs"]),
+    (Lang::Typescript, &["ts", "tsx", "mts", "cts"]),
+    (Lang::Javascript, &["js", "jsx", "mjs", "cjs"]),
+    (Lang::Python, &["py", "pyi"]),
+    (Lang::Markdown, &["md", "markdown"]),
+    (Lang::Toml, &["toml"]),
+];
+
 /// The language of a path, by its extension.
 #[must_use]
 pub fn of(path: &str) -> Lang {
     let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
-    if ext.eq_ignore_ascii_case("rs") {
-        Lang::Rust
-    } else if ext.eq_ignore_ascii_case("ts")
-        || ext.eq_ignore_ascii_case("tsx")
-        || ext.eq_ignore_ascii_case("mts")
-        || ext.eq_ignore_ascii_case("cts")
-    {
-        Lang::Typescript
-    } else if ext.eq_ignore_ascii_case("js")
-        || ext.eq_ignore_ascii_case("jsx")
-        || ext.eq_ignore_ascii_case("mjs")
-        || ext.eq_ignore_ascii_case("cjs")
-    {
-        Lang::Javascript
-    } else if ext.eq_ignore_ascii_case("py") || ext.eq_ignore_ascii_case("pyi") {
-        Lang::Python
-    } else if ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown") {
-        Lang::Markdown
-    } else if ext.eq_ignore_ascii_case("toml") {
-        Lang::Toml
-    } else {
-        Lang::Text
-    }
+    let known = EXTENSIONS
+        .iter()
+        .find(|(_, all)| all.iter().any(|e| ext.eq_ignore_ascii_case(e)));
+    known.map_or(Lang::Text, |(lang, _)| *lang)
 }
 
 struct Row<'a> {
@@ -46,43 +36,21 @@ struct Open {
     min_indent: usize,
 }
 
-struct Lookahead {
-    next_non_empty: Vec<Option<usize>>,
-    next_non_brace: Vec<Option<usize>>,
-}
+type Next<'r, 't> = Vec<Option<&'r Row<'t>>>;
 
-impl Lookahead {
-    fn build(rows: &[Row<'_>], need_non_brace: bool) -> Self {
-        let mut next_non_empty = vec![None; rows.len()];
-        let mut next = None;
-        for (i, r) in rows.iter().enumerate().rev() {
-            if let Some(slot) = next_non_empty.get_mut(i) {
-                *slot = next;
+fn next_rows<'r, 't>(rows: &'r [Row<'t>], counts: impl Fn(&str) -> bool) -> Next<'r, 't> {
+    let mut next = None;
+    let mut out: Next<'r, 't> = (rows.iter().rev())
+        .map(|r| {
+            if counts(r.text) {
+                next.replace(r)
+            } else {
+                next
             }
-            if !r.text.is_empty() {
-                next = Some(i);
-            }
-        }
-        let next_non_brace = if need_non_brace {
-            let mut out = vec![None; rows.len()];
-            let mut next_b = None;
-            for (i, r) in rows.iter().enumerate().rev() {
-                if let Some(slot) = out.get_mut(i) {
-                    *slot = next_b;
-                }
-                if !r.text.is_empty() && r.text != "{" {
-                    next_b = Some(i);
-                }
-            }
-            out
-        } else {
-            Vec::new()
-        };
-        Self {
-            next_non_empty,
-            next_non_brace,
-        }
-    }
+        })
+        .collect();
+    out.reverse();
+    out
 }
 
 /// A text's symbols in file order; pure, text in and symbols out.
@@ -92,69 +60,69 @@ pub fn outline(lang: Lang, text: &str) -> Vec<Symbol> {
     if lang == Lang::Markdown {
         return markdown::outline(&rows);
     }
-    let look = Lookahead::build(&rows, lang == Lang::Text);
+    let next_filled = next_rows(&rows, |t| !t.is_empty());
+    let next_body = match lang {
+        Lang::Text => next_rows(&rows, |t| !t.is_empty() && t != "{"),
+        _ => Vec::new(),
+    };
     let mut out: Vec<(Symbol, usize)> = Vec::new();
     let mut open: Vec<Open> = Vec::new();
-    let mut section: Option<usize> = None;
-    let mut last_code: Option<usize> = None;
-    let mut last_non_empty: Option<usize> = None;
+    let (mut code, mut filled) = (0, 0);
     for (i, r) in rows.iter().enumerate() {
+        let n = i.saturating_add(1);
         while open.last().is_some_and(|o| o.end < i) {
             open.pop();
         }
-        let prev_code = last_code;
+        let code_before = code;
         if !r.text.is_empty() {
-            last_non_empty = Some(i);
+            filled = n;
             if !comment(lang, r.text) {
-                last_code = Some(i);
+                code = n;
             }
         }
-        let head = find_head(lang, &rows, &look, &open, i, r);
+        let head = find_head(lang, &open, r, next_body.get(i).copied().flatten());
         if !r.text.is_empty() {
             for o in &mut open {
                 o.min_indent = o.min_indent.min(r.indent);
             }
         }
         let Some((kind, name)) = head else { continue };
-        if kind == Kind::Section {
-            push_section(&mut out, &mut section, prev_code, i, rows.len(), name);
-            continue;
-        }
-        if section.is_some() {
-            continue;
-        }
-        let end = block_end(lang, &rows, &look.next_non_empty, i);
-        let start = comment_start(lang, &rows, &out, i);
-        let depth = open.len();
-        out.push((
-            Symbol {
-                kind,
-                name,
-                start: start.saturating_add(1),
-                end: end.saturating_add(1),
-                depth,
-            },
-            i.saturating_add(1),
-        ));
+        let (start, end) = if kind == Kind::Section {
+            if let Some((section, _)) = out.last_mut() {
+                section.end = code_before;
+            }
+            (i, i)
+        } else {
+            let start = comment_start(lang, &rows, &out, i);
+            (start, block_end(lang, &rows, &next_filled, i))
+        };
+        let symbol = Symbol {
+            kind,
+            name,
+            start: start.saturating_add(1),
+            end: end.saturating_add(1),
+            depth: open.len(),
+        };
+        out.push((symbol, n));
         open.push(Open {
             end,
             kind,
             min_indent: usize::MAX,
         });
     }
-    if let Some((s, _)) = section.and_then(|last| out.get_mut(last)) {
-        s.end = last_non_empty.map_or(1, |l| l.saturating_add(1));
+    if lang == Lang::Toml
+        && let Some((section, _)) = out.last_mut()
+    {
+        section.end = filled;
     }
     out.into_iter().map(|(s, _)| s).collect()
 }
 
 fn find_head(
     lang: Lang,
-    rows: &[Row<'_>],
-    look: &Lookahead,
     open: &[Open],
-    i: usize,
     r: &Row<'_>,
+    next_body: Option<&Row<'_>>,
 ) -> Option<(Kind, String)> {
     if r.text.is_empty() || r.skipped {
         return None;
@@ -174,34 +142,8 @@ fn find_head(
         }
         Lang::Python => python::head(r.text),
         Lang::Toml => table(r),
-        Lang::Markdown | Lang::Text => block(rows, &look.next_non_brace, i),
+        Lang::Markdown | Lang::Text => block(r, next_body),
     }
-}
-
-fn push_section(
-    out: &mut Vec<(Symbol, usize)>,
-    section: &mut Option<usize>,
-    prev_code: Option<usize>,
-    i: usize,
-    total_rows: usize,
-    name: String,
-) {
-    if let Some(prev) = section.replace(out.len())
-        && let Some((s, _)) = out.get_mut(prev)
-    {
-        s.end = prev_code.map_or(i, |l| l.saturating_add(1));
-    }
-    let start = i.saturating_add(1);
-    out.push((
-        Symbol {
-            kind: Kind::Section,
-            name,
-            start,
-            end: total_rows,
-            depth: 0,
-        },
-        start,
-    ));
 }
 
 fn comment_start(lang: Lang, rows: &[Row<'_>], out: &[(Symbol, usize)], i: usize) -> usize {
@@ -255,7 +197,7 @@ fn comment(lang: Lang, t: &str) -> bool {
     marks.iter().any(|m| t.starts_with(m))
 }
 
-fn block_end(lang: Lang, rows: &[Row<'_>], next_non_empty: &[Option<usize>], at: usize) -> usize {
+fn block_end(lang: Lang, rows: &[Row<'_>], next_filled: &Next<'_, '_>, at: usize) -> usize {
     let Some(&Row {
         indent, text: head, ..
     }) = rows.get(at)
@@ -289,11 +231,7 @@ fn block_end(lang: Lang, rows: &[Row<'_>], next_non_empty: &[Option<usize>], at:
             continue;
         }
         if closer && !py {
-            let next = next_non_empty
-                .get(i)
-                .copied()
-                .flatten()
-                .and_then(|j| rows.get(j));
+            let next = next_filled.get(i).copied().flatten();
             let goes_on = |l: &Row<'_>| l.text == "{" || l.text.starts_with("where");
             if next.is_some_and(|l| l.indent == indent && goes_on(l)) {
                 last = i;
@@ -327,19 +265,13 @@ fn table(r: &Row<'_>) -> Option<(Kind, String)> {
     (r.indent == 0 && t.starts_with('[') && t.ends_with(']')).then_some((Kind::Section, name))
 }
 
-fn block(rows: &[Row<'_>], next_non_brace: &[Option<usize>], at: usize) -> Option<(Kind, String)> {
-    let r = rows.get(at)?;
+fn block(r: &Row<'_>, next: Option<&Row<'_>>) -> Option<(Kind, String)> {
     let named = r
         .text
         .starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '"');
     if r.indent > 0 || comment(Lang::Text, r.text) || !named {
         return None;
     }
-    let next = next_non_brace
-        .get(at)
-        .copied()
-        .flatten()
-        .and_then(|j| rows.get(j));
     if next.is_none_or(|l| l.indent == 0) {
         return None;
     }
@@ -350,6 +282,11 @@ fn block(rows: &[Row<'_>], next_non_brace: &[Option<usize>], at: usize) -> Optio
         .take(80)
         .collect();
     (!name.is_empty()).then_some((Kind::Block, name))
+}
+
+fn item<'a>(s: &'a str, items: &[(&str, Kind)]) -> Option<(&'a str, Kind)> {
+    let mut items = items.iter();
+    items.find_map(|(word, kind)| Some((s.strip_prefix(word)?, *kind)))
 }
 
 fn ident(s: &str) -> Option<String> {

@@ -7,39 +7,32 @@ use std::fmt;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use shed_record::Record;
+use shed_record::record;
 
 use crate::Provider;
 use crate::calls::Class;
 
 /// How an app sets up a session on this harness: where each wish goes, and by absence what it cannot be told.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Session {
     /// Where the brief goes; none: the first prompt.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub brief: Option<Brief>,
     /// The constants that hide the user's global instructions, settings and MCP servers; none: a gap.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub hide: Option<Hide>,
     /// The tool list that `tools` switches go through.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<ToolList>,
     /// How each built-in is switched; one with no entry stays on.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub builtins: BTreeMap<Builtin, Switch>,
     /// How it is made to ask before it acts; none: it acts on every class unasked.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub ask: Option<Ask>,
     /// Where an app merges its own settings object.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<Addr>,
 }
 
 /// The brief's address, and the constants set with it.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Brief {
     /// Where the brief's text goes.
@@ -50,8 +43,7 @@ pub struct Brief {
 }
 
 /// The constants that hide the personal setup.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Hide {
     /// Each constant by its address.
@@ -59,8 +51,7 @@ pub struct Hide {
 }
 
 /// A list of tool names the harness takes, kept or dropped.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ToolList {
     /// Where the list goes.
@@ -73,8 +64,7 @@ pub struct ToolList {
 }
 
 /// What a [`ToolList`] names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Listed {
     /// The tools the session keeps.
@@ -84,8 +74,7 @@ pub enum Listed {
 }
 
 /// A harness built-in an app may turn off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Builtin {
     /// Web search and fetch.
@@ -112,8 +101,7 @@ impl Builtin {
 }
 
 /// How one built-in is switched.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Switch {
     /// By these tool names in the [`ToolList`].
@@ -127,15 +115,13 @@ pub enum Switch {
 }
 
 /// What makes the harness ask before it acts, and what it acts on unasked anyway.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ask {
     /// The constants that make it ask.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub set: BTreeMap<Addr, Value>,
     /// The tools it is told one by one to ask for.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub list: Option<AskList>,
     /// The classes it acts on unasked whatever it is told.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -146,8 +132,7 @@ pub struct Ask {
 }
 
 /// The tools a harness is told to ask for, and where the list goes.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AskList {
     /// Where the list goes.

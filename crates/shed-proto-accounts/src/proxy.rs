@@ -1,12 +1,9 @@
 use std::path::PathBuf;
 
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
-use shed_record::Record;
+use shed_record::record;
 
 /// A per-run key of the token proxy; never the key itself.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 pub struct ProxyKey {
     /// The first 8 hex digits of its sha256.
     pub id: String,
@@ -22,21 +19,18 @@ pub struct ProxyKey {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub run: String,
     /// Its place in the key flow: issued, in use or ended, since when and by which row.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<shed_proto_flow::flow::Flow<shed_proto_flow::flow::key::State>>,
 }
 
 /// `proxy.revoke` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct KeyId {
     /// The key's id.
     pub id: String,
 }
 
 /// `proxy.relay`'s result: where a machine's agents reach the token proxy.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 pub struct Relay {
     /// The loopback port the machine's relay keeps.
     pub port: u16,

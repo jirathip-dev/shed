@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -8,9 +8,11 @@ use shed_core::runner::{self, held::Held};
 use shed_proto::tools::Source;
 use shed_proto::{Ref, Server};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::process::ChildStdin;
+use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
+
+use crate::lock;
 
 const CALL: Duration = Duration::from_mins(10);
 const MAX_BODY: u64 = 64 << 20;
@@ -60,6 +62,20 @@ fn lines(back: Back, from: impl tokio::io::AsyncRead + Unpin + Send + 'static, d
     });
 }
 
+fn start(
+    cmd: &[String],
+    at: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<(Held, ChildStdin, ChildStdout), String> {
+    let program = cmd.first().map(String::as_str).unwrap_or_default();
+    let mut held =
+        runner::held::held(cmd, at, env, false).map_err(|e| format!("{program}: {e}"))?;
+    match (held.child.stdin.take(), held.child.stdout.take()) {
+        (Some(stdin), Some(stdout)) => Ok((held, stdin, stdout)),
+        _ => Err(format!("{program}: its stdio is not piped")),
+    }
+}
+
 impl Upstream {
     pub fn open(server: &Server, back: Back, done: Back) -> Result<Self, String> {
         match &server.source {
@@ -67,12 +83,7 @@ impl Upstream {
                 let cmd: Vec<String> = [vec![command.clone()], args.clone()].concat();
                 let env: BTreeMap<String, String> = plain(env).into_iter().collect();
                 let here = shed_core::host::cwd().map_err(|e| e.to_string())?;
-                let mut held = runner::held::held(&cmd, &here, &env, false)
-                    .map_err(|e| format!("{command}: {e}"))?;
-                let (stdin, stdout) = (held.child.stdin.take(), held.child.stdout.take());
-                let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
-                    return Err(format!("{command}: its stdio is not piped"));
-                };
+                let (held, stdin, stdout) = start(&cmd, &here, &env)?;
                 lines(back, stdout, done);
                 Ok(Self {
                     link: Link::Stdio(stdin),
@@ -80,21 +91,11 @@ impl Upstream {
                 })
             }
             Source::Http { url, headers } => Ok(Self {
-                link: Link::Http(Arc::new(Http {
-                    url: url.clone(),
-                    headers: plain(headers),
-                    session: Mutex::new(None),
-                    back,
-                })),
+                link: Link::Http(Http::to(url, headers, back)),
                 _held: None,
             }),
             Source::Sse { url, headers } => {
-                let http = Arc::new(Http {
-                    url: url.clone(),
-                    headers: plain(headers),
-                    session: Mutex::new(None),
-                    back,
-                });
+                let http = Http::to(url, headers, back);
                 let (held, endpoint) = http.listen(done)?;
                 Ok(Self {
                     link: Link::Sse(http, endpoint),
@@ -128,20 +129,27 @@ impl Upstream {
 }
 
 impl Http {
+    fn to(url: &str, headers: &shed_proto::Refs, back: Back) -> Arc<Self> {
+        Arc::new(Self {
+            url: url.to_owned(),
+            headers: plain(headers),
+            session: Mutex::new(None),
+            back,
+        })
+    }
+
     fn config(&self, url: &str, extra: &[&str]) -> String {
-        let mut config = vec![format!("url = {}", quoted(url)), "include".to_owned()];
-        config.extend(extra.iter().map(|h| format!("header = {}", quoted(h))));
-        let session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(id) = session.as_ref() {
-            config.push(format!(
-                "header = {}",
-                quoted(&format!("Mcp-Session-Id: {id}"))
-            ));
-        }
-        for (name, value) in &self.headers {
-            config.push(format!("header = {}", quoted(&format!("{name}: {value}"))));
-        }
-        config.join("\n") + "\n"
+        let session = lock(&self.session).clone();
+        let session = session.map(|id| format!("Mcp-Session-Id: {id}"));
+        let own = self
+            .headers
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}"));
+        let extra = extra.iter().map(|&h| h.to_owned());
+        let headers = extra.chain(session).chain(own);
+        let headers = headers.map(|h| format!("header = {}\n", quoted(&h)));
+        let headers: String = headers.collect();
+        format!("url = {}\ninclude\n{headers}", quoted(url))
     }
 
     async fn post(&self, url: &str, message: &Value) {
@@ -164,7 +172,7 @@ impl Http {
             Ok((status, out, _)) if status.success() => {
                 let answer = Answer::read(&String::from_utf8_lossy(&out));
                 if let Some(id) = answer.session.clone() {
-                    *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(id);
+                    *lock(&self.session) = Some(id);
                 }
                 for message in answer.messages() {
                     self.back.send(message).ok();
@@ -188,12 +196,7 @@ impl Http {
     fn listen(&self, done: Back) -> Result<(Held, watch::Receiver<Option<String>>), String> {
         let config = self.config(&self.url, &["Accept: text/event-stream"]) + "no-buffer\n";
         let cmd = ["curl", "-sS", "--config", "-"].map(str::to_owned);
-        let mut held = runner::held::held(&cmd, Path::new("/"), &BTreeMap::new(), false)
-            .map_err(|e| format!("curl: {e}"))?;
-        let (stdin, stdout) = (held.child.stdin.take(), held.child.stdout.take());
-        let (Some(mut stdin), Some(stdout)) = (stdin, stdout) else {
-            return Err("curl: its stdio is not piped".to_owned());
-        };
+        let (held, mut stdin, stdout) = start(&cmd, Path::new("/"), &BTreeMap::new())?;
         let (found, endpoint) = watch::channel(None);
         let (base, back) = (self.url.clone(), self.back.clone());
         tokio::spawn(async move {

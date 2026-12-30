@@ -3,20 +3,13 @@ use std::fmt::Write as _;
 use clap::Subcommand;
 use shed_client::Calls as _;
 use shed_host::proto::{ModelsParams, SeenModels};
-use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 
 pub const ON: On = On::No;
 
-#[derive(clap::Args)]
-pub struct Args {
-    #[command(subcommand)]
-    action: Action,
-}
-
 #[derive(Subcommand)]
-enum Action {
+pub enum Args {
     Ls {
         #[arg(long)]
         agent: Option<String>,
@@ -35,9 +28,8 @@ fn table(list: &[SeenModels]) -> String {
     out
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
-    let Action::Ls { agent, account } = args.action;
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
+    let Args::Ls { agent, account } = args;
     let list = cx.server.connect(None)?.models(&ModelsParams { agent, account })?;
-    cx.print(&list, || table(&list))?;
-    Ok(ExitCode::SUCCESS)
+    cx.print(&list, || table(&list))
 }

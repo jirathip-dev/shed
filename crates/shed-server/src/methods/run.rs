@@ -1,17 +1,14 @@
 use std::sync::Arc;
 
-use crate::call::{Call, Reply, json};
+use crate::call::{Call, Reply, current, internal, invalid, json};
 use crate::cloud::{Reservation, Undo};
-use crate::proto::{ErrorCode, RpcError, RunParams, TerminalInfo};
+use crate::proto::{RpcError, RunParams, TerminalInfo};
 use crate::{Shared, lock};
 
 pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     let p: RunParams = cx.params()?;
     if p.portable_from.is_some() && (cx.session.inside || cx.session.link) {
-        return Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            "portable_from requires a local client",
-        ));
+        return Err(invalid("portable_from requires a local client"));
     }
     if p.cloud.is_some() {
         return on_vm(cx, p).await;
@@ -37,9 +34,7 @@ async fn on_vm(cx: &mut Call<'_>, mut p: RunParams) -> Reply {
     p.id = Some(run.clone());
     let (registry, source) = (Arc::clone(cx.registry), cx.session.source.clone());
     let started = tokio::spawn(async move { start(&registry, p, &run, &source).await });
-    let info = started
-        .await
-        .map_err(|e| RpcError::new(ErrorCode::Internal, e))??;
+    let info = started.await.map_err(internal)??;
     let mut reg = cx.reg()?;
     json(&reg.saved(info))
 }
@@ -51,11 +46,7 @@ async fn start(
     source: &str,
 ) -> Result<TerminalInfo, RpcError> {
     let _turn = crate::cloud::turn(run).await;
-    let same = {
-        let mut reg = lock(registry);
-        reg.refresh()?;
-        reg.admit(&p)?
-    };
+    let same = current(registry)?.admit(&p)?;
     if let Some(info) = same {
         return Ok(info);
     }

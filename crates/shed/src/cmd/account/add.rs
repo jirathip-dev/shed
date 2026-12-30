@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use shed_client::Calls as _;
 use shed_host::proto::AccountAdd;
-use shed_host::runner::ExitCode;
 
 use crate::cx::Cx;
 
@@ -16,7 +15,7 @@ pub struct Args {
     token_file: Option<PathBuf>,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let shed = cx.server.connect(None)?;
     let folder = args.folder.map(|f| cx.server.resolve(f)).transpose()?;
     let token_file = args.token_file.map(|f| cx.server.resolve(f)).transpose()?;

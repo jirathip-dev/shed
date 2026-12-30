@@ -5,14 +5,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Serialize;
-use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
-use shed_proto::{
-    ErrorCode, Hello, Method, Request, Response, RpcError, Slot, Taken, Target, Tool,
-};
+use shed_proto::{ErrorCode, Hello, Method, Request, Response, RpcError, Slot, Taken, Tool};
 
 use crate::stream::Stream;
-use crate::{Calls, MIN_PROTOCOL};
+use crate::{Calls, MIN_PROTOCOL, target, typed, unit};
 
 /// Why a call failed.
 #[derive(Debug, thiserror::Error)]
@@ -132,6 +130,15 @@ fn ours() -> Hello {
     }
 }
 
+fn version(theirs: Option<Hello>, refusal: Option<RpcError>, needs: Option<String>) -> Error {
+    Error::Version {
+        ours: Box::new(ours()),
+        theirs: theirs.map(Box::new),
+        refusal,
+        needs,
+    }
+}
+
 fn too_old(server: &Hello, method: Method, e: Error) -> Error {
     let Error::Rpc(rpc) = &e else { return e };
     let field = rpc.message.strip_prefix("INVALID_PARAMS: unknown field ");
@@ -140,38 +147,20 @@ fn too_old(server: &Hello, method: Method, e: Error) -> Error {
         (false, Some(field)) => field.to_owned(),
         (false, None) => return e,
     };
-    Error::Version {
-        ours: Box::new(ours()),
-        theirs: Some(Box::new(server.clone())),
-        refusal: None,
-        needs: Some(needs),
-    }
+    version(Some(server.clone()), None, Some(needs))
 }
 
 fn shaken(answer: Result<Value, Error>) -> Result<Hello, Error> {
-    let ours = Box::new(ours());
     let theirs: Hello = match answer {
         Err(Error::Rpc(e)) if e.code == ErrorCode::Version.code() => {
-            let refusal = Some(e);
-            return Err(Error::Version {
-                ours,
-                theirs: None,
-                refusal,
-                needs: None,
-            });
+            return Err(version(None, Some(e), None));
         }
         answer => decode(answer?)?,
     };
     if theirs.compatible() && MIN_PROTOCOL <= theirs.protocol {
         return Ok(theirs);
     }
-    let theirs = Some(Box::new(theirs));
-    Err(Error::Version {
-        ours,
-        theirs,
-        refusal: None,
-        needs: None,
-    })
+    Err(version(Some(theirs), None, None))
 }
 
 /// One connection, past the handshake.
@@ -250,8 +239,7 @@ impl Conn {
         method: Method,
         params: &P,
     ) -> Result<R, Error> {
-        let params = encode(params)?;
-        decode(self.exchange(method, params)?)
+        typed(self, method, params)
     }
 
     /// Waits in the machine's line for `slot`; once admitted the slot is held until this connection closes or [`Conn::free_slot`].
@@ -260,8 +248,7 @@ impl Conn {
     }
 
     pub fn free_slot(&mut self) -> Result<(), Error> {
-        self.call::<_, IgnoredAny>(Method::SlotFree, &serde_json::json!({}))
-            .map(drop)
+        unit(self, Method::SlotFree, &serde_json::json!({}))
     }
 
     pub(crate) fn exchange(&self, method: Method, params: Value) -> Result<Value, Error> {
@@ -300,18 +287,13 @@ impl Conn {
         reader.get_ref().set_nonblocking(false).is_ok() && idle
     }
 
-    pub fn stream<P: Serialize, T>(
-        mut self,
-        method: Method,
-        params: &P,
-    ) -> Result<Stream<T>, Error> {
-        self.call::<_, IgnoredAny>(method, params)?;
+    pub fn stream<P: Serialize, T>(self, method: Method, params: &P) -> Result<Stream<T>, Error> {
+        unit(&self, method, params)?;
         Ok(Stream::new(self.wire.into_inner().reader))
     }
 
-    pub fn attach(mut self, name: &str) -> Result<(BufReader<UnixStream>, UnixStream), Error> {
-        let target = Target { name: name.into() };
-        self.call::<_, IgnoredAny>(Method::Attach, &target)?;
+    pub fn attach(self, name: &str) -> Result<(BufReader<UnixStream>, UnixStream), Error> {
+        unit(&self, Method::Attach, &target(name))?;
         Ok(self.split())
     }
 
@@ -329,14 +311,16 @@ impl Calls for Conn {
     }
 }
 
+pub(crate) fn timed_out(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
 fn late(socket: &UnixStream, e: io::Error) -> io::Error {
     match socket.read_timeout() {
-        Ok(Some(d))
-            if matches!(
-                e.kind(),
-                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-            ) =>
-        {
+        Ok(Some(d)) if timed_out(&e) => {
             let why = format!("no answer from the server within {d:?}");
             io::Error::new(io::ErrorKind::TimedOut, why)
         }

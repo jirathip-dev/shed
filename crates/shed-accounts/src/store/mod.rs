@@ -48,8 +48,12 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> RpcError {
     move |e| RpcError::new(ErrorCode::Io, format!("{}: {e}", path.display()))
 }
 
+fn key_of(provider: &Provider, name: &str) -> String {
+    format!("{}/{name}", provider.agent)
+}
+
 pub(crate) fn replaced(provider: &Provider, name: &str) -> RpcError {
-    let why = format!("{}/{name} was removed or replaced", provider.agent);
+    let why = format!("{} was removed or replaced", key_of(provider, name));
     RpcError::new(ErrorCode::NoAccount, why)
 }
 
@@ -133,8 +137,8 @@ impl Store {
         let entry = self.entry(provider, &p.name);
         if !key_only && fs::symlink_metadata(&entry).is_ok() {
             if fs::read_link(&entry).ok() != p.folder {
-                let why = format!("{}/{} is another folder", provider.agent, p.name);
-                return Err(bad(why));
+                let named = key_of(provider, &p.name);
+                return Err(bad(format!("{named} is another folder")));
             }
         } else if let Some(folder) = &p.folder {
             if !folder.is_absolute() || !folder.is_dir() {
@@ -149,7 +153,6 @@ impl Store {
             self.make(&held, provider, p, token.as_ref())?;
             return self.account(provider, &p.name);
         }
-        let key = format!("{}/{}", provider.agent, p.name);
         let first = Reading {
             id: Some(random_hex(8)?),
             ..Reading::default()
@@ -160,7 +163,7 @@ impl Store {
         }
         let orphan = Aside::of(&[orphan])?;
         let named = self.write(&held, |all| {
-            all.insert(key, first);
+            all.insert(key_of(provider, &p.name), first);
         });
         if let Err(why) = named {
             return Err(orphan.back(why));
@@ -181,7 +184,7 @@ impl Store {
         }
         if self.folder(provider, name).is_err() {
             let left = self.write(held, |all| {
-                all.remove(&format!("{}/{name}", provider.agent));
+                all.remove(&key_of(provider, name));
             });
             left.ok();
         }
@@ -214,7 +217,7 @@ impl Store {
         token: &Token,
     ) -> Result<(), RpcError> {
         let path = self.token_file(provider, name);
-        let key = format!("{}/{name}", provider.agent);
+        let key = key_of(provider, name);
         let same = self.holds(provider, name, token);
         let mut was = None;
         self.write(held, |all| {

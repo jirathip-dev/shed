@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use shed_proto::{Provider, RpcError};
 
 use super::reading::hold;
-use super::{DEFAULT, Store, bad, io, replaced, valid};
+use super::{DEFAULT, Store, bad, io, key_of, replaced, valid};
 use crate::keys::random_hex;
 
 const GONE: &str = "gone";
@@ -114,9 +114,8 @@ impl Store {
         let folder = (provider.config_dir_var.is_some()).then(|| self.entry(provider, name));
         let ours: Vec<_> = [token].into_iter().chain(folder).collect();
         let aside = Aside::of(&ours)?;
-        let key = format!("{}/{name}", provider.agent);
         let dropped = self.write(&held, |all| {
-            all.remove(&key);
+            all.remove(&key_of(provider, name));
         });
         if let Err(why) = dropped {
             return Err(aside.back(why));

@@ -2,13 +2,13 @@
 
 use std::iter::Peekable;
 
-use proc_macro::{Delimiter, TokenStream, TokenTree, token_stream::IntoIter};
+use proc_macro::{Delimiter, Group, TokenStream, TokenTree, token_stream::IntoIter};
 
 type Tokens = Peekable<IntoIter>;
 
 /// Writes `Serialize` and `Deserialize` over `shed_record`'s shared codec.
 #[proc_macro_derive(Record, attributes(serde))]
-pub fn record(input: TokenStream) -> TokenStream {
+pub fn table(input: TokenStream) -> TokenStream {
     let code = item(input).unwrap_or_else(|why| {
         format!(
             "::core::compile_error!({:?});",
@@ -16,6 +16,76 @@ pub fn record(input: TokenStream) -> TokenStream {
         )
     });
     code.parse().unwrap_or_default()
+}
+
+/// Derives a wire type's traits, codec and `schema`; a `None` in a field typed `Option`, bare or by its `std` or `core` path, is left out unless it is `#[record(null)]`.
+#[proc_macro_attribute]
+pub fn record(traits: TokenStream, item: TokenStream) -> TokenStream {
+    let listed = |name: &str| {
+        let mut words = traits.clone().into_iter();
+        words.any(|t| matches!(t, TokenTree::Ident(i) if i.to_string() == name))
+    };
+    let codec = if listed("Serialize") {
+        ""
+    } else {
+        "::shed_record::Record,"
+    };
+    let mut out = attribute(&format!(
+        "#[derive(Debug, Clone, PartialEq, {codec} {traits})]
+         #[cfg_attr(feature = \"schema\", derive(::schemars::JsonSchema))]"
+    ));
+    let mut item: Vec<TokenTree> = item.into_iter().collect();
+    if let Some(TokenTree::Group(body)) = item.pop() {
+        out.extend(item);
+        out.extend([within(&body)]);
+    }
+    out
+}
+
+fn attribute(text: &str) -> TokenStream {
+    text.parse().unwrap_or_default()
+}
+
+fn within(body: &Group) -> TokenTree {
+    let mut tokens = body.stream().into_iter().peekable();
+    let mut out = TokenStream::new();
+    while tokens.peek().is_some() {
+        let mut member = member(&mut tokens);
+        if let Some(mark) = member.iter().position(is_record) {
+            member.drain(mark.saturating_sub(1)..=mark);
+        } else if is_option(&member) {
+            out.extend(attribute(
+                "#[serde(skip_serializing_if = \"::core::option::Option::is_none\")]",
+            ));
+        }
+        if let Some(TokenTree::Group(fields)) =
+            member.pop_if(|t| matches!(t, TokenTree::Group(g) if g.delimiter() == Delimiter::Brace))
+        {
+            member.push(within(&fields));
+        }
+        out.extend(member);
+        out.extend(attribute(","));
+    }
+    let mut group = Group::new(body.delimiter(), out);
+    group.set_span(body.span());
+    group.into()
+}
+
+fn is_record(attr: &TokenTree) -> bool {
+    matches!(attr, TokenTree::Group(g) if g.stream().to_string().replace(char::is_whitespace, "") == "record(null)")
+}
+
+fn is_option(member: &[TokenTree]) -> bool {
+    let named = member
+        .iter()
+        .skip_while(|t| !matches!(t, TokenTree::Punct(p) if p.as_char() == ':'));
+    let mut ty = named.skip(1).cloned().collect::<TokenStream>().to_string();
+    ty.retain(|c| !c.is_whitespace());
+    let path = ty.split('<').next().unwrap_or_default();
+    matches!(
+        path.trim_matches(':'),
+        "Option" | "std::option::Option" | "core::option::Option"
+    )
 }
 
 #[derive(Default)]
@@ -126,6 +196,13 @@ fn word(tokens: &mut Tokens) -> Result<String, String> {
 }
 
 fn until_comma(tokens: &mut Tokens) -> String {
+    member(tokens)
+        .into_iter()
+        .collect::<TokenStream>()
+        .to_string()
+}
+
+fn member(tokens: &mut Tokens) -> Vec<TokenTree> {
     let mut depth = 0_usize;
     let mut taken = Vec::new();
     for token in tokens.by_ref() {
@@ -139,7 +216,7 @@ fn until_comma(tokens: &mut Tokens) -> String {
         }
         taken.push(token);
     }
-    taken.into_iter().collect::<TokenStream>().to_string()
+    taken
 }
 
 fn structure(name: &str, attrs: &Attrs, fields: &[Member]) -> Result<String, String> {

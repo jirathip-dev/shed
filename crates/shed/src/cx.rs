@@ -1,3 +1,4 @@
+use std::fmt;
 use std::io::{self, BufRead as _, Read as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -6,10 +7,12 @@ use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 use shed_client::{Calls as _, Conn, Shed};
 use shed_host::Paths;
 use shed_host::machines::{self, Machine};
+use shed_host::proto::TerminalInfo;
 use shed_host::proto::flow::Link;
 use shed_server::Hooks;
 use shed_server::handover::Restart;
@@ -20,6 +23,22 @@ pub enum On {
     No,
     Ssh,
     Link,
+}
+
+#[derive(Debug)]
+pub struct Exit(pub u8);
+
+impl fmt::Display for Exit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "exit code {}", self.0)
+    }
+}
+
+pub fn exit(code: i32) -> anyhow::Result<()> {
+    match u8::try_from(code).unwrap_or(1) {
+        0 => Ok(()),
+        code => Err(anyhow::Error::msg(Exit(code))),
+    }
 }
 
 pub struct Cx<'a> {
@@ -38,17 +57,27 @@ impl Cx<'_> {
         out::print(self.json, value, text)
     }
 
+    pub fn done(&self) -> anyhow::Result<()> {
+        self.print(&json!({}), String::new)
+    }
+
+    pub fn acp(&self, name: &str) -> anyhow::Result<(Conn, TerminalInfo)> {
+        let client = self.server.connect(None)?;
+        let info = client.get(name)?;
+        if info.acp.is_none() {
+            bail!("{name} is not an ACP terminal (shed run --acp)");
+        }
+        Ok((client, info))
+    }
+
     pub fn to_acp(
         &self,
         name: &str,
         input: impl FnOnce(&Conn) -> Result<(), shed_client::Error>,
     ) -> anyhow::Result<()> {
-        let client = self.server.connect(None)?;
-        if client.get(name)?.acp.is_none() {
-            bail!("{name} is not an ACP terminal (shed run --acp)");
-        }
+        let (client, _) = self.acp(name)?;
         input(&client)?;
-        self.print(&json!({}), String::new)
+        self.done()
     }
 }
 
@@ -162,6 +191,17 @@ pub fn stdin_bytes() -> anyhow::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     out::stdin().read_to_end(&mut bytes).context("stdin")?;
     Ok(bytes)
+}
+
+pub fn json_file<T: DeserializeOwned>(file: &Path, what: &str) -> anyhow::Result<T> {
+    serde_json::from_slice(&std::fs::read(file)?)
+        .with_context(|| format!("{}: not {what}", file.display()))
+}
+
+pub fn terminal(given: Option<String>) -> anyhow::Result<String> {
+    given
+        .or_else(|| shed_host::config::var("SHED"))
+        .context("no terminal given and $SHED is unset (it is set inside a terminal)")
 }
 
 pub fn connect(

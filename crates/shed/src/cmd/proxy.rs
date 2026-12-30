@@ -4,21 +4,14 @@ use clap::Subcommand;
 use shed_client::Calls as _;
 use shed_host::proto::ProxyKey;
 use shed_host::proto::flow::key::State;
-use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 use crate::out;
 
 pub const ON: On = On::No;
 
-#[derive(clap::Args)]
-pub struct Args {
-    #[command(subcommand)]
-    action: Action,
-}
-
 #[derive(Subcommand)]
-enum Action {
+pub enum Args {
     Keys,
     Revoke { id: String },
 }
@@ -38,17 +31,17 @@ fn table(list: &[ProxyKey]) -> String {
     out
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let shed = cx.server.connect(None)?;
-    match args.action {
-        Action::Keys => {
+    match args {
+        Args::Keys => {
             let list = shed.proxy_keys()?;
             cx.print(&list, || table(&list))?;
         }
-        Action::Revoke { id } => {
+        Args::Revoke { id } => {
             shed.proxy_revoke(&id)?;
             out::line(format_args!("{id} revoked"));
         }
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }

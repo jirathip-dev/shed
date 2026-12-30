@@ -105,32 +105,12 @@ impl Agent {
             args.extend(with(&record.mcp, "{file}", &file.to_string_lossy()));
             mcp_file = Some(file);
         }
-        let spawned = (|| -> Result<_, String> {
-            let (program, args) = args.split_first().ok_or("empty agent command")?;
-            let mut child = shed_host::lane::launch::agent(
-                program,
-                args,
-                &launch.cwd,
-                &launch.account,
-                &launch.wrap,
-            )
-            .map_err(|e| format!("{program}: {e}"))?;
-            let (Some(stdin), Some(stdout), Some(stderr)) =
-                (child.stdin.take(), child.stdout.take(), child.stderr.take())
-            else {
-                return Err("the agent's stdio is not piped".to_owned());
-            };
-            Ok((child, stdin, stdout, stderr))
-        })();
-        let (child, mut stdin, stdout, stderr) = match spawned {
-            Ok(parts) => parts,
-            Err(err) => {
-                if let Some(file) = mcp_file {
-                    fs::remove_file(file).ok();
-                }
-                return Err(err);
+        let spawned = crate::start(&args, &launch.cwd, (&launch.account, &launch.wrap));
+        let (child, mut stdin, stdout, stderr) = spawned.inspect_err(|_| {
+            if let Some(file) = &mcp_file {
+                fs::remove_file(file).ok();
             }
-        };
+        })?;
         crate::echo(stderr, Arc::clone(&self.stirred));
         (self.lines, self.said) = (Some(BufReader::new(stdout).lines()), false);
         let (input, mut prompts) = unbounded_channel::<String>();

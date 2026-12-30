@@ -1,6 +1,5 @@
 use shed_client::Calls as _;
 use shed_host::proto::AccountAnswer;
-use shed_host::runner::ExitCode;
 
 use crate::cx::Cx;
 
@@ -11,7 +10,7 @@ pub struct Args {
     answer: String,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let shed = cx.server.connect(None)?;
     shed.account_answer(&AccountAnswer {
         provider: args.provider,
@@ -19,5 +18,5 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         answer: args.answer,
         machine: cx.server.machine(),
     })?;
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }

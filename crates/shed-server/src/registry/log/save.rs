@@ -6,7 +6,6 @@ use std::cell::Cell;
 use std::fs;
 use std::io::{self, Write};
 use std::mem::take;
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -147,20 +146,8 @@ fn write_newer(
 }
 
 pub(in crate::registry) fn write_state(path: &Path, file: &StateFile) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
-    }
     let tmp = path.with_extension("json.tmp");
-    let f = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    let mut w = io::BufWriter::new(f);
+    let mut w = io::BufWriter::new(shed_host::files::create(&tmp, false)?);
     serde_json::to_writer(&mut w, file)?;
     w.write_all(b"\n")?;
     w.flush()?;

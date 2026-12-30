@@ -2,20 +2,16 @@
 
 use std::collections::BTreeMap;
 
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use shed_record::Record;
+use shed_record::record;
 
 /// `events` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct EventsParams {
     /// Only events of terminals carrying every one of these labels.
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
     /// Replay the kept events whose `seq` is above this one first.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
 }
 
@@ -26,8 +22,7 @@ pub struct EventsParams {
 /// (`run` with `resume`) comes first, from shed's own transcript, its events marked `"replay": true` so a client
 /// does not count them as new; what the agent replays is dropped. An idle agent hibernates (state `hibernated`,
 /// its processes stopped); the next send wakes it on the same session.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq, Serialize, Deserialize)]
 pub struct Event {
     /// Counts up from 1 for every event the server emits, so a reconnecting client can ask for what it
     /// missed with `since`; a restarted server goes on past the last count it saved.
@@ -37,7 +32,6 @@ pub struct Event {
     /// The terminal's labels.
     pub labels: BTreeMap<String, String>,
     /// The terminal's parent, if it has one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     /// What happened.
     #[serde(flatten)]
@@ -50,8 +44,7 @@ pub struct Event {
 include!(concat!(env!("OUT_DIR"), "/event_kinds.rs"));
 
 /// A start phase of a [`EventKind::Phase`] event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     /// The agent process started.
@@ -65,8 +58,7 @@ pub enum Phase {
 }
 
 /// One choice of an [`EventKind::ApprovalRequest`].
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 pub struct ApprovalOption {
     /// The option id `shed approve` takes.
     pub id: String,

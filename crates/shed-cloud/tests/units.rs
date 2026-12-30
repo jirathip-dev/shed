@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use shed_cloud::{
     BridgeConfig, Cloud, CloudError, CreateOrder, Limits, Provider, Setup, SpawnSpec, Start, Tree,
-    TunnelSpec, acp_authenticate, agent_command, free_port_script, open_provider, probe_script,
-    render_remote_script, tunnel_ends,
+    TunnelSpec, acp_authenticate, agent_command, free_port_script, open_cloud, open_provider,
+    probe_script, render_remote_script, tunnel_ends,
 };
 use shed_core::clock::{PATIENCE, poll};
 use shed_core::host::{Host, within};
@@ -808,6 +808,31 @@ fn the_agent_s_script_renders_its_templates_and_keeps_its_config_folder() {
     fs::write(&session, "kept").expect("a session file");
     assert_eq!(start(), ran);
     assert!(session.is_file(), "a restarted agent finds its sessions");
+}
+
+#[test]
+fn a_caller_can_name_the_opened_cloud_and_open_one_over_a_boxed_provider() {
+    struct Caller {
+        cloud: Cloud<Box<dyn Provider>>,
+    }
+    fn name<P: Provider>(provider: &P) -> &'static str {
+        provider.name()
+    }
+    let tmp = TempDir::new("caller");
+    let limits = || Limits {
+        size: "small".into(),
+        ttl: Duration::from_mins(1),
+        max_machines: 1,
+    };
+    let bin = PathBuf::from("/opt/boat");
+    let opened = open_cloud(tmp.path(), "boat", bin.clone(), None, limits(), test_clock);
+    let caller = Caller {
+        cloud: opened.expect("a cloud"),
+    };
+    assert_eq!(name(caller.cloud.provider()), "boat");
+    let boxed: Box<dyn Provider> = open_provider("boat", bin, None).expect("boat");
+    let cloud = Cloud::<Box<dyn Provider>>::open(tmp.path(), boxed, limits(), test_clock);
+    assert_eq!(name(cloud.expect("a cloud").provider()), "boat");
 }
 
 #[test]

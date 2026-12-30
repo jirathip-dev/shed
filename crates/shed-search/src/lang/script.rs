@@ -1,6 +1,6 @@
 use shed_proto_machine::Kind;
 
-use super::{ident, strip_any};
+use super::{ident, item, strip_any};
 
 const MEMBER: [&str; 11] = [
     "public ",
@@ -43,10 +43,7 @@ pub(super) fn head(t: &str, member: bool) -> Option<(Kind, String)> {
         let rest = rest.trim_start_matches('*').trim_start();
         return Some((Kind::Fn, ident(rest).unwrap_or_else(|| "default".into())));
     }
-    if let Some((rest, kind)) = ITEMS
-        .iter()
-        .find_map(|(w, k)| Some((s.strip_prefix(w)?, *k)))
-    {
+    if let Some((rest, kind)) = item(s, &ITEMS) {
         return Some((kind, ident(rest)?));
     }
     if let Some(rest) = s.strip_prefix("type ") {

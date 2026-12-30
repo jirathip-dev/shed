@@ -18,8 +18,8 @@ fn provider() -> Result<String, String> {
     Ok(format!(
         "/// What shed knows about one agent, as data: a built-in file, overridden key by key, or added, by a file of
 /// the same name in `<config>/providers/` (`docs/acp/provider-records.md`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = \"schema\", derive(JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, shed_record::Record)]
+#[cfg_attr(feature = \"schema\", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct Provider {{
 {}}}

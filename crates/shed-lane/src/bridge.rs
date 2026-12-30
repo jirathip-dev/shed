@@ -8,7 +8,7 @@ use crate::drivers::{acp, stream};
 use shed_accounts::env::Injected;
 use shed_client::Conn;
 use shed_core::proctree;
-use shed_core::runner::{Killed, Outlet, Piped, Run};
+use shed_core::runner::{self, Killed, Outlet, Piped, Run};
 use shed_host::cloud::{Closed, with_kept};
 use shed_host::lane::order::Order;
 use shed_host::lane::transcript::Preview;
@@ -156,6 +156,24 @@ fn bridged(
             .ok();
     }
     result
+}
+
+type Started = (Piped, runner::Input, Outlet, Outlet);
+
+pub(crate) fn start(
+    cmd: &[String],
+    cwd: &Path,
+    (account, wrap): (&Injected, &[String]),
+) -> Result<Started, String> {
+    let (program, args) = cmd.split_first().ok_or("empty agent command")?;
+    let mut child = shed_host::lane::launch::agent(program, args, cwd, account, wrap)
+        .map_err(|e| format!("{program}: {e}"))?;
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        return Err("the agent's stdio is not piped".to_owned());
+    };
+    Ok((child, stdin, stdout, stderr))
 }
 
 pub(crate) fn stop(mut child: Piped) {

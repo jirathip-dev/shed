@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Error;
 pub use crate::proto::Agent;
+use crate::{Error, files};
 
 /// The ACP registry `add` reads by default.
 pub const REGISTRY: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
@@ -35,10 +35,9 @@ pub fn file(state: &Path) -> PathBuf {
 }
 
 pub fn list(state: &Path) -> Result<Vec<Agent>, Error> {
-    match fs::read(file(state)) {
-        Ok(bytes) => Ok(serde_json::from_slice::<AgentsFile>(&bytes)?.agents),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(e.into()),
+    match files::found(fs::read(file(state)))? {
+        Some(bytes) => Ok(serde_json::from_slice::<AgentsFile>(&bytes)?.agents),
+        None => Ok(Vec::new()),
     }
 }
 
@@ -48,11 +47,9 @@ fn save(state: &Path, mut agents: Vec<Agent>) -> Result<(), Error> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("json.tmp");
     let mut bytes = serde_json::to_vec_pretty(&AgentsFile { agents })?;
     bytes.push(b'\n');
-    fs::write(&tmp, bytes)?;
-    Ok(fs::rename(&tmp, &path)?)
+    Ok(files::replace(&path, &bytes)?)
 }
 
 fn run(program: &str, args: &[&Path]) -> Result<Vec<u8>, Error> {
@@ -230,25 +227,23 @@ pub fn add(
     }
     let dist = &entry["distribution"];
     let binary = dist.get("binary").and_then(|b| b.get(platform()));
+    let packaged = |kind: &str| {
+        let entry = dist.get(kind)?;
+        let package = entry.get("package")?.as_str()?;
+        Some((entry, package, strings(&entry["args"])))
+    };
     let dir = state.with_file_name("agents").join(id).join(&version);
     let (distribution, cmd) = if let Some(binary) = binary.filter(|b| b.is_object()) {
         (
             "binary",
             with_env(binary, install_binary(binary, &dir, say)?),
         )
-    } else if let Some(package) = dist.pointer("/npx/package").and_then(Value::as_str) {
-        let args = strings(dist.pointer("/npx/args").unwrap_or(&Value::Null));
-        let cmd = [
-            vec!["node".to_owned(), install_npx(package, &dir, say)?],
-            args,
-        ];
-        ("npx", with_env(&dist["npx"], cmd.concat()))
-    } else if let Some(package) = dist.pointer("/uvx/package").and_then(Value::as_str) {
-        let cmd = [
-            vec!["uvx".to_owned(), package.to_owned()],
-            strings(dist.pointer("/uvx/args").unwrap_or(&Value::Null)),
-        ];
-        ("uvx", with_env(&dist["uvx"], cmd.concat()))
+    } else if let Some((npx, package, args)) = packaged("npx") {
+        let cmd = vec!["node".to_owned(), install_npx(package, &dir, say)?];
+        ("npx", with_env(npx, [cmd, args].concat()))
+    } else if let Some((uvx, package, args)) = packaged("uvx") {
+        let cmd = vec!["uvx".to_owned(), package.to_owned()];
+        ("uvx", with_env(uvx, [cmd, args].concat()))
     } else {
         return Err(fail(format!(
             "{id} has no binary for {}, npx or uvx",

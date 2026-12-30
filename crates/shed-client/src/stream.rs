@@ -1,10 +1,12 @@
-use std::io::{self, BufRead as _, BufReader};
+use std::io::{BufRead as _, BufReader};
 use std::marker::PhantomData;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+
+use crate::conn::timed_out;
 
 /// What a stream gives: an item, a gap, a silent stretch, or a line this client cannot read.
 #[derive(Debug, Clone, PartialEq)]
@@ -61,14 +63,7 @@ impl<T: DeserializeOwned> Iterator for Stream<T> {
                 self.since = since;
                 Some(item)
             }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                Some(Streamed::Quiet)
-            }
+            Err(e) if timed_out(&e) => Some(Streamed::Quiet),
             Err(_) => None,
         }
     }

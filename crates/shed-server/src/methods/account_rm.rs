@@ -1,6 +1,4 @@
-use std::io::Write as _;
-
-use crate::call::{Call, Reply, blocking, empty};
+use crate::call::{Call, Reply, blocking, empty, tell};
 use crate::proto::{AccountName, ErrorCode, RpcError};
 
 pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
@@ -16,7 +14,7 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     }
     for left in blocking(move || store.remove(&record, &name, id.as_deref())).await?? {
         let left = left.display();
-        writeln!(std::io::stderr(), "shed serve: {left} of a removed account is not deleted yet").ok();
+        tell(format_args!("{left} of a removed account is not deleted yet"));
     }
     Ok(empty())
 }

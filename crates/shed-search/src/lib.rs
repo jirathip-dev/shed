@@ -44,6 +44,21 @@ pub const LIMITS: Limits = Limits {
     deadline: Duration::from_secs(10),
 };
 
+impl Limits {
+    fn over(&self, limit: Limit, at: &str) -> Error {
+        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        let max = match limit {
+            Limit::Files => count(self.files),
+            Limit::Matches => count(self.matches),
+            Limit::Symbols => count(self.symbols),
+            Limit::Bytes => self.bytes,
+            Limit::Deadline => self.deadline.as_secs(),
+        };
+        let at = at.to_owned();
+        Error::Limit(Over { limit, max, at })
+    }
+}
+
 /// Why a query has no result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -102,18 +117,12 @@ impl fmt::Display for Error {
 /// Outlines the symbols of a single file within `limits`.
 pub fn outline(p: &OutlineParams, limits: &Limits) -> Result<OutlineResult, Error> {
     let path = p.path.display().to_string();
-    let bytes = walk::read(&p.path, limits.bytes)?;
+    let bytes = walk::read(&p.path, limits)?;
     let text = String::from_utf8_lossy(&bytes);
     let lang = lang::of(&path);
     let symbols = lang::outline(lang, &text);
     if symbols.len() > limits.symbols {
-        let max = u64::try_from(limits.symbols).unwrap_or(u64::MAX);
-        let limit = Limit::Symbols;
-        return Err(Error::Limit(Over {
-            limit,
-            max,
-            at: path,
-        }));
+        return Err(limits.over(Limit::Symbols, &path));
     }
     Ok(OutlineResult {
         lines: text.lines().count(),
@@ -168,11 +177,7 @@ pub fn grep(
             };
             rows += if count_only { 1 } else { file.count };
             if rows > limits.matches {
-                return Err(Error::Limit(Over {
-                    limit: Limit::Matches,
-                    max: u64::try_from(limits.matches).unwrap_or(u64::MAX),
-                    at: rel.to_owned(),
-                }));
+                return Err(limits.over(Limit::Matches, rel));
             }
             files.push(file);
             Ok(())

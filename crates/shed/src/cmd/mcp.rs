@@ -7,7 +7,6 @@ use serde_json::json;
 use shed_client::Calls as _;
 use shed_host::proto::tools::Source;
 use shed_host::proto::{McpServerEntry, McpServerInfo, Ref};
-use shed_host::runner::ExitCode;
 
 use crate::args::label;
 use crate::cx::{Cx, On};
@@ -15,7 +14,7 @@ use crate::cx::{Cx, On};
 pub const ON: On = On::No;
 
 #[derive(Clone, Copy)]
-enum Transport {
+pub enum Transport {
     Stdio,
     Http,
     Sse,
@@ -30,14 +29,8 @@ fn transport(value: &str) -> Result<Transport, String> {
     }
 }
 
-#[derive(clap::Args)]
-pub struct Args {
-    #[command(subcommand)]
-    action: Action,
-}
-
 #[derive(Subcommand)]
-enum Action {
+pub enum Args {
     Ls,
     Add {
         name: String,
@@ -121,28 +114,17 @@ fn build_source(
                 env: parse_refs(env),
             })
         }
-        Transport::Http => {
+        Transport::Http | Transport::Sse => {
             if !cmd.is_empty() || !env.is_empty() {
                 bail!("http/sse servers take --url and --header, not -- <command>... or --env");
             }
             let Some(url) = url else {
                 bail!("http/sse server needs --url");
             };
-            Ok(Source::Http {
-                url,
-                headers: parse_refs(headers),
-            })
-        }
-        Transport::Sse => {
-            if !cmd.is_empty() || !env.is_empty() {
-                bail!("http/sse servers take --url and --header, not -- <command>... or --env");
-            }
-            let Some(url) = url else {
-                bail!("http/sse server needs --url");
-            };
-            Ok(Source::Sse {
-                url,
-                headers: parse_refs(headers),
+            let headers = parse_refs(headers);
+            Ok(match resolved {
+                Transport::Sse => Source::Sse { url, headers },
+                _ => Source::Http { url, headers },
             })
         }
     }
@@ -186,20 +168,20 @@ fn table(list: &[McpServerInfo]) -> String {
     out
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
-    match args.action {
-        Action::Proxy { terminal, server } => {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
+    match args {
+        Args::Proxy { terminal, server } => {
             let server = cx
                 .server
                 .connect(Some(false))?
                 .tools_proxy(&terminal, &server)?;
-            shed_host::tools::proxy::run(server).map_err(anyhow::Error::msg)?;
+            shed_host::tools::proxy::run(server).map_err(anyhow::Error::msg)
         }
-        Action::Ls => {
+        Args::Ls => {
             let list = cx.server.connect(None)?.mcp_list()?;
-            cx.print(&list, || table(&list))?;
+            cx.print(&list, || table(&list))
         }
-        Action::Add {
+        Args::Add {
             name,
             kind,
             url,
@@ -219,20 +201,19 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
                 enabled: !disabled,
             };
             let saved = cx.server.connect(None)?.mcp_set(&entry)?;
-            cx.print(&saved, || format!("{} saved\n", saved.name))?;
+            cx.print(&saved, || format!("{} saved\n", saved.name))
         }
-        Action::Enable { name } => {
+        Args::Enable { name } => {
             let saved = cx.server.connect(None)?.mcp_enable(&name, true)?;
-            cx.print(&saved, || format!("{} enabled\n", saved.name))?;
+            cx.print(&saved, || format!("{} enabled\n", saved.name))
         }
-        Action::Disable { name } => {
+        Args::Disable { name } => {
             let saved = cx.server.connect(None)?.mcp_enable(&name, false)?;
-            cx.print(&saved, || format!("{} disabled\n", saved.name))?;
+            cx.print(&saved, || format!("{} disabled\n", saved.name))
         }
-        Action::Rm { name } => {
+        Args::Rm { name } => {
             cx.server.connect(None)?.mcp_remove(&name)?;
-            cx.print(&json!({"name": name}), || format!("{name} removed\n"))?;
+            cx.print(&json!({"name": name}), || format!("{name} removed\n"))
         }
     }
-    Ok(ExitCode::SUCCESS)
 }

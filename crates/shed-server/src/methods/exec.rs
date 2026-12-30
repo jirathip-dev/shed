@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
-use crate::call::{Call, Reply, blocking, io_error, json};
-use crate::proto::{self, ErrorCode, ExecParams, ExecResult, RpcError};
+use crate::call::{Call, Reply, blocking, invalid, io_error, json};
+use crate::proto::{self, ExecParams, ExecResult};
 use crate::{lock, runner};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -26,7 +26,7 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     let timeout = p
         .timeout
         .map_or(Ok(Duration::MAX), Duration::try_from_secs_f64);
-    let timeout = timeout.map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
+    let timeout = timeout.map_err(invalid)?;
     let cwd = p.cwd.unwrap_or_else(|| PathBuf::from("."));
     let (mut cmd, mut env, name) = (p.cmd, p.env, format!("exec-{}", NEXT.fetch_add(1, Relaxed)));
     let lease = match &p.slot {

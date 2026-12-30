@@ -111,15 +111,11 @@ impl Claude {
             let title = input[&key].as_str().map_or_else(|| name.to_owned(), str::to_owned);
             let locations = (key.ends_with("_path")).then(|| title.clone().into());
             heard.push(Heard::Tool(Tool {
-                id: call["id"].as_str().unwrap_or_default().to_owned(),
                 title: Some(title),
                 kind: Some(kind).filter(|k| !k.is_empty()),
-                status: Some("in_progress".to_owned()),
                 locations: locations.into_iter().collect(),
                 raw_input: Some(input.clone()),
-                parent: None,
-                exit_code: None,
-                output: None,
+                ..tool(&call["id"], "in_progress")
             }));
             if let Some([plan, key]) = &record.plan
                 && plan == name
@@ -148,8 +144,7 @@ impl Claude {
             used: Some(self.used),
             size: Some(size),
             cost,
-            turn: None,
-            total: None,
+            ..AcpUsage::default()
         });
         let error = (line["is_error"] == true).then(|| {
             let errors = line["errors"].as_array().into_iter().flatten();
@@ -166,14 +161,8 @@ impl Claude {
 fn tool(id: &Value, status: &str) -> Tool {
     Tool {
         id: id.as_str().unwrap_or_default().to_owned(),
-        title: None,
-        kind: None,
         status: Some(status.to_owned()),
-        locations: Vec::new(),
-        raw_input: None,
-        parent: None,
-        exit_code: None,
-        output: None,
+        ..Tool::default()
     }
 }
 
@@ -214,20 +203,13 @@ fn limit(info: &Value) -> Vec<Heard> {
     let resets = info["resetsAt"].as_u64().map(|at| at.to_string());
     let top_kind = info["rateLimitType"].as_str();
     let window = |(key, id): &(&str, &str)| {
-        if let Some(window) = info["unifiedWindows"].get(key) {
-            return Some(Window {
-                id: (*id).to_owned(),
-                used_pct: window_pct(&window["utilization"])?,
-                resets_at: window["resetsAt"].as_u64(),
-            });
-        }
-        (top_kind == Some(*key)).then(|| {
-            Some(Window {
-                id: (*id).to_owned(),
-                used_pct: window_pct(&info["utilization"])?,
-                resets_at: info["resetsAt"].as_u64(),
-            })
-        })?
+        let own = info["unifiedWindows"].get(key);
+        let window = own.or_else(|| (top_kind == Some(*key)).then_some(info))?;
+        Some(Window {
+            id: (*id).to_owned(),
+            used_pct: window_pct(&window["utilization"])?,
+            resets_at: window["resetsAt"].as_u64(),
+        })
     };
     let windows: Vec<_> = WINDOWS.iter().filter_map(window).collect();
     let quota = (!windows.is_empty()).then(|| {

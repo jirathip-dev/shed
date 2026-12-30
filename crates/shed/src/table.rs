@@ -61,14 +61,6 @@ pub fn table(list: &[TerminalInfo], top: bool) -> String {
             row.push(mb(r.map(|r| r.rss_mb)));
         }
         row.push(dash(r.map(|r| format!("{}%", r.cpu_pct))));
-        if !top {
-            let stats = t.session.as_ref().and_then(|s| s.stats);
-            row.push(dash(
-                stats
-                    .and_then(|s| s.total.output_rate)
-                    .map(|r| r.to_string()),
-            ));
-        }
         if top {
             let window = usage.and_then(|u| u.used.zip(u.size));
             row.push(dash(window.map(|(used, size)| {
@@ -80,6 +72,13 @@ pub fn table(list: &[TerminalInfo], top: bool) -> String {
                 t.session.as_ref().and_then(|s| s.cache_likely.clone()),
             ));
             row.push(mb(t.mem_max_mb));
+        } else {
+            let stats = t.session.as_ref().and_then(|s| s.stats);
+            row.push(dash(
+                stats
+                    .and_then(|s| s.total.output_rate)
+                    .map(|r| r.to_string()),
+            ));
         }
         row.push(if labels.is_empty() {
             "-".to_owned()
@@ -90,6 +89,11 @@ pub fn table(list: &[TerminalInfo], top: bool) -> String {
         rows.push(row);
     }
     columns(&rows)
+}
+
+pub fn exited(t: &TerminalInfo) -> String {
+    let code = t.exit.map(|code| format!(" {code}")).unwrap_or_default();
+    format!("{} exited{code}\n", t.name)
 }
 
 pub fn columns(rows: &[Vec<String>]) -> String {

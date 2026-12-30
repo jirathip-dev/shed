@@ -1,6 +1,5 @@
 use shed_client::Calls as _;
 use shed_host::proto::LsParams;
-use shed_host::runner::ExitCode;
 
 use crate::args::label;
 use crate::cx::{Cx, On};
@@ -16,7 +15,7 @@ pub struct Args {
     parent: Option<String>,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let labels = args.labels.into_iter().collect();
     let params = LsParams {
         labels,
@@ -28,6 +27,5 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         let prefix = server.name(String::new());
         list.retain(|t| t.name.starts_with(&prefix));
     }
-    cx.print(&list, || table(&list, false))?;
-    Ok(ExitCode::SUCCESS)
+    cx.print(&list, || table(&list, false))
 }

@@ -155,9 +155,17 @@ pub fn ls(dest: &Path) -> Install {
     }
 }
 
+pub(crate) fn hex<'b>(bytes: impl IntoIterator<Item = &'b u8>) -> String {
+    use std::fmt::Write as _;
+
+    bytes.into_iter().fold(String::new(), |mut hex, b| {
+        write!(hex, "{b:02x}").ok();
+        hex
+    })
+}
+
 fn sha256(file: &Path) -> Result<String, String> {
     use sha2::{Digest as _, Sha256};
-    use std::fmt::Write as _;
     use std::io::Read as _;
 
     let mut f = fs::File::open(file).map_err(|e| e.to_string())?;
@@ -170,12 +178,7 @@ fn sha256(file: &Path) -> Result<String, String> {
         }
         hasher.update(buf.get(..n).unwrap_or_default());
     }
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(64);
-    for b in digest {
-        write!(hex, "{b:02x}").ok();
-    }
-    Ok(hex)
+    Ok(hex(&hasher.finalize()))
 }
 
 fn fetch(p: &Stage, asset: &str, want: &str, part: &Path) -> Result<(), RpcError> {

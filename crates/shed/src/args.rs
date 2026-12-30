@@ -2,6 +2,11 @@ use serde_json::Value;
 use shed_host::lane::Policy;
 use shed_host::proto::{Children, Span};
 
+#[derive(clap::Args)]
+pub struct Terminal {
+    pub name: String,
+}
+
 pub fn policy(s: &str) -> Result<Policy, String> {
     serde_json::from_value(Value::String(s.to_owned()))
         .map_err(|_| format!("{s:?}: allow, deny, ask or judge"))

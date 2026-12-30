@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use shed_proto::{AgentConfig, CheckParams, CheckReply, Cli, ErrorCode, Missing, RpcError, Version, Why};
+use shed_proto::{AgentConfig, CheckParams, CheckReply, Cli, Missing, RpcError, Version, Why};
 use shed_proto::tools::Kind;
 
-use crate::call::{Call, Reply, blocking, json};
+use crate::call::{Call, Reply, blocking, internal, json};
 use crate::lock;
 use crate::registry::run::tools::{record, secrets};
 use crate::tools::{Host, Proxied, acp, can, plan, resolve};
@@ -43,16 +43,16 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
         no_default_mcp,
         trust_project,
     } = cx.params()?;
-    let (state, providers, socket, hooks) = {
+    let (paths, hooks) = {
         let reg = lock(cx.registry);
-        (reg.path.clone(), reg.providers.clone(), reg.socket().to_owned(), reg.hooks())
+        (reg.paths(), reg.hooks)
     };
     let explicit = (!tools.servers.is_empty()
         || !tools.clis.is_empty()
         || !tools.overrides.is_empty()
         || tools.keys.is_some())
     .then_some(tools);
-    let looked = state.clone();
+    let looked = paths.state.clone();
     let (tools, names) = blocking(move || -> Result<_, RpcError> {
         let resolved = resolve::resolve(
             &looked,
@@ -65,8 +65,8 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
         Ok((resolved, names))
     })
     .await??;
-    let record = record(&providers, &agent);
-    let mut planned = plan(&tools, can(&record, &state), &Host::new(names));
+    let record = record(&paths.providers(), &agent);
+    let mut planned = plan(&tools, can(&record, &paths.state), &Host::new(names));
     let gone: Vec<&str> = planned.missing.iter().map(|m| m.name.as_str()).collect();
     let floors = (tools.clis.iter()).filter(|c| !gone.contains(&c.name.as_str()));
     let mut old = Vec::new();
@@ -86,10 +86,10 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     let exe = shed_core::host::exe().map_err(crate::call::io_error)?;
     let proxied = Proxied {
         exe: &exe.to_string_lossy(),
-        socket: &socket.to_string_lossy(),
+        socket: &paths.socket.to_string_lossy(),
         terminal: "{terminal}",
     };
-    let none = || RpcError::new(ErrorCode::Internal, "no agent bridge in this server");
+    let none = || internal("no agent bridge in this server");
     let text = (hooks.ok_or_else(none)?.config)(&record, &acp(&planned.servers, &proxied));
     json(&CheckReply {
         servers: planned.loaded(),

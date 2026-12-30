@@ -1,6 +1,5 @@
 use super::{Change, Registry, exit::exit_code, io::to_children, io::told, log::Held, redact};
 use crate::input::Input;
-use shed_accounts::Store;
 use shed_accounts::keys::Keys;
 use shed_accounts::signers::Signers;
 use shed_accounts::store::DEFAULT;
@@ -16,8 +15,8 @@ const REFUSED: &str = "the provider keeps refusing this lane's calls: ";
 
 impl Registry {
     pub(crate) fn use_account(&mut self, provider: &Provider, to: &str) -> Vec<(String, Moving)> {
-        let text = shed_proto::frame(&shed_proto::Input::Account(to.to_owned()));
-        let (keys, store) = (Keys::beside(&self.path), Store::beside(&self.path));
+        let account = shed_proto::Input::Account(to.to_owned());
+        let (keys, store) = (Keys::beside(&self.path), self.store());
         let mut told = Vec::new();
         for entry in self.entries.values_mut() {
             let info = &entry.info;
@@ -35,7 +34,8 @@ impl Registry {
                     let (name, ok) = (info.name.clone(), input.is_ok());
                     told.push((name, input));
                     if ok {
-                        self.log.append(entry, moved_to(&on, to, "owner"));
+                        self.log
+                            .append(entry, Change::Emit(moved_to(&on, to, "owner"), false));
                     }
                     continue;
                 }
@@ -48,9 +48,9 @@ impl Registry {
                 }
                 None => continue,
                 Some(term) => {
-                    let input = Input::Now(Arc::clone(term), text.clone().into_bytes());
+                    let input = Input::framed(term, &account);
                     told.push((info.name.clone(), Ok(Some(input))));
-                    self.log.append(entry, Change::Auto);
+                    self.log.set(entry, |held| held.info.auto = true);
                     continue;
                 }
             };
@@ -136,7 +136,7 @@ impl Registry {
 
     pub(crate) fn login_began(&mut self, terminal: &str, file_at: Option<u64>) {
         if let Some(entry) = self.entries.get_mut(terminal) {
-            self.log.append(entry, Change::FileAt(file_at));
+            self.log.set(entry, |held| held.file_at = file_at);
         }
     }
 
@@ -152,7 +152,8 @@ impl Registry {
         let Some(entry) = self.entries.get_mut(name) else {
             return false;
         };
-        self.log.append(entry, moved_to(was, to, "limit"));
+        self.log
+            .append(entry, Change::Emit(moved_to(was, to, "limit"), false));
         true
     }
 }
@@ -186,7 +187,7 @@ impl On {
 
 pub(crate) type Moving = Result<Option<Input>, String>;
 
-fn to_report(r: Reported) -> Report {
+pub(super) fn to_report(r: Reported) -> Report {
     Report {
         state: r.state,
         note: r.note,
@@ -209,20 +210,19 @@ pub(super) fn still_refused(was: Option<Report>, now: Reported) -> Reported {
     }
 }
 
-fn moved_to(was: &str, to: &str, why: &str) -> Change {
-    let kind = EventKind::Account {
+pub(crate) fn moved_to(was: &str, to: &str, why: &str) -> EventKind {
+    EventKind::Account {
         account: to.to_owned(),
         account_id: None,
         was: Some(was.to_owned()),
         why: why.to_owned(),
-    };
-    Change::Emit(kind, false)
+    }
 }
 
 fn go_on(info: &TerminalInfo, term: &Arc<Terminal>) -> Option<Input> {
     let limited = info.reported.as_ref().map(|r| r.state.as_str()) == Some("rate-limited");
-    let text = shed_proto::frame(&shed_proto::Input::Prompt(crate::lane::GO_ON.to_owned()));
-    limited.then(|| Input::Now(Arc::clone(term), text.into_bytes()))
+    let prompt = shed_proto::Input::Prompt(crate::lane::GO_ON.to_owned());
+    limited.then(|| Input::framed(term, &prompt))
 }
 
 #[cfg(test)]

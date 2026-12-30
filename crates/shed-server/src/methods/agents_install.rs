@@ -1,5 +1,5 @@
 use crate::agents;
-use crate::call::{Call, Reply, json};
+use crate::call::{Call, Reply, internal, invalid, json};
 use crate::proto::{AgentsInstall, ErrorCode, RpcError, RunParams};
 
 pub(super) fn call(cx: &mut Call<'_>) -> Reply {
@@ -9,8 +9,7 @@ pub(super) fn call(cx: &mut Call<'_>) -> Reply {
     }
     let p: AgentsInstall = cx.params()?;
     if !agents::safe(&p.id) {
-        let why = format!("bad agent id {:?}", p.id);
-        return Err(RpcError::new(ErrorCode::InvalidParams, why));
+        return Err(invalid(format!("bad agent id {:?}", p.id)));
     }
     let name = format!("agents-install-{}", p.id);
     let mut reg = cx.reg()?;
@@ -19,8 +18,8 @@ pub(super) fn call(cx: &mut Call<'_>) -> Reply {
         Ok(_) => reg.rm(&name)?.1(),
         Err(_) => {}
     }
-    let exe = shed_core::host::exe().map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
-    let dir = reg.path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let exe = shed_core::host::exe().map_err(internal)?;
+    let dir = reg.dir();
     let registry = p.registry.unwrap_or_else(|| agents::REGISTRY.to_owned());
     let (exe, at) = (exe.to_string_lossy(), dir.to_string_lossy());
     let cmd = [

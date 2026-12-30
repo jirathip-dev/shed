@@ -1,10 +1,12 @@
 use std::fs;
 use std::io::Write as _;
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use shed_proto::{ErrorCode, RpcError, Sandbox, SandboxNeeds};
+
+use crate::call::{internal, invalid, io_error};
+use crate::files;
 
 pub struct Own<'a> {
     pub state: &'a Path,
@@ -23,10 +25,6 @@ impl Wrap {
     pub fn around(&self, cmd: &[String]) -> Vec<String> {
         self.prefix.iter().chain(cmd).cloned().collect()
     }
-}
-
-fn bad(what: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, what)
 }
 
 fn on_path(program: &str) -> Option<PathBuf> {
@@ -89,7 +87,7 @@ pub fn prepare(
     };
     let state = own.state.parent().unwrap_or(own.state);
     let configs = own.providers.parent().unwrap_or(own.providers);
-    let exe = shed_core::host::exe().map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
+    let exe = shed_core::host::exe().map_err(internal)?;
     let installed = [srt.as_deref(), Some(&exe)].map(|p| Some(real(p?).parent()?.to_path_buf()));
     for w in sandbox.write.iter().chain(sandbox.tmp.iter()) {
         let w = real(w);
@@ -98,7 +96,7 @@ pub fn prepare(
             o.starts_with(&w) || w.starts_with(&o)
         });
         if !w.is_absolute() || ours || installed.iter().flatten().any(|i| i.starts_with(&w)) {
-            return Err(bad(format!("sandbox may not write {}", w.display())));
+            return Err(invalid(format!("sandbox may not write {}", w.display())));
         }
     }
     let srt = srt.ok_or_else(|| {
@@ -112,8 +110,7 @@ pub fn prepare(
         .tmp
         .clone()
         .unwrap_or_else(|| rules.with_extension("tmp"));
-    let made = |d: &Path| fs::DirBuilder::new().recursive(true).mode(0o700).create(d);
-    made(&tmp).map_err(crate::call::io_error)?;
+    files::private_dir(&tmp).map_err(io_error)?;
     let needs = needs.cloned().unwrap_or_default();
     let mut write = sandbox.write.clone();
     write.extend(needs.write.iter().map(at).chain([tmp.clone()]));
@@ -155,13 +152,9 @@ pub fn prepare(
             "allowAllUnixSockets": cfg!(target_os = "linux"),
         },
     });
-    made(rules.parent().unwrap_or(state)).map_err(crate::call::io_error)?;
-    let mut out = fs::OpenOptions::new();
-    let out = out.write(true).create(true).truncate(true).mode(0o600);
-    let written = out
-        .open(&rules)
-        .and_then(|mut f| f.write_all(settings.to_string().as_bytes()));
-    written.map_err(crate::call::io_error)?;
+    let written =
+        files::create(&rules, false).and_then(|mut f| f.write_all(settings.to_string().as_bytes()));
+    written.map_err(io_error)?;
     let path = |p: &Path| p.to_string_lossy().into_owned();
     let mut env = vec![("SHED_SOCKET".to_owned(), path(&inside))];
     env.extend(needs.tmp_var.map(|v| (v, path(&tmp))));

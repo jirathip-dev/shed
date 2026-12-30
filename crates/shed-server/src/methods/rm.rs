@@ -13,7 +13,7 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     info.reported = crate::cloud::last(info.reported.take(), closed);
     let (hooks, state) = {
         let reg = cx.reg()?;
-        (reg.hooks(), reg.path.clone())
+        (reg.hooks, reg.path.clone())
     };
     info.cloud = crate::cloud::ended(&info, &state).or(info.cloud);
     let closing = info.clone();

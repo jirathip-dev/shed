@@ -1,10 +1,7 @@
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
-use shed_record::Record;
+use shed_record::record;
 
 /// What became of a cloud lane's tunnel, in a `tunnel` event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TunnelState {
     /// It stopped working; shed opens it again.
@@ -16,8 +13,7 @@ pub enum TunnelState {
 }
 
 /// How a cloud lane's tunnel broke, in a `tunnel` event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TunnelBreak {
     /// Its process on this host ended.

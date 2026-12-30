@@ -1,5 +1,5 @@
-use super::{GRACE, io::to_children, load::history};
-use shed_core::{Report, Terminal};
+use super::{GRACE, account::to_report, load::history};
+use shed_core::Terminal;
 use shed_host::lane::Told;
 use shed_proto::TerminalInfo;
 use std::fs;
@@ -21,13 +21,7 @@ pub(super) fn adopt(socket: &Path, state: &Path, info: &TerminalInfo) -> Option<
     let said: Option<Told> = serde_json::from_slice(&said).unwrap_or_default();
     let mut told = said.unwrap_or_default();
     if let Some(r) = told.reported.take() {
-        term.set_report(Report {
-            state: r.state,
-            note: r.note,
-            kind: r.kind,
-            children: to_children(r.children),
-            ..Report::default()
-        });
+        term.set_report(to_report(r));
     }
     Some((term, told))
 }

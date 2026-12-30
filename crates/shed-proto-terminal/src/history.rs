@@ -1,16 +1,13 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
-use shed_record::Record;
+use shed_record::record;
 
 /// A session shed ran, `sessions/<id>.json` beside the state file: `agents sessions` lists these, `run
 /// --resume <id>` continues one. Its transcript is `sessions/<id>.jsonl`; in a file name each byte of `id`
 /// outside `[A-Za-z0-9._-]` is `%XX`. Kept `keep_days` of `[sessions]` in the config file days (else
 /// `$SHED_SESSIONS_KEEP`, else 30) after its last turn; `rm` of its terminal deletes both at once.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct SessionRecord {
     /// The agent's session id.
     pub id: String,
@@ -28,13 +25,10 @@ pub struct SessionRecord {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: BTreeMap<String, String>,
     /// Its terminal's `source`, the server's stamp at `run`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// The transcript's path; filled in by `agents sessions`, not stored.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<PathBuf>,
     /// The resolved layered MCP servers and CLIs of this session (refs only, never secret values), reused on `--resume`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<shed_tools::Tools>,
     /// Whether this session opted out of default MCP servers (`--no-default-mcp`), preserved on `--resume`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -42,17 +36,14 @@ pub struct SessionRecord {
 }
 
 /// `sessions.ls` params: every filter given must match.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct SessionsLsParams {
     /// Only sessions of this agent id.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// Only sessions carrying every one of these labels.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: BTreeMap<String, String>,
     /// Only sessions of this `source`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
 }
 

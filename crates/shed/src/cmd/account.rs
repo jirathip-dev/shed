@@ -1,5 +1,3 @@
-use shed_host::runner::ExitCode;
-
 use crate::cx::{Cx, On};
 
 include!(concat!(env!("OUT_DIR"), "/account.rs"));
@@ -12,6 +10,6 @@ pub struct Args {
     action: Action,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     act(cx, args.action)
 }

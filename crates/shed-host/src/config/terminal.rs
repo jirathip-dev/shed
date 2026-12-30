@@ -1,5 +1,11 @@
 use super::var;
 
+/// The variable `key`, when set to what reads as a `T`.
+#[must_use]
+pub fn parsed<T: std::str::FromStr>(key: &str) -> Option<T> {
+    var(key)?.parse().ok()
+}
+
 /// `RxC` (rows by columns, each at least 1) as `(rows, cols)`.
 #[must_use]
 pub fn size(s: &str) -> Option<(u16, u16)> {
@@ -20,15 +26,13 @@ pub fn default_size() -> (u16, u16) {
 /// How long a gone terminal stays listed: `$SHED_PRUNE_AFTER` seconds of `shed serve`, else a day.
 #[must_use]
 pub fn prune_after() -> u64 {
-    var("SHED_PRUNE_AFTER")
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(86_400)
+    parsed("SHED_PRUNE_AFTER").unwrap_or(86_400)
 }
 
 /// How long `shed state` waits for the server's answer: `$SHED_STATE_TIMEOUT` seconds, else 2.
 #[must_use]
 pub fn state_timeout() -> std::time::Duration {
-    let secs = var("SHED_STATE_TIMEOUT").and_then(|s| s.parse().ok());
+    let secs = parsed("SHED_STATE_TIMEOUT");
     let deadline = secs.and_then(|s| std::time::Duration::try_from_secs_f64(s).ok());
     let deadline = deadline.filter(|d| !d.is_zero());
     deadline.unwrap_or(std::time::Duration::from_secs(2))

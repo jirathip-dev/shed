@@ -12,9 +12,9 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::sync::{mpsc, watch};
 
 use super::status::{Status, bump};
-use super::{Input, Outputs, Terminal, lock};
+use super::{Input, Outputs, Terminal};
 use crate::screen::{Screen, Size};
-use crate::{Error, keys};
+use crate::{Error, keys, lock};
 
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 const OUTPUT_BEHIND: usize = 256;

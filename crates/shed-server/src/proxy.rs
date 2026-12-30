@@ -16,14 +16,14 @@ use shed_host::cloud::split_kept;
 use tokio::sync::OnceCell;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::call::{io_error, json};
+use crate::call::{invalid, io_error, json};
 use crate::links::{Held, Links};
 use crate::machines::Machine;
 use crate::proto::{
     Account, ErrorCode, Event, EventKind, Input, Method, Provider, ProxyKey, ProxyRecord, RpcError,
     RunParams,
 };
-use crate::{Shared, accounts, lock, providers};
+use crate::{Shared, accounts, lock};
 
 pub(crate) fn socket(control: &Path) -> PathBuf {
     control.join("proxy.sock")
@@ -128,11 +128,10 @@ pub(crate) async fn run_on(
     machine: &str,
     params: Value,
 ) -> Result<Value, RpcError> {
-    let bad = |why: String| RpcError::new(ErrorCode::InvalidParams, why);
-    let mut p: RunParams = serde_json::from_value(params).map_err(|e| bad(e.to_string()))?;
+    let mut p: RunParams = serde_json::from_value(params).map_err(invalid)?;
     let asked = p.account.take().unwrap_or_default();
-    let id = (p.acp.clone()).ok_or_else(|| bad("account needs acp".to_owned()))?;
-    let catalog = providers::Catalog::load(&lock(registry).providers).0;
+    let id = (p.acp.clone()).ok_or_else(|| invalid("account needs acp"))?;
+    let catalog = lock(registry).catalog();
     let provider = catalog
         .by_id(&id)
         .filter(|p| p.config_dir_var.is_some() || p.balance.is_some());
@@ -154,7 +153,7 @@ pub(crate) async fn run_on(
         .into_iter()
         .find(|v| p.env.contains_key(*v))
     {
-        return Err(bad(format!(
+        return Err(invalid(format!(
             "env sets {var}, which a run on an account gets from shed"
         )));
     }
@@ -200,12 +199,7 @@ async fn watch(registry: Shared, mut watched: UnboundedReceiver<Event>) {
 
 async fn limited(registry: &Shared, terminal: &str, note: Option<&str>) {
     let keys = Keys::beside(&state(registry)).ls();
-    let live = |k: &&ProxyKey| {
-        k.terminal == terminal
-            && k.flow
-                .as_ref()
-                .is_some_and(|f| f.state != shed_proto::flow::key::State::Ended)
-    };
+    let live = |k: &&ProxyKey| k.terminal == terminal && crate::flows::key::is_live(k);
     let Some(key) = keys.iter().find(live) else {
         return;
     };
@@ -222,8 +216,8 @@ async fn limited(registry: &Shared, terminal: &str, note: Option<&str>) {
 }
 
 pub(crate) async fn go_on(registry: &Shared, links: &Links, terminal: &str) {
+    let text = crate::proto::frame(&Input::Prompt(crate::lane::GO_ON.to_owned()));
     let Some((machine, name)) = terminal.split_once('/') else {
-        let text = crate::proto::frame(&Input::Prompt(crate::lane::GO_ON.to_owned()));
         let send = crate::proto::SendParams {
             name: terminal.to_owned(),
             text,
@@ -235,7 +229,6 @@ pub(crate) async fn go_on(registry: &Shared, links: &Links, terminal: &str) {
         }
         return;
     };
-    let text = crate::proto::frame(&Input::Prompt(crate::lane::GO_ON.to_owned()));
     let send = serde_json::json!({"name": name, "text": text});
     links.call(machine, Method::Send, send).await.ok();
 }

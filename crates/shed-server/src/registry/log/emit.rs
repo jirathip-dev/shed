@@ -1,9 +1,10 @@
 use super::{Change, Entry};
+use crate::call::invalid;
 use crate::lane::sessions;
 use crate::registry::{On, Registry, not_found};
 use shed_accounts::store::DEFAULT;
 use shed_proto::flow::terminal::Fact;
-use shed_proto::{AcpSession, AcpUsage, EmitParams, ErrorCode, EventKind, Phase, RpcError, Usage};
+use shed_proto::{AcpSession, AcpUsage, EmitParams, EventKind, Phase, RpcError, Usage};
 use std::path::Path;
 use std::time::Instant;
 
@@ -109,10 +110,7 @@ impl After {
 
 fn accepted(kind: &EventKind) -> Result<(), RpcError> {
     if !kind.is_acp() && !matches!(kind, EventKind::Account { .. }) {
-        return Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            "emit takes only ACP events",
-        ));
+        return Err(invalid("emit takes only ACP events"));
     }
     Ok(())
 }
@@ -285,7 +283,7 @@ mod tests {
         let key = reg.path.with_file_name(format!("{name}.key"));
         fs::write(&key, "sk-test").unwrap();
         fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
-        let catalog = crate::providers::Catalog::load(&reg.providers).0;
+        let catalog = reg.catalog();
         let add = AccountAdd {
             provider: "key".into(),
             name: name.into(),
@@ -325,7 +323,7 @@ mod tests {
     }
 
     fn spend(reg: &Registry, store: &Store, name: &str) -> Value {
-        let catalog = crate::providers::Catalog::load(&reg.providers).0;
+        let catalog = reg.catalog();
         let account = store.account(catalog.by_id("key").unwrap(), name).unwrap();
         let shown = crate::accounts::shown(reg, "key", account);
         serde_json::to_value(shown.spend).unwrap()
@@ -337,7 +335,7 @@ mod tests {
         let lanes: Vec<_> = (["a", "b", "c"].iter())
             .map(|name| account(&mut reg, &store, name))
             .collect();
-        let catalog = crate::providers::Catalog::load(&reg.providers).0;
+        let catalog = reg.catalog();
         let key = catalog.by_id("key").unwrap();
         let last = Tokens {
             input: 1_000_000,
@@ -550,7 +548,7 @@ mod tests {
         let lane = account(&mut reg, &store, "a");
         used(&mut reg, "a", 100, 0, None);
         assert_eq!(spend(&reg, &store, "a")["tokens"]["input"], 100);
-        let catalog = crate::providers::Catalog::load(&reg.providers).0;
+        let catalog = reg.catalog();
         let key = catalog.by_id("key").unwrap();
         let id = || store.reading(key, "a").id;
         let first = id();
@@ -627,7 +625,7 @@ mod tests {
         fs::create_dir_all(&reg.providers).unwrap();
         fs::write(reg.providers.join("plan-acp.toml"), record).unwrap();
         let store = Store::beside(&path);
-        let catalog = crate::providers::Catalog::load(&reg.providers).0;
+        let catalog = reg.catalog();
         let provider = catalog.by_id("plan-acp").unwrap();
         let add = AccountAdd {
             provider: "plan-acp".into(),

@@ -40,7 +40,7 @@ impl Drop for Nap<'_> {
 
 impl Dial {
     fn face(&self) -> MutexGuard<'_, Face> {
-        self.face.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::lock(&self.face)
     }
 
     fn nap(&self, until: Instant) -> Nap<'_> {

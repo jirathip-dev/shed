@@ -1,24 +1,18 @@
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
 use serde_json::{Map, Number, Value};
-use shed_record::Record;
+use shed_record::record;
 
 /// A form an ACP agent put to a person (`elicitation/create`), which `acp.answer` answers.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct Question {
     /// Its id, unique among the lane's forms, which `acp.answer`'s `request` names.
     pub id: String,
     /// What the agent asks.
     pub message: String,
     /// The form's title.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// The form's description.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// The id of the tool call that asks.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call: Option<String>,
     /// The fields, in the agent's order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -26,8 +20,7 @@ pub struct Question {
 }
 
 /// One field of a [`Question`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct QuestionField {
     /// Its id: its key in `acp.answer`'s `content`.
     pub id: String,
@@ -35,10 +28,8 @@ pub struct QuestionField {
     /// `schema`, the agent's own word for a type shed does not know.
     pub kind: String,
     /// Its label.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// What it asks for.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// Whether an accepted answer must have it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -47,44 +38,34 @@ pub struct QuestionField {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<QuestionOption>,
     /// The value to show first.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<Value>,
     /// The least: a number's value, a text's characters or how many `choices`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<Number>,
     /// The most, counted as `min` is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<Number>,
     /// A text's pattern, which the agent checks, not shed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<String>,
     /// A text's format, e.g. `email`, `uri`, `date` or `date-time`, which the agent checks, not shed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
     /// The agent's `_meta` for the field, unchanged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
     /// Only for a type shed does not know: the field as the agent sent it. An answer's value goes on unchecked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<Value>,
 }
 
 /// One choice of a [`QuestionField`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct QuestionOption {
     /// What an answer sends for it.
     pub value: String,
     /// Its label.
     pub title: String,
     /// What it means.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
 /// What a person does with a [`Question`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum AnswerAction {
     /// Send the `content`.
@@ -108,13 +89,11 @@ impl AnswerAction {
 }
 
 /// `acp.answer` params.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 pub struct AnswerParams {
     /// The terminal's name.
     pub name: String,
     /// The `question`'s id; needed when more than one is open.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
     /// Accept, decline or cancel.
     pub action: AnswerAction,

@@ -2,11 +2,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use shed_client::Calls as _;
 use shed_host::lane::transcript::{asked, clean};
 use shed_host::proto::{AnswerAction, AnswerParams, Question, QuestionField};
-use shed_host::runner::ExitCode;
 
 use crate::args::label;
 use crate::cx::{Cx, On, stdin_bytes};
@@ -28,13 +27,9 @@ pub struct Args {
     cancel: bool,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let name = cx.server.name(args.name);
-    let client = cx.server.connect(None)?;
-    let info = client.get(&name)?;
-    if info.acp.is_none() {
-        bail!("{name} is not an ACP terminal (shed run --acp)");
-    }
+    let (client, info) = cx.acp(&name)?;
     let mut open = info.session.map(|s| s.questions).unwrap_or_default();
     if let Some(id) = &args.request {
         open.retain(|q| q.id == *id);
@@ -48,11 +43,10 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         (Some(file), _) => read(file)?,
         (None, _) if action != AnswerAction::Accept => Map::new(),
         (None, shown) if args.values.is_empty() && (args.request.is_none() || !shown.is_empty()) => {
-            cx.print(&open, || {
+            return cx.print(&open, || {
                 let forms = open.iter().map(|q| clean(&asked(q)) + "\n");
                 forms.collect()
-            })?;
-            return Ok(ExitCode::SUCCESS);
+            });
         }
         (None, [question]) => values(question, args.values)?,
         (None, _) => Map::new(),
@@ -63,8 +57,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         action,
         content,
     })?;
-    cx.print(&json!({}), String::new)?;
-    Ok(ExitCode::SUCCESS)
+    cx.done()
 }
 
 fn read(file: &Path) -> anyhow::Result<Map<String, Value>> {

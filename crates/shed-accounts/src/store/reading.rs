@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use shed_proto::{Balance, Drift, ErrorCode, Provider, RpcError, Spend, Usage};
 
-use super::{Ends, Store, Unanswered, Unauthed, Used, io, write_private};
+use super::{Ends, Store, Unanswered, Unauthed, Used, io, key_of, write_private};
 
 static KEEPING: Mutex<u64> = Mutex::new(0);
 
@@ -140,7 +140,7 @@ impl Store {
                 reading.preferred &= !key.starts_with(&ours);
             }
             if let Some(name) = name {
-                all.entry(format!("{ours}{name}")).or_default().preferred = true;
+                all.entry(key_of(provider, name)).or_default().preferred = true;
             }
         })
     }
@@ -148,8 +148,7 @@ impl Store {
     /// What shed last read of the account.
     #[must_use]
     pub fn reading(&self, provider: &Provider, name: &str) -> Reading {
-        let key = format!("{}/{name}", provider.agent);
-        self.readings().remove(&key).unwrap_or_default()
+        self.known(provider, name).unwrap_or_default()
     }
 }
 
