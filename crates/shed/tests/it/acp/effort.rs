@@ -103,7 +103,7 @@ fn efforts(dir: &Path, name: &str) -> Vec<Value> {
 }
 
 #[test]
-fn an_effort_in_the_arguments_is_the_one_the_session_runs_at_and_shows_until_it_changes() {
+fn bug_931_an_effort_in_the_arguments_is_the_one_the_session_runs_at_and_shows_until_it_changes() {
     let dir = temp_dir("acp-effort");
     record(&dir);
     let _server = Server::start(&dir);

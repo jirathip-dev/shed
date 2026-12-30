@@ -14,53 +14,86 @@ use shed_host::proto::{EventsParams, Method};
 use shed_host::providers::Catalog;
 use shed_host::{Paths, clock};
 
-const FAKE_PROVIDER: &str = r#"#!/usr/bin/env -S python3 -I -S
-import json, os, pathlib, re, select, sys, time
+const FAKE_PROVIDER: &str = r#"import os, select, sys, time
+from _json import encode_basestring_ascii as quoted
 
-root = pathlib.Path(os.environ["FAKE_CLOUD_ROOT"])
-state_file = root / "state.json"
-with open(root / "argv.log", "a") as log:
-    log.write(json.dumps(sys.argv) + "\n")
+def dumps(of):
+    if isinstance(of, dict):
+        return "{" + ", ".join(f"{quoted(k)}: {dumps(v)}" for k, v in of.items()) + "}"
+    if isinstance(of, list):
+        return "[" + ", ".join(map(dumps, of)) + "]"
+    return quoted(of) if isinstance(of, str) else str(of).lower()
+
+def read(at):
+    with open(at) as file:
+        return file.read()
+
+def write(at, text, how="w"):
+    with open(at, how) as file:
+        file.write(text)
+
+def at(*names):
+    return os.path.join(os.environ["FAKE_CLOUD_ROOT"], *names)
+
+write(at("argv.log"), dumps(sys.argv) + "\n", "a")
 
 def load():
-    if state_file.exists():
-        return json.loads(state_file.read_text())
+    if os.path.exists(at("state.json")):
+        return eval(read(at("state.json")), {})
     return {"next": 0, "vms": {}, "deleted": []}
 
 def save(st):
-    state_file.write_text(json.dumps(st))
+    write(at("state.json"), dumps(st))
 
 def vm_env(vid):
     git = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false"}
     vm = load()["vms"][vid]
     return {"HOME": vm["home"], "PATH": vm["programs"] + ":/usr/bin:/bin", **git}
 
-PS = '''#!/bin/sh
+PS = '''#!/bin/bash
 [ "$1" = axeww ] || exec /bin/ps "$@"
 shift
 [ ! -e "$HOME/.agents" ] || /bin/ps eww "$@" -p "$(cat "$HOME/.agents")" || true
 '''
 
-SUDO = '''#!/bin/sh
+SUDO = '''#!/bin/bash
 shift
 exec "$@"
 '''
 
-SS = '''#!/bin/sh
+NO_ROOT = '''#!/bin/bash
+exit 1
+'''
+
+ROOTS_SS = '''#!/bin/bash
+for a; do at=${a##*:}; done
+[ ! -e "$HOME/.ports/$at" ] || echo "LISTEN 0 9 127.0.0.1:$at 0.0.0.0:*"
+'''
+
+SS = '''#!/bin/bash
 for a; do at=${a##*:}; done
 pid=$(cat "$HOME/.ports/$at.held") && kill -0 "$pid" && echo "LISTEN 0 9 127.0.0.1:$at 0.0.0.0:* users:((\\"sshd\\",pid=$pid,fd=9))"
 '''
 
+def held(kept):
+    try:
+        os.kill(int(read(kept + ".held")), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
 def own_ports(home, script):
-    def real(m):
-        kept = pathlib.Path(home) / ".ports" / m.group(1)
-        return "/dev/tcp/127.0.0.1/" + (kept.read_text() if kept.exists() else "1")
-    script = script.replace("read -r -t 10 ", "read -r -t 2 ")
-    return re.sub(r"/dev/tcp/127\.0\.0\.1/(\d+)", real, script)
+    door = "/dev/tcp/127.0.0.1/"
+    first, *rest = script.replace("read -r -t 10 ", "read -r -t 2 ").split(door)
+    for part in rest:
+        after = part.lstrip("0123456789")
+        kept = os.path.join(home, ".ports", part[:len(part) - len(after)])
+        first += door + (read(kept) if held(kept) else "1") + after
+    return first
 
 def run(argv, cwd, env):
     found = (os.path.join(d, argv[0]) for d in os.get_exec_path(env))
-    program = next(at for at in found if os.access(at, os.X_OK))
+    program = next(one for one in found if os.access(one, os.X_OK))
     os.chdir(cwd)
     (out, out_end), (err, err_end) = os.pipe(), os.pipe()
     ends = [(os.POSIX_SPAWN_DUP2, out_end, 1), (os.POSIX_SPAWN_DUP2, err_end, 2)]
@@ -82,18 +115,17 @@ args = [a for a in sys.argv[1:] if a != "--json"]
 cmd = args[0] if args else ""
 
 def answered():
-    with open(root / "answered.log", "a") as log:
-        log.write(cmd + "\n")
+    write(at("answered.log"), cmd + "\n", "a")
 
 if cmd != "forward":
     atexit.register(answered)
 
 if cmd == "new":
     if os.environ.get("FAKE_CLOUD_FAIL_NEW") == "1":
-        print(json.dumps({"code": "limit_reached", "error": "simulated start failure"}))
+        print(dumps({"code": "limit_reached", "error": "simulated start failure"}))
         sys.exit(1)
     if gate := os.environ.get("FAKE_CLOUD_GATE"):
-        pathlib.Path(gate + ".asked").touch()
+        write(gate + ".asked", "")
         while not os.path.exists(gate):
             time.sleep(0.02)
     st = load()
@@ -101,36 +133,37 @@ if cmd == "new":
     n = st["next"]
     vid = f"fake-vm-{n}"
     label = args[args.index("--label") + 1] if "--label" in args else ""
-    home = root / vid
-    (home / "login").mkdir(parents=True, exist_ok=True)
-    (home / ".bash_profile").write_text('echo welcome\nexport PATH="$HOME/login:$PATH"\n')
+    home, programs = at(vid), at(vid + ".programs")
+    os.makedirs(at(vid, "login"), exist_ok=True)
+    write(at(vid, ".bash_profile"), 'echo welcome\nexport PATH="$HOME/login:$PATH"\n')
     if agent := os.environ.get("FAKE_CLOUD_AGENT"):
-        (home / "login" / "cloud-agent").symlink_to(agent)
-    programs = root / (vid + ".programs")
-    programs.mkdir()
-    (programs / "git").symlink_to(os.environ["FAKE_CLOUD_GIT"])
-    (home / "login" / "python3").symlink_to(os.path.realpath(sys.executable))
-    for name, script in (("ps", PS), ("sudo", SUDO), ("ss", SS)):
-        (programs / name).write_text(script)
-        (programs / name).chmod(0o755)
-    st["vms"][vid] = {"id": vid, "label": label, "home": str(home), "programs": str(programs)}
+        os.symlink(agent, at(vid, "login", "cloud-agent"))
+    os.mkdir(programs)
+    os.symlink(os.environ["FAKE_CLOUD_GIT"], os.path.join(programs, "git"))
+    os.symlink(os.path.realpath(sys.executable), at(vid, "login", "python3"))
+    root_login = os.environ.get("FAKE_CLOUD_ROOT_LOGIN") == "1"
+    sudo, ss = (SUDO, SS) if root_login else (NO_ROOT, ROOTS_SS)
+    for name, script in (("ps", PS), ("sudo", sudo), ("ss", ss)):
+        write(os.path.join(programs, name), script)
+        os.chmod(os.path.join(programs, name), 0o755)
+    st["vms"][vid] = {"id": vid, "label": label, "home": home, "programs": programs}
     save(st)
-    print(json.dumps({"id": vid}))
+    print(dumps({"id": vid}))
 elif cmd == "info":
     vid = args[1]
     st = load()
     if vid not in st["vms"]:
-        print(json.dumps({"code": "not_found", "error": "no such vm"}))
+        print(dumps({"code": "not_found", "error": "no such vm"}))
         sys.exit(1)
-    print(json.dumps({"id": vid}))
+    print(dumps({"id": vid}))
 elif cmd == "list":
     label = args[args.index("--label") + 1] if "--label" in args else ""
     st = load()
     found = [{"id": v["id"]} for v in st["vms"].values() if not label or v["label"] == label]
-    print(json.dumps({"sandboxes": found, "pageInfo": {"hasMore": False}}))
+    print(dumps({"sandboxes": found, "pageInfo": {"hasMore": False}}))
 elif cmd == "delete":
     if gate := os.environ.get("FAKE_CLOUD_DELETE_GATE"):
-        pathlib.Path(gate + ".asked").touch()
+        write(gate + ".asked", "")
         while not os.path.exists(gate):
             time.sleep(0.02)
     vid = args[1]
@@ -138,45 +171,46 @@ elif cmd == "delete":
     st["vms"].pop(vid, None)
     st["deleted"].append(vid)
     save(st)
-    print(json.dumps({"deleted": True}))
+    print(dumps({"deleted": True}))
 elif cmd == "exec":
     vid = args[1]
-    while (root / "slow").exists():
+    while os.path.exists(at("slow")):
         time.sleep(0.02)
-    if (root / "offline").exists():
-        print(json.dumps({"code": "network", "error": "no answer from vm.example as someone"}))
+    if os.path.exists(at("offline")):
+        print(dumps({"code": "network", "error": "no answer from vm.example as someone"}))
         sys.exit(1)
     st = load()
     if vid not in st["vms"]:
-        print(json.dumps({"code": "not_found", "error": "gone"}))
+        print(dumps({"code": "not_found", "error": "gone"}))
         sys.exit(1)
     idx = args.index("--")
     sub = ["-c" if a == "-lc" else a for a in args[idx + 1:]]
     env = vm_env(vid)
     sub[-1] = own_ports(env["HOME"], sub[-1])
     code, said = run(sub, env["HOME"], env)
-    print(json.dumps({"exitCode": code, "stdout": said}))
+    print(dumps({"exitCode": code, "stdout": said}))
 elif cmd == "scp":
     st = load()
     def res_path(spec):
         if ":" in spec:
             vid, rel = spec.split(":", 1)
-            return pathlib.Path(st["vms"][vid]["home"]) / rel
-        return pathlib.Path(spec)
-    res_path(args[2]).write_bytes(res_path(args[1]).read_bytes())
-    print(json.dumps({"ok": True}))
+            return os.path.join(st["vms"][vid]["home"], rel)
+        return spec
+    with open(res_path(args[1]), "rb") as here, open(res_path(args[2]), "wb") as there:
+        there.write(here.read())
+    print(dumps({"ok": True}))
 elif cmd == "forward":
     import socket, threading
     if os.environ.get("FAKE_CLOUD_NO_TUNNEL") == "1":
         sys.exit("no route to the sandbox")
-    if (root / "no-route").exists():
+    if os.path.exists(at("no-route")):
         sys.exit("no answer from vm.example as someone")
     if args[1] not in load()["vms"] or "--reverse" not in args:
         sys.exit("no such vm")
     names = ["--local", "--remote"]
     if os.environ.get("FAKE_CLOUD_SWAPPED") == "1":
         names.reverse()
-    to, at = (int(args[args.index(a) + 1]) for a in names)
+    to, port = (int(args[args.index(a) + 1]) for a in names)
     def pump(a, b):
         try:
             while data := a.recv(65536):
@@ -184,18 +218,21 @@ elif cmd == "forward":
             b.shutdown(socket.SHUT_WR)
         except OSError:
             pass
-    ports = pathlib.Path(vm_env(args[1])["HOME"]) / ".ports"
-    ports.mkdir(exist_ok=True)
-    kept, holder = ports / str(at), os.getpid()
-    door = socket.create_server(("127.0.0.1", int(kept.read_text()) if kept.exists() else 0))
-    if (root / "linger").exists():
+    ports = os.path.join(vm_env(args[1])["HOME"], ".ports")
+    os.makedirs(ports, exist_ok=True)
+    kept, holder = os.path.join(ports, str(port)), os.getpid()
+    door = socket.socket()
+    door.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    door.bind(("127.0.0.1", int(read(kept)) if os.path.exists(kept) else 0))
+    if os.path.exists(at("linger")):
         import subprocess
         old = subprocess.Popen(["/bin/sleep", "300"], pass_fds=[door.fileno()], start_new_session=True,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         holder = old.pid
-    (ports / f"{at}.held").write_text(str(holder))
-    kept.write_text(str(door.getsockname()[1]))
-    (root / "forward.pid").write_text(str(os.getpid()))
+    write(at("forward.pid"), str(os.getpid()))
+    write(kept, str(door.getsockname()[1]))
+    write(kept + ".held", str(holder))
+    door.listen()
     while True:
         far, _ = door.accept()
         near = socket.create_connection(("127.0.0.1", to))
@@ -207,7 +244,7 @@ elif cmd == "ssh":
     st = load()
     if vid not in st["vms"]:
         sys.exit(1)
-    (pathlib.Path(vm_env(vid)["HOME"]) / ".agents").write_text(str(os.getpid()))
+    write(os.path.join(vm_env(vid)["HOME"], ".agents"), str(os.getpid()))
     os.execvpe("bash", ["bash", "-c", script], vm_env(vid))
 else:
     sys.exit(2)
@@ -253,15 +290,22 @@ def send(msg):
     print(json.dumps({"jsonrpc": "2.0", **msg}), flush=True)
 
 def call(path, body=None, wait=30):
-    import urllib.error, urllib.request
-    web = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    url = f"{at}:{port}/v1/{path}"
-    signed = {"Authorization": f"Bearer {os.environ['CLOUDTEST_KEY']}"}
-    try:
-        with web.open(urllib.request.Request(url, data=body, headers=signed), timeout=wait) as got:
-            return got.read().decode()
-    except urllib.error.HTTPError as e:
-        return f"{e.code} {e.read().decode()}"
+    import socket
+    host, key = at.rpartition("/")[2], os.environ["CLOUDTEST_KEY"]
+    asked = [f"{'POST' if body else 'GET'} /v1/{path} HTTP/1.0", f"Host: {host}:{port}",
+        f"Authorization: Bearer {key}", f"Content-Length: {len(body or b'')}"]
+    with socket.create_connection((host, int(port)), timeout=wait) as line:
+        line.sendall("\r\n".join([*asked, "", ""]).encode() + (body or b""))
+        with line.makefile("rb") as got:
+            status = got.readline().split()[1:2]
+            if not status:
+                raise ConnectionResetError("Remote end closed connection without response")
+            size = -1
+            while b":" in (head := got.readline().lower()):
+                if head.startswith(b"content-length:"):
+                    size = int(head.split(b":")[1])
+            said = got.read(size).decode()
+    return said if status == [b"200"] else f"{status[0].decode()} {said}"
 
 def patient(word):
     while True:
@@ -453,6 +497,26 @@ fn real_git() -> &'static str {
     AT.get_or_init(|| git_in(Path::new("/"), &["--exec-path"]) + "/git")
 }
 
+fn python() -> &'static str {
+    static AT: OnceLock<String> = OnceLock::new();
+    AT.get_or_init(|| {
+        let past_its_launcher = "import os, sys
+app = os.path.realpath(sys.base_prefix) + '/Resources/Python.app/Contents/MacOS/Python'
+print(app if os.path.exists(app) else sys.executable, end='')";
+        let out = Command::new("python3")
+            .args(["-I", "-S", "-c", past_its_launcher])
+            .output();
+        String::from_utf8(out.expect("python3").stdout).expect("utf8")
+    })
+}
+
+fn fake_provider(dir: &Path) -> PathBuf {
+    let bin = dir.join("fake-provider.py");
+    fs::write(&bin, format!("#!{} -IS\n{FAKE_PROVIDER}", python())).expect("write");
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    bin
+}
+
 fn repo(dir: &Path) -> PathBuf {
     let repo = dir.join("repo");
     fs::create_dir_all(&repo).expect("repo");
@@ -496,7 +560,7 @@ fn live_keys(dir: &Path) -> Vec<Value> {
 
 struct Pace<'a> {
     server: &'a Server,
-    log: PathBuf,
+    root: &'a Path,
     answered: usize,
     polls: u32,
 }
@@ -505,37 +569,42 @@ impl<'a> Pace<'a> {
     const STEPS: u32 = 4;
     const QUIET: u32 = 50;
 
-    fn of(server: &'a Server, root: &Path) -> Self {
+    fn of(server: &'a Server, root: &'a Path) -> Self {
         Self {
             server,
-            log: root.join("answered.log"),
+            root,
             answered: 0,
             polls: 0,
         }
     }
 
     fn advance(&mut self) {
-        let answered = fs::read_to_string(&self.log).unwrap_or_default();
-        let answered = answered.lines().count();
+        let (answered, calls) = answered(self.root);
         if answered != self.answered || self.polls == Self::QUIET {
             (self.answered, self.polls) = (answered, 0);
         }
-        if self.polls < Self::STEPS {
+        let steps = if answered < calls { 1 } else { Self::STEPS };
+        if self.polls < steps {
             self.server.1.advance(std::time::Duration::from_secs(5));
         }
         self.polls += 1;
     }
 }
 
-fn all_answered(root: &Path) {
+fn answered(root: &Path) -> (usize, usize) {
     let lines = |name: &str| fs::read_to_string(root.join(name)).unwrap_or_default();
+    let ended = lines("answered.log").lines().count();
+    let calls = lines("argv.log");
+    let calls = calls.lines().map(serde_json::from_str::<Vec<String>>);
+    let lasts = ["forward", "ssh"];
+    let ends = |c: &Vec<String>| !lasts.iter().any(|l| c.iter().any(|a| a == l));
+    (ended, calls.filter_map(Result::ok).filter(ends).count())
+}
+
+fn all_answered(root: &Path) {
     eventually("every call to the provider has ended", || {
-        let ended = lines("answered.log").lines().count();
-        let calls = lines("argv.log");
-        let calls = calls.lines().map(serde_json::from_str::<Vec<String>>);
-        let lasts = ["forward", "ssh"];
-        let ends = |c: &Vec<String>| !lasts.iter().any(|l| c.iter().any(|a| a == l));
-        ended == calls.filter_map(Result::ok).filter(ends).count()
+        let (ended, calls) = answered(root);
+        ended == calls
     });
 }
 
@@ -563,9 +632,7 @@ fn record_lab(
     let dir = temp_dir(name);
     let root = dir.join("provider-state");
     fs::create_dir_all(&root).expect("mkdir");
-    let bin = dir.join("fake-provider.py");
-    fs::write(&bin, FAKE_PROVIDER).expect("write fake provider");
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let bin = fake_provider(&dir);
     let agent = dir.join("agent.py");
     fs::write(&agent, AGENT).expect("write the agent");
     fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -629,9 +696,7 @@ fn record_lab(
 #[test]
 fn the_fake_provider_reads_a_program_that_fills_stderr_before_it_ends_stdout() {
     let dir = temp_dir("cloud-stderr");
-    let bin = dir.join("fake-provider.py");
-    fs::write(&bin, FAKE_PROVIDER).expect("write");
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let bin = fake_provider(&dir);
     let root = dir.to_str().expect("utf8");
     let vm = serde_json::json!({"vms": {"vm": {"home": root, "programs": root}}});
     fs::write(dir.join("state.json"), vm.to_string()).expect("write");
@@ -820,9 +885,7 @@ fn a_leaked_vm_is_swept_on_server_start_also_with_cloud_off() {
     let dir = temp_dir("cloud-orphan-sweep");
     let root = dir.join("provider-state");
     fs::create_dir_all(&root).expect("mkdir");
-    let bin = dir.join("fake-provider.py");
-    fs::write(&bin, FAKE_PROVIDER).expect("write");
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let bin = fake_provider(&dir);
     let leaked_home = root.join("leaked-1");
     fs::create_dir_all(&leaked_home).expect("mkdir");
     let provider_state = serde_json::json!({
@@ -1292,7 +1355,7 @@ fn a_lane_ended_at_its_ttl_reports_what_missed_the_branch() {
     let config = Paths::in_dir(&dir).config;
     let set = fs::read_to_string(&config).expect("config");
     fs::write(&config, set.replace("ttl_mins = 60", "ttl_mins = 1")).expect("shorter");
-    server.1.advance(std::time::Duration::from_secs(61));
+    server.1.jump(std::time::Duration::from_secs(61));
     let mut pace = Pace::of(&server, &root);
     for (lane, why) in [("ct", kept.as_str()), ("cs", "reached ttl_mins")] {
         eventually("the lane ends and says why", || {
@@ -1333,7 +1396,7 @@ fn note(dir: &Path, name: &str) -> String {
 }
 
 #[test]
-fn two_lanes_start_when_the_provider_reads_the_tunnel_s_ports_the_other_way_round() {
+fn bug_910_two_lanes_start_when_the_provider_reads_the_tunnel_s_ports_the_other_way_round() {
     let swapped = [("FAKE_CLOUD_SWAPPED", "1")];
     let (dir, root, _server) = cloud_lab("cloud-swapped", true, &swapped);
     for name in ["one", "two"] {
@@ -1357,7 +1420,7 @@ fn two_lanes_start_when_the_provider_reads_the_tunnel_s_ports_the_other_way_roun
 }
 
 #[test]
-fn a_vm_without_the_agent_s_program_ends_the_lane_with_its_name() {
+fn bug_910_a_vm_without_the_agent_s_program_ends_the_lane_with_its_name() {
     let (dir, root, _server) = cloud_lab("cloud-no-agent", true, &[("FAKE_CLOUD_AGENT", "")]);
     on_scratch(&dir, "na", &[], true);
     eventually("the lane gives up", || {
@@ -1371,7 +1434,7 @@ fn a_vm_without_the_agent_s_program_ends_the_lane_with_its_name() {
 }
 
 #[test]
-fn the_picks_and_no_other_variable_of_the_host_reach_the_vm() {
+fn bug_910_the_picks_and_no_other_variable_of_the_host_reach_the_vm() {
     let model = ("model_env = \"CLOUDTEST_MODEL\"", "");
     let host = [("HOST_ONLY", "1")];
     let (dir, _root, _server) = record_lab("cloud-picks", true, &host, model);
@@ -1477,7 +1540,7 @@ fn merge_between_syncs(repo: &Path, commit: &str) {
 }
 
 #[test]
-fn a_lane_reports_the_ref_its_commit_is_kept_in_until_the_branch_has_it() {
+fn bug_917_a_lane_reports_the_ref_its_commit_is_kept_in_until_the_branch_has_it() {
     let (dir, root, server) = setup_cloud_lab("cloud-kept", true, false);
     let repo = repo(&dir);
     let state = |lane: &str| info(&dir, lane)["reported"]["state"].clone();
@@ -1525,7 +1588,7 @@ fn a_lane_reports_the_ref_its_commit_is_kept_in_until_the_branch_has_it() {
     }
     busy();
     merge_between_syncs(&repo, &kept);
-    server.1.advance(std::time::Duration::from_mins(5));
+    server.1.jump(std::time::Duration::from_mins(5));
     eventually("only the kept ref goes", || {
         let said = note(&dir, "two");
         said.contains(quota) && !said.contains(&kept)
@@ -1668,7 +1731,7 @@ fn signed_in_lab(name: &str, list: &str, account_id: Option<&str>) -> (PathBuf, 
 }
 
 #[test]
-fn the_shipped_login_starts_a_lane_when_the_workspace_list_lacks_it_and_when_it_is_late() {
+fn bug_916_the_shipped_login_starts_a_lane_when_the_workspace_list_lacks_it_and_when_it_is_late() {
     for list in ["list", "late-list"] {
         let (dir, _root, _server) = signed_in_lab(&format!("cloud-{list}"), list, None);
         on_scratch(&dir, "ws", &[], true);
@@ -1956,9 +2019,9 @@ fn breaks(told: &[Value]) -> Vec<String> {
 const BROKE: &str = "the way to the model broke; shed opens it again";
 
 #[test]
-fn a_tunnel_that_ends_hangs_or_leaves_its_port_taken_is_opened_again_in_the_same_turn() {
+fn bug_987_a_tunnel_that_ends_hangs_or_leaves_its_port_taken_is_opened_again_in_the_same_turn() {
     use rustix::process::Signal;
-    let (dir, root, server) = cloud_lab("cloud-tunnel", true, &[]);
+    let (dir, root, server) = cloud_lab("cloud-tunnel", true, &[("FAKE_CLOUD_ROOT_LOGIN", "1")]);
     let mut lane = Broken::lane(&dir, &root, &server);
     lane.set("linger", true);
     for (times, (how, linger)) in (1..).zip([

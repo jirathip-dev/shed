@@ -100,7 +100,7 @@ mod tests {
     }
 
     #[test]
-    fn ls_shows_how_long_ago_each_account_was_checked() {
+    fn bug_930_ls_shows_how_long_ago_each_account_was_checked() {
         for (secs, age) in [(0, "0s"), (125, "2m"), (10_800, "3h"), (777_600, "9d")] {
             let shown = row(&json!({"checked_at": NOW - secs}));
             assert_eq!(
@@ -113,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn ls_shows_no_window_past_its_reset_and_keeps_one_without_a_reset_and_a_balance() {
+    fn bug_930_ls_shows_no_window_past_its_reset_and_keeps_one_without_a_reset_and_a_balance() {
         let window = |id: &str, resets_at: Option<u64>| json!({"id": id, "used_pct": 40, "resets_at": resets_at});
         let usage = |windows: &[Value]| json!({"windows": windows, "read_at": 1});
         let (past, now) = (window("5h", Some(NOW - 1)), window("7d", Some(NOW)));
@@ -135,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn ls_shows_a_login_error_s_time_and_age() {
+    fn bug_930_ls_shows_a_login_error_s_time_and_age() {
         let out = json!({
             "flow": {"state": "signed_out", "since": 0, "row": "A2"},
             "line": "auth required (session s, at 1798181948)",

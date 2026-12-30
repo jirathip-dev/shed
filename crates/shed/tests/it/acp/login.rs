@@ -88,7 +88,7 @@ pub(super) fn kept(dir: &Path, provider: &str, name: &str) -> Value {
 }
 
 #[test]
-fn every_recorded_login_failure_ends_as_an_auth_error_and_marks_its_account() {
+fn bug_933_every_recorded_login_failure_ends_as_an_auth_error_and_marks_its_account() {
     let dir = temp_dir("rpo");
     let _server = Server::start(&dir);
     let refused = "Your access token could not be refreshed. Please log out and sign in again.";

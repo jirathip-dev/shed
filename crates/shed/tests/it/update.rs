@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
 
-use crate::common::{Process, Server, Shed, eventually, temp_dir};
+use crate::common::{Process, Server, Shed, eventually, sha256, temp_dir};
 use shed_client::{Calls as _, Conn};
 use shed_host::Paths;
 use shed_host::proto::{
@@ -142,17 +142,7 @@ impl Host {
         let at = self.dir.join("releases").join(tag);
         std::fs::create_dir_all(&at).expect("release dir");
         std::fs::copy(binary, at.join(asset)).expect("asset");
-        let ran = Command::new("sh")
-            .args([
-                "-c",
-                "sha256sum \"$1\" 2>/dev/null || shasum -a 256 \"$1\"",
-                "sh",
-            ])
-            .arg(at.join(asset))
-            .output()
-            .expect("sha256");
-        let said = String::from_utf8_lossy(&ran.stdout);
-        let got = said.split_whitespace().next().expect("a sum").to_owned();
+        let got = sha256(&std::fs::read(binary).expect("the binary"));
         let sums = format!("{}  {asset}\n", sum.unwrap_or(&got));
         std::fs::write(at.join("SHA256SUMS"), sums).expect("SHA256SUMS");
         sign(&self.dir.join("key"), &at);

@@ -1,0 +1,12 @@
+bug = 867
+kind = "folded_letters"
+cases = [
+  { letter = "k", as = ["k", "K", "\u212A"], not = ["x", "\u0138"] },
+  { letter = "K", as = ["k", "K", "\u212A"], not = ["x"] },
+  { letter = "\u212A", as = ["k", "K", "\u212A"], not = ["x"] },
+  { letter = "s", as = ["s", "S", "\u017F"], not = ["z", "\u00DF"] },
+  { letter = "S", as = ["s", "S", "\u017F"], not = ["z"] },
+  { letter = "\u017F", as = ["s", "S", "\u017F"], not = ["z"] },
+  { letter = "\u00E5", as = ["\u00E5", "\u00C5", "\u212B"], not = ["a"] },
+  { letter = "\u00E9", as = ["\u00E9", "\u00C9"], not = ["e"] },
+]

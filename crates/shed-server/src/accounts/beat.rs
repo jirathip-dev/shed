@@ -372,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn the_beat_checks_a_signed_out_account_with_no_session_and_no_call() {
+    fn bug_929_the_beat_checks_a_signed_out_account_with_no_session_and_no_call() {
         let dir = crate::temp_dir("beat-again");
         let (home, bin, hands) = (dir.join("home"), dir.join("bin"), Hands::default());
         std::fs::create_dir_all(&home).expect("home");

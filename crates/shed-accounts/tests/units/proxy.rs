@@ -254,6 +254,52 @@ async fn a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_re
 }
 
 #[tokio::test]
+async fn bug_956_only_a_refusal_that_no_retry_can_change_tells_the_client_not_to_try_again() {
+    let dir = Temp::new("proxy-no-retry");
+    let (port, seen) = upstream("401 Unauthorized");
+    let (state, socket) = served(&dir.0, &record(port));
+    let keys = Keys::beside(&state);
+    let mint = |lane: &str, account: &str| {
+        let minted = keys.mint((lane, lane), ("fake", account), false);
+        minted.expect("minted")
+    };
+    let final_word = |body: &str| body.contains("x-should-retry: false\r\n");
+    let mut dead = vec!["shk-nope".to_owned(), String::new()];
+    for row in ["K4", "K6"] {
+        let (secret, key) = mint(row, "work");
+        for _ in 0..2 {
+            let (status, body) = call(&socket, &secret, "/v1/messages").await;
+            assert!(status.contains("401"), "{status} {body}");
+            assert!(!final_word(&body), "a live key, its token rejected: {body}");
+        }
+        let ended = Flow {
+            state: State::Ended,
+            since: 0,
+            row: row.into(),
+            stuck: None,
+        };
+        keys.flowed(&key.id, &ended, None);
+        dead.push(secret);
+    }
+    assert_eq!(
+        seen.lock().expect("seen").len(),
+        1,
+        "the first 401 is the upstream's, the rest are the proxy's own"
+    );
+    for key in &dead {
+        let (status, body) = call(&socket, key, "/v1/messages").await;
+        assert!(
+            status.contains("401") && final_word(&body),
+            "{status} {body}"
+        );
+    }
+    let (signed_out, _) = mint("box/out", "nobody");
+    let (status, body) = call(&socket, &signed_out, "/v1/messages").await;
+    assert!(status.contains("502"), "{status} {body}");
+    assert!(!final_word(&body), "a login may come back: {body}");
+}
+
+#[tokio::test]
 async fn the_path_is_checked_before_the_token_file_opens() {
     let dir = Temp::new("proxy-path-first");
     let (port, seen) = upstream("200 OK");

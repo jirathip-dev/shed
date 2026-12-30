@@ -21,7 +21,33 @@ fn shed_with(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     command(home, args, env).output().expect("shed runs")
 }
 
+const CI_TEMP: &str = "/private/var/folders/zz/zyxwvutsrqponmlkjihgfedcba0987/T";
+const SOCKET_MAX: usize = 103;
+
+fn fits_on_ci(home: &str) -> bool {
+    let name = home.trim_end_matches(|c: char| c.is_ascii_digit());
+    let socket = format!("{CI_TEMP}/{name}99999/.local/state/shed/shed.sock");
+    socket.len() <= SOCKET_MAX
+}
+
+#[test]
+fn bug_914_a_home_too_long_for_a_ci_runner_s_socket_path_is_refused_on_every_host() {
+    for (home, fits) in [
+        ("shed-nt-1", true),
+        ("shed-seven77-12345", true),
+        ("shed-no-tools-1", false),
+        ("shed-no-tools-12345", false),
+    ] {
+        assert_eq!(fits_on_ci(home), fits, "{home}");
+    }
+}
+
 fn command(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Shed {
+    let name = home.file_name().and_then(|n| n.to_str()).expect("a name");
+    assert!(
+        !args.contains(&"--autostart") || fits_on_ci(name),
+        "{name}: give this test's temp_dir a shorter name, a CI Mac cannot bind its socket"
+    );
     let bin = home.join("fake-bin");
     let then = "case \"$1 $CTL_STATE\" in 'print inactive') exit 3; esac\n\
                 case \"$*\" in *\" show \"*) printf 'ActiveState=%s\\n\\n' \"${CTL_STATE:-active}\" \"${CTL_STATE:-active}\"; esac\n\

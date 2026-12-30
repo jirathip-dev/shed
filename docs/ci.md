@@ -26,9 +26,11 @@ target fails the run, and the pipeline's failure alert carries its miss lines.
 
 ## Bug seeds and mutants (#839)
 
-Each fixed bug gets a seed, `crates/shed-server/tests/seeds/bug-<n>.toml`: its `kind` and the inputs and outcomes
-that broke. `crates/shed-server/tests/bug_seeds.rs` runs every file there, so a seed cannot be skipped; an `owned`
-seed is read by the test beside the code it guards. A `flow_schedule` seed steps any of the six flow tables fact by
+Each fixed bug gets a seed, `crates/shed-server/tests/seeds/bug-<n>.toml`, or a linked test, and either one fails when
+the fix is taken out. A seed holds its `kind` and the inputs and outcomes that broke; where it can, it states the rule for
+the whole class (every built-in provider, every quoting form), not the one reported input.
+`crates/shed-server/tests/bug_seeds.rs` runs every file there, so a seed cannot be skipped; an `owned` seed is read by the
+test beside the code it guards. A `flow_schedule` seed steps any of the six flow tables fact by
 fact and tick by tick, with times written as `at` or as `back` from `u64::MAX`. A test linked to a bug is named
 `bug_<n>_<what>`.
 

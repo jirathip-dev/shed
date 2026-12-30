@@ -350,7 +350,7 @@ const LOCALE: (&str, &str) = ("LANG", "en_US.UTF-8");
 const NO_PS: &str = "/usr/bin/true";
 const NO_SYSTEM: (&str, &str) = ("GIT_CONFIG_NOSYSTEM", "1");
 const LEAN: [(&str, &str); 2] = [NO_SYSTEM, ("LC_ALL", "C")];
-const NO_UPKEEP: &str = "[maintenance]\nauto = false\n[pack]\nthreads = 1\n[core]\nfsync = none\n";
+const NO_UPKEEP: &str = "[maintenance]\nauto = false\n[pack]\nthreads = 1\n[core]\nfsync = none\nlogAllRefUpdates = false\n";
 
 fn programs(home: &Path) -> PathBuf {
     home.with_extension("bin")
@@ -889,7 +889,7 @@ fn only_whole_lines_of_the_probe_name_what_listens() {
     assert_eq!(tunnel_ends(said), ["12:345", "13:Mon_Dec_1"]);
 }
 
-fn fake_vm(home: &Path) -> String {
+fn fake_vm(home: &Path, sudo: bool) -> String {
     let programs = home.join("programs");
     fs::create_dir_all(&programs).expect("mkdir");
     let write = |name: &str, script: &str| {
@@ -897,7 +897,7 @@ fn fake_vm(home: &Path) -> String {
         fs::write(&at, format!("#!/bin/sh\n{script}\n")).expect("written");
         fs::set_permissions(&at, fs::Permissions::from_mode(0o755)).expect("chmod");
     };
-    write("sudo", "shift\nexec \"$@\"");
+    write("sudo", if sudo { "shift\nexec \"$@\"" } else { "exit 1" });
     write(
         "ps",
         "[ \"$1\" = axeww ] || exec /bin/ps \"$@\"\ncat \"$HOME/table\"",
@@ -930,7 +930,7 @@ fn born(pid: u32) -> String {
 #[test]
 fn a_listener_that_only_shares_the_tunnels_port_number_is_never_recorded_or_ended() {
     let tmp = TempDir::new("shared-port");
-    let path = fake_vm(tmp.path());
+    let path = fake_vm(tmp.path(), false);
     let home = tmp.path().to_str().expect("utf8");
     let run = |script: &str| {
         let env = [("HOME", home), ("PATH", path.as_str())];
@@ -988,7 +988,7 @@ fn a_listener_that_only_shares_the_tunnels_port_number_is_never_recorded_or_ende
 #[test]
 fn freeing_the_port_ends_only_the_tunnels_old_end_and_never_what_the_agent_needs() {
     let tmp = TempDir::new("free-port");
-    let path = fake_vm(tmp.path());
+    let path = fake_vm(tmp.path(), true);
     let home = tmp.path().to_str().expect("utf8");
     let free = |table: &dyn Fn(u32) -> String, ends: &dyn Fn(u32) -> Vec<String>| {
         let mut holder = std::process::Command::new("sleep");
@@ -2906,7 +2906,7 @@ fn amend(repo: &Path) -> String {
 }
 
 #[test]
-fn a_vm_without_commits_closes_with_no_note_after_its_start_commit_is_rewritten() {
+fn bug_934_a_vm_without_commits_closes_with_no_note_after_its_start_commit_is_rewritten() {
     let (lab, machine) = ready_lab("amended");
     let sent = head_of(&lab.repo);
     let mine = amend(&lab.repo);
@@ -2956,7 +2956,7 @@ fn uncommitted_work_that_cannot_be_copied_is_told_lost_after_the_start_commit_is
 }
 
 #[test]
-fn commits_wait_in_a_ref_while_another_branch_is_checked_out() {
+fn bug_934_commits_wait_in_a_ref_while_another_branch_is_checked_out() {
     let (lab, machine, work) = git_lab("switched");
     let vm_repo = lab.provider.vm_home(&machine.id).join("repo");
     let sync = || lab.cloud.bring_back("lane", &[]);
