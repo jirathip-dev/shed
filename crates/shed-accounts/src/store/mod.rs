@@ -68,7 +68,7 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .mode(0o600)
         .open(&temp)?;
     file.write_all(bytes)?;
-    file.sync_all()?;
+    shed_core::host::settle(&file)?;
     fs::rename(temp, path)
 }
 

@@ -24,6 +24,15 @@ The `soak` pipeline runs `scripts/soak.py` once a day on the fleet's host with a
 shed built at the integration head, timed against `ci/soak.toml`. The run's kept files hold the numbers; a missed
 target fails the run, and the pipeline's failure alert carries its miss lines.
 
+## What keeps the tests fast (#986)
+
+- **Threads.** `.cargo/config.toml` lets `cargo test` run 24 tests at once: most wait for a shell, an agent or a link. `scripts/budget.py`
+  starts the test binaries itself, so it keeps one test per core.
+- **Fake programs.** macOS checks each new program the first time it runs, about 0.3 s. A test puts a fake program in place with
+  `program(path, text)` (`crates/shed/tests/common/program.rs`), which links one copy kept in `target/tmp/programs`.
+- **Disk.** State and account files go through `shed_core::host::settle`: a debug build does not empty the drive's own cache, a release build does.
+- **Doctests.** There are none, and every library states `doctest = false`. `local/doctests` refuses one in any form rustdoc reads (`scripts/doctests.py`), since it would never run.
+
 ## Bug seeds and mutants (#839)
 
 Each fixed bug gets a seed, `crates/shed-server/tests/seeds/bug-<n>.toml`, or a linked test named `bug_<n>_<what>`, and

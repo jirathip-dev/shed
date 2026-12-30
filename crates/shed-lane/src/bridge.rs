@@ -276,7 +276,7 @@ pub(super) fn run(
 ) -> Result<i32, Error> {
     let lent = pty_socket(&order.socket, name);
     let missed = Missed::default();
-    let _lent = writer::lend(master, &lent, Arc::clone(&missed.told))?;
+    let _lent = writer::lend(master, &lent, &missed)?;
     let (out, outs) = unbounded_channel();
     let weak = out.downgrade();
     let tell: Tell = Arc::new(move |said| {

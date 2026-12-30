@@ -170,6 +170,14 @@ pub fn at(path: PathBuf) -> PathBuf {
     }
 }
 
+/// Waits until `file` is on the disk; only a release build also empties the drive's own cache, 4 ms a file on a Mac.
+pub fn settle(file: &File) -> io::Result<()> {
+    if cfg!(debug_assertions) {
+        return Ok(rustix::fs::fsync(file)?);
+    }
+    file.sync_all()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

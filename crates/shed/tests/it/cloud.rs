@@ -7,6 +7,7 @@ use std::process::{Command, Output};
 use std::sync::OnceLock;
 
 use crate::common::{Server, Shed, eventually, shed, temp_dir};
+use crate::program::program;
 use serde_json::Value;
 use shed_client::Conn;
 use shed_core::runner::sync::run_timeout;
@@ -49,31 +50,6 @@ def vm_env(vid):
     git = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false"}
     vm = load()["vms"][vid]
     return {"HOME": vm["home"], "PATH": vm["programs"] + ":/usr/bin:/bin", **git}
-
-PS = '''#!/bin/bash
-[ "$1" = axeww ] || exec /bin/ps "$@"
-shift
-[ ! -e "$HOME/.agents" ] || /bin/ps eww "$@" -p "$(cat "$HOME/.agents")" || true
-'''
-
-SUDO = '''#!/bin/bash
-shift
-exec "$@"
-'''
-
-NO_ROOT = '''#!/bin/bash
-exit 1
-'''
-
-ROOTS_SS = '''#!/bin/bash
-for a; do at=${a##*:}; done
-[ ! -e "$HOME/.ports/$at" ] || echo "LISTEN 0 9 127.0.0.1:$at 0.0.0.0:*"
-'''
-
-SS = '''#!/bin/bash
-for a; do at=${a##*:}; done
-pid=$(cat "$HOME/.ports/$at.held") && kill -0 "$pid" && echo "LISTEN 0 9 127.0.0.1:$at 0.0.0.0:* users:((\\"sshd\\",pid=$pid,fd=9))"
-'''
 
 def held(kept):
     try:
@@ -119,6 +95,8 @@ def answered():
 
 if cmd != "forward":
     atexit.register(answered)
+if cmd in ("forward", "ssh"):
+    os.setpgrp()
 
 if cmd == "new":
     if os.environ.get("FAKE_CLOUD_FAIL_NEW") == "1":
@@ -142,10 +120,9 @@ if cmd == "new":
     os.symlink(os.environ["FAKE_CLOUD_GIT"], os.path.join(programs, "git"))
     os.symlink(os.path.realpath(sys.executable), at(vid, "login", "python3"))
     root_login = os.environ.get("FAKE_CLOUD_ROOT_LOGIN") == "1"
-    sudo, ss = (SUDO, SS) if root_login else (NO_ROOT, ROOTS_SS)
-    for name, script in (("ps", PS), ("sudo", sudo), ("ss", ss)):
-        write(os.path.join(programs, name), script)
-        os.chmod(os.path.join(programs, name), 0o755)
+    sudo, ss = ("sudo", "ss") if root_login else ("no-root", "roots-ss")
+    for name, program in (("ps", "ps"), ("sudo", sudo), ("ss", ss)):
+        os.link(at("programs", program), os.path.join(programs, name))
     st["vms"][vid] = {"id": vid, "label": label, "home": home, "programs": programs}
     save(st)
     print(dumps({"id": vid}))
@@ -249,6 +226,33 @@ elif cmd == "ssh":
 else:
     sys.exit(2)
 "#;
+
+const VM_PROGRAMS: [(&str, &str); 5] = [
+    (
+        "ps",
+        r#"#!/bin/bash
+[ "$1" = axeww ] || exec /bin/ps "$@"
+shift
+[ ! -e "$HOME/.agents" ] || /bin/ps eww "$@" -p "$(cat "$HOME/.agents")" || true
+"#,
+    ),
+    ("sudo", "#!/bin/bash\nshift\nexec \"$@\"\n"),
+    ("no-root", "#!/bin/bash\nexit 1\n"),
+    (
+        "roots-ss",
+        r#"#!/bin/bash
+for a; do at=${a##*:}; done
+[ ! -e "$HOME/.ports/$at" ] || echo "LISTEN 0 9 127.0.0.1:$at 0.0.0.0:*"
+"#,
+    ),
+    (
+        "ss",
+        r#"#!/bin/bash
+for a; do at=${a##*:}; done
+pid=$(cat "$HOME/.ports/$at.held") && kill -0 "$pid" && echo "LISTEN 0 9 127.0.0.1:$at 0.0.0.0:* users:((\"sshd\",pid=$pid,fd=9))"
+"#,
+    ),
+];
 
 const AGENT: &str = r#"#!/usr/bin/env -S python3 -I -S
 import json, os, pathlib, sys, time
@@ -510,10 +514,14 @@ print(app if os.path.exists(app) else sys.executable, end='')";
     })
 }
 
-fn fake_provider(dir: &Path) -> PathBuf {
+fn fake_provider(dir: &Path, root: &Path) -> PathBuf {
+    let programs = root.join("programs");
+    fs::create_dir_all(&programs).expect("mkdir");
+    for (name, text) in VM_PROGRAMS {
+        program(&programs.join(name), text);
+    }
     let bin = dir.join("fake-provider.py");
-    fs::write(&bin, format!("#!{} -IS\n{FAKE_PROVIDER}", python())).expect("write");
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    program(&bin, &format!("#!{} -IS\n{FAKE_PROVIDER}", python()));
     bin
 }
 
@@ -632,10 +640,9 @@ pub(crate) fn record_lab(
     let dir = temp_dir(name);
     let root = dir.join("provider-state");
     fs::create_dir_all(&root).expect("mkdir");
-    let bin = fake_provider(&dir);
+    let bin = fake_provider(&dir, &root);
     let agent = dir.join("agent.py");
-    fs::write(&agent, AGENT).expect("write the agent");
-    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).expect("chmod");
+    program(&agent, AGENT);
     let providers = Paths::in_dir(&dir).providers();
     fs::create_dir_all(&providers).expect("providers");
     let record = format!(
@@ -696,7 +703,7 @@ pub(crate) fn record_lab(
 #[test]
 fn the_fake_provider_reads_a_program_that_fills_stderr_before_it_ends_stdout() {
     let dir = temp_dir("cloud-stderr");
-    let bin = fake_provider(&dir);
+    let bin = fake_provider(&dir, &dir);
     let root = dir.to_str().expect("utf8");
     let vm = serde_json::json!({"vms": {"vm": {"home": root, "programs": root}}});
     fs::write(dir.join("state.json"), vm.to_string()).expect("write");
@@ -885,7 +892,7 @@ fn a_leaked_vm_is_swept_on_server_start_also_with_cloud_off() {
     let dir = temp_dir("cloud-orphan-sweep");
     let root = dir.join("provider-state");
     fs::create_dir_all(&root).expect("mkdir");
-    let bin = fake_provider(&dir);
+    let bin = fake_provider(&dir, &root);
     let leaked_home = root.join("leaked-1");
     fs::create_dir_all(&leaked_home).expect("mkdir");
     let provider_state = serde_json::json!({
@@ -1352,6 +1359,7 @@ fn a_lane_ended_at_its_ttl_reports_what_missed_the_branch() {
         true,
     );
     turn(&dir, "cs", "hello");
+    apart(&root.join("fake-vm-1/.agents"));
     let config = Paths::in_dir(&dir).config;
     let set = fs::read_to_string(&config).expect("config");
     fs::write(&config, set.replace("ttl_mins = 60", "ttl_mins = 1")).expect("shorter");
@@ -1630,6 +1638,16 @@ fn a_failed_setup_ends_the_run_with_its_last_lines_or_moves_it_to_the_host() {
     assert!(!root.join("fake-vm-3").exists());
 }
 
+fn apart(file: &Path) -> rustix::process::Pid {
+    use rustix::process::{Pid, getpgid, getpgrp};
+    let pid = fs::read_to_string(file).expect("a pid");
+    let pid = Pid::from_raw(pid.parse().expect("a number")).expect("a pid");
+    let group = getpgid(Some(pid)).expect("its group");
+    let hangs_up = "macOS hangs up the tests' group when an orphan ends and this one is stopped";
+    assert_ne!(group, getpgrp(), "{}: {hangs_up}", file.display());
+    pid
+}
+
 struct Broken<'a> {
     dir: &'a Path,
     root: &'a Path,
@@ -1645,9 +1663,8 @@ impl<'a> Broken<'a> {
     }
 
     fn signal(&self, signal: rustix::process::Signal) {
-        let pid = fs::read_to_string(self.root.join("forward.pid")).expect("a pid");
-        let pid = rustix::process::Pid::from_raw(pid.parse().expect("a number"));
-        rustix::process::kill_process(pid.expect("a pid"), signal).expect("signalled");
+        let pid = apart(&self.root.join("forward.pid"));
+        rustix::process::kill_process(pid, signal).expect("signalled");
     }
 
     fn set(&self, what: &str, on: bool) {

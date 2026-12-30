@@ -1,15 +1,20 @@
+#[path = "common/program.rs"]
+mod program;
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use program::program;
 use shed_cloud::{
     BridgeConfig, Cloud, CloudError, CreateOrder, Limits, Provider, Setup, SpawnSpec, Start, Tree,
     TunnelSpec, acp_authenticate, agent_command, free_port_script, open_cloud, open_provider,
@@ -429,9 +434,7 @@ impl Lanes {
 
 fn fake_ps(home: &Path, script: &str) {
     let at = programs(home).join("ps");
-    fs::remove_file(&at).ok();
-    fs::write(&at, format!("#!/bin/sh\n{script}\n")).expect("write");
-    fs::set_permissions(at, fs::Permissions::from_mode(0o755)).expect("chmod");
+    program(&at, &format!("#!/bin/sh\n{script}\n"));
 }
 
 fn git_in(dir: &Path, args: &[&str]) -> String {
@@ -918,9 +921,7 @@ fn fake_vm(home: &Path, sudo: bool) -> String {
     let programs = home.join("programs");
     fs::create_dir_all(&programs).expect("mkdir");
     let write = |name: &str, script: &str| {
-        let at = programs.join(name);
-        fs::write(&at, format!("#!/bin/sh\n{script}\n")).expect("written");
-        fs::set_permissions(&at, fs::Permissions::from_mode(0o755)).expect("chmod");
+        program(&programs.join(name), &format!("#!/bin/sh\n{script}\n"));
     };
     write("sudo", if sudo { "shift\nexec \"$@\"" } else { "exit 1" });
     write(
@@ -1680,8 +1681,8 @@ input()";
     let up = || home.join("up").exists();
     assert!(poll(PATIENCE, up), "the agent never came up");
     let id = agent.0.id().to_string();
-    let only = format!("shift; exec /bin/ps eww \"$@\" -p {id}");
-    fake_ps(&home, &only);
+    fs::write(home.join("frozen"), &id).expect("written");
+    fake_ps(&home, "shift; exec /bin/ps eww \"$@\" -p $(cat ~/frozen)");
     lab.during_look(move || {
         fs::write(home.join("go"), "").expect("go");
         let stopped = || {
@@ -2245,7 +2246,7 @@ impl GitLab {
         let home = self.provider.vm_home(&machine.id);
         fs::remove_file(programs(&home).join("ps")).expect("the real ps from here on");
         agent.args(["-c", &script]).env("HOME", home);
-        agent.stdin(Stdio::piped());
+        agent.stdin(Stdio::piped()).process_group(0);
         Running(agent.spawn().expect("ran"))
     }
 

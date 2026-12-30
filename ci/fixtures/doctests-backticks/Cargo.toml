@@ -1,0 +1,8 @@
+[package]
+name = "backticks"
+edition = "2024"
+
+[lib]
+doctest = false
+
+[workspace]

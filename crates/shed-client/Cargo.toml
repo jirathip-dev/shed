@@ -11,6 +11,9 @@ readme = "README.md"
 keywords = ["shed", "json-rpc", "client", "terminal", "agents"]
 categories = ["api-bindings", "development-tools"]
 
+[lib]
+doctest = false
+
 [dependencies]
 shed-proto.workspace = true
 serde.workspace = true

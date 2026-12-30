@@ -18,7 +18,6 @@ mod stats;
 
 use std::collections::BTreeMap;
 use std::io::BufRead as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -61,8 +60,7 @@ fn net(root: &Path) -> (Lab, Arc<Ssh>) {
 
 fn script(path: &Path, body: &str) {
     std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
-    std::fs::write(path, format!("#!/bin/sh\n{body}")).expect("write script");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    crate::program::program(path, &format!("#!/bin/sh\n{body}"));
 }
 
 fn joins(root: &Path, target: &str, dir: &str) {

@@ -1,15 +1,14 @@
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
+
+use crate::program::program;
 
 pub const TOOLS: &str = "SHED_SERVICE_TOOLS";
 
 pub fn fake(bin: &Path, then: &str) {
     std::fs::create_dir_all(bin).expect("fake bin");
     for ctl in ["launchctl", "systemctl"] {
-        let file = bin.join(ctl);
         let log = "echo \"$(basename \"$0\") $*\" >> \"$(dirname \"$0\")/ctl.log\"";
-        std::fs::write(&file, format!("#!/bin/sh\n{log}\n{then}")).expect("fake ctl");
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        program(&bin.join(ctl), &format!("#!/bin/sh\n{log}\n{then}"));
     }
 }
 

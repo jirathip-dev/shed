@@ -151,7 +151,7 @@ pub(in crate::registry) fn write_state(path: &Path, file: &StateFile) -> io::Res
     serde_json::to_writer(&mut w, file)?;
     w.write_all(b"\n")?;
     w.flush()?;
-    w.into_inner()?.sync_all()?;
+    shed_core::host::settle(&w.into_inner()?)?;
     fs::rename(&tmp, path)
 }
 

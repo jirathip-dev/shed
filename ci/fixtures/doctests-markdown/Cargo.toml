@@ -1,0 +1,8 @@
+[package]
+name = "shed-proto-markdown"
+edition = "2024"
+
+[lib]
+doctest = false
+
+[workspace]

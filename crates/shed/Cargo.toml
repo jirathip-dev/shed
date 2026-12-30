@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish = true
 
+[lib]
+doctest = false
+
 [[bin]]
 name = "shed"
 path = "src/main.rs"

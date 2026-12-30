@@ -25,8 +25,21 @@ struct Dial {
 #[derive(Default)]
 struct Face {
     ahead: Duration,
-    naps: BTreeMap<u64, Instant>,
+    naps: BTreeMap<u64, Until>,
     next: u64,
+}
+
+struct Until {
+    at: Instant,
+    ignored: bool,
+}
+
+impl Face {
+    fn late(&mut self) -> impl Iterator<Item = &mut Until> {
+        let now = Instant::now() + self.ahead;
+        let naps = self.naps.values_mut();
+        naps.filter(move |n| n.at <= now && !n.ignored)
+    }
 }
 
 struct Nap<'a>(&'a Dial, u64);
@@ -47,6 +60,10 @@ impl Dial {
         let mut face = self.face();
         let id = face.next;
         face.next += 1;
+        let until = Until {
+            at: until,
+            ignored: false,
+        };
         face.naps.insert(id, until);
         Nap(self, id)
     }
@@ -70,7 +87,7 @@ impl Hands {
     /// When each wait on this clock ends.
     #[must_use]
     pub fn waits(&self) -> Vec<Instant> {
-        self.0.face().naps.values().copied().collect()
+        self.0.face().naps.values().map(|n| n.at).collect()
     }
 
     /// Moves the clock on by `d` at once.
@@ -80,7 +97,7 @@ impl Hands {
         self.0.moved.notify_all();
     }
 
-    /// Moves the clock on by `d`, a second at a time, each with a moment of real time for what it sets off.
+    /// Moves the clock on by `d`, a second at a time; each waits for what it ends, but once for a wait nobody polls.
     pub fn advance(&self, d: Duration) {
         let mut left = d;
         while !left.is_zero() {
@@ -89,12 +106,11 @@ impl Hands {
             self.jump(step);
             let due = Instant::now() + Self::STEP;
             let mut face = self.0.face();
-            while Instant::now() < due
-                && face
-                    .naps
-                    .values()
-                    .any(|at| *at <= Instant::now() + face.ahead)
-            {
+            while face.late().next().is_some() {
+                if Instant::now() >= due {
+                    face.late().for_each(|nap| nap.ignored = true);
+                    break;
+                }
                 face = self.0.wait(face, Self::SETTLE);
             }
             drop(face);
@@ -319,6 +335,30 @@ mod tests {
         }
         assert!(still.try_recv().is_err(), "another host's clock stands");
         assert!(real.elapsed() < LONG, "{:?}", real.elapsed());
+    }
+
+    #[test]
+    fn a_wait_that_nobody_polls_holds_up_one_step_of_the_clock_and_no_later_one() {
+        let hands = Hands::default();
+        let host = host::Host::new([].into(), ("".into(), "".into()), Some(hands.clone()));
+        let started = now();
+        host::within(Some(host), || {
+            run(async {
+                let mut left = Box::pin(rest(Duration::from_secs(1)));
+                assert!(pending(left.as_mut()).await);
+                hands.advance(Duration::from_secs(40));
+                let took = started.elapsed();
+                assert!(took >= Hands::STEP, "it had its second: {took:?}");
+                assert!(took < Duration::from_secs(20), "{took:?}");
+                assert_eq!(hands.waits().len(), 1);
+                left.await;
+                assert!(hands.waits().is_empty());
+            });
+        });
+    }
+
+    async fn pending(mut f: std::pin::Pin<&mut impl Future>) -> bool {
+        poll_fn(|cx| std::task::Poll::Ready(f.as_mut().poll(cx).is_pending())).await
     }
 
     #[tokio::test]

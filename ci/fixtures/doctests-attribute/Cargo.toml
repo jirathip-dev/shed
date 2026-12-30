@@ -1,0 +1,8 @@
+[package]
+name = "attribute"
+edition = "2024"
+
+[lib]
+doctest = false
+
+[workspace]

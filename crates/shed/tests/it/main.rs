@@ -16,6 +16,8 @@ mod detached;
 mod handover;
 mod lock;
 mod machines;
+#[path = "../common/program.rs"]
+mod program;
 mod reliability;
 mod run_account;
 mod run_auto;

@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish = true
 
+[lib]
+doctest = false
+
 [dependencies]
 shed-host.workspace = true
 agent-client-protocol.workspace = true

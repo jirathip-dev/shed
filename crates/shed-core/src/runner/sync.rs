@@ -11,6 +11,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use super::one_at_a_time;
 use crate::clock;
 
+const SOON: Duration = Duration::from_millis(1);
 const POLL: Duration = Duration::from_millis(20);
 
 /// Runs `program` with `args`, optional `cwd`, and `envs` in its own process group, killing the group after `limit`.
@@ -89,7 +90,7 @@ fn start<A: AsRef<OsStr>>(
 }
 
 fn ended(child: &mut Child, limit: Duration) -> io::Result<ExitStatus> {
-    let until = clock::now() + limit;
+    let (until, mut nap) = (clock::now() + limit, SOON);
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break Some(status);
@@ -97,7 +98,8 @@ fn ended(child: &mut Child, limit: Duration) -> io::Result<ExitStatus> {
         if clock::now() >= until {
             break None;
         }
-        clock::sleep(POLL);
+        clock::sleep(nap);
+        nap = (nap * 2).min(POLL);
     };
     kill_process_group(Pid::from_child(child), Signal::KILL).ok();
     status.ok_or_else(|| {

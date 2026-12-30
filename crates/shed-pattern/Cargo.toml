@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish = true
 
+[lib]
+doctest = false
+
 [dependencies]
 regex = "1.13.2"
 regex-syntax = "0.8.12"

@@ -1,0 +1,7 @@
+//! A crate whose own doc has the example.
+//!
+//! ~~~rust
+//! assert!(tildes::HELD);
+//! ~~~
+
+pub const HELD: bool = true;

@@ -1,0 +1,8 @@
+[package]
+name = "block-comment"
+edition = "2024"
+
+[lib]
+doctest = false
+
+[workspace]

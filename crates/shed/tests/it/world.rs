@@ -17,7 +17,7 @@ use crate::acp::{events_until, is_state};
 use crate::cloud::{git_in, merge_between_syncs, record_lab, repo, turn, vm_commit};
 use crate::common::{Server, shed, temp_dir};
 
-const AT_ONCE: usize = 4;
+const AT_ONCE: usize = 12;
 
 type Vars = BTreeMap<String, String>;
 type Fields = BTreeMap<String, Want>;
