@@ -64,7 +64,7 @@ impl Store {
         self.account_with(provider, name, now, reading)
     }
 
-    fn account_with(
+    pub(super) fn account_with(
         &self,
         provider: &Provider,
         name: &str,
@@ -259,7 +259,7 @@ mod tests {
         fs::write(folder.join("plugins/store/y.json"), "{}").expect("write");
         let ready = Reading {
             signed_in: true,
-            ..Reading::default()
+            ..store.reading(&p, "jk")
         };
         store.keep(&p, "jk", ready).expect("kept");
         let jk = || store.account(&p, "jk").expect("read");

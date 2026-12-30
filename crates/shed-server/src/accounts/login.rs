@@ -23,7 +23,8 @@ const LAST_WORDS: Duration = Duration::from_secs(10);
 
 pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcError> {
     let (store, provider) = open(cx, &p.provider).await?;
-    let folder = store.folder(&provider, &p.name)?;
+    let alone = super::alone(&p.provider, &p.name).await;
+    let (folder, id) = store.whose(&provider, &p.name)?;
     let token = provider.token.as_ref().filter(|_| p.token);
     let remote = provider.remote_login.clone().filter(|_| p.remote);
     let line = match (&remote, token) {
@@ -75,10 +76,11 @@ pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcEr
             (terminal, term, file_at, true)
         }
     };
+    drop(alone);
     if let Some(term) = term.as_ref().filter(|_| fresh) {
         crate::serve::watch(cx.registry, Arc::clone(term));
         let (registry, name) = (Arc::clone(cx.registry), terminal.clone());
-        let account = (store, provider, p.name);
+        let account = (store, provider, p.name, id);
         let before = file_at.filter(|_| prefix.is_none());
         tokio::spawn(checked(
             registry,
@@ -217,7 +219,7 @@ async fn checked(
     registry: Shared,
     terminal: String,
     term: Arc<shed_core::Terminal>,
-    (store, provider, name): (Store, Provider, String),
+    (store, provider, name, id): (Store, Provider, String, Option<String>),
     prefix: Option<String>,
     file_at: Option<u64>,
 ) {
@@ -229,8 +231,12 @@ async fn checked(
         term.read_out(LAST_WORDS).await;
     }
     let token = prefix.and_then(|p| Token::on_screen(&term.screen(), &p));
+    let id = id.as_deref();
     if let Some(token) = token {
-        store.save_token(&provider, &name, &token).ok();
+        store.save_token(&provider, &name, id, &token).ok();
+    }
+    if !(store.whose(&provider, &name)).is_ok_and(|(_, now)| now.as_deref() == id) {
+        return;
     }
     let read = check::status(&store, &provider, &name, &home()).await;
     let landed =
@@ -240,7 +246,7 @@ async fn checked(
             && a.flow
                 .is_some_and(|f| f.state == shed_proto::flow::account::State::SignedIn)
     }) {
-        store.signed_in(&provider, &name, clock::unix_now()).ok();
+        (store.signed_in(&provider, &name, id, clock::unix_now())).ok();
     }
 }
 
@@ -257,21 +263,19 @@ mod tests {
 
     const RECORD: &str = "id = \"key\"\nagent = \"key\"\nconfig_dir_var = \"KEY_HOME\"\n";
 
-    #[tokio::test]
-    async fn a_login_that_ends_before_its_last_output_is_read_has_its_token_saved() {
-        let state = crate::temp_dir("login-token").join("state.json");
+    async fn ends_late(
+        test: &str,
+        meanwhile: impl FnOnce(&Store, &Provider, &Path),
+    ) -> (Store, Provider, PathBuf) {
+        let state = crate::temp_dir(test).join("state.json");
         let reg = Registry::load(&state, Path::new("shed.sock"), Vec::new()).unwrap();
         fs::create_dir_all(&reg.providers).unwrap();
         fs::write(reg.providers.join("key.toml"), RECORD).unwrap();
         let mut records = super::super::records_in(&reg.providers).into_iter();
         let provider = records.find(|p| p.id == "key").unwrap();
         let store = Store::beside(&state);
-        let add = shed_proto::AccountAdd {
-            provider: "key".into(),
-            name: "work".into(),
-            ..shed_proto::AccountAdd::default()
-        };
-        store.add(&provider, &add).unwrap();
+        store.add(&provider, &work(None)).unwrap();
+        let (_, id) = store.whose(&provider, "work").unwrap();
         let (host, say) = crate::late::ends_before_its_words("login", "sk-test-last-words");
         let term = host::within(Some(host), || {
             let (env, size): ([(&str, &str); 0], _) = ([], Size { rows: 24, cols: 80 });
@@ -281,14 +285,53 @@ mod tests {
         let patience = Some(clock::now() + clock::PATIENCE);
         let ended = term.wait_until(|_| false, patience).await;
         assert!(matches!(ended, Ok(Wake::Exited)), "{ended:?}");
-        let (reg, on) = (Arc::new(Mutex::new(reg)), (store, provider, "work".into()));
+        let on = (Store::beside(&state), provider.clone(), "work".into(), id);
+        let reg = Arc::new(Mutex::new(reg));
         let login = checked(reg, "login".into(), term, on, Some("sk-test-".into()), None);
         let mut login = std::pin::pin!(login);
         let early = clock::timeout(Duration::ZERO, &mut login).await;
         assert!(early.is_err(), "it waits for the last words");
+        meanwhile(&store, &provider, &state);
         say.send(()).unwrap();
         login.await;
-        let token = fs::read_to_string(state.with_file_name("accounts/key/work.token"));
-        assert_eq!(token.unwrap(), "sk-test-last-words");
+        (store, provider, state)
+    }
+
+    fn work(token_file: Option<PathBuf>) -> shed_proto::AccountAdd {
+        shed_proto::AccountAdd {
+            provider: "key".into(),
+            name: "work".into(),
+            token_file,
+            ..shed_proto::AccountAdd::default()
+        }
+    }
+
+    fn token(state: &Path) -> String {
+        fs::read_to_string(state.with_file_name("accounts/key/work.token")).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_login_that_ends_before_its_last_output_is_read_has_its_token_saved() {
+        let (.., state) = ends_late("login-token", |_, _, _| ()).await;
+        assert_eq!(token(&state), "sk-test-last-words");
+    }
+
+    #[tokio::test]
+    async fn a_login_whose_account_is_replaced_before_its_last_output_changes_nothing() {
+        let replace = |store: &Store, provider: &Provider, state: &Path| {
+            let id = store.reading(provider, "work").id;
+            store.remove(provider, "work", id.as_deref()).unwrap();
+            let own = state.with_file_name("own");
+            fs::write(&own, "sk-test-its-own").unwrap();
+            fs::set_permissions(&own, fs::Permissions::from_mode(0o600)).unwrap();
+            store.add(provider, &work(Some(own))).unwrap();
+            store
+                .set_ends(provider, "work", Some("2026-01-01"))
+                .unwrap();
+        };
+        let (store, provider, state) = ends_late("login-replaced", replace).await;
+        assert_eq!(token(&state), "sk-test-its-own");
+        let ends = store.reading(&provider, "work").ends;
+        assert_eq!(ends.map(|e| e.on).as_deref(), Some("2026-01-01"));
     }
 }

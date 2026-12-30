@@ -1,9 +1,9 @@
-use shed_core::{clock, redact};
+use shed_core::redact;
 use shed_proto::{Account, Provider, RpcError};
 
 use super::usage::{merge_usage, usage};
 use crate::choice::fullest;
-use crate::store::{Reading, Store};
+use crate::store::{Store, replaced};
 
 const HOLD: u64 = 3600;
 const NOTE: usize = 80;
@@ -21,36 +21,38 @@ fn note_text(note: Option<&str>) -> Option<String> {
     Some(redact(text, None).chars().take(NOTE).collect())
 }
 
+/// Holds the account with `id` at its limit, until `resets` or what its usage says; refused when that one is replaced.
 pub async fn limit(
     store: &Store,
     provider: &Provider,
-    name: &str,
+    (name, id): (&str, Option<&str>),
     resets: Option<u64>,
     note: Option<&str>,
 ) -> Result<Account, RpcError> {
-    let (folder, now) = (store.folder(provider, name)?, clock::unix_now());
+    let began = store.began(provider, name)?;
+    if began.id.as_deref() != id {
+        return Err(replaced(provider, name));
+    }
+    let now = began.at;
     let past = resets.is_some_and(|t| t <= now);
     let (resets, note) = (resets.filter(|_| !past), note.filter(|_| !past));
     let read = match resets {
         Some(_) => None,
-        None => usage(provider, folder.as_deref(), now)
+        None => usage(provider, began.folder.as_deref(), now)
             .await
             .and_then(Result::ok),
     };
     let reset = (read.as_ref()).and_then(|u| fullest(u, now)?.1);
     let hold = provider.usage.as_ref().map_or(HOLD, |u| u.hold);
     let until = resets.or(reset.filter(|t| *t > now)).unwrap_or(now + hold);
-    let old = store.reading(provider, name);
-    let reading = Reading {
-        signed_in: true,
-        limited_until: Some(until),
-        limit_note: note_text(note),
-        usage: read
-            .map(|u| merge_usage(old.usage.clone(), u))
-            .or(old.usage),
-        ..old
-    };
-    store.keep(provider, name, reading)?;
+    store.limited(provider, name, &began, |r| {
+        r.signed_in = true;
+        r.limited_until = Some(until);
+        r.limit_note = note_text(note);
+        if let Some(read) = read {
+            r.usage = Some(merge_usage(r.usage.take(), read));
+        }
+    })?;
     store.account(provider, name)
 }
 
@@ -94,13 +96,15 @@ mod tests {
         };
         let folder = store.add(&p, &add).expect("added").folder.expect("folder");
         let usage = folder.join("usage");
+        let id = store.reading(&p, "work").id;
+        let on = ("work", id.as_deref());
         fs::write(&usage, "Session: 100% used, resets in 2h").expect("write");
         let now = shed_core::clock::unix_now();
-        let read = limit(&store, &p, "work", None, None).await.expect("limit");
+        let read = limit(&store, &p, on, None, None).await.expect("limit");
         let until = read.limited_until.expect("until");
         assert!((now + 7200..now + 7210).contains(&until), "{until}");
         assert_eq!(read.flow.as_ref().map(|f| f.state), Some(State::AtLimit));
-        let read = limit(&store, &p, "work", Some(now + 60), Some("1798015615"))
+        let read = limit(&store, &p, on, Some(now + 60), Some("1798015615"))
             .await
             .expect("limit");
         assert_eq!(read.limited_until, Some(now + 60));
@@ -120,7 +124,7 @@ mod tests {
             .await
             .expect("status");
         assert_eq!(failed.usage, None);
-        let read = limit(&store, &p, "work", None, Some("Dec 23 at 8am (UTC+7)"))
+        let read = limit(&store, &p, on, None, Some("Dec 23 at 8am (UTC+7)"))
             .await
             .expect("limit");
         let until = read.limited_until.expect("held");
@@ -150,7 +154,7 @@ mod tests {
                 fs::remove_file(&usage).expect("rm");
             }
             let past = Some("2025-01-01T00:00:00Z");
-            let read = limit(&store, &p, "work", Some(1_735_689_600), past).await;
+            let read = limit(&store, &p, on, Some(1_735_689_600), past).await;
             let read = read.expect("limit");
             let until = read.limited_until.expect("held");
             assert!((now + hold..now + hold + 10).contains(&until), "{until}");

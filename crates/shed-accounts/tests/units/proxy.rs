@@ -7,18 +7,23 @@ use std::sync::{Arc, Mutex};
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
 use shed_accounts::proxy::{Proxy, Refusals};
+use shed_core::clock;
 use shed_proto::flow::{Flow, key::State};
 use shed_proto::{AccountAdd, Provider, ProxyRecord};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::support::Temp;
+use crate::support::{Temp, removed};
 
 const TOKEN: &str = "sk-fake-oat01-0123456789abcdef";
 
 type Seen = Arc<Mutex<Vec<String>>>;
 
 fn upstream(status: &'static str) -> (u16, Seen) {
+    upstream_held(status, Arc::default())
+}
+
+fn upstream_held(status: &'static str, gate: Arc<Mutex<()>>) -> (u16, Seen) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bound");
     let port = listener.local_addr().expect("addr").port();
     let seen = Seen::default();
@@ -43,6 +48,7 @@ fn upstream(status: &'static str) -> (u16, Seen) {
             kept.lock()
                 .expect("seen")
                 .push(head + &String::from_utf8_lossy(&body));
+            drop(gate.lock().expect("gate"));
             let reply = "event: message_stop\n";
             let answer = format!(
                 "HTTP/1.1 {status}\r\ncontent-length: {}\r\nx-up: yes\r\nSet-Cookie: sid=up\r\n\r\n{reply}",
@@ -321,6 +327,47 @@ async fn the_path_is_checked_before_the_token_file_opens() {
         "the token file opened: {status} {body}"
     );
     assert!(seen.lock().expect("seen").is_empty());
+}
+
+#[tokio::test]
+async fn a_late_401_for_a_removed_account_leaves_the_next_one_of_its_name_its_token() {
+    for token in [TOKEN, "sk-fake-oat01-another"] {
+        let dir = Temp::new("proxy-late");
+        let gate = Arc::new(Mutex::new(()));
+        let (port, seen) = upstream_held("401 Unauthorized", Arc::clone(&gate));
+        let provider = record(port);
+        let (state, socket) = served(&dir.0, &provider);
+        let (key, _) = Keys::beside(&state)
+            .mint(("box/a", "ra"), ("fake", "work"), false)
+            .expect("minted");
+        let (held, ready) = tokio::sync::oneshot::channel();
+        let swap = {
+            let (provider, store) = (provider.clone(), Store::beside(&state));
+            let file = dir.0.join("work.token");
+            tokio::task::spawn_blocking(move || {
+                let _shut = gate.lock().expect("gate");
+                held.send(()).expect("waited for");
+                let asked = || !seen.lock().expect("seen").is_empty();
+                assert!(clock::poll(clock::PATIENCE, asked), "it never asked");
+                removed(&store, &provider);
+                std::fs::write(&file, token).expect("write");
+                let add = AccountAdd {
+                    provider: "fake".into(),
+                    name: "work".into(),
+                    token_file: Some(file),
+                    ..AccountAdd::default()
+                };
+                store.add(&provider, &add).expect("added again");
+            })
+        };
+        ready.await.expect("held");
+        let (status, _) = call(&socket, &key, "/v1/messages").await;
+        assert!(status.contains("401"), "{status}");
+        swap.await.expect("swapped");
+        let now = Store::beside(&state).account(&provider, "work");
+        let held = now.expect("account").token.expect("a token");
+        assert!(!held.rejected, "{held:?}");
+    }
 }
 
 #[tokio::test]

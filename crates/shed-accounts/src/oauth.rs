@@ -11,7 +11,7 @@ use shed_proto::{ErrorCode, OAuthRefreshFormat, Provider, ProxyOAuth, RpcError};
 use tokio::io::AsyncWriteExt as _;
 
 use crate::check::keychain_service;
-use crate::store::{DEFAULT, Store, owners, write_private};
+use crate::store::{DEFAULT, Setup, Store, owners, write_private};
 use crate::token::Token;
 
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -21,6 +21,7 @@ const MS_FROM: u64 = 10_000_000_000;
 pub use shed_core::b64::{decode_url as b64url_decode, dummy_jwt, encode_url as b64url_encode};
 
 pub(crate) struct ResolvedAuth {
+    pub(crate) id: Option<String>,
     pub(crate) token: Token,
     pub(crate) account_id: Option<String>,
     pub(crate) is_oauth: bool,
@@ -44,6 +45,7 @@ pub(crate) struct Login<'a> {
 }
 
 struct OAuthState {
+    id: Option<String>,
     file: PathBuf,
     keychain: bool,
     raw: Value,
@@ -181,7 +183,9 @@ async fn load_oauth_state(login: &Login<'_>, oauth: &ProxyOAuth) -> Result<OAuth
         name,
         home,
     } = *login;
-    let dir = account_dir(store, provider, name, home).ok_or_else(|| {
+    let (folder, id) = store.whose(provider, name)?;
+    let folder = folder.or_else(|| owners(provider, home).filter(|_| name == DEFAULT));
+    let dir = folder.ok_or_else(|| {
         RpcError::new(
             ErrorCode::NoAccount,
             format!("{}/{name} has no credential folder", provider.agent),
@@ -196,7 +200,9 @@ async fn load_oauth_state(login: &Login<'_>, oauth: &ProxyOAuth) -> Result<OAuth
     };
     let file = fs::canonicalize(&file).unwrap_or(file);
     let keychain = from_kc.is_some();
-    let raw = from_kc.or_else(|| read_json_file(&file)).ok_or_else(|| {
+    let read = || from_kc.or_else(|| read_json_file(&file));
+    let raw = store.while_still(provider, name, id.as_deref(), read)?;
+    let raw = raw.ok_or_else(|| {
         RpcError::new(
             ErrorCode::AccountSignedOut,
             format!(
@@ -230,6 +236,7 @@ async fn load_oauth_state(login: &Login<'_>, oauth: &ProxyOAuth) -> Result<OAuth
         .as_deref()
         .and_then(|p| ptr_str(&raw, p));
     Ok(OAuthState {
+        id,
         file,
         keychain,
         raw,
@@ -328,6 +335,7 @@ fn build_refresh_config(state: &OAuthState, oauth: &ProxyOAuth) -> Result<String
 }
 
 fn apply_refresh_response(
+    login: &Login<'_>,
     state: &mut OAuthState,
     oauth: &ProxyOAuth,
     stdout: &[u8],
@@ -349,6 +357,7 @@ fn apply_refresh_response(
                 "OAuth refresh response held no access_token",
             )
         })?;
+    let sent = state.refresh_token.take();
     set_pointer(
         &mut state.raw,
         &oauth.access_token,
@@ -376,7 +385,18 @@ fn apply_refresh_response(
         }
     }
     let bytes = serde_json::to_vec_pretty(&state.raw).map_err(|e| unsaved(&state.file, &e))?;
-    write_private(&state.file, &bytes).map_err(|e| unsaved(&state.file, &e))?;
+    let file = &state.file;
+    let save = || {
+        let now = read_json_file(file).and_then(|now| ptr_str(&now, &oauth.refresh_token));
+        if now != sent {
+            return Err(unsaved(file, &"another login is there now"));
+        }
+        write_private(file, &bytes).map_err(|e| unsaved(file, &e))
+    };
+    let id = state.id.as_deref();
+    (login
+        .store
+        .while_still(login.provider, login.name, id, save))??;
     state.access_token = Some(new_access);
     Ok(())
 }
@@ -400,7 +420,11 @@ fn check_writable(file: &Path) -> Result<(), RpcError> {
     })
 }
 
-async fn refresh_oauth(state: &mut OAuthState, oauth: &ProxyOAuth) -> Result<(), RpcError> {
+async fn refresh_oauth(
+    login: &Login<'_>,
+    state: &mut OAuthState,
+    oauth: &ProxyOAuth,
+) -> Result<(), RpcError> {
     let conf = build_refresh_config(state, oauth)?;
     check_writable(&state.file)?;
     let args = ["-sS", "--max-time", "30", "-K", "-"];
@@ -424,7 +448,7 @@ async fn refresh_oauth(state: &mut OAuthState, oauth: &ProxyOAuth) -> Result<(),
             "OAuth token refresh failed",
         ));
     }
-    apply_refresh_response(state, oauth, &out.stdout)
+    apply_refresh_response(login, state, oauth, &out.stdout)
 }
 
 impl OAuthState {
@@ -439,6 +463,7 @@ impl OAuthState {
 
     fn fresh(&self) -> Option<ResolvedAuth> {
         Some(ResolvedAuth {
+            id: self.id.clone(),
             token: Token::from_raw(self.access_token.clone()?),
             account_id: self.account_id.clone(),
             is_oauth: true,
@@ -470,20 +495,21 @@ pub(crate) async fn resolve(
         ..
     } = *login;
     let agent = &provider.agent;
-    let account = store
-        .account(provider, name)
-        .map_err(|e| (502, e.message))?;
-    let setup = account.token.as_ref();
-    if setup.is_some_and(|t| !t.rejected) {
-        let token = Token::read(&store.token_file(provider, name)).map_err(|e| (502, e.message))?;
-        return Ok(ResolvedAuth {
-            token,
-            account_id: None,
-            is_oauth: false,
-        });
-    }
+    let (id, setup) = (store.setup(provider, name)).map_err(|e| (502, e.message))?;
+    let refusal = match setup {
+        Setup::Live(token) => {
+            return Ok(ResolvedAuth {
+                id,
+                token,
+                account_id: None,
+                is_oauth: false,
+            });
+        }
+        Setup::Refused => Some(()),
+        Setup::None => None,
+    };
     let rejected = || {
-        setup.map(|_| {
+        refusal.map(|()| {
             format!("the upstream refused {agent}/{name}'s token: `shed account login {agent} {name} --token`")
         })
     };
@@ -512,7 +538,7 @@ pub(crate) async fn resolve(
     if state.keychain {
         return Err((401, expired_keychain(provider, name)));
     }
-    let failed = match refresh_oauth(&mut state, oauth).await {
+    let failed = match refresh_oauth(login, &mut state, oauth).await {
         Ok(()) => return state.fresh().ok_or((502, "no access token".to_owned())),
         Err(e) => e.message,
     };

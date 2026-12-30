@@ -3,8 +3,7 @@ use std::path::Path;
 
 use shed_proto::{ErrorCode, Provider, RpcError};
 
-use crate::store::Store;
-use crate::token::Token;
+use crate::store::{Opened, Setup, Store};
 
 /// The variables a run on an account gets over the server's own, and the server's own it does not inherit.
 #[derive(Default)]
@@ -13,6 +12,8 @@ pub struct Injected {
     pub set: BTreeMap<String, String>,
     /// Dropped from what the run inherits.
     pub unset: Vec<String>,
+    /// Which account of the name it is; none for one from before ids.
+    pub id: Option<String>,
 }
 
 /// The record's variables a run on an account never inherits: its `scrub` and `cache.api_vars`.
@@ -43,7 +44,12 @@ impl Injected {
             let why = format!("{} has no config folder or key variable", provider.agent);
             return Err(RpcError::new(ErrorCode::NoAccount, why));
         }
-        let account = store.account(provider, name)?;
+        let Opened {
+            id,
+            signed_in,
+            account,
+            token,
+        } = store.opened(provider, name)?;
         if let Some(file) = account.setup.first() {
             let why = format!(
                 "{}/{name} holds {file}: a setup, not a login",
@@ -59,7 +65,12 @@ impl Injected {
             return Err(RpcError::new(ErrorCode::AccountLimited, why));
         }
         let key_only = provider.config_dir_var.is_none();
-        if key_only && account.token.as_ref().is_some_and(|t| t.rejected) {
+        let setup = if (key_only || !signed_in) && provider.token_var.is_some() {
+            token?
+        } else {
+            Setup::None
+        };
+        if key_only && matches!(setup, Setup::Refused) {
             let p = &provider.agent;
             let why = format!(
                 "the upstream refused {p}/{name}'s key: `shed account add {p} {name} --token-file <file>`"
@@ -69,6 +80,7 @@ impl Injected {
         let mut run = Self {
             set: provider.env.clone(),
             unset: dropped(provider).cloned().collect(),
+            id,
         };
         match (&provider.config_dir_var, store.home(provider, name, home)?) {
             (Some(var), Some(folder)) => {
@@ -77,10 +89,7 @@ impl Injected {
             (Some(var), None) => run.unset.push(var.clone()),
             (None, _) => {}
         }
-        let signed_out = key_only || !store.reading(provider, name).signed_in;
-        let token = account.token.filter(|t| !t.rejected);
-        if let (Some(var), Some(_), true) = (&provider.token_var, token, signed_out) {
-            let token = Token::read(&store.token_file(provider, name))?;
+        if let (Some(var), Setup::Live(token)) = (&provider.token_var, setup) {
             run.set.insert(var.clone(), token.expose().to_owned());
         }
         run.unset.retain(|v| !run.set.contains_key(v));
@@ -98,6 +107,7 @@ mod tests {
 
     use super::Injected;
     use crate::store::{Reading, Store, tests::temp};
+    use crate::token::Token;
 
     fn record() -> Provider {
         Provider {
@@ -143,7 +153,7 @@ mod tests {
         assert_eq!(run.unset, ["FAKE_SCRUB", "FAKE_API_KEY"]);
         let ready = Reading {
             signed_in: true,
-            ..Reading::default()
+            ..store.reading(&provider, "work")
         };
         store.keep(&provider, "work", ready).expect("kept");
         let run =
@@ -206,7 +216,7 @@ mod tests {
         let none = BTreeMap::new();
         let limited = Reading {
             limited_until: Some(shed_core::clock::unix_now() + 60),
-            ..Reading::default()
+            ..store.reading(&provider, "api")
         };
         store.keep(&provider, "api", limited).expect("kept");
         let refused = Injected::for_run(&store, &provider, "api", &none, "/".as_ref()).map(|_| ());
@@ -214,10 +224,15 @@ mod tests {
             refused.expect_err("limited").code,
             ErrorCode::AccountLimited.code()
         );
-        store
-            .keep(&provider, "api", Reading::default())
-            .expect("kept");
-        assert!(store.reject(&provider, "api").expect("rejected"));
+        let unlimited = Reading {
+            limited_until: None,
+            ..store.reading(&provider, "api")
+        };
+        let id = unlimited.id.clone();
+        store.keep(&provider, "api", unlimited).expect("kept");
+        let key = Token::read(&store.token_file(&provider, "api")).expect("its key");
+        let rejected = store.reject(&provider, "api", id.as_deref(), &key);
+        assert!(rejected.expect("rejected"));
         let refused = Injected::for_run(&store, &provider, "api", &none, "/".as_ref()).map(|_| ());
         let refused = refused.expect_err("rejected");
         assert_eq!(refused.code, ErrorCode::AccountSignedOut.code());
@@ -245,16 +260,18 @@ mod tests {
         }
         let limited = Reading {
             limited_until: Some(shed_core::clock::unix_now() + 60),
-            ..Reading::default()
+            ..store.reading(&provider, "work")
         };
         store.keep(&provider, "work", limited).expect("kept");
         let refused = Injected::for_run(&store, &provider, "work", &BTreeMap::new(), "/".as_ref())
             .map(|_| ());
         let refused = refused.expect_err("limited");
         assert_eq!(refused.code, ErrorCode::AccountLimited.code());
-        store
-            .keep(&provider, "work", Reading::default())
-            .expect("kept");
+        let unlimited = Reading {
+            limited_until: None,
+            ..store.reading(&provider, "work")
+        };
+        store.keep(&provider, "work", unlimited).expect("kept");
         fs::write(folder.expect("a folder").join("settings.json"), "{}").expect("write");
         let refused = Injected::for_run(&store, &provider, "work", &BTreeMap::new(), "/".as_ref())
             .map(|_| ());

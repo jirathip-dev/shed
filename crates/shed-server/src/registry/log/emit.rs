@@ -1,6 +1,6 @@
 use super::{Change, Entry};
 use crate::lane::sessions;
-use crate::registry::{Registry, not_found};
+use crate::registry::{On, Registry, not_found};
 use shed_accounts::store::DEFAULT;
 use shed_proto::flow::terminal::Fact;
 use shed_proto::{AcpSession, AcpUsage, EmitParams, ErrorCode, EventKind, Phase, RpcError, Usage};
@@ -54,12 +54,12 @@ pub(crate) enum After {
         first_token_ms: u64,
     },
     Spent {
-        on: (String, String),
+        on: On,
         was: Option<Box<AcpUsage>>,
         now: Box<AcpUsage>,
     },
     Quota {
-        on: (String, String),
+        on: On,
         usage: Usage,
     },
     Models {
@@ -78,12 +78,9 @@ impl After {
             } => {
                 crate::providers::record_timing(path, &agent, ready_ms, first_token_ms).ok();
             }
-            Self::Spent {
-                on: (acp, name),
-                was,
-                now,
-            } => {
-                let on = (acp.as_str(), name.as_str());
+            Self::Spent { on, was, now } => {
+                let id = on.id(path);
+                let on = (on.acp.as_str(), on.name.as_str(), id.as_deref());
                 crate::accounts::spent(
                     providers,
                     path,
@@ -94,11 +91,10 @@ impl After {
                 )
                 .ok();
             }
-            Self::Quota {
-                on: (acp, name),
-                usage,
-            } => {
-                crate::accounts::quota(providers, path, (&acp, &name), usage).ok();
+            Self::Quota { on, usage } => {
+                let id = on.id(path);
+                let on = (on.acp.as_str(), on.name.as_str(), id.as_deref());
+                crate::accounts::quota(providers, path, on, usage).ok();
             }
             Self::Models {
                 on: (acp, name),
@@ -143,7 +139,11 @@ pub(super) fn note(entry: &mut Entry, kind: &mut EventKind, replay: bool, now: I
         EventKind::Turn { agent, .. } => turn(entry, std::mem::take(agent), replay, now),
         EventKind::Session(s) => session(entry, s, replay, now),
         EventKind::Reply { .. } if !replay => reply(entry),
-        EventKind::Account { account: to, .. } if !replay => account(entry, to),
+        EventKind::Account {
+            account: to,
+            account_id,
+            ..
+        } if !replay => account(entry, to, account_id.clone()),
         EventKind::Mode { mode } => {
             let session = entry.held.info.session.get_or_insert_default();
             let save = session.mode.as_ref() != Some(mode);
@@ -206,37 +206,31 @@ fn reply(entry: &mut Entry) -> Noted {
     (true, None)
 }
 
-fn account(entry: &mut Entry, account: &str) -> Noted {
+fn account(entry: &mut Entry, account: &str, id: Option<String>) -> Noted {
     entry.held.info.account = Some(account.to_owned());
+    entry.held.account_id = id;
     (true, None)
 }
 
 fn usage(entry: &mut Entry, u: &AcpUsage, replay: bool) -> Noted {
-    let info = &mut entry.held.info;
-    let was = info
+    let on = (On::of(entry)).filter(|_| !replay && entry.info.account.is_some());
+    let was = (entry.held.info)
         .session
         .get_or_insert_default()
         .usage
         .replace(u.clone());
-    let after = (info.acp.clone())
-        .zip(info.account.clone())
-        .filter(|_| !replay)
-        .map(|on| After::Spent {
-            on,
-            was: was.map(Box::new),
-            now: Box::new(u.clone()),
-        });
+    let after = on.map(|on| After::Spent {
+        on,
+        was: was.map(Box::new),
+        now: Box::new(u.clone()),
+    });
     (!replay, after)
 }
 
 fn quota(entry: &Entry, u: &Usage, replay: bool) -> Noted {
-    let info = &entry.held.info;
-    let after = (info.acp.clone()).filter(|_| !replay).map(|acp| {
-        let account = (info.account.clone()).unwrap_or_else(|| DEFAULT.to_owned());
-        After::Quota {
-            on: (acp, account),
-            usage: u.clone(),
-        }
+    let after = (On::of(entry)).filter(|_| !replay).map(|on| After::Quota {
+        on,
+        usage: u.clone(),
     });
     (false, after)
 }
@@ -299,11 +293,13 @@ mod tests {
             token_file: Some(key),
             machine: None,
         };
-        store.add(catalog.by_id("key").unwrap(), &add).unwrap();
+        let key = catalog.by_id("key").unwrap();
+        store.add(key, &add).unwrap();
         let lane = format!("lane-{name}");
         let term = sleeper(reg, &lane);
         let entry = reg.entries.get_mut(&lane).unwrap();
         (entry.held.info.acp, entry.held.info.account) = (Some("key".into()), Some(name.into()));
+        entry.held.account_id = store.reading(key, name).id;
         term
     }
 
@@ -348,8 +344,9 @@ mod tests {
             ..Tokens::default()
         };
         for name in ["a", "c"] {
+            let id = store.reading(key, name).id;
             store
-                .spent(key, name, ("key", "1999-12-31"), last, None)
+                .spent(key, name, id.as_deref(), ("key", "1999-12-31"), last, None)
                 .unwrap();
         }
         used(&mut reg, "a", 100_000, 10_000, None);
@@ -548,6 +545,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_lane_s_usage_goes_to_the_account_it_runs_on_and_to_no_later_one_of_that_name() {
+        let (mut reg, store) = registry("spend-replaced", PRICED);
+        let lane = account(&mut reg, &store, "a");
+        used(&mut reg, "a", 100, 0, None);
+        assert_eq!(spend(&reg, &store, "a")["tokens"]["input"], 100);
+        let catalog = crate::providers::Catalog::load(&reg.providers).0;
+        let key = catalog.by_id("key").unwrap();
+        let id = || store.reading(key, "a").id;
+        let first = id();
+        store.remove(key, "a", first.as_deref()).unwrap();
+        let add = AccountAdd {
+            provider: "key".into(),
+            name: "a".into(),
+            token_file: Some(reg.path.with_file_name("a.key")),
+            ..AccountAdd::default()
+        };
+        store.add(key, &add).unwrap();
+        reg.save_now().unwrap();
+        let path = reg.path.clone();
+        let kept = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
+        assert_eq!(kept.account_id("lane-a"), first, "after a restart");
+        used(&mut reg, "a", 300, 0, None);
+        assert_eq!(spend(&reg, &store, "a"), Value::Null);
+        let moved = EmitParams {
+            name: "lane-a".into(),
+            kind: EventKind::Account {
+                account: "a".into(),
+                account_id: id(),
+                was: None,
+                why: "owner".into(),
+            },
+            replay: false,
+        };
+        reg.emit(moved).unwrap();
+        used(&mut reg, "a", 350, 0, None);
+        assert_eq!(spend(&reg, &store, "a")["tokens"]["input"], 50);
+        lane.kill(Duration::ZERO).unwrap();
+        fs::remove_dir_all(reg.path.parent().unwrap()).ok();
+    }
+
+    #[tokio::test]
+    async fn a_lane_on_a_vm_reports_for_the_account_that_signs_its_calls() {
+        let (mut reg, store) = registry("spend-vm", PRICED);
+        let lane = account(&mut reg, &store, "a");
+        let signers = shed_accounts::signers::Signers::beside(&reg.path);
+        let id = reg.account_id("lane-a");
+        let entry = reg.entries.get_mut("lane-a").unwrap();
+        entry.held.account_id = None;
+        let cloud = json!({"place": "cloud", "name": "vm", "key_id": "k1"});
+        entry.held.info.cloud = Some(serde_json::from_value(cloud).unwrap());
+        signers.signed("k1", Some("another"));
+        used(&mut reg, "a", 100, 0, None);
+        assert_eq!(spend(&reg, &store, "a"), Value::Null);
+        signers.signed("k1", id.as_deref());
+        used(&mut reg, "a", 300, 0, None);
+        assert_eq!(spend(&reg, &store, "a")["tokens"]["input"], 200);
+        lane.kill(Duration::ZERO).unwrap();
+        fs::remove_dir_all(reg.path.parent().unwrap()).ok();
+    }
+
+    #[tokio::test]
     async fn usage_with_no_cost_and_no_price_gives_tokens_and_an_unknown_cost() {
         let record = "id = \"key\"\nagent = \"key\"\ntoken_var = \"KEY_API_KEY\"\n";
         let (mut reg, store) = registry("spend-unknown", record);
@@ -583,6 +641,7 @@ mod tests {
         let entry = reg.entries.get_mut("lane-work").unwrap();
         (entry.held.info.acp, entry.held.info.account) =
             (Some("plan-acp".into()), Some("work".into()));
+        entry.held.account_id = store.reading(provider, "work").id;
         let emit_usage = |reg: &mut Registry, used: u64, total: Option<Tokens>| {
             reg.emit(EmitParams {
                 name: "lane-work".into(),

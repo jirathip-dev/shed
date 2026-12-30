@@ -2,9 +2,10 @@ mod beat;
 mod login;
 mod moves;
 
-use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 
+use tokio::sync::OwnedMutexGuard;
 use tokio::task::JoinHandle;
 
 use shed_accounts::{Store, check, choice, store};
@@ -22,6 +23,18 @@ use crate::registry::Registry;
 
 #[derive(Default)]
 struct Probing(Mutex<BTreeSet<String>>);
+
+#[derive(Default)]
+struct Changing(Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>);
+
+pub(crate) async fn alone(provider: &str, name: &str) -> OwnedMutexGuard<()> {
+    let changing = shed_core::host::own::<Changing>();
+    let account = {
+        let mut all = lock(&changing.0);
+        Arc::clone(all.entry(format!("{provider}/{name}")).or_default())
+    };
+    account.lock_owned().await
+}
 
 pub(crate) async fn open(cx: &Call<'_>, provider: &str) -> Result<(Store, Provider), RpcError> {
     let all = records(cx).await?;
@@ -78,7 +91,7 @@ fn refresh(reg: &Registry, provider: &Provider, accounts: &[Account]) -> Vec<Joi
             continue;
         }
         let (store, provider, name) = (Store::beside(&reg.path), provider.clone(), a.name.clone());
-        let probing = std::sync::Arc::clone(&probing);
+        let probing = Arc::clone(&probing);
         checks.push(tokio::spawn(async move {
             check::status(&store, &provider, &name, &home()).await.ok();
             lock(&probing.0).remove(&key);

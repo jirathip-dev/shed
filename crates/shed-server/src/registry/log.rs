@@ -85,6 +85,7 @@ impl Held {
             tools,
             unstamped: false,
             file_at: None,
+            account_id: None,
             info,
         }
     }

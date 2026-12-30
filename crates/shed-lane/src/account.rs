@@ -92,6 +92,7 @@ impl Lane {
         let (account, why) = (to.to_owned(), sw.why.to_owned());
         self.emit(EventKind::Account {
             account,
+            account_id: injected.id.clone(),
             was: Some(was),
             why,
         });

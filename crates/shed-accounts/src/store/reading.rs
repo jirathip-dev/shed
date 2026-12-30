@@ -1,15 +1,21 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use shed_proto::{Balance, Drift, ErrorCode, Provider, RpcError, Spend, Usage};
 
 use super::{Ends, Store, Unanswered, Unauthed, Used, io, write_private};
-use crate::token;
 
-static KEEPING: Mutex<()> = Mutex::new(());
+static KEEPING: Mutex<u64> = Mutex::new(0);
+
+pub(super) type Held = MutexGuard<'static, u64>;
+
+pub(super) fn hold() -> Held {
+    KEEPING.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn read_signed_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     #[derive(Deserialize)]
@@ -27,6 +33,9 @@ fn read_signed_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Err
 /// What shed last read of one account.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Reading {
+    /// Which account of the name it is of; only `add` makes one, and an account from before ids has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// Signed in or out.
     #[serde(default, deserialize_with = "read_signed_in", alias = "state")]
     pub signed_in: bool,
@@ -38,7 +47,7 @@ pub struct Reading {
     pub checked_at: Option<u64>,
     /// The last usage reading.
     pub usage: Option<Usage>,
-    /// The last balance reading.
+    /// The last balance reading of the key it holds; only an accepted check writes it, and another key drops it.
     #[serde(default)]
     pub balance: Option<Balance>,
     /// When its last limit ends.
@@ -47,19 +56,22 @@ pub struct Reading {
     /// The provider's reset text while a limit is held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_note: Option<String>,
-    /// The `saved_at` of the token the proxy's upstream refused; only `reject` writes it.
+    /// The `saved_at` of the token the proxy's upstream refused; only `refuse` writes it, and a newly saved token drops it.
     #[serde(default)]
     pub rejected: Option<u64>,
-    /// What the last drift check found.
+    /// What the last drift check found; only a check writes it.
     #[serde(default)]
     pub drift: Option<Drift>,
+    /// The turn of the check that found it.
+    #[serde(default)]
+    pub drift_turn: u64,
     /// `auto` picks it first while it is ready; only `prefer` writes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub preferred: bool,
     /// Its tokens and cost this month; only `spent` writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend: Option<Spend>,
-    /// Its balance's drops this month; only `fell` writes it.
+    /// Its balance's drops this month; only an accepted check writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fell: Option<Spend>,
     /// Its tokens and cost by day (`YYYY-MM-DD`), then ACP agent id; only `spent` and `age` write it.
@@ -74,6 +86,9 @@ pub struct Reading {
     /// Its last checks that did not complete; only `status` writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unanswered: Option<Unanswered>,
+    /// The turn of the last check that completed or found a limit; checks take theirs in the order they begin.
+    #[serde(default)]
+    pub turn: u64,
 }
 
 impl Store {
@@ -82,37 +97,40 @@ impl Store {
     }
 
     pub(super) fn readings(&self) -> BTreeMap<String, Reading> {
-        let text = fs::read_to_string(self.readings_file()).unwrap_or_default();
-        serde_json::from_str(&text).unwrap_or_default()
+        self.saved().unwrap_or_default()
+    }
+
+    pub(super) fn saved(&self) -> Result<BTreeMap<String, Reading>, RpcError> {
+        let file = self.readings_file();
+        let text = match fs::read_to_string(&file) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(BTreeMap::new()),
+            read => read.map_err(io(&file))?,
+        };
+        serde_json::from_str(&text).map_err(|e| io(&file)(e.into()))
     }
 
     pub(super) fn update(
         &self,
         f: impl FnOnce(&mut BTreeMap<String, Reading>),
     ) -> Result<(), RpcError> {
-        let _held = KEEPING.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut all = self.readings();
-        f(&mut all);
-        let file = self.readings_file();
-        let json = serde_json::to_vec(&all).map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
-        Self::made(&self.root)?;
-        write_private(&file, &json).map_err(io(&file))
+        self.write(&hold(), f)
     }
 
-    pub fn reject(&self, provider: &Provider, name: &str) -> Result<bool, RpcError> {
-        let Some(saved_at) =
-            token::info(&self.token_file(provider, name), None).map(|t| t.saved_at)
-        else {
-            return Ok(false);
-        };
-        let key = format!("{}/{name}", provider.agent);
-        let mut fresh = false;
-        self.update(|all| {
-            let reading = all.entry(key).or_default();
-            fresh = reading.rejected != Some(saved_at);
-            reading.rejected = Some(saved_at);
-        })?;
-        Ok(fresh)
+    pub(super) fn write(
+        &self,
+        _held: &Held,
+        f: impl FnOnce(&mut BTreeMap<String, Reading>),
+    ) -> Result<(), RpcError> {
+        let mut all = self.saved()?;
+        f(&mut all);
+        let file = self.readings_file();
+        let json = serde_json::to_vec(&all)
+            .and_then(|json| {
+                serde_json::from_slice::<BTreeMap<String, Reading>>(&json).map(|_| json)
+            })
+            .map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
+        Self::made(&self.root)?;
+        write_private(&file, &json).map_err(io(&file))
     }
 
     pub fn prefer(&self, provider: &Provider, name: Option<&str>) -> Result<(), RpcError> {

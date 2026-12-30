@@ -140,7 +140,8 @@ impl World {
 
     pub(crate) fn session_fails(&self) -> u64 {
         let now = clock::unix_now();
-        let marked = self.store.unauthed(&self.provider, "work", "s", now);
+        let id = self.store.reading(&self.provider, "work").id;
+        let marked = (self.store).unauthed(&self.provider, "work", id.as_deref(), "s", now);
         marked.expect("marked");
         now
     }

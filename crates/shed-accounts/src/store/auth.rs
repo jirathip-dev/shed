@@ -80,20 +80,19 @@ impl Unauthed {
 }
 
 impl Store {
-    /// Marks the account signed out: `session` said its login is gone at `at`; a mark that still holds keeps its back-off.
+    /// Marks the account with `id` signed out: `session` said its login is gone at `at`; a mark that still holds keeps its back-off.
     pub fn unauthed(
         &self,
         provider: &Provider,
         name: &str,
+        id: Option<&str>,
         session: &str,
         at: u64,
     ) -> Result<(), RpcError> {
         self.folder(provider, name)?;
-        let key = format!("{}/{name}", provider.agent);
         let session = session.to_owned();
-        let token = token::info(&self.token_file(provider, name), None);
-        self.update(|all| {
-            let reading = all.entry(key).or_default();
+        self.update_of(provider, name, id, |reading| {
+            let token = token::info(&self.token_file(provider, name), None);
             let was = reading.unauthed.take();
             let held = was.filter(|u| !u.cleared(provider, reading, token.as_ref()));
             reading.unauthed = Some(Unauthed {
@@ -105,10 +104,19 @@ impl Store {
         })
     }
 
-    /// A sign-in at `at`: it clears an end date whose last day has begun.
-    pub fn signed_in(&self, provider: &Provider, name: &str, at: u64) -> Result<(), RpcError> {
+    /// A sign-in at `at` to the account with `id`: it clears an end date whose last day has begun.
+    pub fn signed_in(
+        &self,
+        provider: &Provider,
+        name: &str,
+        id: Option<&str>,
+        at: u64,
+    ) -> Result<(), RpcError> {
         let key = format!("{}/{name}", provider.agent);
         self.update(|all| {
+            if !self.is_still(all, provider, name, id) {
+                return;
+            }
             let Some(reading) = all.get_mut(&key) else {
                 return;
             };
@@ -128,26 +136,30 @@ mod tests {
 
     use crate::store::tests::{add, provider, temp};
     use crate::store::{Reading, Store};
+    use crate::token::Token;
 
     #[test]
     fn a_session_s_auth_failure_holds_until_a_later_sign_in() {
         let dir = temp("store-unauthed");
         let store = Store::beside(&dir.path().join("state.json"));
         let p = provider();
-        let ready = |checked_at| Reading {
+        let ready = |name, checked_at| Reading {
             signed_in: true,
             checked_at: Some(checked_at),
             line: "in".into(),
-            ..Reading::default()
+            ..store.reading(&p, name)
         };
         for name in ["a", "b"] {
             store.add(&p, &add(name, None)).expect("added");
-            store.keep(&p, name, ready(100)).expect("kept");
+            store.keep(&p, name, ready(name, 100)).expect("kept");
         }
         store.prefer(&p, Some("a")).expect("preferred");
         let pick = || crate::choice::pick(&store.ls(&p), None, 0).expect("picked");
         assert_eq!(pick(), "a");
-        store.unauthed(&p, "a", "l", 200).expect("marked");
+        let id = store.reading(&p, "a").id;
+        store
+            .unauthed(&p, "a", id.as_deref(), "l", 200)
+            .expect("marked");
         let a = || store.account(&p, "a").expect("read");
         let state = |acct: shed_proto::Account| acct.flow.map(|f| f.state);
         assert_eq!(state(a()), Some(State::SignedOut));
@@ -157,7 +169,9 @@ mod tests {
             state(store.account(&p, "b").expect("b")),
             Some(State::SignedIn)
         );
-        store.keep(&p, "a", ready(150)).expect("an earlier reading");
+        store
+            .keep(&p, "a", ready("a", 150))
+            .expect("an earlier reading");
         assert_eq!(state(a()), Some(State::SignedOut));
         let token = store.token_file(&p, "a");
         let saved = |at| {
@@ -172,7 +186,9 @@ mod tests {
         assert_eq!(state(a()), Some(State::SignedIn), "a new token");
         fs::remove_file(&token).expect("rm");
         assert_eq!(state(a()), Some(State::SignedOut));
-        store.keep(&p, "a", ready(201)).expect("a later reading");
+        store
+            .keep(&p, "a", ready("a", 201))
+            .expect("a later reading");
         assert_eq!(
             (state(a()), a().line),
             (Some(State::SignedIn), "in".to_owned())
@@ -246,13 +262,17 @@ mod tests {
         let store = Store::beside(&dir.path().join("state.json"));
         let p = provider();
         store.add(&p, &add("a", None)).expect("added");
-        fs::write(store.token_file(&p, "a"), "t").expect("token");
+        let token = Token::from_raw("t".into());
+        let id = store.reading(&p, "a").id;
+        let saved = store.save_token(&p, "a", id.as_deref(), &token);
+        saved.expect("token");
         store.prefer(&p, Some("a")).expect("a");
         let began = store.reading(&p, "a");
         store.prefer(&p, None).expect("cleared");
-        assert!(store.reject(&p, "a").expect("refused"));
+        let refuse = || store.reject(&p, "a", id.as_deref(), &token);
+        assert!(refuse().expect("refused"));
         store.keep(&p, "a", began).expect("the check ends");
         assert!(!store.reading(&p, "a").preferred);
-        assert!(!store.reject(&p, "a").expect("known"), "it was forgotten");
+        assert!(!refuse().expect("known"), "it was forgotten");
     }
 }

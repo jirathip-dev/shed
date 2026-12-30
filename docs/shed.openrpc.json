@@ -1045,6 +1045,13 @@
                 "type": "string",
                 "description": "The account it runs on now."
               },
+              "account_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Which account of that name it is, by shed's own id; absent for one from before ids and for a lane on a VM."
+              },
               "was": {
                 "type": [
                   "string",
@@ -9367,6 +9374,13 @@
                 "type": "string",
                 "description": "The account it runs on now."
               },
+              "account_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Which account of that name it is, by shed's own id; absent for one from before ids and for a lane on a VM."
+              },
               "was": {
                 "type": [
                   "string",
@@ -11494,6 +11508,13 @@
               "account": {
                 "type": "string",
                 "description": "The account it runs on now."
+              },
+              "account_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Which account of that name it is, by shed's own id; absent for one from before ids and for a lane on a VM."
               },
               "was": {
                 "type": [

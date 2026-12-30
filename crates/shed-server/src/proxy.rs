@@ -10,6 +10,7 @@ use shed_accounts::choice::{self, Choice};
 use shed_accounts::keys::Keys;
 use shed_accounts::proxy::Proxy;
 use shed_accounts::relay::Relay;
+use shed_accounts::signers::Signers;
 use shed_accounts::{Store, check, store::DEFAULT};
 use shed_host::cloud::split_kept;
 use tokio::sync::OnceCell;
@@ -213,7 +214,9 @@ async fn limited(registry: &Shared, terminal: &str, note: Option<&str>) {
     };
     let store = Store::beside(&state(registry));
     let resets = note.and_then(|n| crate::proto::when(n, shed_core::clock::unix_now()));
-    if let Ok(account) = check::limit(&store, &provider, &key.account, resets, note).await {
+    let id = Signers::beside(&state(registry)).of(&key.id);
+    let on = (key.account.as_str(), id.as_deref());
+    if let Ok(account) = check::limit(&store, &provider, on, resets, note).await {
         accounts::flowed(&lock(registry), &provider, vec![account]);
     }
 }

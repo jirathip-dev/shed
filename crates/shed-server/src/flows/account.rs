@@ -72,6 +72,7 @@ async fn switch(registry: &Shared, links: &Links, id: &str) {
         }
         let kind = EventKind::Account {
             account: to,
+            account_id: None,
             was: Some(name.to_owned()),
             why: "limit".to_owned(),
         };
@@ -104,7 +105,8 @@ mod tests {
 
     async fn limit(registry: &Shared, p: &Provider, until: u64) -> Account {
         let store = Store::beside(&lock(registry).path);
-        let a = check::limit(&store, p, "a", Some(until), None)
+        let id = store.reading(p, "a").id;
+        let a = check::limit(&store, p, ("a", id.as_deref()), Some(until), None)
             .await
             .unwrap();
         stepped(registry, a)
@@ -121,7 +123,7 @@ mod tests {
         let store = Store::beside(&lock(registry).path);
         let past = Reading {
             limited_until: Some(1),
-            ..Reading::default()
+            ..store.reading(p, "a")
         };
         store.keep(p, "a", past).unwrap();
         stepped(registry, store.account(p, "a").unwrap())
@@ -190,6 +192,7 @@ mod tests {
         let moved: Vec<_> = moved.collect();
         let want = EventKind::Account {
             account: "b".into(),
+            account_id: None,
             was: Some("a".into()),
             why: "limit".into(),
         };

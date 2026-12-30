@@ -14,6 +14,7 @@ accounts/
   <provider>/<name>          or a link to an adopted folder; the account's folder is the link's target, as written
   <provider>/<name>.token    a setup token (0600); shed refuses to read it at any wider mode
 proxy-keys.json              the per-run keys, each as its sha256 (0600)
+proxy-signers.json           for each key's id, the id of the account its last call was for (0600)
 ```
 
 `<provider>` is a record's `agent` name; `<name>` is `[a-z0-9-]+`. The name `default` is reserved: it is the

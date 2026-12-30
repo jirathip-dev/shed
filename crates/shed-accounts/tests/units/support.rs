@@ -1,5 +1,8 @@
 use std::path::PathBuf;
 
+use shed_accounts::Store;
+use shed_proto::Provider;
+
 pub struct Temp(pub PathBuf);
 
 impl Temp {
@@ -9,6 +12,12 @@ impl Temp {
         std::fs::create_dir_all(&dir).expect("temp dir");
         Self(dir)
     }
+}
+
+pub fn removed(store: &Store, provider: &Provider) {
+    let id = store.reading(provider, "work").id;
+    let gone = store.remove(provider, "work", id.as_deref());
+    gone.expect("removed");
 }
 
 impl Drop for Temp {

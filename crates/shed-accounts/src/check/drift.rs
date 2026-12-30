@@ -9,7 +9,7 @@ use shed_core::runner;
 use shed_proto::{Account, CredentialsRecord, Drift, ErrorCode, Provider, RpcError};
 
 use super::LIMIT;
-use crate::store::{Reading, Store};
+use crate::store::Store;
 
 const KEYCHAIN: Duration = Duration::from_secs(10);
 
@@ -113,16 +113,12 @@ pub async fn drift(
     name: &str,
     home: &Path,
 ) -> Result<Option<Drift>, RpcError> {
-    let folder = store.folder(provider, name)?;
+    let began = store.began(provider, name)?;
     let Some(record) = &provider.credentials else {
         return Ok(None);
     };
-    let drift = compare(record, folder.as_deref(), home).await;
-    let reading = Reading {
-        drift: Some(drift),
-        ..store.reading(provider, name)
-    };
-    store.keep(provider, name, reading)?;
+    let drift = compare(record, began.folder.as_deref(), home).await;
+    store.learned(provider, name, &began, |r| r.drifted(drift, &began))?;
     Ok(Some(drift))
 }
 

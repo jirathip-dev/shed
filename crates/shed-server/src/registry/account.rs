@@ -1,13 +1,15 @@
-use super::{Change, Registry, exit::exit_code, io::to_children, io::told, redact};
+use super::{Change, Registry, exit::exit_code, io::to_children, io::told, log::Held, redact};
 use crate::input::Input;
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
+use shed_accounts::signers::Signers;
 use shed_accounts::store::DEFAULT;
 use shed_core::runner::ExitStatus;
 use shed_core::{Report, Terminal};
 use shed_host::cloud::{Closed, split_kept, with_kept};
 use shed_proto::flow::Life;
 use shed_proto::{EventKind, Provider, Reported, RpcError, TerminalInfo};
+use std::path::Path;
 use std::sync::Arc;
 
 const REFUSED: &str = "the provider keeps refusing this lane's calls: ";
@@ -142,12 +144,43 @@ impl Registry {
         self.entries.get(terminal)?.file_at
     }
 
+    pub(crate) fn account_id(&self, terminal: &str) -> Option<String> {
+        On::of(self.entries.get(terminal)?)?.id(&self.path)
+    }
+
     pub(crate) fn account_moved(&mut self, name: &str, was: &str, to: &str) -> bool {
         let Some(entry) = self.entries.get_mut(name) else {
             return false;
         };
         self.log.append(entry, moved_to(was, to, "limit"));
         true
+    }
+}
+
+pub(crate) struct On {
+    pub(super) acp: String,
+    pub(super) name: String,
+    id: Option<String>,
+    key: Option<String>,
+}
+
+impl On {
+    pub(super) fn of(held: &Held) -> Option<Self> {
+        let info = &held.info;
+        let cloud = info.cloud.as_ref().filter(|_| crate::cloud::on_vm(info));
+        Some(Self {
+            acp: info.acp.clone()?,
+            name: (info.account.clone()).unwrap_or_else(|| DEFAULT.to_owned()),
+            id: held.account_id.clone(),
+            key: cloud.and_then(|c| c.key_id.clone()),
+        })
+    }
+
+    pub(super) fn id(&self, state: &Path) -> Option<String> {
+        match &self.key {
+            Some(key) => Signers::beside(state).of(key),
+            None => self.id.clone(),
+        }
     }
 }
 
@@ -179,6 +212,7 @@ pub(super) fn still_refused(was: Option<Report>, now: Reported) -> Reported {
 fn moved_to(was: &str, to: &str, why: &str) -> Change {
     let kind = EventKind::Account {
         account: to.to_owned(),
+        account_id: None,
         was: Some(was.to_owned()),
         why: why.to_owned(),
     };

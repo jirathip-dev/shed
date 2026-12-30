@@ -48,6 +48,8 @@ pub(in crate::registry) struct Held {
     pub(in crate::registry) unstamped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::registry) file_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::registry) account_id: Option<String>,
 }
 
 #[derive(Default)]

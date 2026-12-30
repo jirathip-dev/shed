@@ -16,6 +16,7 @@ use tokio::net::{UnixListener, UnixStream};
 use crate::cloud_code::{self, Translation};
 use crate::keys::{Keys, random_hex};
 use crate::oauth::{self, Login, Logins, ResolvedAuth};
+use crate::signers::Signers;
 use crate::store::Store;
 use crate::token::Token;
 
@@ -60,6 +61,7 @@ pub struct Proxy {
     refused: Mutex<BTreeMap<String, u32>>,
     refusals: Refusals,
     keys: Keys,
+    signers: Signers,
     store: Store,
     scratch: PathBuf,
     home: PathBuf,
@@ -498,6 +500,7 @@ impl Proxy {
     pub fn beside_with_home(state: &Path, home: &Path, records: Records) -> Self {
         Self {
             keys: Keys::beside(state),
+            signers: Signers::beside(state),
             store: Store::beside(state),
             scratch: state.with_file_name("proxy-bodies"),
             home: home.to_owned(),
@@ -686,7 +689,7 @@ impl Proxy {
         if req.method == "POST" && proxy.synthetic_refresh_path.as_deref() == Some(clean_path) {
             return synthetic_refresh(&mut out, &secret).await;
         }
-        let auth = match self.resolve(&provider, &key.account, None).await {
+        let auth = match self.resolve(&provider, &key, None).await {
             Ok(auth) => auth,
             Err(refusal) => return refuse(&mut out, refusal).await,
         };
@@ -707,16 +710,21 @@ impl Proxy {
     async fn resolve(
         &self,
         provider: &Provider,
-        name: &str,
+        key: &ProxyKey,
         refused: Option<&Token>,
     ) -> Result<ResolvedAuth, Refusal> {
+        let name = key.account.as_str();
+        let asked = self.store.reading(provider, name).id;
         let login = Login {
             store: &self.store,
             provider,
             name,
             home: &self.home,
         };
-        oauth::resolve(&login, &self.logins, refused).await
+        let auth = oauth::resolve(&login, &self.logins, refused).await;
+        let id = auth.as_ref().map_or(asked.as_ref(), |a| a.id.as_ref());
+        self.signers.signed(&key.id, id.map(String::as_str));
+        auth
     }
 
     async fn finish_forward(
@@ -737,7 +745,7 @@ impl Proxy {
         let first = self.forward_once(req, proxy, &auth, out, (&call, is_oauth));
         match first.await {
             Err(RelayError::Unauthorized) if is_oauth => {
-                let again = self.resolve(provider, &key.account, Some(&auth.token));
+                let again = self.resolve(provider, key, Some(&auth.token));
                 let fresh = match again.await {
                     Ok(auth) => auth,
                     Err(refusal) => return refuse(out, refusal).await,
@@ -752,7 +760,8 @@ impl Proxy {
             }
             Ok(status) => {
                 if status.starts_with("401") {
-                    self.store.reject(provider, &key.account).ok();
+                    let id = auth.id.as_deref();
+                    (self.store.reject(provider, &key.account, id, &auth.token)).ok();
                 }
                 Ok(())
             }

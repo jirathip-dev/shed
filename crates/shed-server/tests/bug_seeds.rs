@@ -425,13 +425,14 @@ fn run_account_backoff(s: &AccountBackoffSeed) {
         signed_in: true,
         checked_at: Some(checked_at),
         line: "in".into(),
-        ..Reading::default()
+        ..store.reading(&p, "work")
     };
     store
         .keep(&p, "work", ready(s.unauthed_at - 10))
         .expect("kept");
+    let id = store.reading(&p, "work").id;
     store
-        .unauthed(&p, "work", "s", s.unauthed_at)
+        .unauthed(&p, "work", id.as_deref(), "s", s.unauthed_at)
         .expect("unauthed");
     store.keep(&p, "work", ready(s.unauthed_at)).expect("same");
     assert_eq!(
@@ -661,7 +662,7 @@ async fn run_login_drift(s: &LoginDriftSeed) {
         let signed = Reading {
             signed_in: true,
             checked_at: Some(1),
-            ..Reading::default()
+            ..store.reading(&provider, "work")
         };
         store.keep(&provider, "work", signed).expect("kept");
         let found = drift(&store, &provider, "work", &dir.0).await;

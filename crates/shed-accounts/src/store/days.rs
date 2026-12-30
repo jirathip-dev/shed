@@ -73,8 +73,8 @@ mod tests {
 
     use shed_proto::{Cost, Money, Tokens, UsageParams};
 
+    use crate::store::Store;
     use crate::store::tests::{add, provider, temp};
-    use crate::store::{Reading, Store};
 
     #[test]
     fn readings_on_two_days_and_two_agents_roll_up_per_day_and_agent_and_age_out() {
@@ -102,11 +102,12 @@ mod tests {
             ("a", "x-acp", "2026-12-02", t(1, 1), usd(0.125)),
             ("b", "y-acp", "2026-12-02", t(3, 3), usd(1.0)),
         ] {
+            let id = store.reading(&p, name).id;
             store
-                .spent(&p, name, (agent, day), tokens, cost)
+                .spent(&p, name, id.as_deref(), (agent, day), tokens, cost)
                 .expect("spent");
         }
-        store.keep(&p, "a", Reading::default()).expect("kept");
+        store.keep(&p, "a", store.reading(&p, "a")).expect("kept");
         let rows = |from: &str, to: &str, account: Option<&str>, agent: Option<&str>| {
             let params = UsageParams {
                 from: from.into(),
@@ -165,9 +166,10 @@ mod tests {
             output: 2,
             ..Tokens::default()
         };
+        let id = store.reading(&p, "a").id;
         for day in ["2026-12-01", "2026-12-02", "not-a-day"] {
             store
-                .spent(&p, "a", ("x-acp", day), tok, None)
+                .spent(&p, "a", id.as_deref(), ("x-acp", day), tok, None)
                 .expect("spent");
         }
         store.age("", 29).expect("invalid today is a no-op");

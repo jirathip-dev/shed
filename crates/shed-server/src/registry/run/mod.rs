@@ -68,6 +68,7 @@ impl Registry {
             Some(PreparedCloud::Cloud(ready)) => (None, ready.auto),
             _ => self.account(&mut p)?,
         };
+        let account_id = account.as_ref().and_then(|a| a.id.clone());
         let recipe = p.warm.then(|| recipe(&p));
         let lane = |p: &mut RunParams| launch::lane(p, &self.path, &self.providers);
         let driver = p.acp.is_some().then(|| lane(&mut p)).transpose()?;
@@ -105,7 +106,9 @@ impl Registry {
         let flags = (redacted, auto, sandboxed);
         let mut info = info::running(p, (name.clone(), id), flow, mem_max_mb, flags, source);
         info.cloud = cloud_info;
-        self.started(Held::new(info, tools), term);
+        let mut held = Held::new(info, tools);
+        held.account_id = account_id;
+        self.started(held, term);
         if let (Some(entry), Some(cleared)) = (self.entries.get_mut(&name), env.cleared) {
             self.log.append(entry, Change::Emit(cleared, false));
         }

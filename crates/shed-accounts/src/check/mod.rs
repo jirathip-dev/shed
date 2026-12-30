@@ -10,9 +10,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use shed_core::runner;
-use shed_proto::{Provider, RpcError};
-
-use crate::store::Store;
+use shed_proto::Provider;
 
 pub(crate) use day::month_of;
 pub use day::{month, today};
@@ -58,20 +56,11 @@ async fn run(cmd: &[String]) -> Result<(bool, String, String), String> {
     ))
 }
 
-pub async fn logout(store: &Store, provider: &Provider, name: &str) -> Result<(), RpcError> {
-    let folder = store.folder(provider, name)?;
+pub async fn logout(provider: &Provider, folder: Option<&Path>) {
     if let Some(line) = &provider.logout {
-        run(&command(
-            provider,
-            folder.as_deref(),
-            line,
-            &BTreeMap::new(),
-            &[],
-        ))
-        .await
-        .ok();
+        let none = BTreeMap::new();
+        run(&command(provider, folder, line, &none, &[])).await.ok();
     }
-    Ok(())
 }
 
 #[cfg(test)]
