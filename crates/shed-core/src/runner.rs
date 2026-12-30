@@ -22,7 +22,7 @@ pub mod sync;
 
 pub use over::{Over, over};
 pub use piped::{Input, Output as Outlet, Piped, piped};
-pub use stand::{Child as Started, Killed, Run, Stand, stand_in};
+pub use stand::{Child as Started, Killed, Run, Stand, Takes, Woke, stand_in, stand_in_for};
 pub(crate) use start::one_at_a_time;
 use start::{command, vars};
 
@@ -33,6 +33,11 @@ pub fn output<A: AsRef<OsStr>>(
     args: impl IntoIterator<Item = A>,
     envs: &[(&str, &str)],
 ) -> io::Result<Output> {
+    let (program, args) = (program.as_ref(), args.into_iter().collect::<Vec<_>>());
+    let set = envs.iter().map(|(k, v)| (k.into(), v.into()));
+    if let Some(program) = stand::called(program, &args, set) {
+        return sync::whole(program);
+    }
     let path = envs.iter().rfind(|(k, _)| *k == "PATH");
     let mut command = command(program, path.map(|(_, v)| OsStr::new(v)));
     command
@@ -128,7 +133,12 @@ where
         let cmd = cmd.map(|a| a.as_ref().to_owned()).collect();
         if let Some(program) = stand::found(cmd, vars) {
             let line = UnixStream::from(pts.as_fd().try_clone_to_owned()?);
-            let pid = program.start(cwd.to_owned(), line, stderr.map(File::from), true)?;
+            let pid = program.start(
+                cwd.to_owned(),
+                line,
+                stderr.map(File::from),
+                stand::As::Terminal,
+            )?;
             return Ok(pid.unsigned_abs());
         }
     }
@@ -137,7 +147,9 @@ where
         Some(fd) => command.stderr(fd).spawn(pts),
         None => command.spawn(pts),
     });
-    Ok(child?.id())
+    let child = child?.id();
+    stand::real(child.cast_signed());
+    Ok(child)
 }
 
 /// Replaces this process with `program` and `args`, its stdin `stdin`; returns only when it could not.

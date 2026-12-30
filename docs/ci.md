@@ -33,6 +33,31 @@ target fails the run, and the pipeline's failure alert carries its miss lines.
 - **Disk.** State and account files go through `shed_core::host::settle`: a debug build does not empty the drive's own cache, a release build does.
 - **Doctests.** There are none, and every library states `doctest = false`. `local/doctests` refuses one in any form rustdoc reads (`scripts/doctests.py`), since it would never run.
 
+## Stand-ins for programs (#1005)
+
+Starting a program costs a test far more than what the program does, so a test's host runs a thread in its place. A
+stand-in (`shed_core::runner::stand_in_for`) has the program's arguments, variables and folder, and its pipes or its
+terminal, and is killed as a process is. `ps` and the process table list the stand-ins alone, until the host starts a
+real program. One in a terminal ends once its output is read: macOS drops what is unread 0.6 s after the last close.
+`crates/shed/tests/it/stand/` holds them, and every in-process server and `shed` command there has them:
+
+| Program | What stands in for it | The test that holds it to the real one |
+| --- | --- | --- |
+| `sh -c`, `cat`, `echo`, `seq`, `sleep` | `shell.rs`; a script it cannot read starts the real `sh` | `stand::held`: without a terminal, and in one |
+| `launchctl`, `systemctl` | `ctl.rs`, for the script `ctl::fake` writes; a test without one is refused | `stand::held` |
+| `replay.py`, `fake_stream.py` | `agents.rs` | `stand::held`, line for line |
+| `sysctl`, `vm_stat`, `df` | `stats.rs` | `stand::held`, by the shape of what they say |
+| a cloud machine's login shell | `cloud/vm.rs`; a script it does not know runs in the real `bash` | `cloud::what_stands_in_for_a_machine_s_shell…` |
+
+The cloud provider's command and the agent on its machines (`cloud/mod.rs`, `cloud/agent.rs`) were fakes before, so
+nothing real is there to hold them to. The check that a tunnel's port is free is not compared either: the real script
+would end the test itself, which holds every such port. The machine's shell is compared when the stand-in says the same
+before and after the real one, as an agent can commit in between. A program that a test puts in a temp folder on `PATH` is never
+stood in for. The kernel's terminal stays: opening one takes 0.2 ms, starting a program in it 2 to 18 ms.
+
+Still started for real: `git`, `curl`, the Python fakes a test measures or restarts (`fake_acp.py`, `fake_mcp.py`), and
+the programs of the tests about processes themselves (handover, autostart, the lock, signals, memory).
+
 ## Bug seeds and mutants (#839)
 
 Each fixed bug gets a seed, `crates/shed-server/tests/seeds/bug-<n>.toml`, or a linked test named `bug_<n>_<what>`, and

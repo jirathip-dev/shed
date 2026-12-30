@@ -21,6 +21,20 @@ pub enum Over {
 }
 
 impl Over {
+    pub(super) fn id(&self) -> i32 {
+        match self {
+            Self::Process(child) => i32::try_from(child.id()).unwrap_or_default(),
+            Self::Thread(pid, _) => *pid,
+        }
+    }
+
+    pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        match self {
+            Self::Process(child) => child.try_wait(),
+            Self::Thread(_, exit) => Ok(*exit.borrow()),
+        }
+    }
+
     pub fn kill(&mut self) {
         match self {
             Self::Process(child) => {
@@ -31,10 +45,7 @@ impl Over {
     }
 
     pub fn runs(&mut self) -> bool {
-        match self {
-            Self::Process(child) => matches!(child.try_wait(), Ok(None)),
-            Self::Thread(_, exit) => exit.borrow().is_none(),
-        }
+        matches!(self.try_wait(), Ok(None))
     }
 
     pub fn wait(&mut self) {
@@ -58,12 +69,9 @@ pub fn over<A: AsRef<OsStr>>(
     stderr: Option<OwnedFd>,
 ) -> io::Result<Over> {
     let args: Vec<OsString> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
-    let cmd = std::iter::once(program.into()).chain(args.iter().cloned());
-    if let Some(vars) = super::vars()
-        && let Some(program) = stand::found(cmd.collect(), vars)
-    {
+    if let Some(program) = stand::called(program, &args, []) {
         let (line, stderr) = (UnixStream::from(fd), stderr.map(File::from));
-        let pid = program.start(host::cwd()?, line, stderr, false)?;
+        let pid = program.start(host::cwd()?, line, stderr, stand::As::Child)?;
         let exit = stand::exit(pid).ok_or(io::ErrorKind::NotFound)?;
         return Ok(Over::Thread(pid, exit));
     }
@@ -75,7 +83,10 @@ pub fn over<A: AsRef<OsStr>>(
     if let Some(stderr) = stderr {
         command.stderr(stderr);
     }
-    Ok(Over::Process(one_at_a_time(|| command.spawn())?))
+    let child = one_at_a_time(|| command.spawn())?;
+    let child = Over::Process(child);
+    stand::real(child.id());
+    Ok(child)
 }
 
 #[cfg(test)]

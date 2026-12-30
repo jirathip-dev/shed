@@ -29,6 +29,7 @@ mod secret;
 mod server;
 mod service;
 mod stale_lock;
+mod stand;
 #[path = "../common/steady.rs"]
 mod steady;
 mod stream;

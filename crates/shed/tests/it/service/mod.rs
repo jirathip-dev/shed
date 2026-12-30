@@ -49,11 +49,7 @@ fn command(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Shed {
         "{name}: give this test's temp_dir a shorter name, a CI Mac cannot bind its socket"
     );
     let bin = home.join("fake-bin");
-    let then = "case \"$1 $CTL_STATE\" in 'print inactive') exit 3; esac\n\
-                case \"$*\" in *\" show \"*) printf 'ActiveState=%s\\n\\n' \"${CTL_STATE:-active}\" \"${CTL_STATE:-active}\"; esac\n\
-                case \"$1$CTL_PROGRAM\" in print/*) echo \"program = $CTL_PROGRAM\"; esac\n\
-                case \"$*\" in *\" start \"*|kickstart*) \"$SHED_BIN\" serve </dev/null >/dev/null 2>&1 & esac\n";
-    ctl::fake(&bin, then);
+    ctl::fake(&bin, ctl::SERVES);
     let mut shed = Shed::new(SHED);
     shed.env("HOME", home)
         .env("XDG_RUNTIME_DIR", home)

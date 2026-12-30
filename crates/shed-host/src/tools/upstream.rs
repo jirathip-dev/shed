@@ -4,11 +4,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use shed_core::runner::{self, held::Held};
+use shed_core::runner::{self, Input, Outlet, held::Held};
 use shed_proto::tools::Source;
 use shed_proto::{Ref, Server};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
 
@@ -25,7 +24,7 @@ pub struct Upstream {
 }
 
 enum Link {
-    Stdio(ChildStdin),
+    Stdio(Input),
     Http(Arc<Http>),
     Sse(Arc<Http>, watch::Receiver<Option<String>>),
 }
@@ -66,7 +65,7 @@ fn start(
     cmd: &[String],
     at: &Path,
     env: &BTreeMap<String, String>,
-) -> Result<(Held, ChildStdin, ChildStdout), String> {
+) -> Result<(Held, Input, Outlet), String> {
     let program = cmd.first().map(String::as_str).unwrap_or_default();
     let mut held =
         runner::held::held(cmd, at, env, false).map_err(|e| format!("{program}: {e}"))?;

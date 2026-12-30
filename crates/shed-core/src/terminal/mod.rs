@@ -109,6 +109,7 @@ impl Terminal {
         repaint: Option<&str>,
     ) -> Result<Self, Error> {
         let child_pid = checked_pid(pid)?;
+        crate::runner::stand::real(pid);
         let ws = tcgetwinsize(&master).map_err(std::io::Error::from)?;
         let size = Size {
             rows: ws.ws_row,

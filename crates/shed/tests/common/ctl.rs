@@ -4,11 +4,21 @@ use crate::program::program;
 
 pub const TOOLS: &str = "SHED_SERVICE_TOOLS";
 
+/// What the fakes of an installed `shed` do after they log their call.
+pub const SERVES: &str = "case \"$1 $CTL_STATE\" in 'print inactive') exit 3; esac\n\
+    case \"$*\" in *\" show \"*) printf 'ActiveState=%s\\n\\n' \"${CTL_STATE:-active}\" \"${CTL_STATE:-active}\"; esac\n\
+    case \"$1$CTL_PROGRAM\" in print/*) echo \"program = $CTL_PROGRAM\"; esac\n\
+    case \"$*\" in *\" start \"*|kickstart*) \"$SHED_BIN\" serve </dev/null >/dev/null 2>&1 & esac\n";
+
+pub fn text(then: &str) -> String {
+    let log = "echo \"$(basename \"$0\") $*\" >> \"$(dirname \"$0\")/ctl.log\"";
+    format!("#!/bin/sh\n{log}\n{then}")
+}
+
 pub fn fake(bin: &Path, then: &str) {
     std::fs::create_dir_all(bin).expect("fake bin");
     for ctl in ["launchctl", "systemctl"] {
-        let log = "echo \"$(basename \"$0\") $*\" >> \"$(dirname \"$0\")/ctl.log\"";
-        program(&bin.join(ctl), &format!("#!/bin/sh\n{log}\n{then}"));
+        program(&bin.join(ctl), &text(then));
     }
 }
 

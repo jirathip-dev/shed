@@ -7,11 +7,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use shed_script::HostError;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
-use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::Mutex;
 
 use crate::proto::{Caller, Method, Route};
-use crate::runner;
+use crate::runner::{self, Input, Outlet};
 
 const REASON: usize = 400;
 
@@ -71,8 +70,8 @@ struct Held {
 }
 
 struct Alive {
-    stdin: ChildStdin,
-    lines: Lines<BufReader<ChildStdout>>,
+    stdin: Input,
+    lines: Lines<BufReader<Outlet>>,
     _process: runner::held::Held,
 }
 

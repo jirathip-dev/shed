@@ -86,14 +86,14 @@ impl Piped {
     }
 }
 
-fn thread(program: stand::Program, cwd: &Path) -> io::Result<Piped> {
+pub(super) fn thread(program: stand::Program, cwd: &Path, role: stand::As) -> io::Result<Piped> {
     let ((ours, theirs), (said, says)) = (UnixStream::pair()?, UnixStream::pair()?);
     for end in [&ours, &theirs] {
         rustix::net::sockopt::set_socket_send_buffer_size(end, PIPE)?;
         rustix::net::sockopt::set_socket_recv_buffer_size(end, PIPE)?;
     }
     let says = File::from(OwnedFd::from(says));
-    let pid = program.start(cwd.to_owned(), theirs, Some(says), false)?;
+    let pid = program.start(cwd.to_owned(), theirs, Some(says), role)?;
     let exit = stand::exit(pid).ok_or(io::ErrorKind::NotFound)?;
     let stream = |s: UnixStream| {
         s.set_nonblocking(true)?;
@@ -121,7 +121,7 @@ pub fn piped<A: AsRef<OsStr>>(
         vars.extend(set.iter().map(|(k, v)| (k.into(), v.into())));
         let cmd = std::iter::once(program.into()).chain(args.iter().cloned());
         if let Some(program) = stand::found(cmd.collect(), vars) {
-            return thread(program, cwd);
+            return thread(program, cwd, stand::As::Child);
         }
     }
     let path = set.get("PATH").map(OsStr::new);
@@ -138,7 +138,17 @@ pub fn piped<A: AsRef<OsStr>>(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    process(command)
+}
+
+pub(super) fn process(mut command: tokio::process::Command) -> io::Result<Piped> {
     let mut child = one_at_a_time(|| command.spawn())?;
+    stand::real(
+        child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .unwrap_or_default(),
+    );
     let kept = stand::Child::of(child.id());
     Ok(Piped {
         stdin: child.stdin.take().map(|s| -> Input { Box::new(s) }),

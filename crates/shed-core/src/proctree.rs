@@ -40,17 +40,26 @@ pub trait ProcessTable {
 
 struct System;
 
+fn all() -> io::Result<Vec<ProcessInfo>> {
+    #[cfg(target_os = "linux")]
+    return Procfs.list();
+    #[cfg(not(target_os = "linux"))]
+    Ps.list()
+}
+
 impl ProcessTable for System {
     fn list(&self) -> io::Result<Vec<ProcessInfo>> {
-        #[cfg(target_os = "linux")]
-        let mut procs = Procfs.list()?;
-        #[cfg(not(target_os = "linux"))]
-        let mut procs = Ps.list()?;
+        let mut procs = if stand::none_real() {
+            Vec::new()
+        } else {
+            all()?
+        };
         stand::join(&mut procs);
         Ok(procs)
     }
 
     fn under(&self, root: i32) -> io::Result<Vec<ProcessInfo>> {
+        stand::real(root);
         if !stand::alone(root) {
             return self.list();
         }
@@ -227,6 +236,7 @@ pub fn command(pid: i32) -> Option<(String, Duration)> {
     if stand::is(pid) {
         return stand::command(pid);
     }
+    stand::real(pid);
     let args = cmdline(pid)?;
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let fields = stat.rsplit_once(") ")?.1;
@@ -245,6 +255,7 @@ pub fn command(pid: i32) -> Option<(String, Duration)> {
     if stand::is(pid) {
         return stand::command(pid);
     }
+    stand::real(pid);
     let pid = pid.to_string();
     let args = ["-ww", "-o", "stat=,etime=,args=", "-p", &pid];
     let out = crate::runner::output("ps", args, &[("LC_ALL", "C")]).ok()?;
@@ -439,6 +450,7 @@ pub fn kill_group(root: i32) {
 /// Whether nothing of `root`'s tree is left, told without a look at every process; `false`: look.
 #[must_use]
 pub fn gone(root: i32) -> bool {
+    stand::real(root);
     terminal_pid(root).is_some_and(|root| none_left(&SystemSignals, root, &BTreeSet::new()))
 }
 

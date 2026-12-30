@@ -42,6 +42,7 @@ pub struct Lab {
 fn host(vars: Vars, at: (PathBuf, PathBuf), lab: Option<&Lab>) -> Arc<Host> {
     let host = Host::new(vars, at, lab.map(|l| l.hands.clone()));
     host::within(Some(Arc::clone(&host)), || {
+        crate::stand::stand_in_all(&host);
         let bridge = format!("{} acp-bridge", host.exe().display());
         stand_in(&bridge, Arc::new(shed_lane::stand));
         stand_in(crate::agent::FAKE, Arc::new(crate::agent::stand));

@@ -7,388 +7,13 @@ use std::process::{Command, Output};
 use std::sync::OnceLock;
 
 use crate::common::{Server, Shed, eventually, shed, temp_dir};
-use crate::program::program;
+use crate::stand::cloud as stand;
 use serde_json::Value;
 use shed_client::Conn;
 use shed_core::runner::sync::run_timeout;
 use shed_host::proto::{EventsParams, Method};
 use shed_host::providers::Catalog;
 use shed_host::{Paths, clock};
-
-const FAKE_PROVIDER: &str = r#"import os, select, sys, time
-from _json import encode_basestring_ascii as quoted
-
-def dumps(of):
-    if isinstance(of, dict):
-        return "{" + ", ".join(f"{quoted(k)}: {dumps(v)}" for k, v in of.items()) + "}"
-    if isinstance(of, list):
-        return "[" + ", ".join(map(dumps, of)) + "]"
-    return quoted(of) if isinstance(of, str) else str(of).lower()
-
-def read(at):
-    with open(at) as file:
-        return file.read()
-
-def write(at, text, how="w"):
-    with open(at, how) as file:
-        file.write(text)
-
-def at(*names):
-    return os.path.join(os.environ["FAKE_CLOUD_ROOT"], *names)
-
-write(at("argv.log"), dumps(sys.argv) + "\n", "a")
-
-def load():
-    if os.path.exists(at("state.json")):
-        return eval(read(at("state.json")), {})
-    return {"next": 0, "vms": {}, "deleted": []}
-
-def save(st):
-    write(at("state.json"), dumps(st))
-
-def vm_env(vid):
-    git = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false"}
-    vm = load()["vms"][vid]
-    return {"HOME": vm["home"], "PATH": vm["programs"] + ":/usr/bin:/bin", **git}
-
-def held(kept):
-    try:
-        os.kill(int(read(kept + ".held")), 0)
-        return True
-    except (OSError, ValueError):
-        return False
-
-def own_ports(home, script):
-    door = "/dev/tcp/127.0.0.1/"
-    first, *rest = script.replace("read -r -t 10 ", "read -r -t 2 ").split(door)
-    for part in rest:
-        after = part.lstrip("0123456789")
-        kept = os.path.join(home, ".ports", part[:len(part) - len(after)])
-        first += door + (read(kept) if held(kept) else "1") + after
-    return first
-
-def run(argv, cwd, env):
-    found = (os.path.join(d, argv[0]) for d in os.get_exec_path(env))
-    program = next(one for one in found if os.access(one, os.X_OK))
-    os.chdir(cwd)
-    (out, out_end), (err, err_end) = os.pipe(), os.pipe()
-    ends = [(os.POSIX_SPAWN_DUP2, out_end, 1), (os.POSIX_SPAWN_DUP2, err_end, 2)]
-    pid = os.posix_spawn(program, argv, env, file_actions=ends)
-    os.close(out_end)
-    os.close(err_end)
-    said, left = {out: b"", err: b""}, [out, err]
-    while left:
-        for end in select.select(left, [], [])[0]:
-            part = os.read(end, 65536)
-            said[end] += part
-            if not part:
-                left.remove(end)
-    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), b"".join(said.values()).decode()
-
-import atexit
-
-args = [a for a in sys.argv[1:] if a != "--json"]
-cmd = args[0] if args else ""
-
-def answered():
-    write(at("answered.log"), cmd + "\n", "a")
-
-if cmd != "forward":
-    atexit.register(answered)
-if cmd in ("forward", "ssh"):
-    os.setpgrp()
-
-if cmd == "new":
-    if os.environ.get("FAKE_CLOUD_FAIL_NEW") == "1":
-        print(dumps({"code": "limit_reached", "error": "simulated start failure"}))
-        sys.exit(1)
-    if gate := os.environ.get("FAKE_CLOUD_GATE"):
-        write(gate + ".asked", "")
-        while not os.path.exists(gate):
-            time.sleep(0.02)
-    st = load()
-    st["next"] += 1
-    n = st["next"]
-    vid = f"fake-vm-{n}"
-    label = args[args.index("--label") + 1] if "--label" in args else ""
-    home, programs = at(vid), at(vid + ".programs")
-    os.makedirs(at(vid, "login"), exist_ok=True)
-    write(at(vid, ".bash_profile"), 'echo welcome\nexport PATH="$HOME/login:$PATH"\n')
-    if agent := os.environ.get("FAKE_CLOUD_AGENT"):
-        os.symlink(agent, at(vid, "login", "cloud-agent"))
-    os.mkdir(programs)
-    os.symlink(os.environ["FAKE_CLOUD_GIT"], os.path.join(programs, "git"))
-    os.symlink(os.path.realpath(sys.executable), at(vid, "login", "python3"))
-    root_login = os.environ.get("FAKE_CLOUD_ROOT_LOGIN") == "1"
-    sudo, ss = ("sudo", "ss") if root_login else ("no-root", "roots-ss")
-    for name, program in (("ps", "ps"), ("sudo", sudo), ("ss", ss)):
-        os.link(at("programs", program), os.path.join(programs, name))
-    st["vms"][vid] = {"id": vid, "label": label, "home": home, "programs": programs}
-    save(st)
-    print(dumps({"id": vid}))
-elif cmd == "info":
-    vid = args[1]
-    st = load()
-    if vid not in st["vms"]:
-        print(dumps({"code": "not_found", "error": "no such vm"}))
-        sys.exit(1)
-    print(dumps({"id": vid}))
-elif cmd == "list":
-    label = args[args.index("--label") + 1] if "--label" in args else ""
-    st = load()
-    found = [{"id": v["id"]} for v in st["vms"].values() if not label or v["label"] == label]
-    print(dumps({"sandboxes": found, "pageInfo": {"hasMore": False}}))
-elif cmd == "delete":
-    if gate := os.environ.get("FAKE_CLOUD_DELETE_GATE"):
-        write(gate + ".asked", "")
-        while not os.path.exists(gate):
-            time.sleep(0.02)
-    vid = args[1]
-    st = load()
-    st["vms"].pop(vid, None)
-    st["deleted"].append(vid)
-    save(st)
-    print(dumps({"deleted": True}))
-elif cmd == "exec":
-    vid = args[1]
-    while os.path.exists(at("slow")):
-        time.sleep(0.02)
-    if os.path.exists(at("offline")):
-        print(dumps({"code": "network", "error": "no answer from vm.example as someone"}))
-        sys.exit(1)
-    st = load()
-    if vid not in st["vms"]:
-        print(dumps({"code": "not_found", "error": "gone"}))
-        sys.exit(1)
-    idx = args.index("--")
-    sub = ["-c" if a == "-lc" else a for a in args[idx + 1:]]
-    env = vm_env(vid)
-    sub[-1] = own_ports(env["HOME"], sub[-1])
-    code, said = run(sub, env["HOME"], env)
-    print(dumps({"exitCode": code, "stdout": said}))
-elif cmd == "scp":
-    st = load()
-    def res_path(spec):
-        if ":" in spec:
-            vid, rel = spec.split(":", 1)
-            return os.path.join(st["vms"][vid]["home"], rel)
-        return spec
-    with open(res_path(args[1]), "rb") as here, open(res_path(args[2]), "wb") as there:
-        there.write(here.read())
-    print(dumps({"ok": True}))
-elif cmd == "forward":
-    import socket, threading
-    if os.environ.get("FAKE_CLOUD_NO_TUNNEL") == "1":
-        sys.exit("no route to the sandbox")
-    if os.path.exists(at("no-route")):
-        sys.exit("no answer from vm.example as someone")
-    if args[1] not in load()["vms"] or "--reverse" not in args:
-        sys.exit("no such vm")
-    names = ["--local", "--remote"]
-    if os.environ.get("FAKE_CLOUD_SWAPPED") == "1":
-        names.reverse()
-    to, port = (int(args[args.index(a) + 1]) for a in names)
-    def pump(a, b):
-        try:
-            while data := a.recv(65536):
-                b.sendall(data)
-            b.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass
-    ports = os.path.join(vm_env(args[1])["HOME"], ".ports")
-    os.makedirs(ports, exist_ok=True)
-    kept, holder = os.path.join(ports, str(port)), os.getpid()
-    door = socket.socket()
-    door.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    door.bind(("127.0.0.1", int(read(kept)) if os.path.exists(kept) else 0))
-    if os.path.exists(at("linger")):
-        import subprocess
-        old = subprocess.Popen(["/bin/sleep", "300"], pass_fds=[door.fileno()], start_new_session=True,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        holder = old.pid
-    write(at("forward.pid"), str(os.getpid()))
-    write(kept, str(door.getsockname()[1]))
-    write(kept + ".held", str(holder))
-    door.listen()
-    while True:
-        far, _ = door.accept()
-        near = socket.create_connection(("127.0.0.1", to))
-        for pair in ((far, near), (near, far)):
-            threading.Thread(target=pump, args=pair, daemon=True).start()
-elif cmd == "ssh":
-    vid = args[1]
-    script = args[2]
-    st = load()
-    if vid not in st["vms"]:
-        sys.exit(1)
-    write(os.path.join(vm_env(vid)["HOME"], ".agents"), str(os.getpid()))
-    os.execvpe("bash", ["bash", "-c", script], vm_env(vid))
-else:
-    sys.exit(2)
-"#;
-
-const VM_PROGRAMS: [(&str, &str); 5] = [
-    (
-        "ps",
-        r#"#!/bin/bash
-[ "$1" = axeww ] || exec /bin/ps "$@"
-shift
-[ ! -e "$HOME/.agents" ] || /bin/ps eww "$@" -p "$(cat "$HOME/.agents")" || true
-"#,
-    ),
-    ("sudo", "#!/bin/bash\nshift\nexec \"$@\"\n"),
-    ("no-root", "#!/bin/bash\nexit 1\n"),
-    (
-        "roots-ss",
-        r#"#!/bin/bash
-for a; do at=${a##*:}; done
-[ ! -e "$HOME/.ports/$at" ] || echo "LISTEN 0 9 127.0.0.1:$at 0.0.0.0:*"
-"#,
-    ),
-    (
-        "ss",
-        r#"#!/bin/bash
-for a; do at=${a##*:}; done
-pid=$(cat "$HOME/.ports/$at.held") && kill -0 "$pid" && echo "LISTEN 0 9 127.0.0.1:$at 0.0.0.0:* users:((\"sshd\",pid=$pid,fd=9))"
-"#,
-    ),
-];
-
-const AGENT: &str = r#"#!/usr/bin/env -S python3 -I -S
-import json, os, pathlib, sys, time
-
-kept = pathlib.Path(os.environ["CLOUDTEST_HOME"]) / "session"
-how = {"cwd": None, "loaded": False, "args": sys.argv[1:], "env": sorted(os.environ)}
-how["model"], how["effort"] = os.environ.get("CLOUDTEST_MODEL"), None
-offers = os.environ.get("CLOUDTEST_OPTIONS")
-if offers:
-    how["model"] = "plain"
-at, port = os.environ["CLOUDTEST_URL"].rsplit(":", 1)
-port = (pathlib.Path.home() / ".ports" / port).read_text()
-
-def lists():
-    if not offers:
-        return {}
-    models = ["plain"] if (pathlib.Path.home() / "retired").exists() else ["plain", "smart"]
-    efforts = {"effort": ["low", "high"]} if offers == "effort" and how["model"] == "smart" else {}
-    return {"model": models, **efforts}
-
-def options():
-    of = {"model": "model", "effort": "thought_level"}
-    return [{"id": k, "name": k, "category": of[k], "type": "select", "currentValue": how[k],
-        "options": [{"value": v, "name": v} for v in listed]} for k, listed in lists().items()]
-
-def pick(option, value):
-    if value not in lists().get(option, []):
-        return False
-    how[option] = value
-    if option == "model":
-        how["effort"] = "low" if "effort" in lists() else None
-    return True
-
-def until(name):
-    while not (pathlib.Path.home() / name).exists():
-        time.sleep(0.02)
-
-def send(msg):
-    print(json.dumps({"jsonrpc": "2.0", **msg}), flush=True)
-
-def call(path, body=None, wait=30):
-    import socket
-    host, key = at.rpartition("/")[2], os.environ["CLOUDTEST_KEY"]
-    asked = [f"{'POST' if body else 'GET'} /v1/{path} HTTP/1.0", f"Host: {host}:{port}",
-        f"Authorization: Bearer {key}", f"Content-Length: {len(body or b'')}"]
-    with socket.create_connection((host, int(port)), timeout=wait) as line:
-        line.sendall("\r\n".join([*asked, "", ""]).encode() + (body or b""))
-        with line.makefile("rb") as got:
-            status = got.readline().split()[1:2]
-            if not status:
-                raise ConnectionResetError("Remote end closed connection without response")
-            size = -1
-            while b":" in (head := got.readline().lower()):
-                if head.startswith(b"content-length:"):
-                    size = int(head.split(b":")[1])
-            said = got.read(size).decode()
-    return said if status == [b"200"] else f"{status[0].decode()} {said}"
-
-def patient(word):
-    while True:
-        try:
-            return call(word)
-        except OSError:
-            time.sleep(0.2)
-
-def unlisted():
-    login = pathlib.Path(os.environ["CLOUDTEST_HOME"]) / "auth.json"
-    picked = json.loads(login.read_text())["tokens"].get("account_id") if login.exists() else None
-    if picked is None:
-        return False
-    try:
-        return picked not in [a["id"] for a in json.loads(call(os.environ["CLOUDTEST_LIST"], wait=1))["accounts"]]
-    except OSError:
-        return False
-
-for line in sys.stdin:
-    msg = json.loads(line)
-    method, params, result = msg.get("method"), msg.get("params", {}), {}
-    if method == "initialize":
-        result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}, "authMethods": []}
-    elif method == "session/new":
-        if unlisted():
-            why = {"details": "selected workspace missing from routing discovery"}
-            send({"id": msg["id"], "error": {"code": -32603, "message": "Internal error", "data": why}})
-            continue
-        kept.write_text("s-1")
-        how["cwd"], result = params["cwd"], {"sessionId": "s-1", "configOptions": options()}
-        how["mcp"] = params["mcpServers"]
-    elif method == "session/load":
-        if kept.read_text() != params["sessionId"]:
-            sys.exit("no such session")
-        how.update(cwd=params["cwd"], loaded=True)
-        result = {"configOptions": options()}
-    elif method == "session/set_config_option":
-        if not pick(params["configId"], params["value"]):
-            send({"id": msg["id"], "error": {"code": -32602, "message": f"no such {params['configId']}"}})
-            continue
-        result = {"configOptions": options()}
-    elif method == "session/prompt":
-        word = params["prompt"][0]["text"].split()[0]
-        with open(pathlib.Path.home() / "prompts", "a") as log:
-            log.write(word + "\n")
-        if word == "leave":
-            sys.exit(0)
-        if word == "hang":
-            until("never")
-        if word == "busy":
-            for _ in range(3):
-                call("busy", b"{}")
-            until("open")
-            call("hello", b"{}")
-            until("end")
-        if word in ("frail", "quits", "misset"):
-            try:
-                if (pathlib.Path.home() / "cut").exists():
-                    raise ConnectionRefusedError(61, "Connection refused")
-                call(word)
-            except OSError as e:
-                why = "invalid configuration: no such model" if word == "misset" else f"API Error: {e}"
-                until(word)
-                if word != "quits":
-                    send({"id": msg["id"], "error": {"code": -32603, "message": why}})
-                else:
-                    chunk = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": why}}
-                    send({"method": "session/update", "params": {"sessionId": "s-1", "update": chunk}})
-                    send({"id": msg["id"], "result": {"stopReason": "end_turn"}})
-                (pathlib.Path.home() / "gave-up").touch()
-                continue
-        said = patient(word) if word == "patient" else call(word)
-        text = said if word == "limit" else f"{said}\n{json.dumps(how)}"
-        chunk = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
-        send({"method": "session/update", "params": {"sessionId": "s-1", "update": chunk}})
-        result = {"stopReason": "end_turn"}
-    if msg.get("id") is not None:
-        send({"id": msg["id"], "result": result})
-"#;
 
 fn upstream() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -499,30 +124,6 @@ pub(crate) fn git_in(dir: &Path, args: &[&str]) -> String {
 fn real_git() -> &'static str {
     static AT: OnceLock<String> = OnceLock::new();
     AT.get_or_init(|| git_in(Path::new("/"), &["--exec-path"]) + "/git")
-}
-
-fn python() -> &'static str {
-    static AT: OnceLock<String> = OnceLock::new();
-    AT.get_or_init(|| {
-        let past_its_launcher = "import os, sys
-app = os.path.realpath(sys.base_prefix) + '/Resources/Python.app/Contents/MacOS/Python'
-print(app if os.path.exists(app) else sys.executable, end='')";
-        let out = Command::new("python3")
-            .args(["-I", "-S", "-c", past_its_launcher])
-            .output();
-        String::from_utf8(out.expect("python3").stdout).expect("utf8")
-    })
-}
-
-fn fake_provider(dir: &Path, root: &Path) -> PathBuf {
-    let programs = root.join("programs");
-    fs::create_dir_all(&programs).expect("mkdir");
-    for (name, text) in VM_PROGRAMS {
-        program(&programs.join(name), text);
-    }
-    let bin = dir.join("fake-provider.py");
-    program(&bin, &format!("#!{} -IS\n{FAKE_PROVIDER}", python()));
-    bin
 }
 
 pub(crate) fn repo(dir: &Path) -> PathBuf {
@@ -640,9 +241,9 @@ pub(crate) fn record_lab(
     let dir = temp_dir(name);
     let root = dir.join("provider-state");
     fs::create_dir_all(&root).expect("mkdir");
-    let bin = fake_provider(&dir, &root);
-    let agent = dir.join("agent.py");
-    program(&agent, AGENT);
+    let bin = dir.join(stand::PROVIDER);
+    let agent = dir.join("agent");
+    fs::write(&agent, "").expect("write the agent");
     let providers = Paths::in_dir(&dir).providers();
     fs::create_dir_all(&providers).expect("providers");
     let record = format!(
@@ -703,18 +304,14 @@ pub(crate) fn record_lab(
 #[test]
 fn the_fake_provider_reads_a_program_that_fills_stderr_before_it_ends_stdout() {
     let dir = temp_dir("cloud-stderr");
-    let bin = fake_provider(&dir, &dir);
+    let bin = dir.join(stand::PROVIDER);
     let root = dir.to_str().expect("utf8");
     let vm = serde_json::json!({"vms": {"vm": {"home": root, "programs": root}}});
     fs::write(dir.join("state.json"), vm.to_string()).expect("write");
     let script = "head -c 300000 /dev/zero | tr '\\0' e >&2; echo out";
-    let out = run_timeout(
-        &bin,
-        ["exec", "vm", "--", "bash", "-lc", script],
-        None,
-        &[("FAKE_CLOUD_ROOT", root)],
-        clock::PATIENCE,
-    );
+    let args = ["exec", "vm", "--", "bash", "-lc", script];
+    let vars = [("FAKE_CLOUD_ROOT", root)];
+    let out = crate::stand::within(|| run_timeout(&bin, args, None, &vars, clock::PATIENCE));
     let out = out.expect("both outputs were read");
     let told: Value = serde_json::from_slice(&out.stdout).expect("JSON");
     assert_eq!(told["exitCode"], 0);
@@ -722,30 +319,45 @@ fn the_fake_provider_reads_a_program_that_fills_stderr_before_it_ends_stdout() {
 }
 
 #[test]
+fn what_stands_in_for_a_machine_s_shell_answers_each_script_as_the_shell_does() {
+    let held = [("FAKE_CLOUD_HELD", "1"), ("FAKE_CLOUD_ROOT_LOGIN", "1")];
+    let (dir, root, _server) = cloud_lab("cloud-both", true, &held);
+    let repo = repo(&dir);
+    let on = ["--name", "ch", "--account", "work"];
+    run_lane(&dir, &repo, "git", &on, true);
+    turn(&dir, "ch", "hello");
+    vm_commit(&root.join("fake-vm-1/repo"), "vm.txt");
+    turn(&dir, "ch", "hello");
+    run_cli(&dir, &["kill", "ch"], true);
+    let held = fs::read_to_string(root.join("held")).expect("what both answered");
+    let mut kinds = std::collections::BTreeSet::new();
+    for line in held.lines() {
+        type Answer = (i32, String);
+        let (script, [stood_in, real]): (String, [Answer; 2]) =
+            serde_json::from_str(line).expect("both answers");
+        let probe = script.starts_with("PORT=");
+        let ends = |said: &Answer| (said.0, said.1.matches("shed-tunnel-end ").count());
+        if probe {
+            assert_eq!(ends(&stood_in), ends(&real), "{script}");
+        } else {
+            assert_eq!(stood_in, real, "{script}");
+        }
+        kinds.insert(script.chars().take(9).collect::<String>());
+    }
+    let all = ["PORT=", "SHED_VM_P", "VM_MARK=S", "cd ~/repo", "mkdir -p "];
+    let missed = all
+        .iter()
+        .filter(|k| !kinds.iter().any(|seen| seen.starts_with(*k)));
+    assert_eq!(missed.count(), 0, "{kinds:?}");
+}
+
+#[test]
 fn cloud_git_multi_turn_lifecycle_sync_and_delete_on_close() {
     let (dir, root, _server) = setup_cloud_lab("cloud-git", true, false);
     let repo = repo(&dir);
-    let (_, info_json) = run_cli(
-        &dir,
-        &[
-            "run",
-            "--json",
-            "--name",
-            "cg",
-            "--cwd",
-            repo.to_str().expect("utf8"),
-            "--acp",
-            "cloudtest",
-            "--cloud",
-            "--workspace",
-            "git",
-            "--account",
-            "work",
-            "--no-fallback-local",
-        ],
-        true,
-    );
-    let info: Value = serde_json::from_str(&info_json).expect("info json");
+    let on = ["--name", "cg", "--account", "work"];
+    let ran = run_lane(&dir, &repo, "git", &on, true);
+    let info: Value = serde_json::from_slice(&ran.stdout).expect("info json");
     assert_eq!(info["cloud"]["place"], "cloud");
     assert_eq!(info["cloud"]["workspace"], "git");
     assert!(
@@ -794,29 +406,8 @@ fn cloud_git_multi_turn_lifecycle_sync_and_delete_on_close() {
 #[test]
 fn cloud_scratch_multi_turn_lifecycle_and_delete_on_close() {
     let (dir, root, _server) = setup_cloud_lab("cloud-scratch", true, false);
-    let scratch_dir = dir.join("scratch-cwd");
-    fs::create_dir_all(&scratch_dir).expect("mkdir");
-    let (_, sc_json) = run_cli(
-        &dir,
-        &[
-            "run",
-            "--json",
-            "--name",
-            "cs",
-            "--cwd",
-            scratch_dir.to_str().expect("utf8"),
-            "--acp",
-            "cloudtest",
-            "--cloud",
-            "--workspace",
-            "scratch",
-            "--account",
-            "work",
-            "--no-fallback-local",
-        ],
-        true,
-    );
-    let sc: Value = serde_json::from_str(&sc_json).expect("sc json");
+    let ran = on_scratch(&dir, "cs", &[], true);
+    let sc: Value = serde_json::from_slice(&ran.stdout).expect("sc json");
     assert_eq!(sc["cloud"]["place"], "cloud");
     assert_eq!(sc["cloud"]["workspace"], "scratch");
     turn(&dir, "cs", "scratch turn 1");
@@ -831,29 +422,13 @@ fn cloud_startup_failure_falls_back_to_host_and_disabled_is_noop() {
     let (dir, _, _server) = setup_cloud_lab("cloud-fallback", true, true);
     let cwd = dir.join("work");
     fs::create_dir_all(&cwd).expect("mkdir");
-    let (_, info_json) = run_cli(
-        &dir,
-        &[
-            "run",
-            "--json",
-            "--name",
-            "fb",
-            "--cwd",
-            cwd.to_str().expect("utf8"),
-            "--acp",
-            "cloudtest",
-            "--cloud",
-            "--workspace",
-            "scratch",
-            "--account",
-            "work",
-            "--fallback-local",
-            "--",
-            "python3",
-            fake_acp.to_str().expect("utf8"),
-        ],
-        true,
-    );
+    let agent = ["--", "python3", fake_acp.to_str().expect("utf8")];
+    let cwd = cwd.to_str().expect("utf8");
+    let mut run = vec!["run", "--json", "--name", "fb", "--cwd", cwd];
+    run.extend(["--acp", "cloudtest", "--cloud", "--workspace", "scratch"]);
+    run.extend(["--account", "work", "--fallback-local"]);
+    run.extend(agent);
+    let (_, info_json) = run_cli(&dir, &run, true);
     let info: Value = serde_json::from_str(&info_json).expect("json");
     assert_eq!(info["cloud"]["place"], "host");
     assert_eq!(info["cloud"]["name"], "test-host");
@@ -861,28 +436,7 @@ fn cloud_startup_failure_falls_back_to_host_and_disabled_is_noop() {
     run_cli(&dir, &["kill", "fb"], true);
 
     let (off_dir, _, _off_server) = setup_cloud_lab("cloud-off", false, false);
-    let off_cwd = off_dir.join("work");
-    fs::create_dir_all(&off_cwd).expect("mkdir");
-    let (refused, _) = run_cli(
-        &off_dir,
-        &[
-            "run",
-            "--name",
-            "refused",
-            "--cwd",
-            off_cwd.to_str().expect("utf8"),
-            "--acp",
-            "cloudtest",
-            "--cloud",
-            "--workspace",
-            "scratch",
-            "--no-fallback-local",
-            "--",
-            "python3",
-            fake_acp.to_str().expect("utf8"),
-        ],
-        false,
-    );
+    let refused = on_scratch(&off_dir, "refused", &agent, false);
     assert!(!refused.status.success());
     assert!(!off_dir.join("cloud").exists());
 }
@@ -892,7 +446,7 @@ fn a_leaked_vm_is_swept_on_server_start_also_with_cloud_off() {
     let dir = temp_dir("cloud-orphan-sweep");
     let root = dir.join("provider-state");
     fs::create_dir_all(&root).expect("mkdir");
-    let bin = fake_provider(&dir, &root);
+    let bin = dir.join(stand::PROVIDER);
     let leaked_home = root.join("leaked-1");
     fs::create_dir_all(&leaked_home).expect("mkdir");
     let provider_state = serde_json::json!({
@@ -932,13 +486,8 @@ fn a_killed_lane_s_commits_survive_errors_and_a_dirty_worktree() {
     let repo = repo(&dir);
     let part = repo.join("part");
     fs::create_dir(&part).expect("mkdir");
-    run_lane(
-        &dir,
-        &part,
-        "git",
-        &["--name", "cd", "--account", "work"],
-        true,
-    );
+    let on = ["--name", "cd", "--account", "work"];
+    run_lane(&dir, &part, "git", &on, true);
     let said = turn(&dir, "cd", "hello");
     assert!(said.contains("/fake-vm-1/repo/part\""), "{said}");
     let vm_repo = root.join("fake-vm-1/repo");
@@ -988,13 +537,8 @@ fn a_lane_moves_accounts_and_restarts_its_agent_on_the_same_vm() {
     let (dir, root, _server) = setup_cloud_lab("cloud-switch", true, false);
     let repo = repo(&dir);
     run_cli(&dir, &["account", "use", "cloudtest", "work"], true);
-    run_lane(
-        &dir,
-        &repo,
-        "git",
-        &["--name", "ca", "--account", "auto"],
-        true,
-    );
+    let on = ["--name", "ca", "--account", "auto"];
+    run_lane(&dir, &repo, "git", &on, true);
     assert!(turn(&dir, "ca", "hello").contains("signed with tok-work"));
 
     let moved = json_of(&dir, &["account", "use", "cloudtest", "spare", "--json"]);
@@ -1008,7 +552,7 @@ fn a_lane_moves_accounts_and_restarts_its_agent_on_the_same_vm() {
     let set: Value = client.call(Method::Set, &set).expect("set");
     assert_eq!(set, "restarted");
     let said = turn(&dir, "ca", "hello");
-    let now = r#""loaded": true, "args": ["--effort", "high"]"#;
+    let now = r#""loaded":true,"args":["--effort","high"]"#;
     assert!(said.contains("tok-spare") && said.contains(now), "{said}");
 
     run_cli(&dir, &["account", "use", "cloudtest", "work"], true);
@@ -1116,10 +660,7 @@ fn a_lane_with_no_way_to_the_proxy_ends_with_its_reason_and_its_vm() {
     let no_tunnel = [("FAKE_CLOUD_NO_TUNNEL", "1")];
     let (dir, root, server) = cloud_lab("cloud-no-tunnel", true, &no_tunnel);
     let mut pace = Pace::of(&server, &root);
-    let cwd = dir.join("work");
-    fs::create_dir_all(&cwd).expect("mkdir");
-    let on = ["--name", "nt", "--account", "work"];
-    run_lane(&dir, &cwd, "scratch", &on, true);
+    on_scratch(&dir, "nt", &[], true);
     eventually("the lane gives up", || {
         pace.advance();
         info(&dir, "nt")["flow"]["state"] == "gone"
@@ -1147,18 +688,15 @@ fn no_mcp_server_and_no_key_of_this_host_reaches_the_vm_or_a_process_list() {
         r#"{"mcpServers": {"mine": {"command": "sh"}}}"#,
     )
     .expect("a project server");
-    let on = ["--name", "cm", "--account", "work"];
-    run_lane(
-        &dir,
-        &repo,
-        "git",
-        &[&on[..], &["--trust-project"]].concat(),
-        true,
-    );
+    let on = ["--name", "cm", "--account", "work", "--trust-project"];
+    run_lane(&dir, &repo, "git", &on, true);
     let said = turn(&dir, "cm", "hello");
-    assert!(said.contains(r#""mcp": []"#), "{said}");
+    assert!(said.contains(r#""mcp":[]"#), "{said}");
     let argv = fs::read_to_string(root.join("argv.log")).expect("the provider's calls");
     assert!(argv.contains("\"ssh\"") && !argv.contains("shk-"), "{argv}");
+    let shells = fs::read_to_string(root.join("shells.log")).expect("the machine's shells");
+    let reads = shells.contains("#shed:run") && !shells.contains("shk-");
+    assert!(reads && !shells.contains("CLOUDTEST_KEY"), "{shells}");
     run_cli(&dir, &["kill", "cm"], true);
 
     let mut client = Conn::connect(&Paths::in_dir(&dir).socket).expect("connect");
@@ -1351,15 +889,9 @@ fn a_lane_ended_at_its_ttl_reports_what_missed_the_branch() {
         "refs/shed-cloud/{}",
         git_in(&vm_repo, &["rev-parse", "HEAD"])
     );
-    run_lane(
-        &dir,
-        &repo,
-        "scratch",
-        &["--name", "cs", "--account", "work"],
-        true,
-    );
+    let on = ["--name", "cs", "--account", "work"];
+    run_lane(&dir, &repo, "scratch", &on, true);
     turn(&dir, "cs", "hello");
-    apart(&root.join("fake-vm-1/.agents"));
     let config = Paths::in_dir(&dir).config;
     let set = fs::read_to_string(&config).expect("config");
     fs::write(&config, set.replace("ttl_mins = 60", "ttl_mins = 1")).expect("shorter");
@@ -1638,16 +1170,6 @@ fn a_failed_setup_ends_the_run_with_its_last_lines_or_moves_it_to_the_host() {
     assert!(!root.join("fake-vm-3").exists());
 }
 
-fn apart(file: &Path) -> rustix::process::Pid {
-    use rustix::process::{Pid, getpgid, getpgrp};
-    let pid = fs::read_to_string(file).expect("a pid");
-    let pid = Pid::from_raw(pid.parse().expect("a number")).expect("a pid");
-    let group = getpgid(Some(pid)).expect("its group");
-    let hangs_up = "macOS hangs up the tests' group when an orphan ends and this one is stopped";
-    assert_ne!(group, getpgrp(), "{}: {hangs_up}", file.display());
-    pid
-}
-
 struct Broken<'a> {
     dir: &'a Path,
     root: &'a Path,
@@ -1663,8 +1185,7 @@ impl<'a> Broken<'a> {
     }
 
     fn signal(&self, signal: rustix::process::Signal) {
-        let pid = apart(&self.root.join("forward.pid"));
-        rustix::process::kill_process(pid, signal).expect("signalled");
+        stand::signal(self.root, signal);
     }
 
     fn set(&self, what: &str, on: bool) {
