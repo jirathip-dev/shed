@@ -43,36 +43,34 @@ enum Phase {
     Sweep(usize, usize),
 }
 
-fn str_char_len(s: &str) -> u32 {
-    let len = if s.is_ascii() {
-        s.len()
-    } else {
-        s.chars().count()
-    };
-    u32::try_from(len).unwrap_or(u32::MAX)
-}
-
 fn cell_char_len(cell: &Cell) -> u32 {
     match cell {
-        Cell::Str(s) => str_char_len(s),
+        Cell::Str(s) if s.is_ascii() => u32::try_from(s.len()).unwrap_or(u32::MAX),
+        Cell::Str(s) => u32::try_from(s.chars().count()).unwrap_or(u32::MAX),
         _ => 0,
     }
 }
 
-fn build_index(fields: &[(Arc<str>, Value)]) -> HashMap<Arc<str>, usize> {
-    let mut map = HashMap::with_capacity(fields.len());
-    for (idx, (key, _)) in fields.iter().enumerate() {
-        map.insert(Arc::clone(key), idx);
+type Index = HashMap<Arc<str>, usize>;
+
+fn build_index(fields: &[(Arc<str>, Value)]) -> Index {
+    let keys = fields.iter().map(|(key, _)| Arc::clone(key));
+    keys.zip(0..).collect()
+}
+
+fn index_of(cell: &Cell) -> Option<Index> {
+    match cell {
+        Cell::Object(fields) if fields.len() >= INDEX_THRESHOLD => Some(build_index(fields)),
+        _ => None,
     }
-    map
 }
 
 /// The arena: cells by handle, every byte counted, collected only through [`Heap::collect`].
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Heap {
     slots: Vec<Vec<Slot>>,
     free: Vec<usize>,
-    object_maps: HashMap<usize, HashMap<Arc<str>, usize>>,
+    object_maps: HashMap<usize, Index>,
     limit: usize,
     live: usize,
     since: usize,
@@ -88,17 +86,9 @@ impl Heap {
     #[must_use]
     pub fn new(limit: usize) -> Self {
         Self {
-            slots: Vec::new(),
-            free: Vec::new(),
-            object_maps: HashMap::new(),
             limit,
-            live: 0,
-            since: 0,
             swept: true,
-            black: false,
-            phase: Phase::Idle,
-            work: 0,
-            counts: HeapCounts::default(),
+            ..Self::default()
         }
     }
 
@@ -176,12 +166,7 @@ impl Heap {
     fn alloc_with_len(&mut self, cell: Cell, char_len: u32) -> Result<Handle, Full> {
         let bytes = cell.bytes();
         self.reserve(bytes)?;
-        let needs_index = matches!(&cell, Cell::Object(fields) if fields.len() >= INDEX_THRESHOLD);
-        let map = if needs_index && let Cell::Object(fields) = &cell {
-            Some(build_index(fields))
-        } else {
-            None
-        };
+        let map = index_of(&cell);
         let slot = Slot {
             cell: Some(cell),
             bytes,
@@ -218,10 +203,18 @@ impl Heap {
 
     /// Appends a slice of values to an array cell.
     pub fn extend(&mut self, array: Handle, values: &[Value]) -> Result<bool, Full> {
-        Ok(self.extend_len(array, values)?.is_some())
+        Ok(self.grow_array(array, values, false)?.is_some())
     }
 
-    fn grow_array(
+    pub(crate) fn array_mut(&mut self, array: Handle) -> Option<(&mut Vec<Value>, &mut usize)> {
+        let slot = self.slot_mut(array)?;
+        match slot.cell.as_mut()? {
+            Cell::Array(items) => Some((items, &mut slot.bytes)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn grow_array(
         &mut self,
         array: Handle,
         values: &[Value],
@@ -232,52 +225,20 @@ impl Heap {
         }
         let grow = values.len().saturating_mul(SLOT);
         self.reserve(grow)?;
-        if let Some(Slot {
-            cell: Some(Cell::Array(items)),
-            bytes,
-            ..
-        }) = self.slot_mut(array)
-        {
+        Ok(self.array_mut(array).map(|(items, bytes)| {
             if prepend {
                 items.splice(0..0, values.iter().copied());
             } else {
                 items.extend_from_slice(values);
             }
             *bytes = bytes.saturating_add(grow);
-            return Ok(Some(items.len()));
-        }
-        Ok(None)
+            items.len()
+        }))
     }
 
-    pub(crate) fn extend_len(
-        &mut self,
-        array: Handle,
-        values: &[Value],
-    ) -> Result<Option<usize>, Full> {
-        self.grow_array(array, values, false)
-    }
-
-    pub(crate) fn pop_array(&mut self, array: Handle) -> Option<Value> {
-        self.take_array_elem(array, false)
-    }
-
-    pub(crate) fn shift_array(&mut self, array: Handle) -> Option<Value> {
-        self.take_array_elem(array, true)
-    }
-
-    fn take_array_elem(&mut self, array: Handle, first: bool) -> Option<Value> {
-        let Slot {
-            cell: Some(Cell::Array(items)),
-            bytes,
-            ..
-        } = self.slot_mut(array)?
-        else {
-            return None;
-        };
-        let v = if first {
-            if items.is_empty() {
-                return None;
-            }
+    pub(crate) fn take_array_elem(&mut self, array: Handle, first: bool) -> Option<Value> {
+        let (items, bytes) = self.array_mut(array)?;
+        let v = if first && !items.is_empty() {
             items.remove(0)
         } else {
             items.pop()?
@@ -285,40 +246,6 @@ impl Heap {
         *bytes = bytes.saturating_sub(SLOT);
         self.live = self.live.saturating_sub(SLOT);
         Some(v)
-    }
-
-    pub(crate) fn unshift_array(
-        &mut self,
-        array: Handle,
-        values: &[Value],
-    ) -> Result<Option<usize>, Full> {
-        self.grow_array(array, values, true)
-    }
-
-    pub(crate) fn reverse_array(&mut self, array: Handle) -> bool {
-        if let Some(Cell::Array(items)) = self.cell_mut(array) {
-            items.reverse();
-            true
-        } else {
-            false
-        }
-    }
-
-    pub(crate) fn fill_array(
-        &mut self,
-        array: Handle,
-        value: Value,
-        start: usize,
-        end: usize,
-    ) -> bool {
-        if let Some(Cell::Array(items)) = self.cell_mut(array) {
-            if let Some(slice) = items.get_mut(start..end) {
-                slice.fill(value);
-            }
-            true
-        } else {
-            false
-        }
     }
 
     pub(crate) fn cell_mut(&mut self, handle: Handle) -> Option<&mut Cell> {
@@ -339,48 +266,36 @@ impl Heap {
             return Ok(false);
         };
         let existing = if slot.indexed {
-            self.object_maps
-                .get(&object.0)
-                .and_then(|map| map.get(key.as_ref()).copied())
+            let map = self.object_maps.get(&object.0);
+            map.and_then(|map| map.get(key.as_ref()).copied())
         } else {
             fields.iter().position(|(name, _)| name == key)
         };
-        let grow = if existing.is_some() {
-            0
-        } else {
-            key.len().saturating_add(SLOT)
+        let grow = match existing {
+            Some(_) => 0,
+            None => key.len().saturating_add(SLOT),
         };
         self.reserve(grow)?;
-        let mut promote = None;
-        let mut insert_idx = None;
-        if let Some(Slot {
-            cell: Some(Cell::Object(fields)),
-            bytes,
-            indexed,
-            ..
-        }) = self.slot_mut(object)
-        {
-            if let Some(idx) = existing {
-                if let Some((_, old)) = fields.get_mut(idx) {
-                    *old = value;
-                }
-            } else {
-                let idx = fields.len();
-                fields.push((Arc::clone(key), value));
-                *bytes = bytes.saturating_add(grow);
-                if *indexed {
-                    insert_idx = Some(idx);
-                } else if fields.len() >= INDEX_THRESHOLD {
-                    promote = Some(build_index(fields));
-                    *indexed = true;
-                }
-            }
+        let Some(slot) = self.entry(object.0) else {
+            return Ok(false);
+        };
+        let Some(Cell::Object(fields)) = slot.cell.as_mut() else {
+            return Ok(false);
+        };
+        if let Some((_, old)) = existing.and_then(|at| fields.get_mut(at)) {
+            *old = value;
+            return Ok(true);
         }
-        if let Some(idx) = insert_idx
-            && let Some(map) = self.object_maps.get_mut(&object.0)
-        {
-            map.insert(Arc::clone(key), idx);
-        } else if let Some(map) = promote {
+        fields.push((Arc::clone(key), value));
+        slot.bytes = slot.bytes.saturating_add(grow);
+        let at = fields.len() - 1;
+        if slot.indexed {
+            if let Some(map) = self.object_maps.get_mut(&object.0) {
+                map.insert(Arc::clone(key), at);
+            }
+        } else if fields.len() >= INDEX_THRESHOLD {
+            slot.indexed = true;
+            let map = build_index(fields);
             self.object_maps.insert(object.0, map);
         }
         Ok(true)
@@ -540,13 +455,7 @@ impl Heap {
         let bytes = cell.bytes();
         self.reserve(bytes.saturating_sub(old))?;
         let char_len = cell_char_len(&cell);
-        let map = if let Cell::Object(fields) = &cell
-            && fields.len() >= INDEX_THRESHOLD
-        {
-            Some(build_index(fields))
-        } else {
-            None
-        };
+        let map = index_of(&cell);
         let mut had_index = false;
         if let Some(slot) = self.slot_mut(handle) {
             had_index = slot.indexed;

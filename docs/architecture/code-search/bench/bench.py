@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The code-search ADR's benchmark: the prototype against rg, time and output size per query.
 
-    rustc --edition 2024 -O -o "$TMPDIR/proto" docs/architecture/code-search/bench/prototype.rs
+    git show 4bef6e3e:docs/architecture/code-search/bench/prototype.rs > "$TMPDIR/proto.rs"
+    rustc --edition 2024 -O -o "$TMPDIR/proto" "$TMPDIR/proto.rs"
     git archive ce4424e | tar -x -C "$TMPDIR/shed-at-base"
     python3 -I docs/architecture/code-search/bench/bench.py "$TMPDIR/proto" "$TMPDIR/shed-at-base" [BIG_TREE]
 

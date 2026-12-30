@@ -6,13 +6,14 @@ use serde_json::Value as Json;
 use crate::ast::Pos;
 use crate::builtins::{BuiltinId, arg};
 use crate::value::{Cell, Frame, Handle, SLOT, Settled, Task, Value, Waiter};
-use crate::vm::{Done, Flow, Limit, Run, full, type_error};
+use crate::vm::{Done, Flow, Limit, Run, full, lost, type_error};
 use crate::{Host, HostError, ScriptError};
 
 pub(crate) struct Asked {
     pub(crate) promise: Handle,
     pub(crate) method: Box<str>,
     pub(crate) pos: Pos,
+    pub(crate) bytes: usize,
 }
 
 impl<H: Host> Run<'_, H> {
@@ -51,25 +52,25 @@ impl<H: Host> Run<'_, H> {
             }
         }
         let pos = self.result_pos;
-        let error = |name: &str, message| ScriptError {
-            name: name.into(),
-            message,
-            line: pos.line,
-            column: pos.column,
-            code: None,
-            method: None,
-        };
-        self.done = Some(match self.heap.get(self.main) {
+        let mut left = self.limits.memory;
+        let result = match self.heap.get(self.main) {
             Some(Cell::Promise {
                 state: Settled::Fulfilled(v),
                 ..
-            }) => self
-                .json(*v, "result", 0)
-                .map_err(|message| error("TypeError", message)),
-            _ => Err(error(
-                "Error",
-                "the script waits on a promise that nothing settles".into(),
-            )),
+            }) => self.json(*v, "result", &mut left),
+            _ => Err(lost("the script waits on a promise that nothing settles")),
+        };
+        self.done = Some(match result {
+            Ok(json) => Ok(json),
+            Err(Flow::Error(name, message)) => Err(ScriptError {
+                name: name.into(),
+                message,
+                line: pos.line,
+                column: pos.column,
+                code: None,
+                method: None,
+            }),
+            Err(_) => return self.stop_at(Limit::Memory, pos),
         });
     }
 
@@ -279,11 +280,14 @@ impl<H: Host> Run<'_, H> {
     }
 
     pub(crate) fn host_call(&mut self, method: &str, at: usize, args: &[Value]) -> Done {
+        let queued = self.queued.iter().map(|(asked, _)| asked);
+        let asked = queued.chain(self.flight.iter().map(|(asked, _)| asked));
+        let held = asked.fold(0_usize, |sum, asked| sum.saturating_add(asked.bytes));
+        let room = self.limits.memory.saturating_sub(held);
+        let mut left = room;
         let params = match arg(args, 0) {
             Value::Undefined => Json::Object(serde_json::Map::new()),
-            v => self
-                .json(v, "params", 0)
-                .map_err(|m| Flow::Error("TypeError", m))?,
+            v => self.json(v, "params", &mut left)?,
         };
         let promise = self.promise_cell(0)?;
         if self.calls >= self.limits.calls {
@@ -296,6 +300,7 @@ impl<H: Host> Run<'_, H> {
                 promise,
                 method: method.into(),
                 pos,
+                bytes: room.saturating_sub(left),
             },
             params,
         ));
@@ -321,13 +326,7 @@ impl<H: Host> Run<'_, H> {
             Err(Flow::Limit(limit)) => self.stop(limit),
             Err(_) => {
                 self.answered.push_front((asked, answer));
-                self.retries += 1;
-                if self.retries > 2 {
-                    self.stop(Limit::Memory);
-                } else if !self.heap.collecting() {
-                    let roots = self.roots();
-                    self.heap.collect(&roots, 1);
-                }
+                self.collect_again();
             }
         }
     }

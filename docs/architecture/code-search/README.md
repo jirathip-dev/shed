@@ -8,7 +8,7 @@ Open questions: (1) the script design (#192) moves the matcher into the API-type
 
 Since #857 the matcher, the needle scan and the ignore rules are the `regex`, `memchr` and `ignore` crates:
 [the amendment](adr.md#amendment-maintained-crates-857). The question, the options, the benchmark and the consequences: [adr.md](adr.md). Measured with
-[bench/prototype.rs](bench/prototype.rs), a throwaway that is not product code (it indexes, unwraps and prints).
+`bench/prototype.rs`, a throwaway that was never product code, since removed: `git show 4bef6e3e:docs/architecture/code-search/bench/prototype.rs`.
 
 ## How it reads
 
@@ -532,10 +532,11 @@ handlers and the CLI; take them as within a fifth. Open question 3 is whether to
 ## The prototype
 
 ```sh
-rustc --edition 2024 -O -o "$TMPDIR/proto" docs/architecture/code-search/bench/prototype.rs
+git show 4bef6e3e:docs/architecture/code-search/bench/prototype.rs > "$TMPDIR/proto.rs"
+rustc --edition 2024 -O -o "$TMPDIR/proto" "$TMPDIR/proto.rs"
 git archive ce4424e | tar -x -C "$TMPDIR/shed-at-base"
 python3 -I docs/architecture/code-search/bench/bench.py "$TMPDIR/proto" "$TMPDIR/shed-at-base" [BIG_TREE]
 ```
 
-The run the ADR quotes is [bench/results.md](bench/results.md). The prototype is one file with no dependency
-and is in no workspace, so no gate builds it. The impl takes its rules and its goldens, not its code.
+The run the ADR quotes is [bench/results.md](bench/results.md). The prototype was one file with no dependency
+and in no workspace, so no gate built it. The impl takes its rules and its goldens, not its code.

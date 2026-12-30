@@ -1,45 +1,25 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::mem;
 use std::sync::Arc;
 
 use super::{BuiltinId, arg, nth, place};
 use crate::Host;
 use crate::value::{Cell, Handle, SLOT, Value};
-use crate::vm::{Done, Flow, Run, count, full, type_error};
+use crate::vm::{Done, Run, count, full, type_error};
 
 const FLAT_DEPTH: usize = 200;
 
-fn array_what(id: BuiltinId) -> &'static str {
-    match id {
-        BuiltinId::ArrAt => ".at",
-        BuiltinId::ArrSlice => ".slice",
-        BuiltinId::ArrIncludes => ".includes",
-        BuiltinId::ArrIndexOf => ".indexOf",
-        BuiltinId::ArrLastIndexOf => ".lastIndexOf",
-        BuiltinId::ArrFlat => ".flat",
-        BuiltinId::ArrFill => ".fill",
-        _ => ".array",
-    }
-}
-
-fn object_what(id: BuiltinId) -> &'static str {
-    match id {
-        BuiltinId::ObjectKeys => "Object.keys",
-        BuiltinId::ObjectValues => "Object.values",
-        BuiltinId::ObjectEntries => "Object.entries",
-        BuiltinId::ObjectFromEntries => "Object.fromEntries",
-        BuiltinId::ObjectAssign => "Object.assign",
-        BuiltinId::ObjectHasOwn => "Object.hasOwn",
-        _ => "Object",
-    }
-}
-
 impl<H: Host> Run<'_, H> {
-    fn array_len(&self, handle: Handle) -> usize {
+    fn array(&self, handle: Handle) -> &[Value] {
         match self.heap.get(handle) {
-            Some(Cell::Array(items)) => items.len(),
-            _ => 0,
+            Some(Cell::Array(items)) => items,
+            _ => &[],
         }
+    }
+
+    fn array_len(&self, handle: Handle) -> usize {
+        self.array(handle).len()
     }
 
     pub(crate) fn try_native_sort(&mut self, this: Value) -> Done<Option<Value>> {
@@ -53,47 +33,38 @@ impl<H: Host> Run<'_, H> {
         if len <= 1 {
             return Ok(Some(this));
         }
-        let all_nums = items
-            .iter()
-            .all(|v| matches!(v, Value::Number(x) if !x.is_nan()));
-        if all_nums {
-            let cost = len.saturating_mul(usize::try_from(len.ilog2().max(1)).unwrap_or(1));
-            self.touch(cost)?;
-            if let Some(Cell::Array(items)) = self.heap.cell_mut(handle) {
-                items.sort_by(|a, b| match (a, b) {
-                    (Value::Number(x), Value::Number(y)) => {
-                        if x < y {
-                            Ordering::Less
-                        } else if y < x {
-                            Ordering::Greater
-                        } else {
-                            Ordering::Equal
-                        }
-                    }
-                    _ => Ordering::Equal,
-                });
-            }
-            return Ok(Some(this));
+        let numbers = |v: &Value| matches!(v, Value::Number(x) if !x.is_nan());
+        let numeric = items.iter().all(numbers);
+        if !numeric && !items.iter().all(|v| self.str(*v).is_some()) {
+            return Ok(None);
         }
-        let all_strs = items.iter().all(|v| self.str(*v).is_some());
-        if all_strs {
-            let cost = len.saturating_mul(usize::try_from(len.ilog2().max(1)).unwrap_or(1));
-            self.touch(cost)?;
-            let mut sorted = match self.heap.get(handle) {
-                Some(Cell::Array(items)) => items.clone(),
-                _ => return Ok(None),
-            };
-            sorted.sort_by(|a, b| {
-                let sa = self.str(*a).unwrap_or_default();
-                let sb = self.str(*b).unwrap_or_default();
-                sa.cmp(sb)
-            });
-            if let Some(Cell::Array(items)) = self.heap.cell_mut(handle) {
-                *items = sorted;
-            }
-            return Ok(Some(this));
+        let cost = len.saturating_mul(usize::try_from(len.ilog2().max(1)).unwrap_or(1));
+        let has = |zero: f64| {
+            let same = |v: &Value| matches!(v, Value::Number(x) if x.to_bits() == zero.to_bits());
+            items.iter().any(same)
+        };
+        let ties_differ = !numeric || (has(0.0) && has(-0.0));
+        if ties_differ {
+            self.room(len.saturating_mul(SLOT))?;
         }
-        Ok(None)
+        self.touch(cost)?;
+        let Some((items, _)) = self.heap.array_mut(handle) else {
+            return Ok(None);
+        };
+        let mut sorted = mem::take(items);
+        let order = |a: &Value, b: &Value| match (*a, *b) {
+            (Value::Number(x), Value::Number(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+            (a, b) => self.str(a).cmp(&self.str(b)),
+        };
+        if ties_differ {
+            sorted.sort_by(order);
+        } else {
+            sorted.sort_unstable_by(order);
+        }
+        if let Some((items, _)) = self.heap.array_mut(handle) {
+            *items = sorted;
+        }
+        Ok(Some(this))
     }
 
     pub(crate) fn array_method(
@@ -112,49 +83,43 @@ impl<H: Host> Run<'_, H> {
                 let Some(i) = nth(x, len) else {
                     return Ok(Value::Undefined);
                 };
-                Ok(match self.heap.get(handle) {
-                    Some(Cell::Array(items)) => items.get(i).copied().unwrap_or(Value::Undefined),
-                    _ => Value::Undefined,
-                })
+                Ok(arg(self.array(handle), i))
             }
             BuiltinId::ArrPush => {
                 self.touch(args.len())?;
-                let len = self
-                    .heap
-                    .extend_len(handle, args)
-                    .map_err(full)?
-                    .unwrap_or(0);
-                Ok(count(len))
+                let len = self.heap.grow_array(handle, args, false).map_err(full)?;
+                Ok(count(len.unwrap_or(0)))
             }
-            BuiltinId::ArrPop => Ok(self.heap.pop_array(handle).unwrap_or(Value::Undefined)),
+            BuiltinId::ArrPop => Ok(self
+                .heap
+                .take_array_elem(handle, false)
+                .unwrap_or(Value::Undefined)),
             BuiltinId::ArrShift => {
                 let len = self.array_len(handle);
                 self.touch(len)?;
-                Ok(self.heap.shift_array(handle).unwrap_or(Value::Undefined))
+                Ok(self
+                    .heap
+                    .take_array_elem(handle, true)
+                    .unwrap_or(Value::Undefined))
             }
             BuiltinId::ArrUnshift => {
                 let len = self.array_len(handle);
                 self.touch(len.saturating_add(args.len()))?;
-                let new_len = self
-                    .heap
-                    .unshift_array(handle, args)
-                    .map_err(full)?
-                    .unwrap_or(len);
-                Ok(count(new_len))
+                let grown = self.heap.grow_array(handle, args, true).map_err(full)?;
+                Ok(count(grown.unwrap_or(len)))
             }
             BuiltinId::ArrReverse => {
                 let len = self.array_len(handle);
                 self.touch(len)?;
-                self.heap.reverse_array(handle);
+                if let Some((items, _)) = self.heap.array_mut(handle) {
+                    items.reverse();
+                }
                 Ok(this)
             }
             BuiltinId::ArrToReversed => {
                 let len = self.array_len(handle);
                 self.touch(len)?;
-                let mut out = match self.heap.get(handle) {
-                    Some(Cell::Array(items)) => items.clone(),
-                    _ => Vec::new(),
-                };
+                let mut out = self.array(handle).to_vec();
                 out.reverse();
                 self.alloc(Cell::Array(out))
             }
@@ -163,8 +128,10 @@ impl<H: Host> Run<'_, H> {
                 let from = place(self.number(args, 1, 0.0, ".fill")?, len);
                 let to = place(self.number(args, 2, f64::INFINITY, ".fill")?, len);
                 self.touch(to.saturating_sub(from))?;
-                if from < to {
-                    self.heap.fill_array(handle, arg(args, 0), from, to);
+                if let Some((items, _)) = self.heap.array_mut(handle)
+                    && let Some(span) = items.get_mut(from..to)
+                {
+                    span.fill(arg(args, 0));
                 }
                 Ok(this)
             }
@@ -177,10 +144,7 @@ impl<H: Host> Run<'_, H> {
             BuiltinId::ArrFlat => {
                 let len = self.array_len(handle);
                 let depth = place(self.number(args, 0, 1.0, ".flat")?.max(0.0), FLAT_DEPTH);
-                let items = match self.heap.get(handle) {
-                    Some(Cell::Array(items)) => items.clone(),
-                    _ => Vec::new(),
-                };
+                let items = self.array(handle).to_vec();
                 self.touch(len)?;
                 let mut out = Vec::with_capacity(len);
                 self.flatten(&items, depth, &mut out)?;
@@ -188,10 +152,7 @@ impl<H: Host> Run<'_, H> {
                 self.alloc(Cell::Array(out))
             }
             _ => {
-                let items = match self.heap.get(handle) {
-                    Some(Cell::Array(items)) => items.clone(),
-                    _ => Vec::new(),
-                };
+                let items = self.array(handle).to_vec();
                 self.touch(items.len())?;
                 let mut pairs = Vec::with_capacity(items.len());
                 for (i, v) in items.into_iter().enumerate() {
@@ -210,11 +171,8 @@ impl<H: Host> Run<'_, H> {
         let slice_len = end.saturating_sub(from);
         self.touch(slice_len)?;
         self.room(slice_len.saturating_mul(SLOT))?;
-        let out = match self.heap.get(handle) {
-            Some(Cell::Array(items)) => items.get(from..end).unwrap_or_default().to_vec(),
-            _ => Vec::new(),
-        };
-        self.alloc(Cell::Array(out))
+        let out = self.array(handle).get(from..end).unwrap_or_default();
+        self.alloc(Cell::Array(out.to_vec()))
     }
 
     fn array_concat(&mut self, handle: Handle, args: &[Value]) -> Done<Value> {
@@ -228,9 +186,7 @@ impl<H: Host> Run<'_, H> {
         self.touch(total)?;
         self.room(total.saturating_mul(SLOT))?;
         let mut out = Vec::with_capacity(total);
-        if let Some(Cell::Array(items)) = self.heap.get(handle) {
-            out.extend_from_slice(items);
-        }
+        out.extend_from_slice(self.array(handle));
         for v in args {
             match self.cell(*v) {
                 Some(Cell::Array(more)) => out.extend_from_slice(more),
@@ -251,44 +207,21 @@ impl<H: Host> Run<'_, H> {
         if len == 0 {
             return self.string("");
         }
-        let Some(Cell::Array(items)) = self.heap.get(handle) else {
-            return self.string("");
-        };
-        let mut est = sep.len().saturating_mul(len.saturating_sub(1));
-        let mut all_simple = true;
-        for v in items {
-            match v {
-                Value::Undefined | Value::Null => {}
-                _ => match self.str(*v) {
-                    Some(s) => est = est.saturating_add(s.len()),
-                    None => {
-                        all_simple = false;
-                    }
-                },
-            }
-        }
+        let items = self.array(handle);
+        let texts = items.iter().filter_map(|v| self.str(*v));
+        let est = texts.fold(sep.len().saturating_mul(len - 1), |sum, s| {
+            sum.saturating_add(s.len())
+        });
         self.room(est)?;
         let mut out = String::with_capacity(est);
-        if all_simple {
-            for (i, v) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(sep);
-                }
-                if let Some(s) = self.str(*v) {
-                    out.push_str(s);
-                }
+        for (i, v) in items.iter().enumerate() {
+            if i > 0 {
+                out.push_str(sep);
             }
-        } else {
-            for (i, v) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(sep);
-                }
-                if !matches!(v, Value::Undefined | Value::Null) {
-                    self.write_text(&mut out, *v)
-                        .map_err(|m| Flow::Error("TypeError", m))?;
-                    if out.len() > est {
-                        self.room(out.len())?;
-                    }
+            if !matches!(v, Value::Undefined | Value::Null) {
+                self.write_text(&mut out, *v)?;
+                if out.len() > est {
+                    self.room(out.len())?;
                 }
             }
         }
@@ -311,15 +244,9 @@ impl<H: Host> Run<'_, H> {
                 None => None,
             }
         } else {
-            Some(place(self.number(args, 1, 0.0, array_what(id))?, len))
+            Some(place(self.number(args, 1, 0.0, id.name())?, len))
         };
-        let Some(Cell::Array(items)) = self.heap.get(handle) else {
-            return Ok(if is_includes {
-                Value::Bool(false)
-            } else {
-                Value::Number(-1.0)
-            });
-        };
+        let items = self.array(handle);
         let same = |v: &Value| {
             self.same(*v, want)
                 || (is_includes
@@ -372,7 +299,7 @@ impl<H: Host> Run<'_, H> {
     }
 
     pub(crate) fn object_call(&mut self, id: BuiltinId, args: &[Value]) -> Done<Value> {
-        let what = object_what(id);
+        let what = id.name();
         let v = arg(args, 0);
         match id {
             BuiltinId::ObjectKeys | BuiltinId::ObjectValues | BuiltinId::ObjectEntries => {
@@ -407,7 +334,7 @@ impl<H: Host> Run<'_, H> {
                 }
                 Ok(v)
             }
-            BuiltinId::ObjectHasOwn => {
+            _ => {
                 let key = self.key(arg(args, 1))?;
                 match (v, self.cell(v)) {
                     (Value::Ref(h), Some(Cell::Object(_))) => {
@@ -423,10 +350,6 @@ impl<H: Host> Run<'_, H> {
                     _ => type_error(format!("Object.hasOwn takes an object, not {}", self.a(v))),
                 }
             }
-            _ => Err(Flow::Error(
-                "TypeError",
-                format!("{what} is not a function"),
-            )),
         }
     }
 

@@ -28,13 +28,12 @@ pub(crate) struct Lexer<'a> {
     column: u32,
 }
 
-fn is_ascii_name_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'$' || b == b'_'
-}
-
-fn is_ascii_name_part(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'$' || b == b'_'
-}
+const PUNCTS: [&str; 57] = [
+    "(", ")", ";", ",", "{", "}", "[", "]", ":", "~", "...", ".", "===", "==", "=>", "=", ">>>=",
+    ">>>", ">>=", ">>", ">=", ">", "<<=", "<<", "<=", "<", "!==", "!=", "!", "**=", "**", "*=",
+    "*", "&&=", "&&", "&=", "&", "||=", "||", "|=", "|", "??=", "??", "?.", "?", "++", "+=", "+",
+    "--", "-=", "-", "/=", "/", "%=", "%", "^=", "^",
+];
 
 fn is_name_start(c: char) -> bool {
     c == '$' || c == '_' || c.is_alphabetic()
@@ -119,27 +118,13 @@ impl<'a> Lexer<'a> {
             };
             match b {
                 b' ' | b'\t' | 0x0b | 0x0c => self.bump_ascii(1),
-                b'\n' => {
+                b'\n' | b'\r' => {
                     newline = true;
-                    self.at += 1;
-                    self.line += 1;
-                    self.column = 1;
-                }
-                b'\r' => {
-                    newline = true;
-                    self.at += 1;
-                    if self.byte_at(0) == Some(b'\n') {
-                        self.at += 1;
-                    }
-                    self.line += 1;
-                    self.column = 1;
+                    self.bump();
                 }
                 b'/' if self.byte_at(1) == Some(b'/') => {
                     self.bump_ascii(2);
-                    while let Some(c) = self.peek() {
-                        if is_newline(c) {
-                            break;
-                        }
+                    while self.peek().is_some_and(|c| !is_newline(c)) {
                         self.bump();
                     }
                 }
@@ -178,7 +163,7 @@ impl<'a> Lexer<'a> {
         let pos = self.pos();
         let tok = match self.byte_at(0) {
             None => Tok::Eof,
-            Some(b) if is_ascii_name_start(b) => self.ident(),
+            Some(_) if self.peek().is_some_and(is_name_start) => self.ident(),
             Some(b) if b.is_ascii_digit() => self.number(pos)?,
             Some(b'.') if self.byte_at(1).is_some_and(|d| d.is_ascii_digit()) => {
                 self.number(pos)?
@@ -191,12 +176,7 @@ impl<'a> Lexer<'a> {
                 self.bump_ascii(1);
                 self.template_chunk(pos)?
             }
-            Some(b) if b < 0x80 => self.punct(pos, b)?,
-            Some(_) => match self.peek() {
-                Some(c) if is_name_start(c) => self.ident(),
-                Some(c) => return syntax(pos, format!("{c:?} is not in the subset")),
-                None => Tok::Eof,
-            },
+            Some(_) => self.punct(pos)?,
         };
         Ok(Token {
             tok,
@@ -217,110 +197,25 @@ impl<'a> Lexer<'a> {
 
     fn ident(&mut self) -> Tok {
         let start = self.at;
-        while let Some(b) = self.byte_at(0) {
-            if is_ascii_name_part(b) {
-                self.bump_ascii(1);
-            } else if b >= 0x80 && self.peek().is_some_and(is_name_part) {
-                self.bump();
-            } else {
-                break;
-            }
+        while self.peek().is_some_and(is_name_part) {
+            self.bump();
+            self.span(|b| b.is_ascii_alphanumeric());
         }
         Tok::Name(self.src.get(start..self.at).unwrap_or("").to_owned())
     }
 
-    fn punct(&mut self, pos: Pos, b: u8) -> Result<Tok, ScriptError> {
-        let b1 = self.byte_at(1);
-        let b2 = self.byte_at(2);
-        let b3 = self.byte_at(3);
-        let p: &'static str = match b {
-            b'{' => "{",
-            b'}' => "}",
-            b'(' => "(",
-            b')' => ")",
-            b'[' => "[",
-            b']' => "]",
-            b';' => ";",
-            b',' => ",",
-            b'~' => "~",
-            b':' => ":",
-            b'>' => match (b1, b2, b3) {
-                (Some(b'>'), Some(b'>'), Some(b'=')) => ">>>=",
-                (Some(b'>'), Some(b'>'), _) => ">>>",
-                (Some(b'>'), Some(b'='), _) => ">>=",
-                (Some(b'>'), _, _) => ">>",
-                (Some(b'='), _, _) => ">=",
-                _ => ">",
-            },
-            b'<' => match (b1, b2) {
-                (Some(b'<'), Some(b'=')) => "<<=",
-                (Some(b'<'), _) => "<<",
-                (Some(b'='), _) => "<=",
-                _ => "<",
-            },
-            b'=' => match (b1, b2) {
-                (Some(b'='), Some(b'=')) => "===",
-                (Some(b'='), _) => "==",
-                (Some(b'>'), _) => "=>",
-                _ => "=",
-            },
-            b'!' => match (b1, b2) {
-                (Some(b'='), Some(b'=')) => "!==",
-                (Some(b'='), _) => "!=",
-                _ => "!",
-            },
-            b'*' => match (b1, b2) {
-                (Some(b'*'), Some(b'=')) => "**=",
-                (Some(b'*'), _) => "**",
-                (Some(b'='), _) => "*=",
-                _ => "*",
-            },
-            b'&' => match (b1, b2) {
-                (Some(b'&'), Some(b'=')) => "&&=",
-                (Some(b'&'), _) => "&&",
-                (Some(b'='), _) => "&=",
-                _ => "&",
-            },
-            b'|' => match (b1, b2) {
-                (Some(b'|'), Some(b'=')) => "||=",
-                (Some(b'|'), _) => "||",
-                (Some(b'='), _) => "|=",
-                _ => "|",
-            },
-            b'?' => match (b1, b2) {
-                (Some(b'?'), Some(b'=')) => "??=",
-                (Some(b'?'), _) => "??",
-                (Some(b'.'), Some(d)) if d.is_ascii_digit() => "?",
-                (Some(b'.'), _) => "?.",
-                _ => "?",
-            },
-            b'+' => match b1 {
-                Some(b'+') => "++",
-                Some(b'=') => "+=",
-                _ => "+",
-            },
-            b'-' => match b1 {
-                Some(b'-') => "--",
-                Some(b'=') => "-=",
-                _ => "-",
-            },
-            b'/' => match b1 {
-                Some(b'=') => "/=",
-                _ => "/",
-            },
-            b'%' => match b1 {
-                Some(b'=') => "%=",
-                _ => "%",
-            },
-            b'^' => match b1 {
-                Some(b'=') => "^=",
-                _ => "^",
-            },
-            b'.' => match (b1, b2) {
-                (Some(b'.'), Some(b'.')) => "...",
-                _ => ".",
-            },
-            _ => return syntax(pos, format!("{:?} is not in the subset", char::from(b))),
+    fn punct(&mut self, pos: Pos) -> Result<Tok, ScriptError> {
+        let rest = self.bytes.get(self.at..).unwrap_or_default();
+        let found = PUNCTS
+            .iter()
+            .find(|p| p.as_bytes().first() == rest.first() && rest.starts_with(p.as_bytes()));
+        let p = match found {
+            Some(&"?.") if self.byte_at(2).is_some_and(|d| d.is_ascii_digit()) => "?",
+            Some(p) => p,
+            None => {
+                let c = self.peek().unwrap_or_default();
+                return syntax(pos, format!("{c:?} is not in the subset"));
+            }
         };
         self.bump_ascii(p.len());
         Ok(Tok::Punct(p))
@@ -353,24 +248,12 @@ impl<'a> Lexer<'a> {
                 self.bump_ascii(1);
             }
             let raw = self.src.get(start..self.at).unwrap_or("");
-            if raw.len() > 1
-                && raw.as_bytes().first() == Some(&b'0')
-                && raw
-                    .as_bytes()
-                    .get(1)
-                    .is_some_and(|b| b.is_ascii_digit() || *b == b'_')
-            {
+            if matches!(raw.as_bytes(), [b'0', b'0'..=b'9' | b'_', ..]) {
                 return syntax(pos, "a number may not start with 0: write 0o10 for octal");
             }
-            let val = if has_sep {
-                let clean: String = raw.chars().filter(|&c| c != '_').collect();
-                clean
-                    .parse::<f64>()
-                    .or_else(|_| syntax(pos, format!("{clean} is not a number")))?
-            } else {
-                raw.parse::<f64>()
-                    .or_else(|_| syntax(pos, format!("{raw} is not a number")))?
-            };
+            let clean = raw.replace('_', "");
+            let val = clean.parse::<f64>();
+            let val = val.or_else(|_| syntax(pos, format!("{clean} is not a number")))?;
             (start, val)
         } else {
             self.bump_ascii(2);
@@ -417,20 +300,9 @@ impl<'a> Lexer<'a> {
     }
 
     fn text(&mut self, start: Pos, quote: u8) -> Result<String, ScriptError> {
-        let begin = self.at;
-        while let Some(b) = self.byte_at(0) {
-            if b == quote {
-                let s = self.src.get(begin..self.at).unwrap_or("").to_owned();
-                self.bump_ascii(1);
-                return Ok(s);
-            }
-            if b == b'\\' || b == b'\n' || b == b'\r' || b >= 0x80 {
-                break;
-            }
-            self.bump_ascii(1);
-        }
-        let mut text = self.src.get(begin..self.at).unwrap_or("").to_owned();
+        let mut text = String::new();
         loop {
+            text.push_str(self.span(|b| b < 0x80 && b != quote && !b"\\\n\r".contains(&b)));
             match self.byte_at(0) {
                 None => return syntax(start, "a string is not closed"),
                 Some(b) if b == quote => {
@@ -444,28 +316,23 @@ impl<'a> Lexer<'a> {
                     );
                 }
                 Some(b'\\') => self.escape(&mut text)?,
-                Some(b) if b < 0x80 => {
-                    let span = self.at;
-                    while let Some(b) = self.byte_at(0) {
-                        if b == quote || b == b'\\' || b == b'\n' || b == b'\r' || b >= 0x80 {
-                            break;
-                        }
-                        self.bump_ascii(1);
-                    }
-                    text.push_str(self.src.get(span..self.at).unwrap_or(""));
-                }
-                Some(_) => {
-                    if let Some(c) = self.bump() {
-                        text.push(c);
-                    }
-                }
+                Some(_) => text.extend(self.bump()),
             }
         }
+    }
+
+    fn span(&mut self, take: impl Fn(u8) -> bool) -> &'a str {
+        let from = self.at;
+        while self.byte_at(0).is_some_and(&take) {
+            self.bump_ascii(1);
+        }
+        self.src.get(from..self.at).unwrap_or("")
     }
 
     fn template_chunk(&mut self, start: Pos) -> Result<Tok, ScriptError> {
         let mut text = String::new();
         loop {
+            text.push_str(self.span(|b| b < 0x80 && !b"`$\\\r\n".contains(&b)));
             match self.byte_at(0) {
                 None => return syntax(start, "a template string is not closed"),
                 Some(b'`') => {
@@ -477,37 +344,12 @@ impl<'a> Lexer<'a> {
                     return Ok(Tok::Template(text, false));
                 }
                 Some(b'\\') => self.escape(&mut text)?,
+                Some(b'\r') if self.byte_at(1) == Some(b'\n') => self.at += 1,
                 Some(b'\r') => {
-                    self.at += 1;
-                    if self.byte_at(0) == Some(b'\n') {
-                        self.at += 1;
-                    }
-                    self.line += 1;
-                    self.column = 1;
+                    self.bump();
                     text.push('\n');
                 }
-                Some(b'\n') => {
-                    self.at += 1;
-                    self.line += 1;
-                    self.column = 1;
-                    text.push('\n');
-                }
-                Some(b) if b < 0x80 => {
-                    let span = self.at;
-                    self.bump_ascii(1);
-                    while let Some(b) = self.byte_at(0) {
-                        if matches!(b, b'`' | b'$' | b'\\' | b'\r' | b'\n') || b >= 0x80 {
-                            break;
-                        }
-                        self.bump_ascii(1);
-                    }
-                    text.push_str(self.src.get(span..self.at).unwrap_or(""));
-                }
-                Some(_) => {
-                    if let Some(c) = self.bump() {
-                        text.push(c);
-                    }
-                }
+                Some(_) => text.extend(self.bump()),
             }
         }
     }
@@ -542,9 +384,7 @@ impl<'a> Lexer<'a> {
             'u' => self.hex(pos, 4)?,
             '\r' => {
                 if self.byte_at(0) == Some(b'\n') {
-                    self.at += 1;
-                    self.line += 1;
-                    self.column = 1;
+                    self.bump();
                 }
                 return Ok(());
             }
@@ -571,14 +411,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn code_point(pos: Pos, code: u32) -> Result<char, ScriptError> {
-        char::from_u32(code).map_or_else(
-            || {
-                syntax(
-                    pos,
-                    "an escape names no character (a lone surrogate or past 10FFFF)",
-                )
-            },
-            Ok,
-        )
+        let why = "an escape names no character (a lone surrogate or past 10FFFF)";
+        char::from_u32(code).map_or_else(|| syntax(pos, why), Ok)
     }
 }

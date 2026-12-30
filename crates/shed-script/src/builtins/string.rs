@@ -27,36 +27,27 @@ fn chars_in(s: &str, len: usize, bytes: usize) -> usize {
     }
 }
 
-fn method_name(id: BuiltinId) -> &'static str {
-    match id {
-        BuiltinId::StrAt => ".at",
-        BuiltinId::StrCharAt => ".charAt",
-        BuiltinId::StrSlice => ".slice",
-        BuiltinId::StrSubstring => ".substring",
-        BuiltinId::StrSplit => ".split",
-        BuiltinId::StrStartsWith => ".startsWith",
-        BuiltinId::StrEndsWith => ".endsWith",
-        BuiltinId::StrIncludes => ".includes",
-        BuiltinId::StrIndexOf => ".indexOf",
-        BuiltinId::StrLastIndexOf => ".lastIndexOf",
-        BuiltinId::StrReplace => ".replace",
-        BuiltinId::StrReplaceAll => ".replaceAll",
-        BuiltinId::StrPadStart => ".padStart",
-        BuiltinId::StrPadEnd => ".padEnd",
-        BuiltinId::StrRepeat => ".repeat",
-        BuiltinId::StrLocaleCompare => ".localeCompare",
-        BuiltinId::StrMatches => ".matches",
-        _ => ".string",
-    }
-}
-
-fn char_at(s: &str, len: usize, at: usize) -> Option<&str> {
+pub(crate) fn char_at(s: &str, len: usize, at: usize) -> Option<&str> {
     if len == s.len() {
-        s.get(at..at + 1)
+        s.get(at..=at)
     } else {
         let (start, c) = s.char_indices().nth(at)?;
         s.get(start..start + c.len_utf8())
     }
+}
+
+pub(crate) fn pad(s: &str, fill: &str, count: usize, start: bool) -> String {
+    let fill = fill.chars().cycle().take(count);
+    let bytes: usize = fill.clone().map(char::len_utf8).sum();
+    let mut out = String::with_capacity(s.len() + bytes);
+    if start {
+        out.extend(fill);
+        out.push_str(s);
+    } else {
+        out.push_str(s);
+        out.extend(fill);
+    }
+    out
 }
 
 impl<H: Host> Run<'_, H> {
@@ -68,7 +59,7 @@ impl<H: Host> Run<'_, H> {
     ) -> Done<Value> {
         let byte_len = self.str_info(this).map_or(0, |(s, _)| s.len());
         self.touch(byte_len / 64)?;
-        let what = method_name(id);
+        let what = id.name();
         match id {
             BuiltinId::StrAt | BuiltinId::StrCharAt => self.str_char(id, this, args, what),
             BuiltinId::StrSlice | BuiltinId::StrSubstring => self.str_slice(id, this, args, what),
@@ -81,11 +72,7 @@ impl<H: Host> Run<'_, H> {
                     BuiltinId::StrTrimStart => s.trim_start_matches(space).into(),
                     _ => s.trim_end_matches(space).into(),
                 };
-                if ascii {
-                    self.ascii_string(out)
-                } else {
-                    self.string(out)
-                }
+                self.part(out, ascii)
             }
             BuiltinId::StrStartsWith
             | BuiltinId::StrEndsWith
@@ -126,6 +113,14 @@ impl<H: Host> Run<'_, H> {
         }
     }
 
+    fn part(&mut self, text: Box<str>, ascii: bool) -> Done<Value> {
+        if ascii {
+            self.ascii_string(text)
+        } else {
+            self.string(text)
+        }
+    }
+
     fn str_char(&mut self, id: BuiltinId, this: Value, args: &[Value], what: &str) -> Done<Value> {
         let x = self.number(args, 0, 0.0, what)?;
         let (s, len) = self.str_info(this).unwrap_or(("", 0));
@@ -140,11 +135,7 @@ impl<H: Host> Run<'_, H> {
             None if id == BuiltinId::StrAt => return Ok(Value::Undefined),
             None => "".into(),
         };
-        if ascii {
-            self.ascii_string(slice)
-        } else {
-            self.string(slice)
-        }
+        self.part(slice, ascii)
     }
 
     fn str_slice(&mut self, id: BuiltinId, this: Value, args: &[Value], what: &str) -> Done<Value> {
@@ -166,18 +157,13 @@ impl<H: Host> Run<'_, H> {
             let end = byte_at(s, len, to);
             s.get(start..end).unwrap_or("").into()
         };
-        if ascii {
-            self.ascii_string(slice)
-        } else {
-            self.string(slice)
-        }
+        self.part(slice, ascii)
     }
 
     fn str_concat(&mut self, this: Value, args: &[Value]) -> Done<Value> {
         let mut out = String::from(self.str_info(this).map_or("", |(s, _)| s));
         for v in args {
-            self.write_text(&mut out, *v)
-                .map_err(|m| Flow::Error("TypeError", m))?;
+            self.write_text(&mut out, *v)?;
         }
         self.room(out.len())?;
         self.string(out)
@@ -273,15 +259,7 @@ impl<H: Host> Run<'_, H> {
                     _ => self.str_arg(args, 1, what)?,
                 };
                 let (s, len) = self.str_info(this).unwrap_or(("", 0));
-                let pad: String = fill.chars().cycle().take(want - len).collect();
-                if id == BuiltinId::StrPadStart {
-                    pad + s
-                } else {
-                    let mut out = String::with_capacity(s.len() + pad.len());
-                    out.push_str(s);
-                    out.push_str(&pad);
-                    out
-                }
+                pad(s, fill, want - len, id == BuiltinId::StrPadStart)
             }
             _ => {
                 let times = self.number(args, 0, 0.0, what)?;
@@ -328,19 +306,12 @@ impl<H: Host> Run<'_, H> {
                 Some("") => s
                     .chars()
                     .take(limit)
-                    .map(|c| {
-                        let mut buf = [0_u8; 4];
-                        Box::<str>::from(c.encode_utf8(&mut buf))
-                    })
+                    .map(|c| String::from(c).into())
                     .collect(),
-                Some(sep) => {
-                    let mut ch = sep.chars();
-                    if let (Some(c), None) = (ch.next(), ch.next()) {
-                        s.split(c).take(limit).map(Box::<str>::from).collect()
-                    } else {
-                        s.split(sep).take(limit).map(Box::<str>::from).collect()
-                    }
-                }
+                Some(sep) => match sep.parse::<char>() {
+                    Ok(c) => s.split(c).take(limit).map(Into::into).collect(),
+                    Err(_) => s.split(sep).take(limit).map(Into::into).collect(),
+                },
                 None => return type_error(format!(".split takes a string, not {}", self.a(v))),
             },
         };
@@ -348,12 +319,7 @@ impl<H: Host> Run<'_, H> {
         self.room(total.saturating_add(parts.len().saturating_mul(48)))?;
         let mut items = Vec::with_capacity(parts.len());
         for part in parts {
-            let v = if ascii {
-                self.ascii_string(part)?
-            } else {
-                self.string(part)?
-            };
-            items.push(v);
+            items.push(self.part(part, ascii)?);
         }
         self.alloc(Cell::Array(items))
     }

@@ -1,4 +1,4 @@
-use shed_script::ast::{Expr, Item, Stmt};
+use shed_script::ast::{Assign, Expr, Item, Stmt};
 use shed_script::parse;
 
 fn refused(code: &str) -> String {
@@ -201,4 +201,26 @@ fn unclosed_things_say_where_they_start() {
         refused("if (a) {\n  b()\n"),
         "SyntaxError 1:8: a { is not closed"
     );
+}
+
+#[test]
+fn every_assignment_has_its_public_operator() {
+    for (text, op) in [
+        ("=", Assign::Set),
+        ("+=", Assign::Add),
+        ("-=", Assign::Sub),
+        ("*=", Assign::Mul),
+        ("/=", Assign::Div),
+        ("%=", Assign::Rem),
+        ("**=", Assign::Pow),
+        ("&&=", Assign::And),
+        ("||=", Assign::Or),
+        ("??=", Assign::Nullish),
+    ] {
+        let script = parse(&format!("a {text} 1")).unwrap();
+        let Some(Stmt::Expr(Expr::Assign(_, found, _, _))) = script.body.first() else {
+            panic!("{script:?}");
+        };
+        assert_eq!(*found, op, "{text}");
+    }
 }

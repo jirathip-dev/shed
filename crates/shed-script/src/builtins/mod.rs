@@ -3,300 +3,118 @@ use std::sync::LazyLock;
 use crate::Host;
 use crate::ast::Stmt;
 use crate::compile::{Compiled, Compiler, Op};
-use crate::value::{Builtin, Cell, SLOT, Value};
-use crate::vm::{Done, Flow, Limit, Run, full, type_error};
+use crate::value::{Builtin, Cell, Handle, SLOT, Value};
+use crate::vm::{Done, Flow, Limit, Run, full, magnitude, type_error};
 
 mod array;
-mod string;
+pub(crate) mod string;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub(crate) enum BuiltinId {
-    Console,
-    Json,
-    Math,
-    Object,
-    Array,
-    String,
-    Number,
-    Boolean,
-    Error,
-    ParseInt,
-    ParseFloat,
-    IsNaN,
-    Promise,
-    Shed,
-    ConsoleLog,
-    JsonParse,
-    JsonStringify,
-    MathMin,
-    MathMax,
-    MathFloor,
-    MathCeil,
-    MathRound,
-    MathTrunc,
-    MathAbs,
-    MathSign,
-    MathSqrt,
-    MathPow,
-    MathLog,
-    MathLog2,
-    MathLog10,
-    MathExp,
-    MathImul,
-    MathClz32,
-    ObjectKeys,
-    ObjectValues,
-    ObjectEntries,
-    ObjectFromEntries,
-    ObjectAssign,
-    ObjectHasOwn,
-    ArrayIsArray,
-    ArrayFrom,
-    StringFromBytes,
-    NumberIsInteger,
-    NumberIsFinite,
-    NumberIsNaN,
-    PromiseAll,
-    PromiseAllSettled,
-    PromiseRace,
-    PromiseResolve,
-    PromiseReject,
-    PromiseThen,
-    PromiseCatch,
-    StrAt,
-    StrCharAt,
-    StrSlice,
-    StrSubstring,
-    StrSplit,
-    StrTrim,
-    StrTrimStart,
-    StrTrimEnd,
-    StrStartsWith,
-    StrEndsWith,
-    StrIncludes,
-    StrIndexOf,
-    StrLastIndexOf,
-    StrToLowerCase,
-    StrToUpperCase,
-    StrReplace,
-    StrReplaceAll,
-    StrPadStart,
-    StrPadEnd,
-    StrRepeat,
-    StrConcat,
-    StrLocaleCompare,
-    StrMatches,
-    StrToBytes,
-    ArrAt,
-    ArrPush,
-    ArrPop,
-    ArrShift,
-    ArrUnshift,
-    ArrSlice,
-    ArrConcat,
-    ArrJoin,
-    ArrIncludes,
-    ArrIndexOf,
-    ArrLastIndexOf,
-    ArrReverse,
-    ArrToReversed,
-    ArrFill,
-    ArrFlat,
-    ArrEntries,
-    ArrMap,
-    ArrFilter,
-    ArrForEach,
-    ArrFind,
-    ArrFindIndex,
-    ArrFindLast,
-    ArrFindLastIndex,
-    ArrSome,
-    ArrEvery,
-    ArrReduce,
-    ArrFlatMap,
-    ArrSort,
+pub(crate) use string::char_at;
+
+macro_rules! builtins {
+    ($($group:ident $prefix:literal { $($id:ident $name:literal),* })*) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub(crate) enum BuiltinId { $($($id,)*)* }
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum Group { $($group,)* }
+
+        impl BuiltinId {
+            fn group(self) -> Group {
+                match self { $($(Self::$id)|* => Group::$group,)* }
+            }
+
+            pub(crate) fn name(self) -> &'static str {
+                match self { $($(Self::$id => concat!($prefix, $name),)*)* }
+            }
+        }
+
+        fn find(group: Group, name: &str) -> Option<BuiltinId> {
+            match group {
+                $(Group::$group => match name {
+                    $($name => Some(BuiltinId::$id),)*
+                    _ => None,
+                },)*
+            }
+        }
+    };
 }
 
-fn b(id: BuiltinId) -> Builtin {
-    Builtin { id }
+builtins! {
+    Global "" {
+        Console "console", Json "JSON", Math "Math", Object "Object", Array "Array", String "String",
+        Number "Number", Boolean "Boolean", Error "Error", ParseInt "parseInt", ParseFloat "parseFloat",
+        IsNaN "isNaN", Promise "Promise", Shed "shed"
+    }
+    Console "console." { ConsoleLog "log" }
+    Json "JSON." { JsonParse "parse", JsonStringify "stringify" }
+    Math "Math." {
+        MathMin "min", MathMax "max", MathFloor "floor", MathCeil "ceil", MathRound "round", MathTrunc "trunc",
+        MathAbs "abs", MathSign "sign", MathSqrt "sqrt", MathPow "pow", MathLog "log", MathLog2 "log2",
+        MathLog10 "log10", MathExp "exp", MathImul "imul", MathClz32 "clz32"
+    }
+    Object "Object." {
+        ObjectKeys "keys", ObjectValues "values", ObjectEntries "entries", ObjectFromEntries "fromEntries",
+        ObjectAssign "assign", ObjectHasOwn "hasOwn"
+    }
+    Array "Array." { ArrayIsArray "isArray", ArrayFrom "from" }
+    String "String." { StringFromBytes "fromBytes" }
+    Number "Number." { NumberIsInteger "isInteger", NumberIsFinite "isFinite", NumberIsNaN "isNaN" }
+    Promise "Promise." {
+        PromiseAll "all", PromiseAllSettled "allSettled", PromiseRace "race", PromiseResolve "resolve",
+        PromiseReject "reject"
+    }
+    Then "." { PromiseThen "then", PromiseCatch "catch" }
+    Str "." {
+        StrAt "at", StrCharAt "charAt", StrSlice "slice", StrSubstring "substring", StrSplit "split",
+        StrTrim "trim", StrTrimStart "trimStart", StrTrimEnd "trimEnd", StrStartsWith "startsWith",
+        StrEndsWith "endsWith", StrIncludes "includes", StrIndexOf "indexOf", StrLastIndexOf "lastIndexOf",
+        StrToLowerCase "toLowerCase", StrToUpperCase "toUpperCase", StrReplace "replace",
+        StrReplaceAll "replaceAll", StrPadStart "padStart", StrPadEnd "padEnd", StrRepeat "repeat",
+        StrConcat "concat", StrLocaleCompare "localeCompare", StrMatches "matches", StrToBytes "toBytes"
+    }
+    Arr "." {
+        ArrAt "at", ArrPush "push", ArrPop "pop", ArrShift "shift", ArrUnshift "unshift", ArrSlice "slice",
+        ArrConcat "concat", ArrJoin "join", ArrIncludes "includes", ArrIndexOf "indexOf",
+        ArrLastIndexOf "lastIndexOf", ArrReverse "reverse", ArrToReversed "toReversed", ArrFill "fill",
+        ArrFlat "flat", ArrEntries "entries"
+    }
+    Prelude "." {
+        ArrMap "map", ArrFilter "filter", ArrForEach "forEach", ArrFind "find", ArrFindIndex "findIndex",
+        ArrFindLast "findLast", ArrFindLastIndex "findLastIndex", ArrSome "some", ArrEvery "every",
+        ArrReduce "reduce", ArrFlatMap "flatMap", ArrSort "sort"
+    }
 }
 
 pub(crate) fn global(name: &str) -> Option<Builtin> {
-    Some(b(match name {
-        "console" => BuiltinId::Console,
-        "JSON" => BuiltinId::Json,
-        "Math" => BuiltinId::Math,
-        "Object" => BuiltinId::Object,
-        "Array" => BuiltinId::Array,
-        "String" => BuiltinId::String,
-        "Number" => BuiltinId::Number,
-        "Boolean" => BuiltinId::Boolean,
-        "Error" => BuiltinId::Error,
-        "parseInt" => BuiltinId::ParseInt,
-        "parseFloat" => BuiltinId::ParseFloat,
-        "isNaN" => BuiltinId::IsNaN,
-        "Promise" => BuiltinId::Promise,
-        "shed" => BuiltinId::Shed,
-        _ => return None,
-    }))
+    find(Group::Global, name).map(|id| Builtin { id })
 }
 
 pub(crate) fn member(owner: Builtin, name: &str) -> Value {
-    match owner.id {
-        BuiltinId::Console => match name {
-            "log" | "info" | "warn" | "error" | "debug" => Value::Native(b(BuiltinId::ConsoleLog)),
-            _ => Value::Undefined,
-        },
-        BuiltinId::Json => match name {
-            "parse" => Value::Native(b(BuiltinId::JsonParse)),
-            "stringify" => Value::Native(b(BuiltinId::JsonStringify)),
-            _ => Value::Undefined,
-        },
-        BuiltinId::Math => math_member(name),
-        BuiltinId::Object => match name {
-            "keys" => Value::Native(b(BuiltinId::ObjectKeys)),
-            "values" => Value::Native(b(BuiltinId::ObjectValues)),
-            "entries" => Value::Native(b(BuiltinId::ObjectEntries)),
-            "fromEntries" => Value::Native(b(BuiltinId::ObjectFromEntries)),
-            "assign" => Value::Native(b(BuiltinId::ObjectAssign)),
-            "hasOwn" => Value::Native(b(BuiltinId::ObjectHasOwn)),
-            _ => Value::Undefined,
-        },
-        BuiltinId::Array => match name {
-            "isArray" => Value::Native(b(BuiltinId::ArrayIsArray)),
-            "from" => Value::Native(b(BuiltinId::ArrayFrom)),
-            _ => Value::Undefined,
-        },
-        BuiltinId::String => match name {
-            "fromBytes" => Value::Native(b(BuiltinId::StringFromBytes)),
-            _ => Value::Undefined,
-        },
-        BuiltinId::Number => match name {
-            "isInteger" => Value::Native(b(BuiltinId::NumberIsInteger)),
-            "isFinite" => Value::Native(b(BuiltinId::NumberIsFinite)),
-            "isNaN" => Value::Native(b(BuiltinId::NumberIsNaN)),
-            "MAX_SAFE_INTEGER" => Value::Number(9_007_199_254_740_991.0),
-            "MIN_SAFE_INTEGER" => Value::Number(-9_007_199_254_740_991.0),
-            _ => Value::Undefined,
-        },
-        BuiltinId::Promise => match name {
-            "all" => Value::Native(b(BuiltinId::PromiseAll)),
-            "allSettled" => Value::Native(b(BuiltinId::PromiseAllSettled)),
-            "race" => Value::Native(b(BuiltinId::PromiseRace)),
-            "resolve" => Value::Native(b(BuiltinId::PromiseResolve)),
-            "reject" => Value::Native(b(BuiltinId::PromiseReject)),
-            _ => Value::Undefined,
-        },
-        _ => Value::Undefined,
-    }
-}
-
-fn math_member(name: &str) -> Value {
-    match name {
-        "PI" => Value::Number(std::f64::consts::PI),
-        "min" => Value::Native(b(BuiltinId::MathMin)),
-        "max" => Value::Native(b(BuiltinId::MathMax)),
-        "floor" => Value::Native(b(BuiltinId::MathFloor)),
-        "ceil" => Value::Native(b(BuiltinId::MathCeil)),
-        "round" => Value::Native(b(BuiltinId::MathRound)),
-        "trunc" => Value::Native(b(BuiltinId::MathTrunc)),
-        "abs" => Value::Native(b(BuiltinId::MathAbs)),
-        "sign" => Value::Native(b(BuiltinId::MathSign)),
-        "sqrt" => Value::Native(b(BuiltinId::MathSqrt)),
-        "pow" => Value::Native(b(BuiltinId::MathPow)),
-        "log" => Value::Native(b(BuiltinId::MathLog)),
-        "log2" => Value::Native(b(BuiltinId::MathLog2)),
-        "log10" => Value::Native(b(BuiltinId::MathLog10)),
-        "exp" => Value::Native(b(BuiltinId::MathExp)),
-        "imul" => Value::Native(b(BuiltinId::MathImul)),
-        "clz32" => Value::Native(b(BuiltinId::MathClz32)),
-        _ => Value::Undefined,
-    }
-}
-
-pub(crate) fn array_method_value(name: &str, this: Value) -> Value {
-    let Some(h) = this.handle() else {
-        return Value::Undefined;
-    };
-    let id = match name {
-        "at" => BuiltinId::ArrAt,
-        "push" => BuiltinId::ArrPush,
-        "pop" => BuiltinId::ArrPop,
-        "shift" => BuiltinId::ArrShift,
-        "unshift" => BuiltinId::ArrUnshift,
-        "slice" => BuiltinId::ArrSlice,
-        "concat" => BuiltinId::ArrConcat,
-        "join" => BuiltinId::ArrJoin,
-        "includes" => BuiltinId::ArrIncludes,
-        "indexOf" => BuiltinId::ArrIndexOf,
-        "lastIndexOf" => BuiltinId::ArrLastIndexOf,
-        "reverse" => BuiltinId::ArrReverse,
-        "toReversed" => BuiltinId::ArrToReversed,
-        "fill" => BuiltinId::ArrFill,
-        "flat" => BuiltinId::ArrFlat,
-        "entries" => BuiltinId::ArrEntries,
-        "map" => BuiltinId::ArrMap,
-        "filter" => BuiltinId::ArrFilter,
-        "forEach" => BuiltinId::ArrForEach,
-        "find" => BuiltinId::ArrFind,
-        "findIndex" => BuiltinId::ArrFindIndex,
-        "findLast" => BuiltinId::ArrFindLast,
-        "findLastIndex" => BuiltinId::ArrFindLastIndex,
-        "some" => BuiltinId::ArrSome,
-        "every" => BuiltinId::ArrEvery,
-        "reduce" => BuiltinId::ArrReduce,
-        "flatMap" => BuiltinId::ArrFlatMap,
-        "sort" => BuiltinId::ArrSort,
+    let group = match owner.id {
+        BuiltinId::Console => Group::Console,
+        BuiltinId::Json => Group::Json,
+        BuiltinId::Math => Group::Math,
+        BuiltinId::Object => Group::Object,
+        BuiltinId::Array => Group::Array,
+        BuiltinId::String => Group::String,
+        BuiltinId::Number => Group::Number,
+        BuiltinId::Promise => Group::Promise,
         _ => return Value::Undefined,
     };
-    Value::Method(b(id), h)
+    let name = match (group, name) {
+        (Group::Console, "info" | "warn" | "error" | "debug") => "log",
+        (Group::Number, "MAX_SAFE_INTEGER") => return Value::Number(9_007_199_254_740_991.0),
+        (Group::Number, "MIN_SAFE_INTEGER") => return Value::Number(-9_007_199_254_740_991.0),
+        (Group::Math, "PI") => return Value::Number(std::f64::consts::PI),
+        _ => name,
+    };
+    find(group, name).map_or(Value::Undefined, |id| Value::Native(Builtin { id }))
 }
 
-pub(crate) fn string_method_value(name: &str, this: Value) -> Value {
-    let Some(h) = this.handle() else {
-        return Value::Undefined;
-    };
-    let id = match name {
-        "at" => BuiltinId::StrAt,
-        "charAt" => BuiltinId::StrCharAt,
-        "slice" => BuiltinId::StrSlice,
-        "substring" => BuiltinId::StrSubstring,
-        "split" => BuiltinId::StrSplit,
-        "trim" => BuiltinId::StrTrim,
-        "trimStart" => BuiltinId::StrTrimStart,
-        "trimEnd" => BuiltinId::StrTrimEnd,
-        "startsWith" => BuiltinId::StrStartsWith,
-        "endsWith" => BuiltinId::StrEndsWith,
-        "includes" => BuiltinId::StrIncludes,
-        "indexOf" => BuiltinId::StrIndexOf,
-        "lastIndexOf" => BuiltinId::StrLastIndexOf,
-        "toLowerCase" => BuiltinId::StrToLowerCase,
-        "toUpperCase" => BuiltinId::StrToUpperCase,
-        "replace" => BuiltinId::StrReplace,
-        "replaceAll" => BuiltinId::StrReplaceAll,
-        "padStart" => BuiltinId::StrPadStart,
-        "padEnd" => BuiltinId::StrPadEnd,
-        "repeat" => BuiltinId::StrRepeat,
-        "concat" => BuiltinId::StrConcat,
-        "localeCompare" => BuiltinId::StrLocaleCompare,
-        "matches" => BuiltinId::StrMatches,
-        "toBytes" => BuiltinId::StrToBytes,
-        _ => return Value::Undefined,
-    };
-    Value::Method(b(id), h)
-}
-
-pub(crate) fn promise_method_value(name: &str, this: Value) -> Value {
-    let Some(h) = this.handle() else {
-        return Value::Undefined;
-    };
-    let id = match name {
-        "then" => BuiltinId::PromiseThen,
-        "catch" => BuiltinId::PromiseCatch,
-        _ => return Value::Undefined,
-    };
-    Value::Method(b(id), h)
+pub(crate) fn method(groups: &[Group], name: &str, this: Handle) -> Value {
+    let id = groups.iter().find_map(|group| find(*group, name));
+    id.map_or(Value::Undefined, |id| Value::Method(Builtin { id }, this))
 }
 
 pub(crate) fn kind(builtin: Builtin) -> &'static str {
@@ -321,48 +139,21 @@ pub(crate) fn hint(name: &str) -> &'static str {
 }
 
 #[derive(Default)]
-pub(crate) struct PreludeFns {
-    pub(crate) map: Option<usize>,
-    pub(crate) filter: Option<usize>,
-    pub(crate) for_each: Option<usize>,
-    pub(crate) find: Option<usize>,
-    pub(crate) find_index: Option<usize>,
-    pub(crate) find_last: Option<usize>,
-    pub(crate) find_last_index: Option<usize>,
-    pub(crate) some: Option<usize>,
-    pub(crate) every: Option<usize>,
-    pub(crate) reduce: Option<usize>,
-    pub(crate) flat_map: Option<usize>,
-    pub(crate) from_map: Option<usize>,
-    pub(crate) sort: Option<usize>,
-    pub(crate) then: Option<usize>,
-    pub(crate) all_settled: Option<usize>,
-}
-
 pub(crate) struct Prelude {
     pub(crate) compiled: Compiled,
-    pub(crate) fns: PreludeFns,
+    fns: Vec<(BuiltinId, usize)>,
 }
 
 impl Prelude {
     pub(crate) fn for_builtin(&self, id: BuiltinId) -> Option<usize> {
-        match id {
-            BuiltinId::ArrMap => self.fns.map,
-            BuiltinId::ArrFilter => self.fns.filter,
-            BuiltinId::ArrForEach => self.fns.for_each,
-            BuiltinId::ArrFind => self.fns.find,
-            BuiltinId::ArrFindIndex => self.fns.find_index,
-            BuiltinId::ArrFindLast => self.fns.find_last,
-            BuiltinId::ArrFindLastIndex => self.fns.find_last_index,
-            BuiltinId::ArrSome => self.fns.some,
-            BuiltinId::ArrEvery => self.fns.every,
-            BuiltinId::ArrReduce => self.fns.reduce,
-            BuiltinId::ArrFlatMap => self.fns.flat_map,
-            BuiltinId::ArrSort => self.fns.sort,
-            BuiltinId::PromiseThen | BuiltinId::PromiseCatch => self.fns.then,
-            BuiltinId::PromiseAllSettled => self.fns.all_settled,
-            _ => None,
-        }
+        let id = match id {
+            BuiltinId::PromiseCatch => BuiltinId::PromiseThen,
+            BuiltinId::PromiseAllSettled | BuiltinId::PromiseThen | BuiltinId::ArrayFrom => id,
+            _ if id.group() == Group::Prelude => id,
+            _ => return None,
+        };
+        let found = self.fns.iter().find(|(of, _)| *of == id);
+        found.map(|(_, at)| *at)
     }
 }
 
@@ -382,33 +173,17 @@ static PRELUDE: LazyLock<Prelude> = LazyLock::new(|| {
             Stmt::Function(f) => f.name.as_deref(),
             _ => None,
         });
-        let mut fns = PreludeFns::default();
-        for (name, at) in names.zip(closures) {
-            match name {
-                "map" => fns.map = Some(at),
-                "filter" => fns.filter = Some(at),
-                "forEach" => fns.for_each = Some(at),
-                "find" => fns.find = Some(at),
-                "findIndex" => fns.find_index = Some(at),
-                "findLast" => fns.find_last = Some(at),
-                "findLastIndex" => fns.find_last_index = Some(at),
-                "some" => fns.some = Some(at),
-                "every" => fns.every = Some(at),
-                "reduce" => fns.reduce = Some(at),
-                "flatMap" => fns.flat_map = Some(at),
-                "fromMap" => fns.from_map = Some(at),
-                "sort" => fns.sort = Some(at),
-                "then" => fns.then = Some(at),
-                "allSettled" => fns.all_settled = Some(at),
-                _ => {}
-            }
-        }
+        let id = |name| match name {
+            "fromMap" => Some(BuiltinId::ArrayFrom),
+            "allSettled" => Some(BuiltinId::PromiseAllSettled),
+            "then" => Some(BuiltinId::PromiseThen),
+            _ => find(Group::Prelude, name),
+        };
+        let fns = names.zip(closures);
+        let fns = fns.filter_map(|(name, at)| Some((id(name)?, at))).collect();
         Some(Prelude { compiled, fns })
     };
-    compile().unwrap_or(Prelude {
-        compiled: Compiled::default(),
-        fns: PreludeFns::default(),
-    })
+    compile().unwrap_or_default()
 });
 
 pub(crate) fn prelude() -> &'static Prelude {
@@ -433,8 +208,7 @@ fn len_f(len: usize) -> f64 {
 }
 
 pub(crate) fn place(x: f64, len: usize) -> usize {
-    let len_f = f64::from(u32::try_from(len).unwrap_or(u32::MAX));
-    let x = int(x);
+    let (x, len_f) = (int(x), len_f(len));
     let at = if x < 0.0 {
         (len_f + x).max(0.0)
     } else {
@@ -444,57 +218,8 @@ pub(crate) fn place(x: f64, len: usize) -> usize {
 }
 
 fn to_uint32(x: f64) -> u32 {
-    if !x.is_finite() || x == 0.0 {
-        return 0;
-    }
     let m = x.trunc().rem_euclid(4_294_967_296.0);
-    if m == 0.0 {
-        return 0;
-    }
-    let bits = m.to_bits();
-    let Some(exp) = ((bits >> 52) & 0x7ff).checked_sub(1023) else {
-        return 0;
-    };
-    let mantissa = (bits & ((1 << 52) - 1)) | (1 << 52);
-    let Some(shift) = 52_u64.checked_sub(exp) else {
-        return 0;
-    };
-    u32::try_from(mantissa >> shift).unwrap_or(0)
-}
-
-fn math_name(id: BuiltinId) -> &'static str {
-    match id {
-        BuiltinId::MathMin => "Math.min",
-        BuiltinId::MathMax => "Math.max",
-        BuiltinId::MathFloor => "Math.floor",
-        BuiltinId::MathCeil => "Math.ceil",
-        BuiltinId::MathRound => "Math.round",
-        BuiltinId::MathTrunc => "Math.trunc",
-        BuiltinId::MathAbs => "Math.abs",
-        BuiltinId::MathSign => "Math.sign",
-        BuiltinId::MathSqrt => "Math.sqrt",
-        BuiltinId::MathPow => "Math.pow",
-        BuiltinId::MathLog => "Math.log",
-        BuiltinId::MathLog2 => "Math.log2",
-        BuiltinId::MathLog10 => "Math.log10",
-        BuiltinId::MathExp => "Math.exp",
-        BuiltinId::MathImul => "Math.imul",
-        BuiltinId::MathClz32 => "Math.clz32",
-        _ => "Math",
-    }
-}
-
-fn global_name(id: BuiltinId) -> &'static str {
-    match id {
-        BuiltinId::Console => "console",
-        BuiltinId::Json => "JSON",
-        BuiltinId::Math => "Math",
-        BuiltinId::Object => "Object",
-        BuiltinId::Array => "Array",
-        BuiltinId::Promise => "Promise",
-        BuiltinId::Shed => "shed",
-        _ => "value",
-    }
+    u32::try_from(magnitude(m)).unwrap_or(0)
 }
 
 impl<H: Host> Run<'_, H> {
@@ -534,76 +259,15 @@ impl<H: Host> Run<'_, H> {
     }
 
     pub(crate) fn builtin(&mut self, id: BuiltinId, this: Value, args: &[Value]) -> Done<Value> {
-        match id {
-            BuiltinId::ConsoleLog => self.log(args),
-            BuiltinId::JsonParse => self.json_parse(args),
-            BuiltinId::JsonStringify => self.json_stringify(args),
-            BuiltinId::MathMin
-            | BuiltinId::MathMax
-            | BuiltinId::MathFloor
-            | BuiltinId::MathCeil
-            | BuiltinId::MathRound
-            | BuiltinId::MathTrunc
-            | BuiltinId::MathAbs
-            | BuiltinId::MathSign
-            | BuiltinId::MathSqrt
-            | BuiltinId::MathPow
-            | BuiltinId::MathLog
-            | BuiltinId::MathLog2
-            | BuiltinId::MathLog10
-            | BuiltinId::MathExp
-            | BuiltinId::MathImul
-            | BuiltinId::MathClz32 => self.math(id, args),
-            BuiltinId::StrAt
-            | BuiltinId::StrCharAt
-            | BuiltinId::StrSlice
-            | BuiltinId::StrSubstring
-            | BuiltinId::StrSplit
-            | BuiltinId::StrTrim
-            | BuiltinId::StrTrimStart
-            | BuiltinId::StrTrimEnd
-            | BuiltinId::StrStartsWith
-            | BuiltinId::StrEndsWith
-            | BuiltinId::StrIncludes
-            | BuiltinId::StrIndexOf
-            | BuiltinId::StrLastIndexOf
-            | BuiltinId::StrToLowerCase
-            | BuiltinId::StrToUpperCase
-            | BuiltinId::StrReplace
-            | BuiltinId::StrReplaceAll
-            | BuiltinId::StrPadStart
-            | BuiltinId::StrPadEnd
-            | BuiltinId::StrRepeat
-            | BuiltinId::StrConcat
-            | BuiltinId::StrLocaleCompare
-            | BuiltinId::StrMatches
-            | BuiltinId::StrToBytes => self.string_method(id, this, args),
-            BuiltinId::ArrAt
-            | BuiltinId::ArrPush
-            | BuiltinId::ArrPop
-            | BuiltinId::ArrShift
-            | BuiltinId::ArrUnshift
-            | BuiltinId::ArrSlice
-            | BuiltinId::ArrConcat
-            | BuiltinId::ArrJoin
-            | BuiltinId::ArrIncludes
-            | BuiltinId::ArrIndexOf
-            | BuiltinId::ArrLastIndexOf
-            | BuiltinId::ArrReverse
-            | BuiltinId::ArrToReversed
-            | BuiltinId::ArrFill
-            | BuiltinId::ArrFlat
-            | BuiltinId::ArrEntries => self.array_method(id, this, args),
-            BuiltinId::ObjectKeys
-            | BuiltinId::ObjectValues
-            | BuiltinId::ObjectEntries
-            | BuiltinId::ObjectFromEntries
-            | BuiltinId::ObjectAssign
-            | BuiltinId::ObjectHasOwn => self.object_call(id, args),
-            BuiltinId::PromiseAll
-            | BuiltinId::PromiseRace
-            | BuiltinId::PromiseResolve
-            | BuiltinId::PromiseReject => self.promise_static(id, args),
+        match id.group() {
+            Group::Console => self.log(args),
+            Group::Json if id == BuiltinId::JsonParse => self.json_parse(args),
+            Group::Json => self.json_stringify(args),
+            Group::Math => self.math(id, args),
+            Group::Str => self.string_method(id, this, args),
+            Group::Arr => self.array_method(id, this, args),
+            Group::Object => self.object_call(id, args),
+            Group::Promise => self.promise_static(id, args),
             _ => self.global_or_static(id, args),
         }
     }
@@ -614,8 +278,7 @@ impl<H: Host> Run<'_, H> {
             if i > 0 {
                 line.push(' ');
             }
-            self.write_text(&mut line, *v)
-                .map_err(|m| Flow::Error("TypeError", m))?;
+            self.write_text(&mut line, *v)?;
         }
         self.logged = self.logged.saturating_add(line.len());
         if self.logged > self.limits.logs {
@@ -629,7 +292,7 @@ impl<H: Host> Run<'_, H> {
         let v = arg(args, 0);
         Ok(match id {
             BuiltinId::String => {
-                let text = self.text(v).map_err(|m| Flow::Error("TypeError", m))?;
+                let text = self.text(v)?;
                 self.string(text)?
             }
             BuiltinId::Number => Value::Number(self.to_number(v)),
@@ -638,17 +301,17 @@ impl<H: Host> Run<'_, H> {
             BuiltinId::Error => {
                 let message = match v {
                     Value::Undefined => String::new(),
-                    v => self.text(v).map_err(|m| Flow::Error("TypeError", m))?,
+                    v => self.text(v)?,
                 };
                 self.error("Error", &message)?
             }
             BuiltinId::ParseInt => {
-                let text = self.text(v).map_err(|m| Flow::Error("TypeError", m))?;
+                let text = self.text(v)?;
                 let radix = int(self.number(args, 1, 0.0, "parseInt's radix")?);
                 Value::Number(parse_int(&text, radix.rem_euclid(4_294_967_296.0)))
             }
             BuiltinId::ParseFloat => {
-                let text = self.text(v).map_err(|m| Flow::Error("TypeError", m))?;
+                let text = self.text(v)?;
                 Value::Number(parse_float(&text))
             }
             BuiltinId::NumberIsInteger => {
@@ -670,7 +333,7 @@ impl<H: Host> Run<'_, H> {
                 self.string(String::from_utf8_lossy(&bytes))?
             }
             BuiltinId::ArrayIsArray => Value::Bool(self.kind(v) == "array"),
-            _ => return type_error(format!("{} is not a function", global_name(id))),
+            _ => return type_error(format!("{} is not a function", id.name())),
         })
     }
 
@@ -681,28 +344,14 @@ impl<H: Host> Run<'_, H> {
             return type_error(format!("{} is not a function", self.kind(map_fn)));
         }
         let items = match self.cell(v) {
-            Some(Cell::Array(items)) => {
-                let items = items.clone();
-                self.touch(items.len())?;
-                items
-            }
-            Some(Cell::Str(_)) => {
+            Some(Cell::Array(_) | Cell::Str(_)) => {
                 let items = self.items(v)?;
                 self.touch(items.len())?;
                 items
             }
             Some(Cell::Object(_)) => {
-                let len_val = self.get(v, "length")?;
-                let raw_len = if len_val == Value::Undefined {
-                    0.0
-                } else {
-                    self.to_number(len_val)
-                };
-                let len = if raw_len.is_nan() || raw_len <= 0.0 {
-                    0
-                } else {
-                    place(raw_len, usize::MAX >> 1)
-                };
+                let len = self.to_number(self.get(v, "length")?);
+                let len = place(len.max(0.0), usize::MAX >> 1);
                 self.room(len.saturating_mul(SLOT))?;
                 self.touch(len)?;
                 let mut out = Vec::with_capacity(len);
@@ -722,11 +371,9 @@ impl<H: Host> Run<'_, H> {
             }
         };
         let arr = self.alloc(Cell::Array(items))?;
-        if map_fn == Value::Undefined {
-            self.replace(self.stack.len().saturating_sub(at), arr);
-            return Ok(());
-        }
-        if let Some(function) = prelude().fns.from_map {
+        if map_fn != Value::Undefined
+            && let Some(function) = prelude().for_builtin(BuiltinId::ArrayFrom)
+        {
             return self.invoke(self.program_len() + function, None, at, &[arr, map_fn]);
         }
         self.replace(self.stack.len().saturating_sub(at), arr);
@@ -747,13 +394,7 @@ impl<H: Host> Run<'_, H> {
                     Some([b'0', b'x' | b'X']) => parse_radix(s.get(2..).unwrap_or_default(), 16),
                     Some([b'0', b'o' | b'O']) => parse_radix(s.get(2..).unwrap_or_default(), 8),
                     Some([b'0', b'b' | b'B']) => parse_radix(s.get(2..).unwrap_or_default(), 2),
-                    _ if s.trim_start_matches(['+', '-']) == "Infinity" => {
-                        if s.starts_with('-') {
-                            f64::NEG_INFINITY
-                        } else {
-                            f64::INFINITY
-                        }
-                    }
+                    _ if s.trim_start_matches(['+', '-']) == "Infinity" => infinity(s),
                     _ if s
                         .bytes()
                         .any(|b| !matches!(b, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')) =>
@@ -767,7 +408,7 @@ impl<H: Host> Run<'_, H> {
     }
 
     fn math(&self, id: BuiltinId, args: &[Value]) -> Done<Value> {
-        let what = math_name(id);
+        let what = id.name();
         if matches!(id, BuiltinId::MathMin | BuiltinId::MathMax) {
             let is_min = id == BuiltinId::MathMin;
             if args.is_empty() {
@@ -825,6 +466,14 @@ impl<H: Host> Run<'_, H> {
     }
 }
 
+fn infinity(signed: &str) -> f64 {
+    if signed.starts_with('-') {
+        f64::NEG_INFINITY
+    } else {
+        f64::INFINITY
+    }
+}
+
 fn parse_radix(digits: &str, radix: u32) -> f64 {
     if digits.is_empty() {
         return f64::NAN;
@@ -869,11 +518,7 @@ fn parse_float(text: &str) -> f64 {
     let s = text.trim_start_matches(string::space);
     let body = s.trim_start_matches(['+', '-']);
     if body.starts_with("Infinity") {
-        return if s.starts_with('-') {
-            f64::NEG_INFINITY
-        } else {
-            f64::INFINITY
-        };
+        return infinity(s);
     }
     let mut end = s.len() - body.len().min(s.len());
     let digits = |from: usize| {
