@@ -219,7 +219,9 @@ impl Drop for Ends {
         let row = table().rows.remove(&self.0);
         let by = row.as_ref().and_then(|r| *r.killed.0.borrow());
         if let Some(row) = row {
-            row.line.shutdown(Shutdown::Both).ok();
+            let shut = row.line.shutdown(Shutdown::Both);
+            shut.and_then(|()| io::copy(&mut &row.line, &mut io::sink()))
+                .ok();
         }
         let status = ExitStatus::from_raw(by.unwrap_or((self.1 & 0xff) << 8));
         self.2.send_replace(Some(status));
@@ -389,18 +391,18 @@ mod tests {
         ];
         let host = Host::new(vars.into(), ("".into(), "/".into()), None);
         host::within(Some(host), || {
-            stand_in_for(
-                "echo",
-                |args| args.first().is_some_and(|a| a == "in"),
-                stand,
-            );
+            let takes: Takes = |args| args.first().is_some_and(|a| a == "in");
+            stand_in_for("echo", takes, stand);
             f()
         })
     }
 
-    fn tells(mut run: Run) -> i32 {
+    fn tells(mut run: Run, reads: bool) -> i32 {
         let mut heard = String::new();
-        run.line.read_to_string(&mut heard).unwrap();
+        assert_eq!(run.wait(Some(run.line.as_fd()), MINUTE), Woke::Input);
+        if reads {
+            run.line.read_to_string(&mut heard).unwrap();
+        }
         let host = host::given().unwrap();
         let var = |name: &str| host.vars().get(OsStr::new(name)).cloned();
         let vars = (var("SET"), var("GONE"));
@@ -411,8 +413,20 @@ mod tests {
 
     #[test]
     fn every_way_to_run_a_program_takes_the_stand_in_for_the_calls_it_takes_alone() {
-        let told = |heard: &str, vars: &str| format!("[\"in\"] {heard} {vars}");
-        on_a_host(Arc::new(tells), || {
+        every_way(true);
+    }
+
+    #[test]
+    fn bug_1011_a_stand_in_that_ends_with_input_unread_gives_its_output_and_code() {
+        every_way(false);
+    }
+
+    fn every_way(reads: bool) {
+        let told = |heard: &str, vars: &str| {
+            let heard = if reads { heard } else { "" };
+            format!("[\"in\"] {heard} {vars}")
+        };
+        on_a_host(Arc::new(move |run| tells(run, reads)), || {
             let set = [("SET", "1")];
             let ran = [
                 output("echo", ["in"], &set).unwrap(),
@@ -429,21 +443,16 @@ mod tests {
             let want = told("hi", "(None, Some(\"yes\"))");
             assert_eq!(talk.unwrap().1.stdout, want.as_bytes());
             let cmd = ["env", "-u", "GONE", "SET=a=b", "echo", "in"].map(str::to_owned);
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
             let none = BTreeMap::new();
             let ran = exec(&cmd, Path::new("/"), &none, b"hey".into(), MINUTE, 999);
+            let runtime = tokio::runtime::Runtime::new().unwrap();
             let (status, out, err) = runtime.block_on(ran).unwrap();
             let want = told("hey", "(Some(\"a=b\"), None)");
             assert_eq!((out, err), (want.into_bytes(), b"why\n".into()));
             assert_eq!(status.code(), Some(3));
             let real = output("echo", ["out"], &[]).unwrap();
-            assert_eq!(
-                (real.stdout, real.status.code()),
-                (b"out\n".into(), Some(0))
-            );
+            let real = (real.stdout, real.status.code());
+            assert_eq!(real, (b"out\n".into(), Some(0)));
         });
     }
 
