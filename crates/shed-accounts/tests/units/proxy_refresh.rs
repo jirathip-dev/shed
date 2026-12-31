@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
+use shed_accounts::signers::Signers;
 use shed_accounts::token::Token;
 use shed_proto::{CredentialsRecord, Provider};
 
@@ -16,13 +17,18 @@ fn answer(status: &str, body: String) -> (String, String, String) {
     (status.to_owned(), "application/json".to_owned(), body)
 }
 
-fn rotating() -> (u16, Seen) {
+type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+fn rotating(meanwhile: Meanwhile) -> (u16, Seen) {
     let newest = Mutex::new(0u32);
     mock_server(move |req| {
         let mut newest = newest.lock().expect("lock");
         if req.starts_with("POST /oauth/refresh ") {
             if !req.contains(&format!(r#""refresh_token":"rt-{newest}""#)) {
                 return answer("400 Bad Request", r#"{"error":"invalid_grant"}"#.into());
+            }
+            if let Some(change) = meanwhile.lock().expect("lock").take() {
+                change();
             }
             *newest += 1;
             let tokens = json!({
@@ -55,19 +61,22 @@ struct Lab {
     provider: Provider,
     request: String,
     seen: Seen,
+    meanwhile: Meanwhile,
+    key: String,
 }
 
 impl Lab {
     fn new(name: &str, creds: &Value, edit: impl FnOnce(&mut Provider, &Path)) -> Self {
         let dir = Temp::new(name);
-        let (port, seen) = rotating();
+        let meanwhile = Meanwhile::default();
+        let (port, seen) = rotating(Arc::clone(&meanwhile));
         let mut provider = alpha_provider(port);
         edit(&mut provider, &dir.0);
         let (state, socket) = serve_provider(&dir.0, &provider);
         let store = Store::beside(&state);
         add_account_file(&store, &provider, "one", ".creds.json", creds);
         let minted = Keys::beside(&state).mint(("lane", "run"), ("alpha", "one"), false);
-        let key = minted.expect("minted").0;
+        let (key, kept) = minted.expect("minted");
         let request = format!(
             "GET /v1/models HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {key}\r\n\r\n"
         );
@@ -78,6 +87,8 @@ impl Lab {
             provider,
             request,
             seen,
+            meanwhile,
+            key: kept.id,
         }
     }
 
@@ -237,11 +248,43 @@ async fn a_refused_setup_token_leaves_the_login_beside_it_in_use() {
     let good = login(0, &json!(1_000));
     let lab = Lab::new("refresh-setup", &good, |_, _| {});
     let token = Token::on_screen("setup-0", "setup").expect("a token");
+    let id = lab.store.reading(&lab.provider, "one").id;
     lab.store
-        .save_token(&lab.provider, "one", &token)
+        .save_token(&lab.provider, "one", id.as_deref(), &token)
         .expect("saved");
     let (status, _) = lab.call().await;
     assert!(status.contains("401"), "{status}");
     let (status, body) = lab.call().await;
     assert!(status.contains("200"), "{status} {body}");
+}
+
+#[tokio::test]
+async fn a_refresh_that_ends_late_leaves_the_login_that_is_there_by_then() {
+    for replaced in [true, false] {
+        let old = login(0, &json!(1_000));
+        let lab = Lab::new(&format!("refresh-late-{replaced}"), &old, |_, _| {});
+        let mut new = login(1, &json!(4_102_444_800_u64));
+        new["who"] = "another login".into();
+        let id = || lab.store.reading(&lab.provider, "one").id;
+        let (first, file) = (id(), lab.file());
+        let signers = Signers::beside(&lab.dir.0.join("state.json"));
+        assert_eq!(signers.of(&lab.key), None, "no call yet");
+        let store = Store::beside(&lab.dir.0.join("state.json"));
+        let (provider, was, own) = (lab.provider.clone(), first.clone(), new.clone());
+        *lab.meanwhile.lock().expect("lock") = Some(Box::new(move || {
+            if replaced {
+                let gone = store.remove(&provider, "one", was.as_deref());
+                gone.expect("removed");
+                add_account_file(&store, &provider, "one", ".creds.json", &own);
+            } else {
+                std::fs::write(file, own.to_string()).expect("a login on the host");
+            }
+        }));
+        let (status, body) = lab.call().await;
+        assert_eq!(lab.saved(), new, "replaced: {replaced}");
+        assert!(status.contains("200"), "{status} {body}");
+        assert_eq!(lab.refreshes(), 1);
+        assert_eq!(id() != first, replaced);
+        assert_eq!(signers.of(&lab.key), id(), "who signed its last call");
+    }
 }

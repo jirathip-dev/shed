@@ -13,7 +13,8 @@ sent and `{"out": …}` for what the CLI wrote.
 ## What CI checks
 
 `crates/shed/tests/it/acp/replay.rs` starts a shed server and runs each fixture as a lane. Its agent is
-`crates/shed/tests/replay.py`, which answers each message shed sends with the lines recorded after it. The
+`crates/shed/tests/replay.py`, which answers each message shed sends with the lines recorded after it (a thread
+stands in for it, see [CI](../ci.md)). The
 lane runs through the real ACP or stream driver, under the real provider record (`claude-acp`, `codex-acp`).
 The test sends the recorded prompt; on an `interrupted` turn it cancels after the first tool call. The
 lane's events are then compared with `crates/shed/tests/golden/recorded/<source>-<kind>.events.jsonl`.

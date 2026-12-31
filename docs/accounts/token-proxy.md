@@ -80,6 +80,8 @@ A call refreshes an access token that has under 60 seconds left, or once after a
 once, so:
 
 - One call at a time refreshes a login; the others wait and use what it saved.
+- A refresh is saved only while the account it began on is still there and its file still holds the refresh token that
+  was sent; else the login that is there by then is left alone and used.
 - The new tokens go back to the file they came from, through a link if it is one, and the expiry keeps the form it had
   (a number in seconds or milliseconds, or an RFC 3339 text with its zone). A login whose file cannot be written is
   not refreshed.

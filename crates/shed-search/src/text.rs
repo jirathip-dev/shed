@@ -64,10 +64,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 /// An outline: the file, its language, lines and symbol count, then a symbol a line, indented by depth.
 #[must_use]
 pub fn outline(r: &OutlineResult) -> String {
-    let count = match r.symbols.len() {
-        1 => "1 symbol".to_owned(),
-        n => format!("{n} symbols"),
-    };
+    let count = plural(r.symbols.len(), "symbol", "symbols");
     let mut out = format!(
         "{} ({}, {} lines, {count})\n",
         r.path,

@@ -1,7 +1,7 @@
 # Balance
 
 A provider record may have a `[balance]` table: the API's `url`, the `auth` header (`{token}` stands for the
-key), the keys and indexes down to the answer's `currency` and `total` (a number or a numeric string), and
+key), the keys and indexes down to the answer's `currency` and `total` (a finite number, or a string of one), and
 `fresh`, the seconds a reading stands. shed's built-in `deepseek` record has one:
 
 ```toml

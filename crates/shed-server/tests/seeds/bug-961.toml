@@ -1,0 +1,16 @@
+bug = 961
+kind = "limit_quoted"
+leads = ["You've ", "You\u2019ve ", "You have "]
+real = ["{}", "{}\n\n", "  {}", "Half of an answer.\n\n{}\n"]
+quoted = [
+  "\"{}\"",
+  "`{}`",
+  "> {}",
+  "- {}",
+  "1. {}",
+  "```\n{}\n```",
+  "The page now says {}",
+  "It shows `{}`.",
+  "1. The text \"{}\" is wrong.\n\nVERDICT: FAIL",
+  "{}\n\nThat is the line the parser looks for.",
+]

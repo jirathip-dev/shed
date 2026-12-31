@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use agent_client_protocol::Agent;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, ForkSessionRequest, LoadSessionRequest, McpServer,
     NewSessionRequest, PromptCapabilities, PromptRequest, RequestPermissionResponse,
@@ -11,6 +10,7 @@ use agent_client_protocol::v1::schema::{
     SessionId, SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest, TextContent,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
+use agent_client_protocol::{Agent, JsonRpcRequest};
 use serde_json::{Map, Value};
 use shed_proto::{AnswerAction, Capabilities};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -183,12 +183,21 @@ impl Acp {
     fn config(&mut self, set: Category, option: String, value: &str) -> Result<(), String> {
         let value = SessionConfigOptionValue::value_id(value.to_owned());
         let request = SetSessionConfigOptionRequest::new(self.id.clone(), option, value);
+        self.request(request, |r| {
+            FromAgent::Config(set, r.map(|r| r.config_options))
+        })
+    }
+
+    fn request<R: JsonRpcRequest>(
+        &self,
+        request: R,
+        answered: impl FnOnce(AcpResult<R::Response>) -> FromAgent + Send + 'static,
+    ) -> Result<(), String> {
         let back = self.back.clone();
         self.cx
             .send_request(request)
             .on_receiving_result(async move |r| {
-                back.send(FromAgent::Config(set, r.map(|r| r.config_options)))
-                    .ok();
+                back.send(answered(r)).ok();
                 Ok(())
             })
             .map_err(|e| e.to_string())
@@ -321,15 +330,10 @@ impl Driver for Acp {
 
     fn prompt(&mut self, text: &str, files: &[PathBuf]) -> Result<(), String> {
         let blocks = self.blocks(text, files);
-        let (n, back) = (self.next, self.back.clone());
+        let n = self.next;
         self.next += 1;
-        self.cx
-            .send_request(PromptRequest::new(self.id.clone(), blocks))
-            .on_receiving_result(async move |r| {
-                back.send(FromAgent::Prompt(n, r)).ok();
-                Ok(())
-            })
-            .map_err(|e| e.to_string())?;
+        let request = PromptRequest::new(self.id.clone(), blocks);
+        self.request(request, move |r| FromAgent::Prompt(n, r))?;
         self.prompts.insert(n);
         self.notes.push_back(Heard::Prompted);
         Ok(())
@@ -337,14 +341,8 @@ impl Driver for Acp {
 
     fn steer(&mut self, n: u64, text: &str, files: &[PathBuf]) -> Result<(), String> {
         let message = wire::steering(&self.id, &self.blocks(text, files));
-        let back = self.back.clone();
-        self.cx
-            .send_request(message.map_err(|e| e.to_string())?)
-            .on_receiving_result(async move |r| {
-                back.send(FromAgent::Steered(n, r)).ok();
-                Ok(())
-            })
-            .map_err(|e| e.to_string())
+        let message = message.map_err(|e| e.to_string())?;
+        self.request(message, move |r| FromAgent::Steered(n, r))
     }
 
     fn cancel(&mut self) -> Result<Stop, String> {
@@ -373,14 +371,8 @@ impl Driver for Acp {
 
     fn mode(&mut self, mode: &str) -> Result<(), String> {
         let set = SetSessionModeRequest::new(self.id.clone(), mode.to_owned());
-        let (back, mode) = (self.back.clone(), mode.to_owned());
-        self.cx
-            .send_request(set)
-            .on_receiving_result(async move |r| {
-                back.send(FromAgent::Mode(r.map(|_| mode))).ok();
-                Ok(())
-            })
-            .map_err(|e| e.to_string())
+        let mode = mode.to_owned();
+        self.request(set, |r| FromAgent::Mode(r.map(|_| mode)))
     }
 
     fn effort(&mut self, effort: &str) -> Result<(), String> {

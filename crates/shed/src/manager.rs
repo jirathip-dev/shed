@@ -86,7 +86,7 @@ mod tests {
     use super::{named, registered, tool};
 
     #[test]
-    fn a_test_build_takes_its_tool_by_absolute_path_or_not_at_all() {
+    fn bug_892_a_test_build_takes_its_tool_by_absolute_path_or_not_at_all() {
         let fake = tool(Some("/tmp/a::b".into()), true, "ctl").expect("the fake");
         assert_eq!(fake, Path::new("/tmp/a::b/ctl"));
         for under_test in [true, false] {

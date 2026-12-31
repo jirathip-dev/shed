@@ -6,7 +6,6 @@ use std::cell::Cell;
 use std::fs;
 use std::io::{self, Write};
 use std::mem::take;
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -48,6 +47,8 @@ pub(in crate::registry) struct Held {
     pub(in crate::registry) unstamped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::registry) file_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::registry) account_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -145,24 +146,12 @@ fn write_newer(
 }
 
 pub(in crate::registry) fn write_state(path: &Path, file: &StateFile) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
-    }
     let tmp = path.with_extension("json.tmp");
-    let f = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    let mut w = io::BufWriter::new(f);
+    let mut w = io::BufWriter::new(shed_host::files::create(&tmp, false)?);
     serde_json::to_writer(&mut w, file)?;
     w.write_all(b"\n")?;
     w.flush()?;
-    w.into_inner()?.sync_all()?;
+    shed_core::host::settle(&w.into_inner()?)?;
     fs::rename(&tmp, path)
 }
 
@@ -229,7 +218,7 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test]
-    async fn a_save_begun_before_a_handover_never_replaces_the_state_it_leaves() {
+    async fn bug_899_a_save_begun_before_a_handover_never_replaces_the_state_it_leaves() {
         let path = dir("handover-save").join("state.json");
         let mut reg = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
         let term = sleeper(&mut reg, "sh");

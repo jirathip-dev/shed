@@ -1,7 +1,6 @@
 use serde_json::{Value, json};
 use shed_client::Calls as _;
 use shed_host::proto::{LsParams, Proc};
-use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 use crate::table::{columns, table, totals};
@@ -15,16 +14,14 @@ pub struct Args {
     full: bool,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let client = cx.server.connect(None)?;
     if let Some(name) = args.name {
-        processes(cx, client.procs(&name)?, args.full)?;
-        return Ok(ExitCode::SUCCESS);
+        return processes(cx, client.procs(&name)?, args.full);
     }
     let mut list = client.ls(&LsParams::default())?;
     list.sort_by_key(|t| std::cmp::Reverse(t.resources.map(|r| r.rss_mb)));
-    cx.print(&list, || table(&list, true) + &totals(&list))?;
-    Ok(ExitCode::SUCCESS)
+    cx.print(&list, || table(&list, true) + &totals(&list))
 }
 
 fn processes(cx: &Cx<'_>, mut tree: Vec<Proc>, full: bool) -> anyhow::Result<()> {

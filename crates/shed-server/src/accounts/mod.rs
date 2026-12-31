@@ -2,9 +2,10 @@ mod beat;
 mod login;
 mod moves;
 
-use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 
+use tokio::sync::OwnedMutexGuard;
 use tokio::task::JoinHandle;
 
 use shed_accounts::{Store, check, choice, store};
@@ -16,12 +17,24 @@ pub(crate) use moves::moves;
 pub(crate) use shed_host::accounts::{home, quota, records_in, spent};
 
 use crate::call::{Call, blocking};
-use crate::lock;
 use crate::proto::{Account, ErrorCode, Provider, RpcError};
 use crate::registry::Registry;
+use crate::{Paths, lock};
 
 #[derive(Default)]
 struct Probing(Mutex<BTreeSet<String>>);
+
+#[derive(Default)]
+struct Changing(Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>);
+
+pub(crate) async fn alone(provider: &str, name: &str) -> OwnedMutexGuard<()> {
+    let changing = shed_core::host::own::<Changing>();
+    let account = {
+        let mut all = lock(&changing.0);
+        Arc::clone(all.entry(format!("{provider}/{name}")).or_default())
+    };
+    account.lock_owned().await
+}
 
 pub(crate) async fn open(cx: &Call<'_>, provider: &str) -> Result<(Store, Provider), RpcError> {
     let all = records(cx).await?;
@@ -32,7 +45,7 @@ pub(crate) async fn open(cx: &Call<'_>, provider: &str) -> Result<(Store, Provid
 }
 
 pub(crate) fn store(cx: &Call<'_>) -> Store {
-    Store::beside(&lock(cx.registry).path)
+    lock(cx.registry).store()
 }
 
 pub(crate) async fn records(cx: &Call<'_>) -> Result<Vec<Provider>, RpcError> {
@@ -40,30 +53,47 @@ pub(crate) async fn records(cx: &Call<'_>) -> Result<Vec<Provider>, RpcError> {
     blocking(move || records_in(&dir)).await
 }
 
-pub(crate) fn flowed(reg: &Registry, provider: &Provider, accounts: Vec<Account>) -> Vec<Account> {
-    let runs = reg.run_counts(&provider.id);
-    let mut all: Vec<_> = (accounts.into_iter())
-        .map(|account| Account {
-            runs: runs.get(account.name.as_str()).copied().unwrap_or(0),
-            ..account
-        })
-        .collect();
-    crate::flows::account::read(reg, &mut all, clock::unix_now());
-    all
+pub(crate) fn by_record(paths: &Paths) -> Vec<(Vec<Account>, Provider)> {
+    let store = Store::beside(&paths.state);
+    let records = records_in(&paths.providers()).into_iter();
+    records.map(|r| (store.ls(&r), r)).collect()
 }
 
-pub(crate) fn listed(reg: &Registry, provider: &Provider, accounts: Vec<Account>) -> Vec<Account> {
+fn flow(reg: &Registry, id: &str, accounts: &mut [Account]) {
+    let runs = reg.run_counts(id);
+    for a in &mut *accounts {
+        a.runs = runs.get(a.name.as_str()).copied().unwrap_or(0);
+    }
+    crate::flows::account::read(reg, accounts, clock::unix_now());
+}
+
+fn dress(reg: &Registry, id: &str, accounts: &mut [Account]) {
+    flow(reg, id, accounts);
     let month = check::month();
-    let mut shown: Vec<_> = (flowed(reg, provider, accounts).into_iter())
-        .map(|account| Account {
-            login: login_running(reg, &account.provider, &account.name),
-            spend: account.spend.filter(|s| s.month == month),
-            ..account
-        })
-        .collect();
-    choice::rank(&mut shown, clock::unix_now());
-    drop(refresh(reg, provider, &shown));
-    shown
+    for a in accounts {
+        a.login = login_running(reg, &a.provider, &a.name);
+        a.spend.take_if(|s| s.month != month);
+    }
+}
+
+pub(crate) fn flowed(
+    reg: &Registry,
+    provider: &Provider,
+    mut accounts: Vec<Account>,
+) -> Vec<Account> {
+    flow(reg, &provider.id, &mut accounts);
+    accounts
+}
+
+pub(crate) fn listed(
+    reg: &Registry,
+    provider: &Provider,
+    mut accounts: Vec<Account>,
+) -> Vec<Account> {
+    dress(reg, &provider.id, &mut accounts);
+    choice::rank(&mut accounts, clock::unix_now());
+    drop(refresh(reg, provider, &accounts));
+    accounts
 }
 
 fn refresh(reg: &Registry, provider: &Provider, accounts: &[Account]) -> Vec<JoinHandle<()>> {
@@ -77,8 +107,8 @@ fn refresh(reg: &Registry, provider: &Provider, accounts: &[Account]) -> Vec<Joi
         if !lock(&probing.0).insert(key.clone()) {
             continue;
         }
-        let (store, provider, name) = (Store::beside(&reg.path), provider.clone(), a.name.clone());
-        let probing = std::sync::Arc::clone(&probing);
+        let (store, provider, name) = (reg.store(), provider.clone(), a.name.clone());
+        let probing = Arc::clone(&probing);
         checks.push(tokio::spawn(async move {
             check::status(&store, &provider, &name, &home()).await.ok();
             lock(&probing.0).remove(&key);
@@ -94,13 +124,8 @@ pub(crate) fn login_running(reg: &Registry, provider: &str, name: &str) -> Optio
 }
 
 pub(crate) fn shown(reg: &Registry, id: &str, account: Account) -> Account {
-    let mut one = [Account {
-        login: login_running(reg, &account.provider, &account.name),
-        runs: reg.runs(id, &account.name),
-        spend: account.spend.filter(|s| s.month == check::month()),
-        ..account
-    }];
-    crate::flows::account::read(reg, &mut one, clock::unix_now());
+    let mut one = [account];
+    dress(reg, id, &mut one);
     let [account] = one;
     account
 }

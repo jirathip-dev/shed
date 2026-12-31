@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde_json::{Value, json};
 use shed_host::Paths;
 
@@ -121,7 +123,7 @@ fn the_guard_gets_the_role_and_a_role_never_allows_more() {
 #[test]
 fn the_reply_lists_every_acting_call() {
     let dir = temp_dir("script-acting");
-    let _server = Server::start(&dir);
+    let server = Server::start(&dir);
     guard(&dir, "allow", "run");
     let d = dir.to_str().unwrap();
     let start = format!(
@@ -145,9 +147,15 @@ fn the_reply_lists_every_acting_call() {
     );
     assert_eq!(reply["calls"], 3);
     let late = format!(
-        "console.log('before'); await shed.exec({{ cmd: ['sleep', '30'], cwd: {d:?} }}); return 1;"
+        "console.log('before');
+         await shed.exec({{ cmd: ['sh', '-c', 'touch up; exec sleep 30'], cwd: {d:?} }}); return 1;"
     );
-    let reply = script(&dir, &json!({ "code": late, "timeout": 5 }));
+    let reply = std::thread::scope(|s| {
+        let reply = s.spawn(|| script(&dir, &json!({ "code": late, "timeout": 60 })));
+        eventually("the exec runs", || dir.join("up").exists());
+        server.1.jump(Duration::from_mins(1));
+        reply.join().expect("a reply")
+    });
     assert_eq!(error_code(&reply), "DEADLINE");
     assert_eq!(reply["logs"], json!(["before"]));
     assert_eq!(reply["acting"][0]["error"]["code"], "CANCELLED");

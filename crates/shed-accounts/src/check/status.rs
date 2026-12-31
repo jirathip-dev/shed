@@ -1,16 +1,16 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use shed_core::{clock, redact};
+use shed_core::redact;
 use shed_proto::flow::account::State;
-use shed_proto::{Account, Provider, RpcError};
+use shed_proto::{Account, Drift, Provider, RpcError, Status, Usage};
 
-use super::balance::{Asked, balance, fell};
+use super::balance::{Asked, balance};
 use super::drift::compare;
 use super::usage::{merge_usage, usage, with_why};
-use super::{command, month, run};
+use super::{command, run};
 use crate::choice::fullest;
-use crate::store::{Check, Reading, SLOWEST, Store, Unanswered};
+use crate::store::{Began, Reading, SLOWEST, Store, Unanswered};
 
 const LINE: usize = 80;
 
@@ -23,79 +23,109 @@ fn probed(provider: &Provider, reading: &mut Reading, now: u64, tried: Unanswere
     }
 }
 
+struct Learned {
+    at: u64,
+    asked: Option<Asked>,
+    drift: Option<Drift>,
+    said: Option<Result<Status, String>>,
+    used: Option<Result<Usage, String>>,
+}
+
+impl Learned {
+    fn put(self, provider: &Provider, began: &Began, reading: &mut Reading) {
+        let now = self.at;
+        let tried = Unanswered {
+            at: now,
+            tries: (reading.unanswered).map_or(1, |u| u.tries.saturating_add(1)),
+        };
+        if provider.status.is_none() {
+            reading.unanswered = None;
+        }
+        if let Some(asked) = self.asked {
+            let done = !matches!(asked, Asked::Failed);
+            probed(provider, reading, now, tried, done);
+            if let Asked::Read(balance, month) = asked {
+                reading.balanced(balance, &month);
+            }
+        }
+        if let Some(drift) = self.drift {
+            reading.drifted(drift, began);
+        }
+        match self.said {
+            Some(Ok(status)) => {
+                reading.signed_in = status.signed_in;
+                reading.who = status.who.as_deref().map(|w| redact(w, None));
+                reading.line = redact(&status.line, None).chars().take(LINE).collect();
+                reading.checked_at = Some(now);
+                reading.unanswered = None;
+            }
+            Some(Err(why)) => {
+                reading.line = format!("status not read: {why}");
+                reading.unanswered = Some(tried);
+            }
+            None => {}
+        }
+        if let Some(used) = self.used {
+            let why = used.as_ref().err().map(|w| redact(w, None));
+            reading.line = with_why(&reading.line, why.as_deref());
+            let read = used.ok();
+            if (read.as_ref())
+                .and_then(|u| fullest(u, now))
+                .is_some_and(|w| w.0 < 100)
+            {
+                reading.limited_until = None;
+                reading.limit_note = None;
+            }
+            probed(provider, reading, now, tried, read.is_some());
+            reading.usage = read.map(|u| merge_usage(reading.usage.take(), u));
+        }
+    }
+}
+
 pub async fn status(
     store: &Store,
     provider: &Provider,
     name: &str,
     home: &Path,
 ) -> Result<Account, RpcError> {
-    let (folder, now) = (store.folder(provider, name)?, clock::unix_now());
-    let asked = balance(store, provider, name, now).await;
-    let mut reading = store.reading(provider, name);
-    let check = Check {
-        began: now,
-        last: reading.checked_at,
+    let began = store.began(provider, name)?;
+    let (folder, at) = (began.folder.as_deref(), began.at);
+    let asked = balance(provider, &began).await;
+    let drift = match &provider.credentials {
+        Some(record) => Some(compare(record, folder, home).await),
+        None => None,
     };
-    let tried = Unanswered {
-        at: now,
-        tries: (reading.unanswered).map_or(1, |u| u.tries.saturating_add(1)),
-    };
-    if provider.status.is_none() {
-        reading.unanswered = None;
-    }
-    if let Some(asked) = &asked {
-        let done = !matches!(asked, Asked::Failed);
-        probed(provider, &mut reading, now, tried, done);
-    }
-    let read = match asked {
-        Some(Asked::Read(balance)) => Some(balance),
-        _ => None,
-    };
-    let drop = fell(reading.balance.as_ref(), read.as_ref());
-    reading.balance = read.or(reading.balance);
-    if let Some(record) = &provider.credentials {
-        reading.drift = Some(compare(record, folder.as_deref(), home).await);
-    }
     let none = BTreeMap::new();
-    if let Some(line) = &provider.status {
-        reading = match run(&command(provider, folder.as_deref(), line, &none, &[])).await {
-            Ok((ok, out, err)) => {
-                let status = provider.read_status(ok, &out, &err);
-                Reading {
-                    signed_in: status.signed_in,
-                    who: status.who.as_deref().map(|w| redact(w, None)),
-                    line: redact(&status.line, None).chars().take(LINE).collect(),
-                    checked_at: Some(now),
-                    unanswered: None,
-                    ..reading
-                }
-            }
-            Err(why) => Reading {
-                line: format!("status not read: {why}"),
-                unanswered: Some(tried),
-                ..reading
-            },
-        };
-    }
-    if provider.usage.is_some() && reading.signed_in {
-        let read = usage(provider, folder.as_deref(), now).await;
-        let why = read.as_ref().and_then(|r| r.as_ref().err());
-        reading.line = with_why(&reading.line, why.map(|w| redact(w, None)).as_deref());
-        let read = read.and_then(Result::ok);
-        if (read.as_ref())
-            .and_then(|u| fullest(u, now))
-            .is_some_and(|w| w.0 < 100)
-        {
-            reading.limited_until = None;
-            reading.limit_note = None;
+    let said = match &provider.status {
+        Some(line) => {
+            let ran = run(&command(provider, folder, line, &none, &[])).await;
+            Some(ran.map(|(ok, out, err)| provider.read_status(ok, &out, &err)))
         }
-        probed(provider, &mut reading, now, tried, read.is_some());
-        reading.usage = read.map(|u| merge_usage(reading.usage.clone(), u));
-    }
-    store.checked(provider, name, reading, check)?;
-    if let Some(drop) = drop {
-        store.fell(provider, name, &month(), drop)?;
-    }
+        None => None,
+    };
+    let signed_in = match &said {
+        Some(Ok(status)) => status.signed_in,
+        _ => store.reading(provider, name).signed_in,
+    };
+    let used = if signed_in {
+        usage(provider, folder, at).await
+    } else {
+        None
+    };
+    let learned = Learned {
+        at,
+        asked,
+        drift,
+        said,
+        used,
+    };
+    let refused = matches!(learned.asked, Some(Asked::Refused));
+    store.checked(provider, name, &began, |r| {
+        if refused {
+            store.refuse(provider, name, r);
+        }
+        learned.put(provider, &began, r);
+    })?;
     store.account(provider, name)
 }
 
@@ -131,8 +161,8 @@ mod tests {
     use shed_proto::Provider;
 
     use super::{stale, status};
-    use crate::check::logout;
-    use crate::store::tests::{provider, temp};
+    use crate::check::{drift, limit, logout};
+    use crate::store::tests::{add, provider, remove, temp};
     use crate::store::{SLOWEST, Store};
 
     #[tokio::test]
@@ -161,7 +191,7 @@ mod tests {
         assert_eq!(read.line, "in as a@b.c [redacted]");
         assert!(read.checked_at.is_some());
         assert_eq!(store.account(&p, "work").expect("kept"), read);
-        logout(&store, &p, "work").await.expect("logout");
+        logout(&p, Some(&folder)).await;
         assert!(!folder.join("in").exists());
     }
 
@@ -286,7 +316,7 @@ mod tests {
                 crate::store::Reading {
                     limited_until: Some(future),
                     limit_note: Some("quota full".into()),
-                    ..crate::store::Reading::default()
+                    ..store.reading(&p, "work")
                 },
             )
             .expect("limit");
@@ -315,5 +345,155 @@ mod tests {
         let retry_at = timed_out.retry_at.expect("retry_at");
         assert!(!stale(&p, &timed_out, retry_at - 1));
         assert!(stale(&p, &timed_out, retry_at));
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum Slow {
+        Status,
+        Limit,
+        Drift,
+    }
+
+    async fn slow(what: Slow, store: &Store, p: &Provider) -> Result<(), shed_proto::RpcError> {
+        let home = "/".as_ref();
+        match what {
+            Slow::Status => status(store, p, "work", home).await.map(drop),
+            Slow::Limit => {
+                let id = store.reading(p, "work").id;
+                let on = ("work", id.as_deref());
+                limit(store, p, on, None, None).await.map(drop)
+            }
+            Slow::Drift => drift(store, p, "work", home).await.map(drop),
+        }
+    }
+
+    fn held(what: Slow, dir: &std::path::Path) -> Provider {
+        let (began, go) = (dir.join("began"), dir.join("go"));
+        let wait = format!(
+            "touch '{}'; until test -e '{}'; do sleep 0.01; done; echo in",
+            began.display(),
+            go.display()
+        );
+        let mut p = provider();
+        match what {
+            Slow::Status => p.status = Some(wait),
+            Slow::Limit => {
+                p.usage = Some(shed_proto::UsageProbe {
+                    command: wait,
+                    env: std::collections::BTreeMap::new(),
+                    unset: Vec::new(),
+                    fresh: 600,
+                    hold: 600,
+                    windows: Vec::new(),
+                    extra: None,
+                });
+            }
+            Slow::Drift => {
+                p.credentials = Some(shed_proto::CredentialsRecord {
+                    file: "login".into(),
+                    default_dir: ".fake".into(),
+                    service: "Fake".into(),
+                    folder_hash: 8,
+                    keychain: ["sh", "-c", &wait].map(str::to_owned).to_vec(),
+                    missing: 44,
+                });
+            }
+        }
+        p
+    }
+
+    async fn has_begun(dir: &std::path::Path) {
+        let began = dir.join("began");
+        let there = move || clock::poll(clock::PATIENCE, || began.exists());
+        let began = tokio::task::spawn_blocking(there).await;
+        assert!(began.expect("polled"), "it never began");
+    }
+
+    #[tokio::test]
+    async fn what_a_slow_check_learned_of_a_removed_account_reaches_no_later_one() {
+        for (what, again) in [
+            (Slow::Status, true),
+            (Slow::Limit, true),
+            (Slow::Drift, true),
+            (Slow::Status, false),
+            (Slow::Limit, false),
+            (Slow::Drift, false),
+        ] {
+            let dir = temp("check-outlived");
+            let store = Store::beside(&dir.path().join("state.json"));
+            let go = dir.path().join("go");
+            let p = held(what, dir.path());
+            let [old, new] = ["old", "new"].map(|n| dir.path().join(n));
+            for folder in [&old, &new] {
+                fs::create_dir(folder).expect("mkdir");
+                fs::write(folder.join("login"), "a login").expect("login");
+            }
+            let adopt = |folder| store.add(&p, &add("work", Some(folder))).expect("adopted");
+            adopt(&old);
+            let swap = async {
+                has_begun(dir.path()).await;
+                remove(&store, &p, "work").expect("removed");
+                if again {
+                    adopt(&new);
+                }
+                fs::write(&go, "").expect("go");
+            };
+            let (ended, ()) = tokio::join!(slow(what, &store, &p), swap);
+            assert!(ended.is_ok() || !again, "{what:?}: {ended:?}");
+            let read = store.reading(&p, "work");
+            assert!(!read.signed_in, "{what:?}, added again: {again}");
+            assert_eq!(
+                (read.checked_at, read.limited_until, read.drift),
+                (None, None, None),
+                "{what:?}, added again: {again}"
+            );
+            assert!(read.line.is_empty(), "{what:?}: {}", read.line);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_limit_or_a_drift_found_late_undoes_no_newer_check() {
+        for (what, newer) in [
+            (Slow::Limit, Slow::Status),
+            (Slow::Drift, Slow::Status),
+            (Slow::Drift, Slow::Drift),
+            (Slow::Status, Slow::Drift),
+            (Slow::Status, Slow::Limit),
+        ] {
+            let case = format!("{what:?} after {newer:?}");
+            let dir = temp("check-overtaken");
+            let store = Store::beside(&dir.path().join("state.json"));
+            let copies = |says: &str| shed_proto::CredentialsRecord {
+                file: "login".into(),
+                default_dir: ".fake".into(),
+                service: "Fake".into(),
+                folder_hash: 8,
+                keychain: ["echo", says].map(str::to_owned).to_vec(),
+                missing: 44,
+            };
+            let mut old = held(what, dir.path());
+            old.credentials = old.credentials.or_else(|| Some(copies("another")));
+            let new = Provider {
+                status: Some("echo not signed in; exit 1".into()),
+                credentials: Some(copies("a login")),
+                ..provider()
+            };
+            let folder = store.add(&new, &add("work", None)).expect("added").folder;
+            fs::write(folder.expect("folder").join("login"), "a login").expect("login");
+            let overtakes = async {
+                has_begun(dir.path()).await;
+                slow(newer, &store, &new).await.expect("the newer one");
+                let read = store.reading(&new, "work");
+                fs::write(dir.path().join("go"), "").expect("go");
+                read
+            };
+            let (late, read) = tokio::join!(slow(what, &store, &old), overtakes);
+            late.expect("the older one");
+            let now = store.reading(&new, "work");
+            assert_eq!(now.drift, read.drift, "{case}");
+            assert_eq!(now.limited_until, read.limited_until, "{case}");
+            let counts = matches!((what, newer), (Slow::Status, Slow::Drift));
+            assert_eq!(now.signed_in, read.signed_in || counts, "{case}");
+        }
     }
 }

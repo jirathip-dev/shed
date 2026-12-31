@@ -95,7 +95,8 @@ three threads per terminal, plus serve's own and the shared runtime's.
 243 files searched, 1.6 MB):
 
 ```sh
-rustc --edition 2024 -O -o "$S/proto" docs/architecture/code-search/bench/prototype.rs
+git show 4bef6e3e:docs/architecture/code-search/bench/prototype.rs > "$S/proto.rs"
+rustc --edition 2024 -O -o "$S/proto" "$S/proto.rs"
 git archive ce4424e | tar -x -C "$S/base-tree"
 python3 -I docs/architecture/code-search/bench/bench.py "$S/proto" "$S/base-tree"       # before
 shed --dir "$S/srv" serve --detach                                                      # release build

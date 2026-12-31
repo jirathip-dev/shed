@@ -9,7 +9,7 @@ use shed_script::vm::{Limit, Limits, Run, Step};
 use shed_script::{Call, Host, HostError, Program};
 use tokio::sync::Semaphore;
 
-use crate::call::{Session, json};
+use crate::call::{Session, invalid, json};
 use crate::proto::{
     self, Access, Acting, ActingError, Caller, ErrorCode, Method, Request, RpcError, ScriptParams,
     ScriptResult,
@@ -37,17 +37,16 @@ pub(crate) async fn answer(
     p: ScriptParams,
 ) -> Result<Value, RpcError> {
     let started = clock::tokio_now();
-    let bad = |e: String| RpcError::new(ErrorCode::InvalidParams, e);
     let timeout = p.timeout.unwrap_or(TIMEOUT);
     if !(timeout > 0.0 && timeout <= MOST_TIMEOUT) {
-        return Err(bad(format!(
+        return Err(invalid(format!(
             "timeout {timeout}: give 0 to {MOST_TIMEOUT} seconds"
         )));
     }
     let deadline = started + Duration::from_secs_f64(timeout);
     if p.code.len() > CODE_LIMIT {
         let len = p.code.len();
-        return Err(bad(format!(
+        return Err(invalid(format!(
             "code is {len} bytes, over the limit of {CODE_LIMIT}"
         )));
     }
@@ -168,18 +167,13 @@ impl Host for ScriptHost<'_> {
             _ => None,
         };
         let Some(m) = Method::parse(method).filter(|_| answer.is_none()) else {
-            let answer =
-                answer.unwrap_or_else(|| Err(shed(method, ErrorCode::MethodNotFound, method)));
+            let answer = answer.unwrap_or_else(|| Err(no_method(method, method)));
             return Box::pin(std::future::ready(answer));
         };
         match m.in_script() {
             Access::Refused => {
-                let why = "may not be called in a script";
-                Box::pin(std::future::ready(Err(HostError {
-                    name: "ShedError".into(),
-                    code: "NOT_IN_SCRIPT".into(),
-                    message: format!("{method}: NOT_IN_SCRIPT: {why}"),
-                })))
+                let why = "NOT_IN_SCRIPT: may not be called in a script";
+                Box::pin(std::future::ready(Err(shed(method, why))))
             }
             Access::Read => Box::pin(self.dispatch(m, params)),
             Access::Guarded => {
@@ -236,23 +230,22 @@ impl ScriptHost<'_> {
             &request,
         ))
         .await;
-        answer.map_err(|e| {
-            let (code, _) = e.message.split_once(": ").unwrap_or((&e.message, ""));
-            HostError {
-                name: "ShedError".into(),
-                code: code.to_owned(),
-                message: format!("{}: {}", m.name(), e.message),
-            }
-        })
+        answer.map_err(|e| shed(m.name(), &e.message))
     }
 }
 
-fn shed(method: &str, code: ErrorCode, detail: &str) -> HostError {
+fn shed(method: &str, message: &str) -> HostError {
+    let (code, _) = message.split_once(": ").unwrap_or((message, ""));
     HostError {
         name: "ShedError".into(),
-        code: code.name().into(),
-        message: format!("{method}: {}", RpcError::new(code, detail).message),
+        code: code.to_owned(),
+        message: format!("{method}: {message}"),
     }
+}
+
+fn no_method(method: &str, asked: &str) -> HostError {
+    let error = RpcError::new(ErrorCode::MethodNotFound, asked);
+    shed(method, &error.message)
 }
 
 fn methods() -> Value {
@@ -270,7 +263,7 @@ fn describe(params: &Value) -> Result<Value, HostError> {
         .flatten()
         .find(|m| m.get("name").and_then(Value::as_str) == Some(name));
     let Some(found) = found else {
-        return Err(shed("describe", ErrorCode::MethodNotFound, name));
+        return Err(no_method("describe", name));
     };
     let mut schemas = BTreeMap::new();
     let mut todo = vec![found];

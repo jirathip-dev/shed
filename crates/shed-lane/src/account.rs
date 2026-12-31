@@ -2,6 +2,7 @@ use super::{Lane, MOVED};
 use shed_accounts::env::Injected;
 use shed_accounts::{Store, choice, session};
 use shed_client::Conn;
+use shed_host::call::io_error;
 use shed_host::lane::GO_ON;
 use shed_proto::{Account, AccountsParams, ErrorCode, EventKind, Input, Method, RpcError};
 use std::collections::BTreeMap;
@@ -21,14 +22,13 @@ impl Lane {
             .as_ref()
             .filter(|_| !self.rules.session_files.is_empty());
         let (on, socket) = auto.ok_or_else(none)?;
-        let io = |e: shed_client::Error| RpcError::new(ErrorCode::Io, e.to_string());
         let params = AccountsParams {
             provider: Some(self.rules.agent.clone()),
             machine: None,
         };
-        let all: Vec<Account> = (Conn::connect(socket).map_err(io)?)
+        let all: Vec<Account> = (Conn::connect(socket).map_err(io_error)?)
             .call(Method::AccountLs, &params)
-            .map_err(io)?;
+            .map_err(io_error)?;
         let leave = leave.then_some(on.as_str());
         choice::pick(&all, leave, shed_core::clock::unix_now())
     }
@@ -92,6 +92,7 @@ impl Lane {
         let (account, why) = (to.to_owned(), sw.why.to_owned());
         self.emit(EventKind::Account {
             account,
+            account_id: injected.id.clone(),
             was: Some(was),
             why,
         });

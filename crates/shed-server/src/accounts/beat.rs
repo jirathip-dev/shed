@@ -1,4 +1,3 @@
-use std::io::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,26 +6,18 @@ use shed_core::clock;
 use shed_host::cloud::split_kept;
 use tokio::task::JoinHandle;
 
-use super::{flowed, home, records_in, refresh};
-use crate::call::blocking;
+use super::{by_record, flowed, home, refresh};
+use crate::call::{blocking, tell};
 use crate::changes::Changes;
 use crate::proto::{Account, Provider, Reported, TerminalInfo};
 use crate::registry::Registry;
-use crate::{Shared, lock, providers};
+use crate::{Shared, lock};
 
 const BEAT: Duration = Duration::from_mins(1);
 
 pub(crate) async fn noted(registry: &Shared, changes: &Changes) {
-    let (dir, path) = {
-        let reg = lock(registry);
-        (reg.providers.clone(), reg.path.clone())
-    };
-    let read = move || {
-        let store = Store::beside(&path);
-        let all = records_in(&dir).into_iter().map(|r| (store.ls(&r), r));
-        all.collect::<Vec<_>>()
-    };
-    let Ok(all) = blocking(read).await else {
+    let paths = lock(registry).paths();
+    let Ok(all) = blocking(move || by_record(&paths)).await else {
         return;
     };
     let now = {
@@ -54,16 +45,14 @@ pub(crate) async fn beat(registry: Shared, changes: Arc<Changes>) {
 }
 
 async fn round(registry: &Shared, changes: &Changes) -> Vec<JoinHandle<()>> {
-    let (dir, path) = {
-        let reg = lock(registry);
-        (reg.providers.clone(), reg.path.clone())
-    };
-    let store = Store::beside(&path);
+    let paths = lock(registry).paths();
+    let store = Store::beside(&paths.state);
     let read = move || {
-        let store = Store::beside(&path);
-        let all: Vec<_> = (records_in(&dir).into_iter())
-            .map(|r| (store.ls(&r), r))
-            .collect();
+        let store = Store::beside(&paths.state);
+        let all = by_record(&paths);
+        for (_, record) in &all {
+            store.sweep(record);
+        }
         warn_ending(&store, &all, clock::unix_now());
         all
     };
@@ -89,7 +78,7 @@ fn warn_ending(store: &Store, all: &[(Vec<Account>, Provider)], now: u64) {
     for (accounts, record) in all {
         for a in accounts {
             if let Ok(Some(why)) = store.ending(record, &a.name, now) {
-                writeln!(std::io::stderr(), "shed serve: {why}").ok();
+                tell(why);
             }
         }
     }
@@ -98,16 +87,16 @@ fn warn_ending(store: &Store, all: &[(Vec<Account>, Provider)], now: u64) {
 pub(crate) fn reported(
     registry: &Shared,
     reg: &Registry,
-    info: &TerminalInfo,
+    (info, id): (&TerminalInfo, Option<String>),
     was: Option<&Reported>,
 ) {
-    drop(record_reported(registry, reg, info, was));
+    drop(record_reported(registry, reg, (info, id), was));
 }
 
 fn record_reported(
     registry: &Shared,
     reg: &Registry,
-    info: &TerminalInfo,
+    (info, id): (&TerminalInfo, Option<String>),
     was: Option<&Reported>,
 ) -> Option<JoinHandle<()>> {
     let report = info.reported.as_ref()?;
@@ -120,10 +109,10 @@ fn record_reported(
     if report.state != "rate-limited" && !unauthed {
         return None;
     }
-    let id = info.acp.as_deref()?;
-    let catalog = providers::Catalog::load(&reg.providers).0;
+    let acp = info.acp.as_deref()?;
+    let catalog = reg.catalog();
     let mut provider = catalog
-        .by_id(id)
+        .by_id(acp)
         .filter(|p| unauthed || p.config_dir_var.is_some())
         .cloned()?;
     let name = info
@@ -131,9 +120,10 @@ fn record_reported(
         .clone()
         .unwrap_or_else(|| shed_accounts::store::DEFAULT.to_owned());
     let now = clock::unix_now();
-    let store = Store::beside(&reg.path);
+    let store = reg.store();
     if unauthed {
-        store.unauthed(&provider, &name, &info.name, now).ok();
+        let marked = store.unauthed(&provider, &name, id.as_deref(), &info.name, now);
+        marked.ok();
         return None;
     }
     let note = own.map(str::to_owned);
@@ -148,7 +138,14 @@ fn record_reported(
         else {
             return;
         };
-        let limited = check::limit(&store, &provider, &name, resets, note.as_deref()).await;
+        let limited = check::limit(
+            &store,
+            &provider,
+            (&name, id.as_deref()),
+            resets,
+            note.as_deref(),
+        )
+        .await;
         if let Ok(account) = limited {
             super::flowed(&lock(&registry), &provider, vec![account]);
         }
@@ -206,7 +203,7 @@ mod tests {
             note: Some("Dec 23 at 8am (UTC+7)".into()),
             ..Reported::default()
         });
-        let noted = record_reported(&registry, &lock(&registry), &info, None);
+        let noted = record_reported(&registry, &lock(&registry), (&info, None), None);
         noted.expect("spawned").await.expect("join");
         let account = store.account(&provider, "default").expect("account");
         assert_eq!(account.flow.as_ref().map(|f| f.state), Some(State::AtLimit));
@@ -218,7 +215,7 @@ mod tests {
             note: Some(format!("{}Please sign in again", crate::lane::AUTH)),
             ..Reported::default()
         });
-        reported(&registry, &lock(&registry), &info, was.as_ref());
+        reported(&registry, &lock(&registry), (&info, None), was.as_ref());
         let account = store.account(&provider, "default").expect("account");
         assert_eq!(
             account.flow.as_ref().map(|f| f.state),
@@ -237,6 +234,7 @@ mod tests {
         store: Store,
         provider: shed_proto::Provider,
         info: TerminalInfo,
+        id: Option<String>,
     }
 
     impl Keyed {
@@ -266,7 +264,9 @@ mod tests {
                 "flow": {"state": "running", "since": 0, "row": "T4"}, "exit": null, "pid": null,
                 "acp": "keyed-acp", "account": "work",
             }));
+            let id = store.reading(&provider, "work").id;
             Self {
+                id,
                 dir,
                 registry: Arc::new(Mutex::new(reg)),
                 store,
@@ -286,7 +286,7 @@ mod tests {
             reported(
                 &self.registry,
                 &lock(&self.registry),
-                &self.info,
+                (&self.info, self.id.clone()),
                 was.as_ref(),
             );
         }
@@ -309,11 +309,70 @@ mod tests {
         assert_eq!(k.state(), Some(State::SignedOut), "after another error");
     }
 
+    #[tokio::test]
+    async fn a_session_s_report_reaches_no_later_account_of_its_name() {
+        let dir = crate::temp_dir("beat-replaced");
+        let state = dir.join("state.json");
+        let reg = Registry::load(&state, Path::new("shed.sock"), Vec::new()).expect("load");
+        std::fs::create_dir_all(&reg.providers).expect("mkdir");
+        let record = "id = \"capped\"\nagent = \"capped\"\nconfig_dir_var = \"CAPPED_HOME\"\n";
+        std::fs::write(reg.providers.join("capped.toml"), record).expect("write");
+        let mut records = crate::accounts::records_in(&reg.providers).into_iter();
+        let provider = records.find(|r| r.agent == "capped").expect("provider");
+        let store = Store::beside(&state);
+        let registry = Arc::new(Mutex::new(reg));
+        let added = || {
+            let add = serde_json::json!({"provider": "capped", "name": "work"});
+            let add = serde_json::from_value(add).expect("params");
+            store.add(&provider, &add).expect("added");
+            store.reading(&provider, "work").id
+        };
+        let mut info: TerminalInfo = serde_json::from_value(serde_json::json!({
+            "name": "s1", "labels": {}, "cwd": "/", "cmd": [], "keep": false,
+            "flow": {"state": "running", "since": 0, "row": "T4"}, "exit": null, "pid": null,
+            "acp": "capped", "account": "work",
+        }))
+        .expect("terminal");
+        let first = added();
+        let said = |state: &str, note: String| Reported {
+            state: state.into(),
+            note: Some(note),
+            ..Reported::default()
+        };
+        info.reported = Some(said("rate-limited", "in 2h".into()));
+        let limits = |info: &TerminalInfo, id: &Option<String>| {
+            let on = (info, id.clone());
+            record_reported(&registry, &lock(&registry), on, None).expect("spawned")
+        };
+        let late = limits(&info, &first);
+        let gone = store.remove(&provider, "work", first.as_deref());
+        gone.expect("removed before the report's work starts");
+        let next = added();
+        late.await.expect("join");
+        let read = || store.reading(&provider, "work");
+        assert_eq!((read().limited_until, read().signed_in), (None, false));
+        let gone = format!("{}Please sign in again", crate::lane::AUTH);
+        let error = TerminalInfo {
+            reported: Some(said("error", gone)),
+            ..info.clone()
+        };
+        let errs = |id: &Option<String>| {
+            let on = (&error, id.clone());
+            reported(&registry, &lock(&registry), on, None);
+        };
+        errs(&first);
+        assert_eq!(read().unauthed, None);
+        errs(&next);
+        assert!(read().unauthed.is_some(), "its own login error");
+        limits(&info, &next).await.expect("join");
+        assert!(read().limited_until.is_some(), "its own limit");
+    }
+
     #[test]
     fn a_cloud_sync_note_on_an_old_login_error_does_not_undo_a_new_key() {
         let mut k = Keyed::new("beat-kept");
         let now = shed_core::clock::unix_now();
-        let marked = k.store.unauthed(&k.provider, "work", "s1", now - 100);
+        let marked = (k.store).unauthed(&k.provider, "work", k.id.as_deref(), "s1", now - 100);
         marked.expect("marked");
         let token = k.dir.join("accounts/keyed/work.token");
         let saved = |at| {
@@ -372,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn the_beat_checks_a_signed_out_account_with_no_session_and_no_call() {
+    fn bug_929_the_beat_checks_a_signed_out_account_with_no_session_and_no_call() {
         let dir = crate::temp_dir("beat-again");
         let (home, bin, hands) = (dir.join("home"), dir.join("bin"), Hands::default());
         std::fs::create_dir_all(&home).expect("home");
@@ -429,7 +488,9 @@ mod tests {
                 are(State::SignedIn, 2);
                 for p in &records {
                     let now = shed_core::clock::unix_now();
-                    store.unauthed(p, "work", "s", now).expect("marked");
+                    let id = store.reading(p, "work").id;
+                    let marked = store.unauthed(p, "work", id.as_deref(), "s", now);
+                    marked.expect("marked");
                 }
                 beat(30).await;
                 are(State::SignedOut, 2);

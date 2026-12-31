@@ -47,12 +47,6 @@ impl Steers {
         None
     }
 
-    fn next(&mut self) -> u64 {
-        let n = self.next;
-        self.next += 1;
-        n
-    }
-
     pub(super) fn drop_held(&mut self) {
         (self.held, self.by) = (Vec::new(), None);
     }
@@ -119,27 +113,25 @@ impl Lane {
         });
     }
 
-    pub(super) fn prompt_later(&mut self, text: String) {
+    fn message(&mut self, text: String, id: Option<String>, prompt: bool) -> (u64, Message) {
+        let n = self.steers.next;
+        self.steers.next += 1;
         let message = Message {
             text,
-            id: None,
+            id,
             files: std::mem::take(&mut self.attached),
-            prompt: true,
+            prompt,
         };
-        let n = self.steers.next();
+        (n, message)
+    }
+
+    pub(super) fn prompt_later(&mut self, text: String) {
+        let (n, message) = self.message(text, None, true);
         self.steers.later.insert(n, message);
     }
 
     pub(super) fn steer(&mut self, text: String, id: Option<String>, driver: &mut impl Driver) {
-        let files = std::mem::take(&mut self.attached);
-        let prompt = false;
-        let message = Message {
-            text,
-            id,
-            files,
-            prompt,
-        };
-        let n = self.steers.next();
+        let (n, message) = self.message(text, id, false);
         if self.turns == 0 || self.restart || self.switch.is_some() || self.way.holds() {
             self.steers.later.insert(n, message);
             return;

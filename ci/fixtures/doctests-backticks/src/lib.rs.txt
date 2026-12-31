@@ -1,0 +1,8 @@
+/// Adds one.
+///
+/// ```
+/// assert_eq!(backticks::next(1), 2);
+/// ```
+pub fn next(n: u8) -> u8 {
+    n + 1
+}

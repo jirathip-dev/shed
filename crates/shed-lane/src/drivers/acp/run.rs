@@ -10,7 +10,7 @@ use agent_client_protocol::v1::schema::{
 };
 use agent_client_protocol::{Agent, JsonRpcMessage as _, Lines, UntypedMessage};
 use futures::{sink, stream};
-use shed_core::runner::{Input, Outlet, Piped};
+use shed_core::runner::Piped;
 use shed_host::lane::order::Order;
 use shed_host::mcp::mcp_servers;
 use shed_proto::{CommandOutput, DriverKind, ModelUsed, Provider, TerminalInfo};
@@ -160,7 +160,8 @@ pub(crate) async fn run<T>(
     launch: &mut Launch,
     main: impl AsyncFnOnce(&mut Acp) -> Result<T, Failed>,
 ) -> Result<(Piped, T), Error> {
-    let (child, mut stdin, stdout, stderr) = start(cmd, cwd, (&launch.account, &launch.wrap))?;
+    let started = crate::start(cmd, cwd, (&launch.account, &launch.wrap));
+    let (child, mut stdin, stdout, stderr) = started.map_err(Error::Acp)?;
     stdin.write_all(launch.first.as_bytes()).await.ok();
     let pid = child.id().and_then(|p| i32::try_from(p).ok());
     let done = Box::pin(talk(stdin, stdout, stderr, pid, launch, main)).await?;
@@ -237,24 +238,6 @@ pub(super) async fn connect<T>(
         .map_err(|e| Error::Acp(e.to_string()))
 }
 
-pub(super) fn start(
-    cmd: &[String],
-    cwd: &Path,
-    (account, wrap): (&shed_accounts::env::Injected, &[String]),
-) -> Result<(Piped, Input, Outlet, Outlet), Error> {
-    let (program, args) = cmd
-        .split_first()
-        .ok_or_else(|| Error::Acp("empty agent command".to_owned()))?;
-    let mut child = shed_host::lane::launch::agent(program, args, cwd, account, wrap)
-        .map_err(|e| Error::Acp(format!("{program}: {e}")))?;
-    let (Some(stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        return Err(Error::Acp("the agent's stdio is not piped".to_owned()));
-    };
-    Ok((child, stdin, stdout, stderr))
-}
-
 pub(super) fn oneshot<T>(
     cmd: &[String],
     cwd: &Path,
@@ -265,7 +248,8 @@ pub(super) fn oneshot<T>(
         .build()?;
     runtime.block_on(async {
         let none = shed_accounts::env::Injected::default();
-        let (child, stdin, stdout, stderr) = start(cmd, cwd, (&none, &[]))?;
+        let started = crate::start(cmd, cwd, (&none, &[]));
+        let (child, stdin, stdout, stderr) = started.map_err(Error::Acp)?;
         let talk = connect(
             stdin,
             stdout,

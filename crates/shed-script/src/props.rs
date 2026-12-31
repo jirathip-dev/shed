@@ -1,11 +1,15 @@
+use std::fmt;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::select;
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 
+use crate::builtins::string::pad;
+use crate::json::Style;
+use crate::value::{Cell, Value};
 use crate::vm::{Counts, Limits, Run, Step};
 use crate::{Call, Host, HostError, Program, ScriptError};
 
@@ -229,5 +233,104 @@ proptest! {
             }
             Err(error) => prop_assert_eq!(error.name, "SyntaxError"),
         }
+    }
+}
+
+fn items<'a>(run: &'a Run<'_, Echo>, array: Value) -> &'a [Value] {
+    match run.cell(array) {
+        Some(Cell::Array(items)) => items,
+        _ => &[],
+    }
+}
+
+#[derive(Default)]
+struct Longest(usize);
+
+impl fmt::Write for Longest {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.0 = self.0.max(s.len());
+        Ok(())
+    }
+}
+
+#[test]
+fn json_escapes_are_streamed() {
+    let program = Program::parse("return 1").unwrap();
+    let mut run = Run::new(&program, Limits::default(), &Echo);
+    let text = run.string("\0\n\"".repeat(1000)).ok().unwrap();
+    let mut longest = Longest::default();
+    assert!(run.put_json(&mut longest, text, Style::default()).is_ok());
+    assert!(longest.0 <= 6, "{} bytes written at once", longest.0);
+}
+
+#[test]
+fn a_short_pad_of_a_long_text_allocates_its_size() {
+    let long = "\u{1f600}".repeat(125_000);
+    for start in [false, true] {
+        let out = pad(&long, " ", 1, start);
+        assert_eq!((out.len(), out.capacity()), (500_001, 500_001));
+    }
+}
+
+proptest! {
+    #[test]
+    fn a_pad_allocates_its_size(
+        text in "[a\u{e9}\u{4e16}\u{1f600}]{0,40}",
+        fill in "[b\u{e9}\u{4e16}\u{1f600}]{1,4}",
+        count in 1..60_usize,
+        start: bool,
+    ) {
+        let out = pad(&text, &fill, count, start);
+        prop_assert_eq!(out.capacity(), out.len());
+        let fill: String = fill.chars().cycle().take(count).collect();
+        prop_assert_eq!(out, if start { fill + &text } else { text + &fill });
+    }
+
+    #[test]
+    fn json_text_has_the_size_reserved_for_it(
+        texts in vec("[\\x00-\\x7f\u{e9}\u{1f600}]{0,20}", 0..8),
+        indent in select(vec!["", "  "]),
+    ) {
+        let keyed = texts.iter().cloned().zip(texts.iter().map(|t| json!([t, 1.5, null])));
+        let json = json!([texts, Json::Object(keyed.collect()), [], {}, true, -7]);
+        let program = Program::parse("return 1").unwrap();
+        let mut run = Run::new(&program, Limits::default(), &Echo);
+        let Ok(value) = run.json_value(&json) else {
+            return Err(TestCaseError::fail("no room for the value"));
+        };
+        let style = Style { indent, lenient: false };
+        let mut text = String::new();
+        prop_assert!(run.put_json(&mut text, value, style).is_ok());
+        prop_assert_eq!(run.json_size(value, style).ok(), Some(text.len()));
+        let want = if indent.is_empty() {
+            serde_json::to_string(&json)
+        } else {
+            serde_json::to_string_pretty(&json)
+        };
+        prop_assert_eq!(text, want.unwrap());
+    }
+
+    #[test]
+    fn a_native_sort_is_stable_and_in_place(
+        numbers in vec(select(vec![-2.0, -0.0, 0.0, 1.0, 3.5, f64::INFINITY]), 2..80),
+    ) {
+        let program = Program::parse("return 1").unwrap();
+        let mut run = Run::new(&program, Limits::default(), &Echo);
+        let cells = numbers.iter().copied().map(Value::Number).collect();
+        let Ok(array) = run.alloc(Cell::Array(cells)) else {
+            return Err(TestCaseError::fail("no room for the array"));
+        };
+        let before = items(&run, array).as_ptr();
+        prop_assert!(run.try_native_sort(array).is_ok());
+        let bits = |x: &f64| x.to_bits();
+        let after = items(&run, array);
+        prop_assert_eq!(after.as_ptr(), before);
+        let sorted: Vec<u64> = after.iter().map(|v| match v {
+            Value::Number(x) => bits(x),
+            _ => 0,
+        }).collect();
+        let mut want = numbers;
+        want.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        prop_assert_eq!(sorted, want.iter().map(bits).collect::<Vec<_>>());
     }
 }

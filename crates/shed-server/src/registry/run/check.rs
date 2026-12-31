@@ -1,76 +1,58 @@
-use shed_proto::{ErrorCode, RpcError, RunParams};
+use crate::call::invalid;
+use shed_proto::{RpcError, RunParams};
 
-fn bad(what: &str) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, what)
+fn none_of(refusals: &[(bool, &str)]) -> Result<(), RpcError> {
+    let refused = refusals.iter().find(|(refused, _)| *refused);
+    refused.map_or(Ok(()), |(_, why)| Err(invalid(why)))
 }
 
 pub(super) fn options(p: &RunParams) -> Result<(), RpcError> {
     let id = |id: &String| id.len() <= 64 && super::name::valid_name(id);
-    if !p.id.as_ref().is_none_or(id) {
-        return Err(bad("id must match [A-Za-z0-9._-]{1,64}"));
-    }
-    if let Some(parent) = &p.fork
-        && (parent.trim().is_empty()
-            || p.acp.is_none()
-            || p.warm
-            || p.resume.is_some()
-            || p.replace
-            || p.machine.is_some())
-    {
-        return Err(bad(
+    let bad_id = !p.id.as_ref().is_none_or(id);
+    let (acp, resume) = (p.acp.is_some(), p.resume.is_some());
+    let (away, sandbox) = (p.machine.is_some(), p.sandbox.is_some());
+    let not_fresh = p.warm || resume || p.replace || away;
+    let fork = (p.fork.as_ref()).is_some_and(|f| f.trim().is_empty() || !acp || not_fresh);
+    let warm = p.warm && (!acp || resume || !p.env.is_empty() || sandbox);
+    let tuned = p.model.is_some() || p.effort.is_some();
+    let (tools, servers) = (p.tools.is_some(), !p.mcp_servers.is_empty());
+    let cloud = p.cloud.is_some();
+    let cloud_options = !acp || p.warm || p.fork.is_some() || resume || sandbox || away;
+    none_of(&[
+        (bad_id, "id must match [A-Za-z0-9._-]{1,64}"),
+        (
+            fork,
             "fork needs a session ID and local acp without resume, replace or warm",
-        ));
-    }
-    if p.warm && (p.acp.is_none() || p.resume.is_some() || !p.env.is_empty() || p.sandbox.is_some())
-    {
-        return Err(bad("warm needs acp and takes no resume, env or sandbox"));
-    }
-    if p.acp.is_none() && (p.model.is_some() || p.effort.is_some()) {
-        return Err(bad("model and effort need acp"));
-    }
-    if p.questions && p.acp.is_none() {
-        return Err(bad("questions need acp"));
-    }
-    if p.tools.is_some() && (p.acp.is_none() || p.warm || !p.mcp_servers.is_empty()) {
-        return Err(bad("tools need acp and take no warm or mcp_servers"));
-    }
-    if p.no_default_mcp && p.acp.is_none() {
-        return Err(bad("no_default_mcp needs acp"));
-    }
-    if p.cloud.is_some()
-        && (p.acp.is_none()
-            || p.warm
-            || p.fork.is_some()
-            || p.resume.is_some()
-            || p.sandbox.is_some()
-            || p.machine.is_some())
-    {
-        return Err(bad(
+        ),
+        (warm, "warm needs acp and takes no resume, env or sandbox"),
+        (!acp && tuned, "model and effort need acp"),
+        (!acp && p.questions, "questions need acp"),
+        (
+            tools && (!acp || p.warm || servers),
+            "tools need acp and take no warm or mcp_servers",
+        ),
+        (!acp && p.no_default_mcp, "no_default_mcp needs acp"),
+        (
+            cloud && cloud_options,
             "cloud needs acp without warm, fork, resume, sandbox or machine",
-        ));
-    }
-    if p.cloud.is_some() && (p.tools.is_some() || !p.mcp_servers.is_empty()) {
-        return Err(bad(
+        ),
+        (
+            cloud && (tools || servers),
             "cloud takes no tools or mcp_servers: they need this host's programs and keys, which no VM gets",
-        ));
-    }
-    Ok(())
+        ),
+    ])
 }
 
 pub(super) fn checked(p: &RunParams) -> Result<(), RpcError> {
-    if p.cmd.is_empty() {
-        return Err(bad("empty cmd"));
-    }
-    if !p.cwd.is_absolute() {
-        return Err(bad("cwd must be absolute"));
-    }
-    if p.rows == Some(0) || p.cols == Some(0) || p.mem_max_mb == Some(0) {
-        return Err(bad("rows, cols and mem_max_mb must be at least 1"));
-    }
-    if p.labels.keys().any(|k| k.is_empty() || k.contains('=')) {
-        return Err(bad("label keys must be non-empty and have no '='"));
-    }
-    crate::mcp::mcp_servers(&p.mcp_servers).map_err(|e| bad(&e))?;
+    let zero = p.rows == Some(0) || p.cols == Some(0) || p.mem_max_mb == Some(0);
+    let unnamed = p.labels.keys().any(|k| k.is_empty() || k.contains('='));
+    none_of(&[
+        (p.cmd.is_empty(), "empty cmd"),
+        (!p.cwd.is_absolute(), "cwd must be absolute"),
+        (zero, "rows, cols and mem_max_mb must be at least 1"),
+        (unnamed, "label keys must be non-empty and have no '='"),
+    ])?;
+    crate::mcp::mcp_servers(&p.mcp_servers).map_err(invalid)?;
     Ok(())
 }
 

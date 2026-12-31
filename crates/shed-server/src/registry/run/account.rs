@@ -1,5 +1,5 @@
+use crate::call::invalid;
 use crate::registry::Registry;
-use shed_accounts::Store;
 use shed_accounts::choice::{self, Choice};
 use shed_accounts::env::Injected;
 use shed_proto::{ErrorCode, RpcError, RunParams};
@@ -12,13 +12,13 @@ impl Registry {
         let id = p
             .acp
             .as_deref()
-            .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, "account needs acp"))?;
-        let catalog = crate::providers::Catalog::load(&self.providers).0;
+            .ok_or_else(|| invalid("account needs acp"))?;
+        let catalog = self.catalog();
         let why = format!("{id} has no provider record");
         let provider = catalog
             .by_id(id)
             .ok_or_else(|| RpcError::new(ErrorCode::NoAccount, why))?;
-        let store = Store::beside(&self.path);
+        let store = self.store();
         let (name, auto) = match Choice::from(asked.as_str()) {
             Choice::Named(name) => (name, false),
             Choice::Auto => {

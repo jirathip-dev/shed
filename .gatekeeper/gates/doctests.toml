@@ -1,0 +1,31 @@
+about = "no crate holds a doctest and every library states `doctest = false` (scripts/doctests.py), so none is written that would never run; each ci/fixtures/doctests-*/ but `none` breaks that one way and must be refused, and rustdoc must find a doctest in those that hold one in Rust (a `.rs.txt` there is Rust the comment rule must not read)"
+fix = "move the doctest to a unit test, or add `doctest = false` to the new library's [lib]; if the log names a fixture, scripts/doctests.py no longer sees what it holds"
+budget_secs = 20
+setup = ["rust"]
+paths = ["crates/**", "Cargo.toml", "rust-toolchain.toml", "scripts/doctests.py", "ci/fixtures/doctests-*/**"]
+run = """
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "${tmp:?}"' EXIT
+cp -R ci/fixtures/doctests-* "$tmp/"
+for f in "$tmp"/*/src/*.rs.txt; do mv "$f" "${f%.txt}"; done
+scripts/doctests.py
+scripts/doctests.py "$tmp/doctests-none"
+refused() {
+  if said=$(scripts/doctests.py "$tmp/doctests-$1"); then echo "doctests-$1: not refused"; exit 1; fi
+  case "$said" in
+    *"doctests-$1/$2"*) echo "doctests-$1: refused" ;;
+    *) echo "$said"; echo "doctests-$1: refused, but not for its $2"; exit 1 ;;
+  esac
+}
+for name in backticks tildes attribute indented block-comment; do
+  refused "$name" src/lib.rs:
+  listed=$(rustdoc --test --edition 2024 --crate-name fixture --test-args --list "$tmp/doctests-$name/src/lib.rs")
+  case "$listed" in
+    *": test"*) ;;
+    *) echo "$listed"; echo "doctests-$name: rustdoc finds no doctest in it, so it proves nothing"; exit 1 ;;
+  esac
+done
+refused markdown methods/built.md:
+refused unstated Cargo.toml:
+"""

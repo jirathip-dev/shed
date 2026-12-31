@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
 use crate::clock::Hands;
@@ -137,7 +137,7 @@ pub fn own<T: Default + Send + Sync + 'static>() -> Arc<T> {
         Some(host) => &host.kept,
         None => PROCESS.get_or_init(Kept::default),
     };
-    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut kept = crate::lock(kept);
     let one = kept.entry(TypeId::of::<T>());
     let one = Arc::clone(one.or_insert_with(|| Arc::<T>::default()));
     one.downcast().unwrap_or_default()
@@ -168,6 +168,14 @@ pub fn at(path: PathBuf) -> PathBuf {
         Some(host) => host.cwd.join(path),
         None => path,
     }
+}
+
+/// Waits until `file` is on the disk; only a release build also empties the drive's own cache, 4 ms a file on a Mac.
+pub fn settle(file: &File) -> io::Result<()> {
+    if cfg!(debug_assertions) {
+        return Ok(rustix::fs::fsync(file)?);
+    }
+    file.sync_all()
 }
 
 #[cfg(test)]

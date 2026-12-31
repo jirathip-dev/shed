@@ -147,7 +147,7 @@ fn undocumented(method: Method, params: &Value) -> Result<(), RpcError> {
         return Ok(());
     };
     let field = format!("unknown field {}.{field}", method.name());
-    Err(RpcError::new(ErrorCode::InvalidParams, field))
+    Err(crate::call::invalid(field))
 }
 
 fn documented(schema: &Value, doc: &Value, names: &mut BTreeSet<String>) {

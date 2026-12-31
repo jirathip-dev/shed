@@ -160,9 +160,8 @@ impl Stats {
     pub fn saving(&self) -> impl FnOnce() + Send + use<> {
         let (path, samples) = (self.path.clone(), self.samples.clone());
         move || {
-            let tmp = path.with_extension("json.tmp");
-            if serde_json::to_vec(&samples).is_ok_and(|b| fs::write(&tmp, b).is_ok()) {
-                fs::rename(&tmp, &path).ok();
+            if let Ok(saved) = serde_json::to_vec(&samples) {
+                crate::files::replace(&path, &saved).ok();
             }
         }
     }

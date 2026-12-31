@@ -4,9 +4,9 @@ use std::time::Duration;
 use shed_core::{STATES, Wake};
 use shed_pattern::Pattern;
 
-use crate::call::{Call, Reply, json};
+use crate::call::{Call, Reply, current, internal, invalid, json};
 use crate::proto::{
-    Children, ErrorCode, Event, EventKind, EventsParams, RpcError, TerminalInfo, WaitOutcome, WaitParams,
+    Children, Event, EventKind, EventsParams, RpcError, TerminalInfo, WaitOutcome, WaitParams,
     WaitResult,
 };
 use crate::registry::Registry;
@@ -19,36 +19,31 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
 }
 
 async fn wait(registry: &Mutex<Registry>, p: &WaitParams) -> Result<WaitResult, RpcError> {
-    let bad = |e: &dyn std::fmt::Display| RpcError::new(ErrorCode::InvalidParams, e);
     if p.until.is_empty() && p.output.is_none() && p.children.is_none() {
-        return Err(bad(&"give until, output or children"));
+        return Err(invalid("give until, output or children"));
     }
     if let Some(s) = p.until.iter().find(|s| {
         !(*s == "idle" || STATES.contains(&s.as_str()) || lane::LANE_STATES.contains(&s.as_str()))
     }) {
-        return Err(bad(&format!("unknown state {s:?}")));
+        return Err(invalid(format!("unknown state {s:?}")));
     }
     if let Some(k) = p
         .kind
         .as_ref()
         .filter(|k| !["permission", "question", "auth"].contains(&k.as_str()))
     {
-        return Err(bad(&format!("unknown kind {k:?}")));
+        return Err(invalid(format!("unknown kind {k:?}")));
     }
     let pattern = p.output.as_deref().map(Pattern::new).transpose();
-    let pattern = pattern.map_err(|e| bad(&e))?;
+    let pattern = pattern.map_err(invalid)?;
     let timeout = p.timeout.map(Duration::try_from_secs_f64).transpose();
     let deadline = timeout
-        .map_err(|e| bad(&e))?
+        .map_err(invalid)?
         .and_then(|d| shed_core::clock::now().checked_add(d));
     if let Some(how) = p.children {
         return wait_children(registry, &p.name, how, deadline).await;
     }
-    let (term, info) = {
-        let mut reg = lock(registry);
-        reg.refresh()?;
-        reg.to_wait(&p.name)?
-    };
+    let (term, info) = current(registry)?.to_wait(&p.name)?;
     let reported = |state: &str, kind: Option<&str>| {
         p.until.iter().any(|s| s == state)
             && (state != "blocked" || p.kind.is_none() || p.kind.as_deref() == kind)
@@ -72,7 +67,7 @@ async fn wait(registry: &Mutex<Registry>, p: &WaitParams) -> Result<WaitResult, 
             let mut woke = term
                 .wait_until(done, deadline)
                 .await
-                .map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
+                .map_err(internal)?;
             if woke == Wake::Exited && pattern.is_some() {
                 let left = deadline.map(|at| at.saturating_duration_since(shed_core::clock::now()));
                 term.read_out(left.map_or(LAST_WORDS, |left| left.min(LAST_WORDS)))
@@ -95,12 +90,8 @@ async fn wait(registry: &Mutex<Registry>, p: &WaitParams) -> Result<WaitResult, 
         }
         None => WaitOutcome::Exited,
     };
-    let mut reg = lock(registry);
-    reg.refresh()?;
-    Ok(WaitResult {
-        outcome,
-        terminal: reg.kept(&p.name)?,
-    })
+    let terminal = current(registry)?.kept(&p.name)?;
+    Ok(WaitResult { outcome, terminal })
 }
 
 async fn wait_children(
@@ -130,8 +121,7 @@ async fn wait_children(
     loop {
         let child = sub.events().into_iter().find(news);
         {
-            let mut reg = lock(registry);
-            reg.refresh()?;
+            let reg = current(registry)?;
             let parent = reg.get(name)?;
             let running = || reg.children(name).any(TerminalInfo::live);
             let ended = match (how, child) {

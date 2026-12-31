@@ -1,17 +1,65 @@
 use std::ffi::OsStr;
+use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::Shutdown;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
-use std::process::{Child, ExitStatus, Output, Stdio};
+use std::process::{ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use super::{Over, one_at_a_time, stand};
+use crate::{clock, host};
 
-use super::one_at_a_time;
-use crate::clock;
-
+const SOON: Duration = Duration::from_millis(1);
 const POLL: Duration = Duration::from_millis(20);
+
+struct Started {
+    stdin: Option<Box<dyn Write + Send>>,
+    stdout: Option<Box<dyn Read + Send>>,
+    stderr: Option<Box<dyn Read + Send>>,
+    of: Over,
+}
+
+struct Input(UnixStream);
+
+impl Write for Input {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        self.0.shutdown(Shutdown::Write).ok();
+    }
+}
+
+fn thread(program: stand::Program, cwd: Option<&Path>) -> io::Result<Started> {
+    let ((ours, theirs), (said, says)) = (UnixStream::pair()?, UnixStream::pair()?);
+    let cwd = cwd.map_or_else(host::cwd, |at| Ok(at.to_owned()))?;
+    let says = File::from(OwnedFd::from(says));
+    let pid = program.start(cwd, theirs, Some(says), stand::As::Leader)?;
+    let exit = stand::exit(pid).ok_or(io::ErrorKind::NotFound)?;
+    Ok(Started {
+        stdin: Some(Box::new(Input(ours.try_clone()?))),
+        stdout: Some(Box::new(ours)),
+        stderr: Some(Box::new(said)),
+        of: Over::Thread(pid, exit),
+    })
+}
+
+pub(super) fn whole(program: stand::Program) -> io::Result<Output> {
+    outputs(thread(program, None)?, FOREVER)
+}
+
+const FOREVER: Duration = Duration::from_hours(24 * 365);
 
 /// Runs `program` with `args`, optional `cwd`, and `envs` in its own process group, killing the group after `limit`.
 pub fn run_timeout<A: AsRef<OsStr>>(
@@ -21,10 +69,14 @@ pub fn run_timeout<A: AsRef<OsStr>>(
     envs: &[(&str, &str)],
     limit: Duration,
 ) -> io::Result<Output> {
-    let mut child = start(program, args, cwd, envs, Stdio::null())?;
+    outputs(start(program, args, cwd, envs, Stdio::null())?, limit)
+}
+
+fn outputs(mut child: Started, limit: Duration) -> io::Result<Output> {
+    child.stdin = None;
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
-    let status = ended(&mut child, limit)?;
+    let status = ended(&mut child.of, limit)?;
     Ok(Output {
         status,
         stdout: stdout.join().unwrap_or_default(),
@@ -49,7 +101,7 @@ pub fn talk_timeout<A: AsRef<OsStr>, T>(
     };
     let mut output = BufReader::new(output);
     thread::scope(|scope| {
-        let status = scope.spawn(|| ended(&mut child, limit));
+        let status = scope.spawn(|| ended(&mut child.of, limit));
         let told = talk(&mut input, &mut output);
         drop(input);
         let mut stdout = Vec::new();
@@ -73,7 +125,12 @@ fn start<A: AsRef<OsStr>>(
     cwd: Option<&Path>,
     envs: &[(&str, &str)],
     stdin: Stdio,
-) -> io::Result<Child> {
+) -> io::Result<Started> {
+    let (program, args) = (program.as_ref(), args.into_iter().collect::<Vec<_>>());
+    let set = envs.iter().map(|(k, v)| (k.into(), v.into()));
+    if let Some(program) = stand::called(program, &args, set) {
+        return thread(program, cwd);
+    }
     let path = envs.iter().rfind(|(k, _)| *k == "PATH");
     let mut cmd = super::command(program, path.map(|(_, v)| OsStr::new(v)));
     cmd.args(args)
@@ -85,11 +142,26 @@ fn start<A: AsRef<OsStr>>(
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
-    one_at_a_time(|| cmd.spawn())
+    let mut child = one_at_a_time(|| cmd.spawn())?;
+    Ok(Started {
+        stdin: child
+            .stdin
+            .take()
+            .map(|s| -> Box<dyn Write + Send> { Box::new(s) }),
+        stdout: child
+            .stdout
+            .take()
+            .map(|s| -> Box<dyn Read + Send> { Box::new(s) }),
+        stderr: child
+            .stderr
+            .take()
+            .map(|s| -> Box<dyn Read + Send> { Box::new(s) }),
+        of: Over::Process(child),
+    })
 }
 
-fn ended(child: &mut Child, limit: Duration) -> io::Result<ExitStatus> {
-    let until = clock::now() + limit;
+fn ended(child: &mut Over, limit: Duration) -> io::Result<ExitStatus> {
+    let (until, mut nap) = (clock::now() + limit, SOON);
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break Some(status);
@@ -97,11 +169,12 @@ fn ended(child: &mut Child, limit: Duration) -> io::Result<ExitStatus> {
         if clock::now() >= until {
             break None;
         }
-        clock::sleep(POLL);
+        clock::sleep(nap);
+        nap = (nap * 2).min(POLL);
     };
-    kill_process_group(Pid::from_child(child), Signal::KILL).ok();
+    crate::proctree::kill_group(child.id());
     status.ok_or_else(|| {
-        drop(child.wait());
+        child.wait();
         let late = format!("timed out after {}s", limit.as_secs());
         io::Error::new(io::ErrorKind::TimedOut, late)
     })

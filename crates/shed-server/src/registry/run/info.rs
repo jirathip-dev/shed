@@ -46,9 +46,15 @@ impl Registry {
         let mut entry = Entry::new(held, Some(Arc::new(term)), &self.life);
         entry.started = Some(shed_core::clock::now());
         let (name, acp) = (entry.info.name.clone(), entry.info.acp.is_some());
+        let account_id = entry.account_id.clone();
         let account = entry.info.account.clone().map(|account| {
             let (was, why) = (None, "start".to_owned());
-            EventKind::Account { account, was, why }
+            EventKind::Account {
+                account,
+                account_id,
+                was,
+                why,
+            }
         });
         for kind in [Some(EventKind::Started), account].into_iter().flatten() {
             self.log.append(&mut entry, Change::Emit(kind, false));

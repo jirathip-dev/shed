@@ -202,8 +202,43 @@ fn memory_is_reserved_before_a_builtin_allocates() {
         "return 'x'.padStart(1e9)",
         "const s = 'x'.repeat(100000); return s.toBytes()",
         "const s = 'x'.repeat(400000); return [s, s, s].join('')",
+        "return JSON.stringify('\\0'.repeat(200000))",
+        "const a = Array.from({ length: 40000 }).fill(0); a[0] = -0; a.sort(); return 1",
+        "const a = Array.from({ length: 40000 }).fill('b'); a[0] = 'a'; a.sort(); return 1",
     ] {
         let (outcome, run) = run_with(code, limits);
+        assert_eq!(
+            outcome.unwrap_err().code.as_deref(),
+            Some("MEMORY"),
+            "{code}"
+        );
+        assert!(run.counts().peak_bytes <= 1 << 20, "{code}");
+    }
+}
+
+#[test]
+fn json_of_shared_values_stops_at_the_memory_limit() {
+    let limits = Limits {
+        memory: 1 << 20,
+        ..Limits::default()
+    };
+    let shared = "let a = 'x'.repeat(1000)
+for (let i = 0; i < 60; i += 1) a = [a, a]
+";
+    for code in [
+        "return JSON.stringify(a)",
+        "return JSON.stringify({ a }, null, 2)",
+        "return String(a)",
+        "return `${a}`",
+        "return a + ''",
+        "return [a].join()",
+        "console.log(a)",
+        "return a",
+        "return { a }",
+        "shed.get(a)",
+        "shed.get({ a })",
+    ] {
+        let (outcome, run) = run_with(&format!("{shared}{code}"), limits);
         assert_eq!(
             outcome.unwrap_err().code.as_deref(),
             Some("MEMORY"),
@@ -227,6 +262,69 @@ fn builtins_pay_fuel_for_what_they_touch() {
     let (outcome, run) = run_with("const s = 'x'.repeat(1e6)\nreturn s.length", limits);
     assert_eq!(outcome.unwrap_err().code.as_deref(), Some("FUEL"));
     assert_eq!(run.counts().steps, 1000);
+}
+
+#[test]
+fn a_sort_of_most_of_the_memory_needs_no_second_array() {
+    let limits = Limits {
+        memory: 1 << 20,
+        ..Limits::default()
+    };
+    let code = "const a = Array.from({ length: 40000 }).fill(2); a[39999] = 1; a.sort(); return [a[0], a[1], a[39999]]";
+    assert_eq!(run_with(code, limits).0.unwrap(), json!([1, 2, 2]));
+    let limits = Limits {
+        fuel: 100_000,
+        ..limits
+    };
+    let (outcome, _) = run_with(code, limits);
+    assert_eq!(outcome.unwrap_err().code.as_deref(), Some("FUEL"));
+}
+
+#[test]
+fn a_sort_keeps_equal_strings_in_order() {
+    let code = "const a = Array.from({ length: 64 }, (_, i) => String(i % 2))
+const trims = a.map(s => s.trim)
+a.sort()
+return a.every((s, i) => s.trim === trims[i < 32 ? i * 2 : (i - 32) * 2 + 1])";
+    assert_eq!(run(code), json!(true));
+}
+
+#[test]
+fn a_collection_does_not_charge_a_builtin_twice() {
+    for code in [
+        "'x'.repeat(150000)
+const a = Array.from({ length: 30000 }).fill(0)
+a[0] = -0
+a.sort()
+return 1",
+        "'x'.repeat(150000)
+const a = Array.from({ length: 30000 }).fill('b')
+a[0] = 'a'
+a.sort()
+return 1",
+        "'x'.repeat(500000)
+const s = 'x'.repeat(400000)
+JSON.stringify(s)
+return 1",
+    ] {
+        let (outcome, roomy) = run_with(code, Limits::default());
+        outcome.unwrap();
+        let fuel = roomy.counts().steps;
+        let tight = Limits {
+            memory: 1 << 20,
+            fuel,
+            ..Limits::default()
+        };
+        let (outcome, run) = run_with(code, tight);
+        assert_eq!(outcome.unwrap(), json!(1), "{code}");
+        assert_eq!(run.counts().steps, fuel, "{code}");
+        let short = Limits {
+            fuel: fuel - 1,
+            ..tight
+        };
+        let (outcome, _) = run_with(code, short);
+        assert_eq!(outcome.unwrap_err().code.as_deref(), Some("FUEL"), "{code}");
+    }
 }
 
 #[test]

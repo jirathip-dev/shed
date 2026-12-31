@@ -65,8 +65,7 @@ pub enum Input {
 }
 
 /// What became of a message sent to join the running turn.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[shed_record::record(Copy, Default, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SteerOutcome {
     /// It joined the running turn.

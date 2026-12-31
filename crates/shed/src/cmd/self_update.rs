@@ -5,9 +5,8 @@ use serde_json::json;
 use shed_client::Conn;
 use shed_host::clock;
 use shed_host::proto::BUILD;
-use shed_host::runner::ExitCode;
 
-use crate::cx::{Cx, On};
+use crate::cx::{Cx, On, exit};
 use crate::update::{Unreachable, last, pass};
 
 pub const ON: On = On::No;
@@ -37,7 +36,7 @@ pub fn run(
         pause,
         resume,
     }: Args,
-) -> anyhow::Result<ExitCode> {
+) -> anyhow::Result<()> {
     let paths = cx.paths;
     let dir = paths.state.with_file_name("update");
     fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
@@ -48,16 +47,16 @@ pub fn run(
             .append(true)
             .open(&marker)?;
         crate::out::line("paused");
-        return Ok(ExitCode::SUCCESS);
+        return Ok(());
     } else if resume {
         fs::remove_file(&marker).ok();
         crate::out::line("resumed");
-        return Ok(ExitCode::SUCCESS);
+        return Ok(());
     }
     let lock = fs::File::create(dir.join("lock"))?;
     if lock.try_lock().is_err() {
         crate::out::line("another self-update pass runs");
-        return Ok(ExitCode::SUCCESS);
+        return Ok(());
     }
     let exe = shed_host::host::exe().and_then(fs::canonicalize);
     let exe = exe.context("this binary's path")?;
@@ -84,9 +83,5 @@ pub fn run(
     if let Some(e) = unreachable {
         return Err(e);
     }
-    Ok(if ok {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    exit(i32::from(!ok))
 }

@@ -1,3 +1,4 @@
+use crate::call::{internal, invalid};
 use crate::stats::Stats;
 use shed_core::Terminal;
 use shed_proto::flow::FlowReport;
@@ -28,7 +29,10 @@ mod stream;
 mod warm;
 
 use crate::lane::sessions;
-pub(crate) use account::Moving;
+use crate::providers::Catalog;
+use crate::{Hooks, Paths};
+use account::On;
+pub(crate) use account::{Moving, moved_to};
 use handover::Handed;
 use load::history;
 use log::{Change, Entry, Log};
@@ -47,7 +51,7 @@ pub(crate) struct Registry {
     pub(crate) stats: Stats,
     handed: Option<Handed>,
     pub(crate) control: Option<Arc<crate::handover::Control>>,
-    pub(crate) hooks: Option<(crate::Hooks, crate::Paths)>,
+    pub(crate) hooks: Option<Hooks>,
     pub(crate) life: Arc<Mutex<FlowReport>>,
     acts: Vec<(String, Option<i32>, Action)>,
     runs: u64,
@@ -57,10 +61,6 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
-    pub(crate) fn socket_path(&self) -> &Path {
-        &self.socket
-    }
-
     pub(crate) fn run_of(&self, name: &str, run: Option<&str>) -> Result<TerminalInfo, RpcError> {
         let info = self.kept(name)?;
         let ours = run.is_none_or(|run| run == info.id);
@@ -114,10 +114,6 @@ fn redact(mut info: TerminalInfo) -> TerminalInfo {
     info
 }
 
-fn internal(e: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, e)
-}
-
 impl Entry {
     fn session_id(&self) -> Option<&str> {
         let id = self.info.session.as_ref().map(|s| s.id.as_str());
@@ -142,12 +138,20 @@ impl Entry {
 }
 
 impl Registry {
-    pub(crate) fn hooks(&self) -> Option<crate::Hooks> {
-        self.hooks.as_ref().map(|(hooks, _)| *hooks)
+    pub(crate) fn paths(&self) -> Paths {
+        Paths {
+            socket: self.socket.clone(),
+            state: self.path.clone(),
+            config: self.config.clone(),
+        }
     }
 
-    pub(crate) fn socket(&self) -> &Path {
-        &self.socket
+    pub(crate) fn store(&self) -> shed_accounts::Store {
+        shed_accounts::Store::beside(&self.path)
+    }
+
+    pub(crate) fn catalog(&self) -> Catalog {
+        Catalog::load(&self.providers).0
     }
 
     fn entry(&self, name: &str) -> Result<&Entry, RpcError> {
@@ -164,6 +168,12 @@ impl Registry {
                 format!("{name} has exited"),
             )),
         }
+    }
+
+    fn acp(&self, name: &str) -> Result<(&str, &TerminalInfo), RpcError> {
+        let info = &self.entry(name)?.info;
+        let not = || invalid(format!("{name} is not an ACP terminal"));
+        Ok((info.acp.as_deref().ok_or_else(not)?, info))
     }
 
     pub(crate) fn named(&self, name: &str) -> String {
@@ -206,17 +216,18 @@ impl Registry {
         name: &str,
         changes: &[String],
     ) -> Result<TerminalInfo, RpcError> {
-        let bad = |what: String| RpcError::new(ErrorCode::InvalidParams, what);
         let mut labels = self.entry(name)?.info.labels.clone();
         for change in changes {
             let (key, value) = change
                 .split_once('=')
                 .map_or((change.as_str(), None), |(k, v)| (k, Some(v)));
             if key.is_empty() {
-                return Err(bad(format!("{change}: label keys must be non-empty")));
+                return Err(invalid(format!("{change}: label keys must be non-empty")));
             }
             if key == SOURCE {
-                return Err(bad(format!("{SOURCE} is the server's stamp, not a label")));
+                return Err(invalid(format!(
+                    "{SOURCE} is the server's stamp, not a label"
+                )));
             }
             match value {
                 Some(value) => labels.insert(key.to_owned(), value.to_owned()),
@@ -238,7 +249,9 @@ impl Registry {
         let (info, known) = (&entry.info, entry.session_id());
         let on = (&info.labels, info.source.as_deref());
         let late = known.is_none_or(|id| !sessions::stamp(&self.path, id, on, within));
-        self.log.append(entry, Change::Unstamped(late));
+        if entry.unstamped != late {
+            self.log.set(entry, |held| held.unstamped = late);
+        }
     }
 
     pub(crate) fn stamp_late(&mut self) {

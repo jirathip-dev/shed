@@ -1,6 +1,5 @@
 mod attach;
 mod capabilities;
-mod effort;
 mod fork;
 mod golden;
 mod hibernate;
@@ -39,15 +38,8 @@ use shed_host::Paths;
 use shed_host::clock::Hands;
 use shed_host::proto::{EventsParams, Method};
 
-fn sha256(path: &Path) -> String {
-    let out = Command::new("shasum")
-        .args(["-a", "256"])
-        .arg(path)
-        .output()
-        .or_else(|_| Command::new("sha256sum").arg(path).output())
-        .expect("a sha256 tool");
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.split_whitespace().next().expect("a sum").to_owned()
+fn sha256_file(path: &Path) -> String {
+    crate::common::sha256(&std::fs::read(path).expect("a file"))
 }
 
 fn platform() -> String {
@@ -96,7 +88,7 @@ fn registry(dir: &Path) -> PathBuf {
     let url = format!("file://{}", archive.display());
     let binary =
         |sum: &str| json!({platform(): {"archive": url, "cmd": "./fake-acp", "sha256": sum}});
-    let sum = sha256(&archive);
+    let sum = sha256_file(&archive);
     let lister = json!({platform(): {"archive": url, "cmd": "./fake-acp", "sha256": sum,
         "args": ["--sessions"]}});
     let npx = npm_package(
@@ -127,7 +119,7 @@ fn registry(dir: &Path) -> PathBuf {
     path
 }
 
-fn events_until(dir: &Path, run: &str, last: impl Fn(&Value) -> bool) -> Vec<String> {
+pub(crate) fn events_until(dir: &Path, run: &str, last: impl Fn(&Value) -> bool) -> Vec<String> {
     let mut client = Conn::connect(&Paths::in_dir(dir).socket).expect("connect");
     let params = EventsParams {
         labels: [("run".to_owned(), run.to_owned())].into(),
@@ -156,7 +148,7 @@ fn events_until(dir: &Path, run: &str, last: impl Fn(&Value) -> bool) -> Vec<Str
     panic!("the events ended early: {lines:?}");
 }
 
-fn is_state(state: &str) -> impl Fn(&Value) -> bool {
+pub(crate) fn is_state(state: &str) -> impl Fn(&Value) -> bool {
     move |e| e["event"] == "state" && e["state"] == state
 }
 

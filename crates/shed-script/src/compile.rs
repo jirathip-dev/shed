@@ -144,40 +144,14 @@ struct Refs<'a> {
 }
 
 fn collect_pat(p: &Pattern, out: &mut Vec<String>) {
-    match p {
-        Pattern::Name(_, name) => out.push(name.clone()),
-        Pattern::Object(props, rest) => {
-            for (_, (p, _)) in props {
-                collect_pat(p, out);
-            }
-            if let Some(rest) = rest {
-                collect_pat(rest, out);
-            }
-        }
-        Pattern::Array(items, rest) => {
-            for (p, _) in items.iter().flatten() {
-                collect_pat(p, out);
-            }
-            if let Some(rest) = rest {
-                collect_pat(rest, out);
-            }
-        }
-    }
+    p.names(&mut |_, name| out.push(name.into()));
 }
 
 fn collect_decls(body: &[Stmt], out: &mut Vec<String>) {
     for s in body {
         match s {
-            Stmt::Decl(_, bindings) => {
-                for (p, _) in bindings {
-                    collect_pat(p, out);
-                }
-            }
-            Stmt::Function(f) => {
-                if let Some(name) = &f.name {
-                    out.push(name.clone());
-                }
-            }
+            Stmt::Decl(_, bindings) => bindings.iter().for_each(|(p, _)| collect_pat(p, out)),
+            Stmt::Function(f) => out.extend(f.name.clone()),
             _ => {}
         }
     }
@@ -196,16 +170,18 @@ impl Refs<'_> {
         }
     }
 
-    fn stmts_block(&mut self, body: &[Stmt]) {
-        if self.depth > 0 {
-            let mut scope = Vec::new();
-            collect_decls(body, &mut scope);
-            self.shadowed.push(scope);
-            self.stmts(body);
-            self.shadowed.pop();
-        } else {
-            self.stmts(body);
+    fn scoped(&mut self, p: Option<&Pattern>, body: &[Stmt], see: impl FnOnce(&mut Self)) {
+        if self.depth == 0 {
+            return see(self);
         }
+        let mut scope = Vec::new();
+        if let Some(p) = p {
+            collect_pat(p, &mut scope);
+        }
+        collect_decls(body, &mut scope);
+        self.shadowed.push(scope);
+        see(self);
+        self.shadowed.pop();
     }
 
     fn stmt(&mut self, s: &Stmt) {
@@ -213,111 +189,74 @@ impl Refs<'_> {
             Stmt::Decl(_, bindings) => self.bindings(bindings),
             Stmt::Function(f) => self.function(f),
             Stmt::Expr(e) | Stmt::Return(_, Some(e)) | Stmt::Throw(_, e) => self.expr(e),
-            Stmt::Block(body) => self.stmts_block(body),
+            Stmt::Block(body) => self.scoped(None, body, |r| r.stmts(body)),
             Stmt::If(c, a, b) => {
                 self.expr(c);
-                self.stmt(a);
-                if let Some(b) = b {
-                    self.stmt(b);
-                }
+                iter::once(a).chain(b).for_each(|s| self.stmt(s));
             }
             Stmt::ForOf(_, p, e, body) => {
                 self.expr(e);
-                if self.depth > 0 {
-                    let mut scope = Vec::new();
-                    collect_pat(p, &mut scope);
-                    self.shadowed.push(scope);
-                    self.pattern(p);
-                    self.stmt(body);
-                    self.shadowed.pop();
-                } else {
-                    self.pattern(p);
-                    self.stmt(body);
-                }
+                self.scoped(Some(p), &[], |r| {
+                    r.pattern(p);
+                    r.stmt(body);
+                });
             }
             Stmt::For(init, test, update, body) => {
-                if self.depth > 0 {
-                    let mut scope = Vec::new();
-                    if let Some(Stmt::Decl(_, bindings)) = init.as_deref() {
-                        for (p, _) in bindings {
-                            collect_pat(p, &mut scope);
-                        }
-                    }
-                    self.shadowed.push(scope);
-                    if let Some(init) = init {
-                        self.stmt(init);
-                    }
-                    test.iter().chain(update).for_each(|e| self.expr(e));
-                    self.stmt(body);
-                    self.shadowed.pop();
-                } else {
-                    if let Some(init) = init {
-                        self.stmt(init);
-                    }
-                    test.iter().chain(update).for_each(|e| self.expr(e));
-                    self.stmt(body);
-                }
+                let init = init.as_deref().map(slice::from_ref).unwrap_or_default();
+                self.scoped(None, init, |r| {
+                    r.stmts(init);
+                    test.iter().chain(update).for_each(|e| r.expr(e));
+                    r.stmt(body);
+                });
             }
             Stmt::While(c, body) => {
                 self.expr(c);
                 self.stmt(body);
             }
             Stmt::Try(body, p, handler) => {
-                self.stmts_block(body);
-                if self.depth > 0 {
-                    let mut scope = Vec::new();
+                self.scoped(None, body, |r| r.stmts(body));
+                self.scoped(p.as_ref(), handler, |r| {
                     if let Some(p) = p {
-                        collect_pat(p, &mut scope);
+                        r.pattern(p);
                     }
-                    collect_decls(handler, &mut scope);
-                    self.shadowed.push(scope);
-                    if let Some(p) = p {
-                        self.pattern(p);
-                    }
-                    self.stmts(handler);
-                    self.shadowed.pop();
-                } else {
-                    if let Some(p) = p {
-                        self.pattern(p);
-                    }
-                    self.stmts(handler);
-                }
+                    r.stmts(handler);
+                });
             }
             Stmt::Break(_) | Stmt::Continue(_) | Stmt::Return(_, None) | Stmt::Empty => {}
         }
     }
 
+    fn binding(&mut self, (p, e): &Binding) {
+        self.pattern(p);
+        if let Some(e) = e {
+            self.expr(e);
+        }
+    }
+
     fn bindings(&mut self, bindings: &[Binding]) {
-        for (p, e) in bindings {
-            self.pattern(p);
-            if let Some(e) = e {
-                self.expr(e);
-            }
+        for b in bindings {
+            self.binding(b);
         }
     }
 
     fn pattern(&mut self, p: &Pattern) {
-        match p {
-            Pattern::Name(..) => {}
-            Pattern::Object(props, rest) => {
-                for (key, binding) in props {
-                    if let Key::Computed(e) = key {
-                        self.expr(e);
-                    }
-                    self.bindings(slice::from_ref(binding));
-                }
-                if let Some(rest) = rest {
-                    self.pattern(rest);
-                }
+        if let Pattern::Object(props, _) = p {
+            for (key, _) in props {
+                self.key(key);
             }
-            Pattern::Array(items, rest) => {
-                for binding in items.iter().flatten() {
-                    self.bindings(slice::from_ref(binding));
-                }
-                if let Some(rest) = rest {
-                    self.pattern(rest);
-                }
-            }
+        }
+        let (parts, rest) = p.parts();
+        for b in parts {
+            self.binding(b);
+        }
+        if let Some(p) = rest {
+            self.pattern(p);
+        }
+    }
+
+    fn key(&mut self, key: &Key) {
+        if let Key::Computed(e) = key {
+            self.expr(e);
         }
     }
 
@@ -328,16 +267,10 @@ impl Refs<'_> {
             if let Some(e) = default {
                 self.expr(e);
             }
-            self.pattern(p);
-            if let Some(top) = self.shadowed.last_mut() {
-                collect_pat(p, top);
-            }
+            self.param(p);
         }
-        if let Some(rest) = &f.rest {
-            self.pattern(rest);
-            if let Some(top) = self.shadowed.last_mut() {
-                collect_pat(rest, top);
-            }
+        if let Some(p) = &f.rest {
+            self.param(p);
         }
         if let Some(top) = self.shadowed.last_mut() {
             collect_decls(&f.body, top);
@@ -345,6 +278,13 @@ impl Refs<'_> {
         self.stmts(&f.body);
         self.shadowed.pop();
         self.depth -= 1;
+    }
+
+    fn param(&mut self, p: &Pattern) {
+        self.pattern(p);
+        if let Some(top) = self.shadowed.last_mut() {
+            collect_pat(p, top);
+        }
     }
 
     fn items(&mut self, items: &[Item]) {
@@ -367,9 +307,7 @@ impl Refs<'_> {
                 for prop in props {
                     match prop {
                         Prop::Value(key, e) => {
-                            if let Key::Computed(k) = key {
-                                self.expr(k);
-                            }
+                            self.key(key);
                             self.expr(e);
                         }
                         Prop::Spread(e) => self.expr(e),
@@ -389,11 +327,7 @@ impl Refs<'_> {
                 self.expr(a);
                 self.expr(b);
             }
-            Expr::Cond(c, a, b) => {
-                self.expr(c);
-                self.expr(a);
-                self.expr(b);
-            }
+            Expr::Cond(c, a, b) => [c, a, b].into_iter().for_each(|e| self.expr(e)),
             Expr::Call(_, callee, args, _) => {
                 self.expr(callee);
                 self.items(args);
@@ -420,37 +354,29 @@ fn declared(pos: Pos, name: &str, constant: bool, preset: Option<u32>) -> Declar
 }
 
 fn pattern_names(p: &Pattern, constant: bool, out: &mut Vec<Declared>) {
-    match p {
-        Pattern::Name(pos, name) => out.push(declared(*pos, name, constant, None)),
-        Pattern::Object(props, rest) => {
-            for (_, (p, _)) in props {
-                pattern_names(p, constant, out);
-            }
-            if let Some(rest) = rest {
-                pattern_names(rest, constant, out);
-            }
-        }
-        Pattern::Array(items, rest) => {
-            for (p, _) in items.iter().flatten() {
-                pattern_names(p, constant, out);
-            }
-            if let Some(rest) = rest {
-                pattern_names(rest, constant, out);
-            }
-        }
-    }
+    p.names(&mut |pos, name| out.push(declared(pos, name, constant, None)));
 }
 
-fn binary(op: Assign) -> Option<Binary> {
-    Some(match op {
-        Assign::Add => Binary::Add,
-        Assign::Sub => Binary::Sub,
-        Assign::Mul => Binary::Mul,
-        Assign::Div => Binary::Div,
-        Assign::Rem => Binary::Rem,
-        Assign::Pow => Binary::Pow,
-        Assign::Set | Assign::And | Assign::Or | Assign::Nullish => return None,
-    })
+#[derive(Clone, Copy, PartialEq)]
+enum Update {
+    Set,
+    Binary(Binary),
+    Logic(Logic),
+}
+
+fn update(op: Assign) -> Update {
+    match op {
+        Assign::Set => Update::Set,
+        Assign::Add => Update::Binary(Binary::Add),
+        Assign::Sub => Update::Binary(Binary::Sub),
+        Assign::Mul => Update::Binary(Binary::Mul),
+        Assign::Div => Update::Binary(Binary::Div),
+        Assign::Rem => Update::Binary(Binary::Rem),
+        Assign::Pow => Update::Binary(Binary::Pow),
+        Assign::And => Update::Logic(Logic::And),
+        Assign::Or => Update::Logic(Logic::Or),
+        Assign::Nullish => Update::Logic(Logic::Nullish),
+    }
 }
 
 fn test(op: Logic) -> Op {
@@ -458,15 +384,6 @@ fn test(op: Logic) -> Op {
         Logic::And => Op::IfFalse(0),
         Logic::Or => Op::IfTrue(0),
         Logic::Nullish => Op::IfSome(0),
-    }
-}
-
-fn logic(op: Assign) -> Option<Logic> {
-    match op {
-        Assign::And => Some(Logic::And),
-        Assign::Or => Some(Logic::Or),
-        Assign::Nullish => Some(Logic::Nullish),
-        _ => None,
     }
 }
 
@@ -491,24 +408,30 @@ impl Compiler {
         Ok(c.out)
     }
 
-    fn func(&mut self) -> &mut Func {
-        &mut self.cur
-    }
-
     fn emit(&mut self, op: Op) {
         let pos = self.pos;
-        let code = &mut self.func().code;
-        code.ops.push(op);
-        code.at.push(pos);
+        self.cur.code.ops.push(op);
+        self.cur.code.at.push(pos);
+    }
+
+    fn emit_at(&mut self, pos: Pos, op: Op) {
+        self.pos = pos;
+        self.emit(op);
+    }
+
+    fn emit_all(&mut self, ops: impl IntoIterator<Item = Op>) {
+        for op in ops {
+            self.emit(op);
+        }
     }
 
     fn jump(&mut self, op: Op) -> usize {
         self.emit(op);
-        self.func().code.ops.len() - 1
+        self.cur.code.ops.len() - 1
     }
 
     fn here(&mut self) -> u32 {
-        n(self.func().code.ops.len())
+        n(self.cur.code.ops.len())
     }
 
     fn patch(&mut self, at: usize) {
@@ -526,7 +449,7 @@ impl Compiler {
             | Op::Opt(t)
             | Op::Try(t)
             | Op::Next(t),
-        ) = self.func().code.ops.get_mut(at)
+        ) = self.cur.code.ops.get_mut(at)
         {
             *t = to;
         }
@@ -543,7 +466,7 @@ impl Compiler {
     }
 
     fn reg(&mut self) -> u32 {
-        let f = self.func();
+        let f = &mut self.cur;
         f.regs += 1;
         f.code.locals = f.code.locals.max(f.regs);
         n(f.regs - 1)
@@ -562,8 +485,8 @@ impl Compiler {
             shadowed: Vec::new(),
         };
         refs.bindings(params);
-        if let Some(rest) = rest {
-            refs.pattern(rest);
+        if let Some(p) = rest {
+            refs.pattern(p);
         }
         refs.stmts(body);
         let args = params.len() + usize::from(rest.is_some());
@@ -576,14 +499,15 @@ impl Compiler {
                     locals: args,
                     ..Code::default()
                 },
-                blocks: Vec::new(),
                 captured,
                 regs: args,
-                loops: Vec::new(),
-                tries: 0,
+                ..Func::default()
             },
         );
         self.outer.push(parent);
+        let rest = rest.map(|p| (p, None));
+        let params = params.iter().map(|(p, default)| (p, default.as_ref()));
+        let params: Vec<_> = params.chain(rest).collect();
         let mut names = Vec::new();
         for (at, (p, default)) in params.iter().enumerate() {
             match p {
@@ -593,20 +517,9 @@ impl Compiler {
                 _ => pattern_names(p, false, &mut names),
             }
         }
-        if let Some(rest) = rest {
-            match rest {
-                Pattern::Name(pos, name) => {
-                    names.push(declared(*pos, name, false, Some(n(params.len()))));
-                }
-                _ => pattern_names(rest, false, &mut names),
-            }
-        }
         self.open(names, body)?;
-        for (at, (p, default)) in params.iter().enumerate() {
-            self.param(n(at), p, default.as_ref())?;
-        }
-        if let Some(rest) = rest {
-            self.param(n(params.len()), rest, None)?;
+        for (at, (p, default)) in params.into_iter().enumerate() {
+            self.param(n(at), p, default)?;
         }
         self.stmts(body)?;
         self.emit(Op::Undefined);
@@ -671,14 +584,11 @@ impl Compiler {
             if block.names.iter().any(|b| b.name == name) {
                 return syntax(pos, format!("{name} is declared twice in one block"));
             }
-            let slot = if self.func().captured.contains(&name) {
+            let slot = if self.cur.captured.contains(&name) {
                 slots += 1;
                 Slot::Heap(slots - 1)
             } else {
-                match preset {
-                    Some(r) => Slot::Reg(r),
-                    None => Slot::Reg(self.reg()),
-                }
+                Slot::Reg(preset.unwrap_or_else(|| self.reg()))
             };
             block.names.push(Bound {
                 name,
@@ -690,7 +600,7 @@ impl Compiler {
             self.emit(Op::Enter(slots));
             block.heap = true;
         }
-        self.func().blocks.push(block);
+        self.cur.blocks.push(block);
         for s in body {
             if let Stmt::Function(f) = s
                 && let Some(name) = &f.name
@@ -704,7 +614,7 @@ impl Compiler {
     }
 
     fn close(&mut self) {
-        if self.func().blocks.pop().is_some_and(|b| b.heap) {
+        if self.cur.blocks.pop().is_some_and(|b| b.heap) {
             self.emit(Op::Leave);
         }
     }
@@ -731,10 +641,7 @@ impl Compiler {
         match s {
             Stmt::Decl(_, bindings) => {
                 for (p, init) in bindings {
-                    match init {
-                        Some(e) => self.expr(e)?,
-                        None => self.emit(Op::Undefined),
-                    }
+                    self.value(init.as_ref())?;
                     self.bind(p)?;
                 }
                 Ok(())
@@ -779,26 +686,29 @@ impl Compiler {
             }
             Stmt::Return(pos, e) => {
                 self.pos = *pos;
-                match e {
-                    Some(e) => self.expr(e)?,
-                    None => self.emit(Op::Undefined),
-                }
-                self.pos = *pos;
-                self.emit(Op::Return);
+                self.value(e.as_ref())?;
+                self.emit_at(*pos, Op::Return);
                 Ok(())
             }
             Stmt::Throw(pos, e) => {
                 self.expr(e)?;
-                self.pos = *pos;
-                self.emit(Op::Throw);
+                self.emit_at(*pos, Op::Throw);
                 Ok(())
             }
             Stmt::Try(body, p, handler) => self.try_catch(body, p.as_ref(), handler),
         }
     }
 
+    fn value(&mut self, e: Option<&Expr>) -> Done {
+        match e {
+            Some(e) => self.expr(e)?,
+            None => self.emit(Op::Undefined),
+        }
+        Ok(())
+    }
+
     fn enter_loop(&mut self) {
-        let f = self.func();
+        let f = &mut self.cur;
         let (blocks, tries) = (f.blocks.len(), f.tries);
         f.loops.push(Loop {
             blocks,
@@ -809,7 +719,7 @@ impl Compiler {
     }
 
     fn exit_loop(&mut self, continue_to: u32, break_to: u32) {
-        if let Some(l) = self.func().loops.pop() {
+        if let Some(l) = self.cur.loops.pop() {
             for at in l.continues {
                 self.patch_to(at, continue_to);
             }
@@ -820,20 +730,16 @@ impl Compiler {
     }
 
     fn jump_out(&mut self, is_break: bool) {
-        let f = self.func();
+        let f = &self.cur;
         let Some(l) = f.loops.last() else {
             return;
         };
         let leaves = f.blocks.iter().skip(l.blocks).filter(|b| b.heap).count();
         let tries = f.tries.saturating_sub(l.tries);
-        for _ in 0..leaves {
-            self.emit(Op::Leave);
-        }
-        for _ in 0..tries {
-            self.emit(Op::EndTry);
-        }
+        self.emit_all(iter::repeat_n(Op::Leave, leaves));
+        self.emit_all(iter::repeat_n(Op::EndTry, tries));
         let at = self.jump(Op::Jump(0));
-        if let Some(l) = self.func().loops.last_mut() {
+        if let Some(l) = self.cur.loops.last_mut() {
             if is_break {
                 &mut l.breaks
             } else {
@@ -851,19 +757,17 @@ impl Compiler {
         body: &Stmt,
     ) -> Done {
         self.open(Vec::new(), init.map(slice::from_ref).unwrap_or_default())?;
-        let renew = self.func().blocks.last().is_some_and(|b| b.heap);
+        let renew = self.cur.blocks.last().is_some_and(|b| b.heap);
         if let Some(init) = init {
             self.stmt(init)?;
         }
         let top = self.here();
         self.enter_loop();
-        let exit = match test {
-            Some(test) => {
-                self.expr(test)?;
-                Some(self.jump(Op::IfFalse(0)))
-            }
-            None => None,
-        };
+        let exit = test.map(|test| {
+            self.expr(test)?;
+            Ok(self.jump(Op::IfFalse(0)))
+        });
+        let exit = exit.transpose()?;
         self.scoped(body)?;
         let next = self.here();
         if renew {
@@ -897,8 +801,7 @@ impl Compiler {
         let next = self.here();
         self.emit(Op::Jump(top));
         let pops = self.here();
-        self.emit(Op::Pop);
-        self.emit(Op::Pop);
+        self.emit_all([Op::Pop, Op::Pop]);
         self.exit_loop(next, pops);
         self.patch(exit);
         Ok(())
@@ -906,9 +809,9 @@ impl Compiler {
 
     fn try_catch(&mut self, body: &[Stmt], p: Option<&Pattern>, handler: &[Stmt]) -> Done {
         let handle = self.jump(Op::Try(0));
-        self.func().tries += 1;
+        self.cur.tries += 1;
         self.block(body)?;
-        self.func().tries -= 1;
+        self.cur.tries -= 1;
         self.emit(Op::EndTry);
         let end = self.jump(Op::Jump(0));
         self.patch(handle);
@@ -1009,8 +912,7 @@ impl Compiler {
                             self.expr(e)?;
                             if rest.is_some() {
                                 let t = self.reg();
-                                self.emit(Op::Dup);
-                                self.emit(Op::SetReg(t));
+                                self.emit_all([Op::Dup, Op::SetReg(t)]);
                                 keys.push(Op::Reg(t));
                             }
                             self.emit(Op::GetIndex);
@@ -1022,9 +924,7 @@ impl Compiler {
                 match rest {
                     Some(rest) => {
                         let count = n(keys.len());
-                        for k in keys {
-                            self.emit(k);
-                        }
+                        self.emit_all(keys);
                         self.emit(Op::RestObject(count));
                         self.bind(rest)?;
                     }
@@ -1066,16 +966,12 @@ impl Compiler {
 
     fn items(&mut self, items: &[Item]) -> Done {
         for item in items {
-            match item {
-                Item::Value(e) => {
-                    self.expr(e)?;
-                    self.emit(Op::Append);
-                }
-                Item::Spread(e) => {
-                    self.expr(e)?;
-                    self.emit(Op::Spread);
-                }
-            }
+            let (e, op) = match item {
+                Item::Value(e) => (e, Op::Append),
+                Item::Spread(e) => (e, Op::Spread),
+            };
+            self.expr(e)?;
+            self.emit(op);
         }
         Ok(())
     }
@@ -1114,13 +1010,15 @@ impl Compiler {
                     return Ok(());
                 }
                 self.expr(x)?;
-                self.pos = *pos;
-                self.emit(match op {
-                    Unary::Not => Op::Not,
-                    Unary::Neg => Op::Neg,
-                    Unary::Plus => Op::Plus,
-                    Unary::Typeof => Op::Typeof,
-                });
+                self.emit_at(
+                    *pos,
+                    match op {
+                        Unary::Not => Op::Not,
+                        Unary::Neg => Op::Neg,
+                        Unary::Plus => Op::Plus,
+                        Unary::Typeof => Op::Typeof,
+                    },
+                );
             }
             Expr::Update(pos, prefix, inc, target) => {
                 self.update(*pos, *prefix, *inc, target, true)?;
@@ -1128,18 +1026,15 @@ impl Compiler {
             Expr::Binary(pos, op, a, b) => {
                 self.expr(a)?;
                 self.expr(b)?;
-                self.pos = *pos;
-                self.emit(Op::Binary(*op));
+                self.emit_at(*pos, Op::Binary(*op));
             }
             Expr::NullCheck(pos, ne, x) => {
                 self.expr(x)?;
-                self.pos = *pos;
-                self.emit(Op::NullCheck(*ne));
+                self.emit_at(*pos, Op::NullCheck(*ne));
             }
             Expr::Logic(pos, op, a, b) => {
                 self.expr(a)?;
-                self.pos = *pos;
-                self.emit(Op::Dup);
+                self.emit_at(*pos, Op::Dup);
                 let end = self.jump(test(*op));
                 self.emit(Op::Pop);
                 self.expr(b)?;
@@ -1164,8 +1059,7 @@ impl Compiler {
             }
             Expr::Await(pos, x) => {
                 self.expr(x)?;
-                self.pos = *pos;
-                self.emit(Op::Await);
+                self.emit_at(*pos, Op::Await);
             }
         }
         Ok(())
@@ -1211,55 +1105,50 @@ impl Compiler {
         Ok(())
     }
 
+    fn args(&mut self, args: &[Item]) -> Done {
+        args.iter().try_for_each(|arg| {
+            let (Item::Value(arg) | Item::Spread(arg)) = arg;
+            self.expr(arg)
+        })
+    }
+
+    fn opt(&mut self, pos: Pos, optional: bool, exits: &mut Vec<usize>) {
+        self.pos = pos;
+        if optional {
+            exits.push(self.jump(Op::Opt(0)));
+        }
+    }
+
     fn link(&mut self, e: &Expr, exits: &mut Vec<usize>) -> Done {
         match e {
             Expr::Member(pos, object, name, optional) => {
                 self.link(object, exits)?;
-                self.pos = *pos;
-                if *optional {
-                    exits.push(self.jump(Op::Opt(0)));
-                }
+                self.opt(*pos, *optional, exits);
                 let name = self.string(name);
                 self.emit(Op::Get(name));
             }
             Expr::Index(pos, object, key, optional) => {
                 self.link(object, exits)?;
-                self.pos = *pos;
-                if *optional {
-                    exits.push(self.jump(Op::Opt(0)));
-                }
+                self.opt(*pos, *optional, exits);
                 self.expr(key)?;
-                self.pos = *pos;
-                self.emit(Op::GetIndex);
+                self.emit_at(*pos, Op::GetIndex);
             }
             Expr::Call(pos, callee, args, optional) => {
                 let spread = args.iter().any(|a| matches!(a, Item::Spread(_)));
                 if is_error_call(callee) && self.resolve("Error").is_none() && !spread {
-                    for arg in args {
-                        let (Item::Value(arg) | Item::Spread(arg)) = arg;
-                        self.expr(arg)?;
-                    }
-                    self.pos = *pos;
-                    self.emit(Op::NewError(n(args.len())));
+                    self.args(args)?;
+                    self.emit_at(*pos, Op::NewError(n(args.len())));
                     return Ok(());
                 }
                 self.link(callee, exits)?;
-                self.pos = *pos;
-                if *optional {
-                    exits.push(self.jump(Op::Opt(0)));
-                }
+                self.opt(*pos, *optional, exits);
                 if spread {
                     self.emit(Op::NewArray);
                     self.items(args)?;
-                    self.pos = *pos;
-                    self.emit(Op::CallSpread);
+                    self.emit_at(*pos, Op::CallSpread);
                 } else {
-                    for arg in args {
-                        let (Item::Value(arg) | Item::Spread(arg)) = arg;
-                        self.expr(arg)?;
-                    }
-                    self.pos = *pos;
-                    self.emit(Op::Call(n(args.len())));
+                    self.args(args)?;
+                    self.emit_at(*pos, Op::Call(n(args.len())));
                 }
             }
             _ => self.expr(e)?,
@@ -1269,37 +1158,34 @@ impl Compiler {
 
     fn assign(&mut self, pos: Pos, op: Assign, target: &Expr, value: &Expr, used: bool) -> Done {
         self.pos = pos;
+        let op = update(op);
         match target {
             Expr::Name(_, name) => {
-                if let Some(l) = logic(op) {
+                if op != Update::Set {
                     self.load(name);
-                    self.emit(Op::Dup);
-                    let end = self.jump(test(l));
-                    self.emit(Op::Pop);
-                    self.expr(value)?;
-                    self.emit(Op::Dup);
-                    self.pos = pos;
-                    self.store(name, false);
-                    self.patch(end);
-                    if !used {
+                }
+                let end = match op {
+                    Update::Logic(l) => {
+                        self.emit(Op::Dup);
+                        let end = self.jump(test(l));
                         self.emit(Op::Pop);
+                        Some(end)
                     }
-                    return Ok(());
-                }
-                if let Some(b) = binary(op) {
-                    self.load(name);
-                    self.expr(value)?;
-                    self.pos = pos;
+                    _ => None,
+                };
+                self.expr(value)?;
+                self.pos = pos;
+                if let Update::Binary(b) = op {
                     self.emit(Op::Binary(b));
-                } else {
-                    self.expr(value)?;
                 }
-                if used {
+                if used || end.is_some() {
                     self.emit(Op::Dup);
                 }
-                self.pos = pos;
                 self.store(name, false);
-                return Ok(());
+                let Some(end) = end else {
+                    return Ok(());
+                };
+                self.patch(end);
             }
             Expr::Member(_, object, name, _) => {
                 self.expr(object)?;
@@ -1322,41 +1208,40 @@ impl Compiler {
     fn modify(
         &mut self,
         pos: Pos,
-        op: Assign,
+        op: Update,
         (dup, get, set): (Op, Op, Op),
         held: usize,
         value: &Expr,
     ) -> Done {
         self.pos = pos;
-        if op == Assign::Set {
+        if op == Update::Set {
             self.expr(value)?;
-            self.pos = pos;
-            self.emit(set);
+            self.emit_at(pos, set);
             return Ok(());
         }
         self.emit(dup);
         self.emit(get);
-        if let Some(l) = logic(op) {
-            self.emit(Op::Dup);
-            let skip = self.jump(test(l));
-            self.emit(Op::Pop);
-            self.expr(value)?;
-            self.pos = pos;
-            self.emit(set);
-            let end = self.jump(Op::Jump(0));
-            self.patch(skip);
-            for _ in 0..held {
-                self.emit(Op::Nip);
+        let skip = match op {
+            Update::Logic(l) => {
+                self.emit(Op::Dup);
+                let skip = self.jump(test(l));
+                self.emit(Op::Pop);
+                Some(skip)
             }
-            self.patch(end);
-            return Ok(());
-        }
+            _ => None,
+        };
         self.expr(value)?;
         self.pos = pos;
-        if let Some(b) = binary(op) {
+        if let Update::Binary(b) = op {
             self.emit(Op::Binary(b));
         }
         self.emit(set);
+        if let Some(skip) = skip {
+            let end = self.jump(Op::Jump(0));
+            self.patch(skip);
+            self.emit_all(iter::repeat_n(Op::Nip, held));
+            self.patch(end);
+        }
         Ok(())
     }
 
@@ -1368,8 +1253,7 @@ impl Compiler {
             Expr::Name(_, name) => {
                 self.load(name);
                 if old {
-                    self.emit(Op::Inc(0.0));
-                    self.emit(Op::Dup);
+                    self.emit_all([Op::Inc(0.0), Op::Dup]);
                 }
                 self.emit(Op::Inc(delta));
                 if used && prefix {
@@ -1380,38 +1264,28 @@ impl Compiler {
             }
             Expr::Member(_, object, name, _) => {
                 self.expr(object)?;
-                self.pos = pos;
-                self.emit(Op::Dup);
+                self.emit_at(pos, Op::Dup);
                 let name = self.string(name);
                 (Op::Get(name), Op::Set(name))
             }
             Expr::Index(_, object, key, _) => {
                 self.expr(object)?;
                 self.expr(key)?;
-                self.pos = pos;
-                self.emit(Op::Dup2);
+                self.emit_at(pos, Op::Dup2);
                 (Op::GetIndex, Op::SetIndex)
             }
             _ => return syntax(pos, "the target of ++ or -- is not a name or a property"),
         };
         self.emit(get);
-        let saved = if old {
-            let t = self.reg();
-            self.emit(Op::Inc(0.0));
-            self.emit(Op::Dup);
-            self.emit(Op::SetReg(t));
-            Some(t)
-        } else {
-            None
-        };
-        self.emit(Op::Inc(delta));
-        self.emit(set);
+        let saved = old.then(|| self.reg());
         if let Some(t) = saved {
-            self.emit(Op::Pop);
-            self.emit(Op::Reg(t));
-        } else if !used {
+            self.emit_all([Op::Inc(0.0), Op::Dup, Op::SetReg(t)]);
+        }
+        self.emit_all([Op::Inc(delta), set]);
+        if saved.is_some() || !used {
             self.emit(Op::Pop);
         }
+        self.emit_all(saved.map(Op::Reg));
         Ok(())
     }
 }

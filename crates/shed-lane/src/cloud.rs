@@ -140,7 +140,11 @@ impl Vm {
             .map_err(|e| format!("the VM's agent: {e}"))?;
         let line = [vec![program], args].concat();
         let set: BTreeMap<String, String> = set;
-        Ok((line, Injected { set, unset: vec![] }, first))
+        let account = Injected {
+            set,
+            ..Injected::default()
+        };
+        Ok((line, account, first))
     }
 
     pub(crate) fn way(&self) -> Way {

@@ -67,6 +67,9 @@ fn over(text: &str, limit: usize) -> usize {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

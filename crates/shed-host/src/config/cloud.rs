@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use super::update::read;
 use super::{var, var_os};
 
 #[derive(Deserialize)]
@@ -61,16 +62,11 @@ impl CloudConfig {
     /// Display name used when a cloud-requested lane falls back to running on the host.
     #[must_use]
     pub fn host_display_name(&self) -> String {
-        if let Some(name) = self.host_name.as_deref().filter(|s| !s.is_empty()) {
-            return name.to_owned();
-        }
-        if let Some(name) = var("SHED_HOST_NAME").filter(|s| !s.is_empty()) {
-            return name;
-        }
-        if let Some(name) = var("HOSTNAME").filter(|s| !s.is_empty()) {
-            return name;
-        }
-        "host".to_owned()
+        let named = |name: Option<String>| name.filter(|s| !s.is_empty());
+        named(self.host_name.clone())
+            .or_else(|| named(var("SHED_HOST_NAME")))
+            .or_else(|| named(var("HOSTNAME")))
+            .unwrap_or_else(|| "host".to_owned())
     }
 
     /// Resolves the provider binary path (explicit config, `$SHED_CLOUD_BIN`, or provider name).
@@ -94,12 +90,7 @@ impl CloudConfig {
 /// Reads `[cloud]` from `config` (missing file or table returns defaults with `enabled = false`).
 pub fn cloud(config: &Path) -> Result<CloudConfig, String> {
     let at = config.display();
-    let text = match std::fs::read_to_string(config) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        read => read.map_err(|e| format!("{at}: {e}"))?,
-    };
-    let file = toml::from_str::<File>(&text).map_err(|e| format!("{at}: {e}"))?;
-    let cfg = file.cloud.unwrap_or_default();
+    let cfg = read::<File>(config)?.cloud.unwrap_or_default();
     if cfg.enabled {
         if !shed_cloud::is_supported_provider(&cfg.provider) {
             return Err(format!(

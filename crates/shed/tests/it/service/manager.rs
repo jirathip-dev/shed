@@ -11,7 +11,7 @@ fn decoy(name: &str) -> PathBuf {
 }
 
 #[test]
-fn a_temp_folder_with_colons_in_its_name_never_reaches_path_s_service_manager() {
+fn bug_892_a_temp_folder_with_colons_in_its_name_never_reaches_path_s_service_manager() {
     let decoy = decoy("colons-host-tools");
     let home = temp_dir("tm-service::");
     let path = before_path(&[&home.join("fake-bin"), &decoy]);
@@ -71,7 +71,7 @@ fn doctor_that_could_not_ask_the_manager_never_says_to_stop_the_server() {
 }
 
 #[test]
-fn a_test_build_told_of_no_fake_manager_fails_and_writes_no_job() {
+fn bug_914_a_test_build_told_of_no_fake_manager_fails_and_writes_no_job() {
     let (home, decoy) = (temp_dir("nt"), decoy("no-tools-host-tools"));
     for tools in [None, Some(""), Some("fake-bin")] {
         for args in [

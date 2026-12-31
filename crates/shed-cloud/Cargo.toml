@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish = true
 
+[lib]
+doctest = false
+
 [dependencies]
 shed-core.workspace = true
 shed-proto.workspace = true

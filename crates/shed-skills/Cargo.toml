@@ -11,6 +11,9 @@ readme = "README.md"
 keywords = ["shed", "agents", "skills", "skill-md", "lockfile"]
 categories = ["development-tools", "filesystem"]
 
+[lib]
+doctest = false
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

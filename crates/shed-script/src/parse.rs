@@ -11,6 +11,10 @@ use crate::syntax;
 const DEPTH_MAX: usize = 200;
 const REGEX: &str =
     "a regex literal is not in the subset: use text.includes(…) or text.matches(pattern)";
+const FOR_IN: &str = "for … in is not in the subset: use for (const key of Object.keys(object))";
+const LABEL: &str = "a label is not in the subset: use a flag, or return from a function";
+const COMMA: &str = "the comma operator is not in the subset: use one statement each";
+const GENERATOR: &str = "a generator (function*) is not in the subset: return an array";
 const RESERVED: &[&str] = &[
     "await", "break", "case", "catch", "const", "continue", "default", "else", "enum", "false",
     "for", "function", "if", "let", "new", "null", "return", "throw", "true", "try", "typeof",
@@ -104,6 +108,10 @@ fn describe(tok: &Tok) -> String {
     }
 }
 
+fn arrow_next(mut lex: Lexer<'_>) -> bool {
+    lex.next().is_ok_and(|t| t.tok == Tok::Punct("=>"))
+}
+
 fn head_pos(e: &Expr, or: Pos) -> Pos {
     match e {
         Expr::Name(pos, _) | Expr::Member(pos, ..) => *pos,
@@ -146,24 +154,29 @@ impl<'a> Parser<'a> {
         Ok(Script { body })
     }
 
+    fn fail<T>(&self, message: impl Into<String>) -> Parsed<T> {
+        syntax(self.cur.pos, message)
+    }
+
+    fn before<T>(&self, expected: &str) -> Parsed<T> {
+        self.fail(format!(
+            "expected {expected} before {}",
+            describe(&self.cur.tok)
+        ))
+    }
+
     fn unexpected<T>(&self) -> Parsed<T> {
         if let Tok::Name(w) = &self.cur.tok
             && let Some(message) = refused(w)
         {
-            return syntax(self.cur.pos, message);
+            return self.fail(message);
         }
         if let Tok::Punct(p) = self.cur.tok
             && bitwise(p)
         {
-            return syntax(
-                self.cur.pos,
-                format!("the bitwise operator {p} is not in the subset"),
-            );
+            return self.fail(format!("the bitwise operator {p} is not in the subset"));
         }
-        syntax(
-            self.cur.pos,
-            format!("unexpected {}", describe(&self.cur.tok)),
-        )
+        self.fail(format!("unexpected {}", describe(&self.cur.tok)))
     }
 
     fn advance(&mut self) -> Parsed<()> {
@@ -218,16 +231,10 @@ impl<'a> Parser<'a> {
 
     fn expected<T>(&self, p: &str) -> Parsed<T> {
         if self.cur.tok == Tok::Eof {
-            return syntax(
-                self.cur.pos,
-                format!("the code ends where {p} was expected"),
-            );
+            return self.fail(format!("the code ends where {p} was expected"));
         }
         match self.unexpected() {
-            Err(e) if e.message.starts_with("unexpected") => syntax(
-                self.cur.pos,
-                format!("expected {p} before {}", describe(&self.cur.tok)),
-            ),
+            Err(e) if e.message.starts_with("unexpected") => self.before(p),
             other => other,
         }
     }
@@ -236,24 +243,20 @@ impl<'a> Parser<'a> {
         if self.is(";") {
             return self.advance();
         }
-        if self.is("}") || self.cur.tok == Tok::Eof || self.cur.newline_before {
+        if self.ended() {
             return Ok(());
         }
         if self.is(",") {
-            return syntax(
-                self.cur.pos,
-                "the comma operator is not in the subset: use one statement each",
-            );
+            return self.fail(COMMA);
         }
         self.unexpected()
     }
 
     fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Parsed<T>) -> Parsed<T> {
         if self.depth >= DEPTH_MAX {
-            return syntax(
-                self.cur.pos,
-                format!("nesting is deeper than {DEPTH_MAX} levels: split the code into functions"),
-            );
+            return self.fail(format!(
+                "nesting is deeper than {DEPTH_MAX} levels: split the code into functions"
+            ));
         }
         self.depth += 1;
         let parsed = f(self);
@@ -264,17 +267,9 @@ impl<'a> Parser<'a> {
     fn name(&mut self) -> Parsed<(Pos, String)> {
         let pos = self.cur.pos;
         let Tok::Name(w) = &self.cur.tok else {
-            return syntax(
-                pos,
-                format!("expected a name before {}", describe(&self.cur.tok)),
-            );
+            return self.before("a name");
         };
-        if let Some(message) = refused(w) {
-            return syntax(pos, message);
-        }
-        if RESERVED.contains(&w.as_str()) {
-            return syntax(pos, format!("{w} is a reserved word, not a name"));
-        }
+        Self::check_name(pos, w)?;
         let w = w.clone();
         self.advance()?;
         Ok((pos, w))
@@ -293,11 +288,7 @@ impl<'a> Parser<'a> {
         };
         match word.as_str() {
             "const" | "let" => {
-                let decl = if word == "const" {
-                    Decl::Const
-                } else {
-                    Decl::Let
-                };
+                let decl = self.decl().unwrap_or(Decl::Let);
                 self.advance()?;
                 let first = self.pattern()?;
                 let stmt = self.declaration(decl, first)?;
@@ -340,10 +331,7 @@ impl<'a> Parser<'a> {
                 && !RESERVED.contains(&word.as_str())
                 && self.peek()?.tok == Tok::Punct(":") =>
             {
-                syntax(
-                    pos,
-                    "a label is not in the subset: use a flag, or return from a function",
-                )
+                syntax(pos, LABEL)
             }
             _ => self.expression_statement(),
         }
@@ -357,10 +345,7 @@ impl<'a> Parser<'a> {
                     return syntax(pos, format!("{word} is only valid inside a loop"));
                 }
                 if matches!(self.cur.tok, Tok::Name(_)) && !self.cur.newline_before {
-                    return syntax(
-                        self.cur.pos,
-                        "a label is not in the subset: use a flag, or return from a function",
-                    );
+                    return self.fail(LABEL);
                 }
                 self.semi()?;
                 Ok(if word == "break" {
@@ -371,11 +356,7 @@ impl<'a> Parser<'a> {
             }
             "return" => {
                 self.advance()?;
-                let value = if self.is(";")
-                    || self.is("}")
-                    || self.cur.tok == Tok::Eof
-                    || self.cur.newline_before
-                {
+                let value = if self.is(";") || self.ended() {
                     None
                 } else {
                     Some(self.expression()?)
@@ -407,11 +388,7 @@ impl<'a> Parser<'a> {
         let mut target = first;
         loop {
             let pos = self.cur.pos;
-            let init = if self.eat("=")? {
-                Some(self.assign()?)
-            } else {
-                None
-            };
+            let init = self.default()?;
             if init.is_none() && (decl == Decl::Const || !matches!(target, Pattern::Name(..))) {
                 return syntax(pos, "this declaration needs a value: = …");
             }
@@ -468,18 +445,10 @@ impl<'a> Parser<'a> {
     fn for_statement(&mut self) -> Parsed<Stmt> {
         self.advance()?;
         if self.is_word("await") {
-            return syntax(
-                self.cur.pos,
-                "for await is not in the subset: use Promise.all",
-            );
+            return self.fail("for await is not in the subset: use Promise.all");
         }
         self.expect("(")?;
-        let init = if self.is_word("const") || self.is_word("let") {
-            let decl = if self.is_word("const") {
-                Decl::Const
-            } else {
-                Decl::Let
-            };
+        let init = if let Some(decl) = self.decl() {
             self.advance()?;
             let target = self.pattern()?;
             if self.is_word("of") {
@@ -489,10 +458,7 @@ impl<'a> Parser<'a> {
                 return Ok(Stmt::ForOf(decl, target, items, self.loop_body()?));
             }
             if self.is_word("in") {
-                return syntax(
-                    self.cur.pos,
-                    "for … in is not in the subset: use for (const key of Object.keys(object))",
-                );
+                return self.fail(FOR_IN);
             }
             Some(Box::new(self.declaration(decl, target)?))
         } else if self.is(";") {
@@ -501,16 +467,10 @@ impl<'a> Parser<'a> {
             if matches!(self.cur.tok, Tok::Name(_)) {
                 match &self.peek()?.tok {
                     Tok::Name(w) if w == "of" => {
-                        return syntax(
-                            self.cur.pos,
-                            "for … of needs const or let: for (const x of xs)",
-                        );
+                        return self.fail("for … of needs const or let: for (const x of xs)");
                     }
                     Tok::Name(w) if w == "in" => {
-                        return syntax(
-                            self.cur.pos,
-                            "for … in is not in the subset: use for (const key of Object.keys(object))",
-                        );
+                        return self.fail(FOR_IN);
                     }
                     _ => {}
                 }
@@ -518,17 +478,9 @@ impl<'a> Parser<'a> {
             Some(Box::new(Stmt::Expr(self.nested(Self::expression)?)))
         };
         self.expect(";")?;
-        let test = if self.is(";") {
-            None
-        } else {
-            Some(self.nested(Self::expression)?)
-        };
+        let test = self.unless(";")?;
         self.expect(";")?;
-        let update = if self.is(")") {
-            None
-        } else {
-            Some(self.nested(Self::expression)?)
-        };
+        let update = self.unless(")")?;
         self.expect(")")?;
         Ok(Stmt::For(init, test, update, self.loop_body()?))
     }
@@ -540,7 +492,7 @@ impl<'a> Parser<'a> {
             return self.unexpected();
         }
         if !self.is_word("catch") {
-            return syntax(self.cur.pos, "try needs a catch");
+            return self.fail("try needs a catch");
         }
         self.advance()?;
         let param = if self.eat("(")? {
@@ -569,19 +521,46 @@ impl<'a> Parser<'a> {
     }
 
     fn binding(&mut self) -> Parsed<Binding> {
-        let target = self.pattern()?;
-        let default = if self.eat("=")? {
-            Some(self.assign()?)
-        } else {
-            None
-        };
-        Ok((target, default))
+        Ok((self.pattern()?, self.default()?))
+    }
+
+    fn default(&mut self) -> Parsed<Option<Expr>> {
+        if self.eat("=")? {
+            return self.assign().map(Some);
+        }
+        Ok(None)
+    }
+
+    fn unless(&mut self, close: &str) -> Parsed<Option<Expr>> {
+        if self.is(close) {
+            return Ok(None);
+        }
+        self.nested(Self::expression).map(Some)
+    }
+
+    fn decl(&self) -> Option<Decl> {
+        match &self.cur.tok {
+            Tok::Name(w) if w == "const" => Some(Decl::Const),
+            Tok::Name(w) if w == "let" => Some(Decl::Let),
+            _ => None,
+        }
+    }
+
+    fn step(&self) -> Option<&'static str> {
+        match self.cur.tok {
+            Tok::Punct(p @ ("++" | "--")) => Some(p),
+            _ => None,
+        }
+    }
+
+    fn ended(&self) -> bool {
+        self.is("}") || self.cur.tok == Tok::Eof || self.cur.newline_before
     }
 
     fn rest(&mut self, close: &str) -> Parsed<Option<Box<Pattern>>> {
         let rest = self.pattern()?;
         if self.is(",") {
-            return syntax(self.cur.pos, "...rest must come last");
+            return self.fail("...rest must come last");
         }
         self.expect(close)?;
         Ok(Some(Box::new(rest)))
@@ -624,17 +603,10 @@ impl<'a> Parser<'a> {
                 self.binding()?
             } else if let Some(name) = shorthand {
                 Self::check_name(pos, &name)?;
-                let default = if self.eat("=")? {
-                    Some(self.assign()?)
-                } else {
-                    None
-                };
+                let default = self.default()?;
                 (Pattern::Name(pos, name), default)
             } else {
-                return syntax(
-                    self.cur.pos,
-                    format!("expected : before {}", describe(&self.cur.tok)),
-                );
+                return self.before(":");
             };
             props.push((key, binding));
             if !self.is("}") {
@@ -669,13 +641,7 @@ impl<'a> Parser<'a> {
                 return Ok((Key::Computed(Box::new(key)), None));
             }
             _ => {
-                return syntax(
-                    self.cur.pos,
-                    format!(
-                        "expected a property name before {}",
-                        describe(&self.cur.tok)
-                    ),
-                );
+                return self.before("a property name");
             }
         };
         self.advance()?;
@@ -698,10 +664,7 @@ impl<'a> Parser<'a> {
         let pos = self.cur.pos;
         self.advance()?;
         if self.is("*") {
-            return syntax(
-                pos,
-                "a generator (function*) is not in the subset: return an array",
-            );
+            return syntax(pos, GENERATOR);
         }
         let name = if named || matches!(self.cur.tok, Tok::Name(_)) {
             Some(self.name()?.1)
@@ -766,10 +729,7 @@ impl<'a> Parser<'a> {
     fn expression(&mut self) -> Parsed<Expr> {
         let e = self.assign()?;
         if self.is(",") {
-            return syntax(
-                self.cur.pos,
-                "the comma operator is not in the subset: use one statement each",
-            );
+            return self.fail(COMMA);
         }
         Ok(e)
     }
@@ -829,18 +789,11 @@ impl<'a> Parser<'a> {
             let next_is_name = matches!(next.tok, Tok::Name(_));
             let next_is_arrow = next.tok == Tok::Punct("=>");
             if maybe_async && !next_newline && (next_is_open || next_is_name) {
+                let lex = self.lex;
                 let arrow = if next_is_open {
-                    let lex = self.lex;
                     self.arrow_at(lex, next_pos)
                 } else {
-                    let mut lex = self.lex;
-                    matches!(
-                        lex.next(),
-                        Ok(Token {
-                            tok: Tok::Punct("=>"),
-                            ..
-                        })
-                    )
+                    arrow_next(lex)
                 };
                 if !arrow {
                     return Ok(None);
@@ -858,7 +811,7 @@ impl<'a> Parser<'a> {
             (vec![(Pattern::Name(at, name), None)], None)
         };
         if self.cur.newline_before {
-            return syntax(self.cur.pos, "=> must be on the line of its parameters");
+            return self.fail("=> must be on the line of its parameters");
         }
         self.expect("=>")?;
         let body = self.function_body(is_async, |p| {
@@ -917,17 +870,7 @@ impl<'a> Parser<'a> {
                 Tok::Punct(")" | "]" | "}") => {
                     stack.pop();
                     if let Some(at) = top {
-                        let next = lex.clone().next();
-                        self.arrows.insert(
-                            at,
-                            matches!(
-                                next,
-                                Ok(Token {
-                                    tok: Tok::Punct("=>"),
-                                    ..
-                                })
-                            ),
-                        );
+                        self.arrows.insert(at, arrow_next(lex));
                     }
                 }
                 Tok::Eof => return,
@@ -1017,12 +960,11 @@ impl<'a> Parser<'a> {
             let value = self.nested(Self::unary)?;
             return Ok(Expr::Unary(pos, op, Box::new(value)));
         }
-        if self.is("++") || self.is("--") {
-            let increment = self.is("++");
+        if let Some(step) = self.step() {
             self.advance()?;
             let target = self.nested(Self::unary)?;
-            Self::check_target(pos, &target, if increment { "++" } else { "--" })?;
-            return Ok(Expr::Update(pos, true, increment, Box::new(target)));
+            Self::check_target(pos, &target, step)?;
+            return Ok(Expr::Update(pos, true, step == "++", Box::new(target)));
         }
         if self.is_word("await") {
             if !self.in_async {
@@ -1033,12 +975,13 @@ impl<'a> Parser<'a> {
             return Ok(Expr::Await(pos, Box::new(value)));
         }
         let value = self.call_member()?;
-        if (self.is("++") || self.is("--")) && !self.cur.newline_before {
-            let increment = self.is("++");
+        if let Some(step) = self.step()
+            && !self.cur.newline_before
+        {
             let at = self.cur.pos;
-            Self::check_target(at, &value, if increment { "++" } else { "--" })?;
+            Self::check_target(at, &value, step)?;
             self.advance()?;
-            return Ok(Expr::Update(at, false, increment, Box::new(value)));
+            return Ok(Expr::Update(at, false, step == "++", Box::new(value)));
         }
         Ok(value)
     }
@@ -1048,27 +991,20 @@ impl<'a> Parser<'a> {
         loop {
             let pos = self.cur.pos;
             e = match &self.cur.tok {
-                Tok::Punct(".") => {
-                    self.advance()?;
-                    let (at, name) = self.property()?;
-                    Expr::Member(at, Box::new(e), name, false)
-                }
-                Tok::Punct("?.") => {
-                    self.advance()?;
-                    if self.is("(") {
+                Tok::Punct(p @ ("." | "?." | "[" | "(")) => {
+                    let (dot, optional) = (*p == ".", *p == "?.");
+                    if dot || optional {
+                        self.advance()?;
+                    }
+                    if !dot && self.is("(") {
                         let args = self.arguments()?;
-                        Expr::Call(head_pos(&e, pos), Box::new(e), args, true)
-                    } else if self.is("[") {
-                        Expr::Index(pos, Box::new(e), Box::new(self.index()?), true)
+                        Expr::Call(head_pos(&e, pos), Box::new(e), args, optional)
+                    } else if !dot && self.is("[") {
+                        Expr::Index(pos, Box::new(e), Box::new(self.index()?), optional)
                     } else {
                         let (at, name) = self.property()?;
-                        Expr::Member(at, Box::new(e), name, true)
+                        Expr::Member(at, Box::new(e), name, optional)
                     }
-                }
-                Tok::Punct("[") => Expr::Index(pos, Box::new(e), Box::new(self.index()?), false),
-                Tok::Punct("(") => {
-                    let args = self.arguments()?;
-                    Expr::Call(head_pos(&e, pos), Box::new(e), args, false)
                 }
                 Tok::Template(..) => {
                     return syntax(
@@ -1084,13 +1020,7 @@ impl<'a> Parser<'a> {
     fn property(&mut self) -> Parsed<(Pos, String)> {
         let pos = self.cur.pos;
         let Tok::Name(w) = &self.cur.tok else {
-            return syntax(
-                pos,
-                format!(
-                    "expected a property name before {}",
-                    describe(&self.cur.tok)
-                ),
-            );
+            return self.before("a property name");
         };
         let w = w.clone();
         self.advance()?;
@@ -1117,10 +1047,7 @@ impl<'a> Parser<'a> {
         let mut items = Vec::new();
         while !self.eat(close)? {
             if self.is(",") {
-                return syntax(
-                    self.cur.pos,
-                    "an array hole is not in the subset: write undefined",
-                );
+                return self.fail("an array hole is not in the subset: write undefined");
             }
             items.push(if self.eat("...")? {
                 Item::Spread(self.assign()?)
@@ -1219,13 +1146,10 @@ impl<'a> Parser<'a> {
             }
             values.push(self.expression()?);
             if !self.is("}") {
-                return syntax(
-                    self.cur.pos,
-                    format!(
-                        "expected }} to close ${{ before {}",
-                        describe(&self.cur.tok)
-                    ),
-                );
+                return self.fail(format!(
+                    "expected }} to close ${{ before {}",
+                    describe(&self.cur.tok)
+                ));
             }
             if let Some(saved) = self.next_lex.take() {
                 self.lex = saved;
@@ -1253,10 +1177,7 @@ impl<'a> Parser<'a> {
             return Ok(Prop::Spread(self.assign()?));
         }
         if self.is("*") {
-            return syntax(
-                pos,
-                "a generator (function*) is not in the subset: return an array",
-            );
+            return syntax(pos, GENERATOR);
         }
         let mut is_async = false;
         if self.is_word("get") || self.is_word("set") || self.is_word("async") {
@@ -1265,25 +1186,18 @@ impl<'a> Parser<'a> {
             let newline = next.newline_before;
             if starts {
                 if self.is_word("get") {
-                    return syntax(
-                        pos,
-                        "a getter (get x() {}) is not in the subset: use a plain property",
-                    );
+                    return self
+                        .fail("a getter (get x() {}) is not in the subset: use a plain property");
                 }
                 if self.is_word("set") {
-                    return syntax(
-                        pos,
-                        "a setter (set x(v) {}) is not in the subset: assign the property",
-                    );
+                    return self
+                        .fail("a setter (set x(v) {}) is not in the subset: assign the property");
                 }
                 if !newline {
                     self.advance()?;
                     is_async = true;
                     if self.is("*") {
-                        return syntax(
-                            pos,
-                            "a generator (function*) is not in the subset: return an array",
-                        );
+                        return syntax(pos, GENERATOR);
                     }
                 }
             }

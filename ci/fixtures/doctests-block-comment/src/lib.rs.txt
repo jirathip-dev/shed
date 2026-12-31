@@ -1,0 +1,10 @@
+/**
+ * Halves a number.
+ *
+ * ```rust
+ * assert_eq!(block_comment::half(4), 2);
+ * ```
+ */
+pub fn half(n: u32) -> u32 {
+    n / 2
+}

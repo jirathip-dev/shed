@@ -111,12 +111,11 @@ pub fn seen(file: &Path, http: bool, sse: bool) {
         mcp_sse: Some(sse),
         ..Capabilities::default()
     };
-    let tmp = file.with_extension("json.tmp");
+    let can = serde_json::to_vec(&can).unwrap_or_default();
     let saved = (file.parent().map_or(Ok(()), std::fs::create_dir_all))
-        .and_then(|()| std::fs::write(&tmp, serde_json::to_vec(&can).unwrap_or_default()))
-        .and_then(|()| std::fs::rename(&tmp, file));
+        .and_then(|()| crate::files::replace(file, &can));
     if saved.is_err() {
-        std::fs::remove_file(&tmp).ok();
+        std::fs::remove_file(file.with_extension("json.tmp")).ok();
     }
 }
 

@@ -11,6 +11,9 @@ readme = "README.md"
 keywords = ["shed", "secrets", "keychain", "credentials"]
 categories = ["authentication", "os::macos-apis"]
 
+[lib]
+doctest = false
+
 [dependencies]
 thiserror.workspace = true
 

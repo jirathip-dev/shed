@@ -1,6 +1,7 @@
 use super::push_emit;
 use shed_host::lane::Told;
 use shed_proto::{EventKind, Method, Reported, StateParams};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const SURE: u8 = 2;
@@ -11,6 +12,7 @@ pub(crate) struct Missed {
     calls: Vec<u8>,
     beats: u8,
     fresh: bool,
+    taken: Arc<AtomicBool>,
 }
 
 pub(super) fn push_state(calls: &mut Vec<u8>, name: &str, report: Reported) {
@@ -20,6 +22,19 @@ pub(super) fn push_state(calls: &mut Vec<u8>, name: &str, report: Reported) {
 }
 
 impl Missed {
+    pub(super) fn teller(&self) -> impl Fn() -> Vec<u8> + Send + use<> {
+        let (told, taken) = (Arc::clone(&self.told), Arc::clone(&self.taken));
+        move || {
+            let told = crate::lock(&told);
+            taken.store(true, Ordering::SeqCst);
+            serde_json::to_vec(&*told).unwrap_or_default()
+        }
+    }
+
+    pub(super) fn taken(&self) -> bool {
+        self.taken.swap(false, Ordering::SeqCst)
+    }
+
     pub(super) fn emitted(&mut self, kind: &EventKind) {
         if matches!(
             kind,

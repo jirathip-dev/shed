@@ -5,12 +5,12 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 static STARTING: Mutex<()> = Mutex::new(());
 
 pub(crate) fn one_at_a_time<T>(start: impl FnOnce() -> T) -> T {
-    let _held = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _held = crate::lock(&STARTING);
     start()
 }
 

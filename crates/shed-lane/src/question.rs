@@ -1,4 +1,3 @@
-use super::writer::Out;
 use super::{Driver, Lane};
 use serde_json::{Map, Value};
 use shed_host::lane::withdrawn;
@@ -51,7 +50,7 @@ impl Lane {
     pub(super) fn question(&mut self, question: Question) {
         self.emit(EventKind::Question(Box::new(question.clone())));
         self.shown.questions.push(question);
-        self.show_questions();
+        self.show();
         self.waits();
     }
 
@@ -79,7 +78,7 @@ impl Lane {
             outcome: action.word().to_owned(),
             fields: given,
         });
-        self.show_questions();
+        self.show();
         self.settle();
         Ok(())
     }
@@ -99,7 +98,7 @@ impl Lane {
             self.emit(withdrawn(question.id.clone()));
         }
         if !gone.is_empty() {
-            self.show_questions();
+            self.show();
         }
         !gone.is_empty()
     }
@@ -122,10 +121,5 @@ impl Lane {
             self.settle();
         }
         Ok(())
-    }
-
-    fn show_questions(&self) {
-        let shown = EventKind::Session(Box::new(self.shown.clone()));
-        self.send(Out::Emit(shown)).ok();
     }
 }

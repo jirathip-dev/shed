@@ -146,10 +146,7 @@ impl Server {
         });
         self.handle(Method::ToolsCheck, move |_, value| {
             if params::<CheckParams>(value)? != check {
-                return Err(RpcError::new(
-                    ErrorCode::InvalidParams,
-                    "unexpected tool plan",
-                ));
+                return Err(invalid("unexpected tool plan"));
             }
             Ok(json!(reply))
         });
@@ -157,16 +154,10 @@ impl Server {
             let run: RunParams = params(value)?;
             if let Some(tools) = &run.tools {
                 if run.warm || !run.mcp_servers.is_empty() || run.acp.is_none() {
-                    return Err(RpcError::new(
-                        ErrorCode::InvalidParams,
-                        "tools need acp and take no warm or mcp_servers",
-                    ));
+                    return Err(invalid("tools need acp and take no warm or mcp_servers"));
                 }
                 if run.acp.as_ref() != Some(&expected.agent) || tools != &expected.tools {
-                    return Err(RpcError::new(
-                        ErrorCode::InvalidParams,
-                        "unexpected tool launch",
-                    ));
+                    return Err(invalid("unexpected tool launch"));
                 }
                 if let Some(why) = &refusal {
                     return Err(RpcError::new(ErrorCode::ToolsMissing, why));
@@ -287,6 +278,13 @@ fn flow(state: Life, row: &str) -> Flow<Life> {
         since: 0,
         row: row.to_owned(),
         stuck: None,
+    }
+}
+
+fn state(state: &str) -> Reported {
+    Reported {
+        state: state.to_owned(),
+        ..Reported::default()
     }
 }
 
@@ -486,14 +484,7 @@ impl World {
             _ if params.steer => params.text.clone(),
             _ => return Ok(()),
         };
-        let working = "working".to_owned();
-        self.report(
-            name,
-            Reported {
-                state: working,
-                ..Reported::default()
-            },
-        )?;
+        self.report(name, state("working"))?;
         let Some(cue) = self.cues.get_mut(name) else {
             return Ok(());
         };
@@ -525,15 +516,7 @@ impl World {
         );
         let stop_reason = "end_turn".to_owned();
         self.emit(name, EventKind::Reply { text, stop_reason });
-        let state = "done".to_owned();
-        self.report(
-            name,
-            Reported {
-                state,
-                ..Reported::default()
-            },
-        )
-        .map(drop)
+        self.report(name, state("done")).map(drop)
     }
 
     fn exec(&self, params: &ExecParams) -> Result<ExecResult, RpcError> {
@@ -544,11 +527,8 @@ impl World {
 
     fn read(&mut self, params: &ReadParams) -> Result<ReadResult, RpcError> {
         self.terminal(&params.name)?;
-        let lines: Vec<&str> = self.screen(&params.name).lines().collect();
-        let from = lines
-            .len()
-            .saturating_sub(params.lines.unwrap_or(lines.len()));
-        let text = lines.get(from..).unwrap_or_default().join("\n");
+        let lines = params.lines.unwrap_or(usize::MAX);
+        let text = last_lines(self.screen(&params.name), lines).join("\n");
         Ok(ReadResult {
             text,
             ..ReadResult::default()
@@ -576,7 +556,7 @@ impl World {
     }
 
     fn file_write(&mut self, params: FileParams) -> Result<(), RpcError> {
-        let none = || RpcError::new(ErrorCode::InvalidParams, "file.write needs `data`");
+        let none = || invalid("file.write needs `data`");
         self.files
             .insert(params.path, params.data.ok_or_else(none)?);
         Ok(())
@@ -591,8 +571,12 @@ fn carries(event: &Event, wanted: &BTreeMap<String, String>) -> bool {
     within(&event.labels, wanted)
 }
 
+fn invalid(why: impl std::fmt::Display) -> RpcError {
+    RpcError::new(ErrorCode::InvalidParams, why)
+}
+
 fn params<P: DeserializeOwned>(params: Value) -> Result<P, RpcError> {
-    serde_json::from_value(params).map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))
+    serde_json::from_value(params).map_err(invalid)
 }
 
 fn builtin(method: Method) -> Option<Builtin> {
@@ -664,10 +648,7 @@ fn serve(stream: UnixStream, hub: &Hub) -> Option<()> {
     while let Some(line) = lines.next() {
         let request: Request = serde_json::from_str(&line.ok()?).ok()?;
         let method = Method::ALL.into_iter().find(|m| m.name() == request.method);
-        let given = match method {
-            Some(m) => Some(arrive(hub, m, &request.params)),
-            None => None,
-        };
+        let given = method.map(|m| arrive(hub, m, &request.params));
         let reply = match (method, given) {
             (_, Some(Some(Reply::Hangup))) => return writer.shutdown(Shutdown::Both).ok(),
             (Some(Method::Events), Some(None)) => {
@@ -791,11 +772,14 @@ fn watch(hub: &Hub, id: Value, raw: Value, mut writer: UnixStream) -> Option<()>
     }
 }
 
+fn last_lines(text: &str, n: usize) -> Vec<&str> {
+    let from = text.lines().count().saturating_sub(n);
+    text.lines().skip(from).collect()
+}
+
 fn rows(screen: &str) -> Vec<String> {
-    let lines: Vec<&str> = screen.lines().collect();
-    let from = lines.len().saturating_sub(usize::from(ROWS));
-    let shown = lines.get(from..).unwrap_or_default().iter();
-    shown.map(|line| (*line).to_owned()).collect()
+    let shown = last_lines(screen, usize::from(ROWS)).into_iter();
+    shown.map(str::to_owned).collect()
 }
 
 fn update(seq: u64, shown: Option<&[String]>, rows: &[String]) -> ScreenUpdate {

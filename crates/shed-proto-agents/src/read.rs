@@ -82,13 +82,13 @@ impl Provider {
                 _ => None,
             })
         };
-        let total = match at(&probe.total)? {
+        let total: f64 = match at(&probe.total)? {
             Value::String(text) => text.trim().parse().ok()?,
             number => number.as_f64()?,
         };
         Some(Balance {
             currency: at(&probe.currency)?.as_str()?.to_owned(),
-            total,
+            total: Some(total).filter(|t| t.is_finite())?,
             read_at: now,
         })
     }
@@ -153,6 +153,10 @@ mod tests {
         let number = r#"{"data":[{"cur":"EUR","total":3}]}"#;
         assert_eq!(p.read_balance(number, 7).map(|b| b.total), Some(3.0));
         assert_eq!(p.read_balance(r#"{"data":{}}"#, 7), None);
+        for total in ["NaN", "inf", "-infinity", "1e999"] {
+            let body = format!(r#"{{"data":[{{"cur":"USD","total":"{total}"}}]}}"#);
+            assert_eq!(p.read_balance(&body, 7), None, "{total}");
+        }
     }
 
     #[test]

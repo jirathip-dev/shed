@@ -1,19 +1,14 @@
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
-use shed_record::Record;
+use shed_record::record;
 
 /// `doctor` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct DoctorParams {
     /// Ask this machine, over its held link.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
 }
 
 /// How one `doctor` check came out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum CheckStatus {
     /// It passed.
@@ -25,8 +20,7 @@ pub enum CheckStatus {
 }
 
 /// One `doctor` check, as `shed doctor` prints it.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 pub struct DoctorCheck {
     /// What it checks: `job`, `socket`, `version`, `provider`, ….
     pub check: String,

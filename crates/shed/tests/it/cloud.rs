@@ -7,340 +7,13 @@ use std::process::{Command, Output};
 use std::sync::OnceLock;
 
 use crate::common::{Server, Shed, eventually, shed, temp_dir};
+use crate::stand::cloud as stand;
 use serde_json::Value;
 use shed_client::Conn;
 use shed_core::runner::sync::run_timeout;
 use shed_host::proto::{EventsParams, Method};
 use shed_host::providers::Catalog;
 use shed_host::{Paths, clock};
-
-const FAKE_PROVIDER: &str = r#"#!/usr/bin/env -S python3 -I -S
-import json, os, pathlib, re, select, sys, time
-
-root = pathlib.Path(os.environ["FAKE_CLOUD_ROOT"])
-state_file = root / "state.json"
-with open(root / "argv.log", "a") as log:
-    log.write(json.dumps(sys.argv) + "\n")
-
-def load():
-    if state_file.exists():
-        return json.loads(state_file.read_text())
-    return {"next": 0, "vms": {}, "deleted": []}
-
-def save(st):
-    state_file.write_text(json.dumps(st))
-
-def vm_env(vid):
-    git = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false"}
-    vm = load()["vms"][vid]
-    return {"HOME": vm["home"], "PATH": vm["programs"] + ":/usr/bin:/bin", **git}
-
-PS = '''#!/bin/sh
-[ "$1" = axeww ] || exec /bin/ps "$@"
-shift
-[ ! -e "$HOME/.agents" ] || /bin/ps eww "$@" -p "$(cat "$HOME/.agents")" || true
-'''
-
-SUDO = '''#!/bin/sh
-shift
-exec "$@"
-'''
-
-SS = '''#!/bin/sh
-for a; do at=${a##*:}; done
-pid=$(cat "$HOME/.ports/$at.held") && kill -0 "$pid" && echo "LISTEN 0 9 127.0.0.1:$at 0.0.0.0:* users:((\\"sshd\\",pid=$pid,fd=9))"
-'''
-
-def own_ports(home, script):
-    def real(m):
-        kept = pathlib.Path(home) / ".ports" / m.group(1)
-        return "/dev/tcp/127.0.0.1/" + (kept.read_text() if kept.exists() else "1")
-    script = script.replace("read -r -t 10 ", "read -r -t 2 ")
-    return re.sub(r"/dev/tcp/127\.0\.0\.1/(\d+)", real, script)
-
-def run(argv, cwd, env):
-    found = (os.path.join(d, argv[0]) for d in os.get_exec_path(env))
-    program = next(at for at in found if os.access(at, os.X_OK))
-    os.chdir(cwd)
-    (out, out_end), (err, err_end) = os.pipe(), os.pipe()
-    ends = [(os.POSIX_SPAWN_DUP2, out_end, 1), (os.POSIX_SPAWN_DUP2, err_end, 2)]
-    pid = os.posix_spawn(program, argv, env, file_actions=ends)
-    os.close(out_end)
-    os.close(err_end)
-    said, left = {out: b"", err: b""}, [out, err]
-    while left:
-        for end in select.select(left, [], [])[0]:
-            part = os.read(end, 65536)
-            said[end] += part
-            if not part:
-                left.remove(end)
-    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), b"".join(said.values()).decode()
-
-import atexit
-
-args = [a for a in sys.argv[1:] if a != "--json"]
-cmd = args[0] if args else ""
-
-def answered():
-    with open(root / "answered.log", "a") as log:
-        log.write(cmd + "\n")
-
-if cmd != "forward":
-    atexit.register(answered)
-
-if cmd == "new":
-    if os.environ.get("FAKE_CLOUD_FAIL_NEW") == "1":
-        print(json.dumps({"code": "limit_reached", "error": "simulated start failure"}))
-        sys.exit(1)
-    if gate := os.environ.get("FAKE_CLOUD_GATE"):
-        pathlib.Path(gate + ".asked").touch()
-        while not os.path.exists(gate):
-            time.sleep(0.02)
-    st = load()
-    st["next"] += 1
-    n = st["next"]
-    vid = f"fake-vm-{n}"
-    label = args[args.index("--label") + 1] if "--label" in args else ""
-    home = root / vid
-    (home / "login").mkdir(parents=True, exist_ok=True)
-    (home / ".bash_profile").write_text('echo welcome\nexport PATH="$HOME/login:$PATH"\n')
-    if agent := os.environ.get("FAKE_CLOUD_AGENT"):
-        (home / "login" / "cloud-agent").symlink_to(agent)
-    programs = root / (vid + ".programs")
-    programs.mkdir()
-    (programs / "git").symlink_to(os.environ["FAKE_CLOUD_GIT"])
-    (home / "login" / "python3").symlink_to(os.path.realpath(sys.executable))
-    for name, script in (("ps", PS), ("sudo", SUDO), ("ss", SS)):
-        (programs / name).write_text(script)
-        (programs / name).chmod(0o755)
-    st["vms"][vid] = {"id": vid, "label": label, "home": str(home), "programs": str(programs)}
-    save(st)
-    print(json.dumps({"id": vid}))
-elif cmd == "info":
-    vid = args[1]
-    st = load()
-    if vid not in st["vms"]:
-        print(json.dumps({"code": "not_found", "error": "no such vm"}))
-        sys.exit(1)
-    print(json.dumps({"id": vid}))
-elif cmd == "list":
-    label = args[args.index("--label") + 1] if "--label" in args else ""
-    st = load()
-    found = [{"id": v["id"]} for v in st["vms"].values() if not label or v["label"] == label]
-    print(json.dumps({"sandboxes": found, "pageInfo": {"hasMore": False}}))
-elif cmd == "delete":
-    if gate := os.environ.get("FAKE_CLOUD_DELETE_GATE"):
-        pathlib.Path(gate + ".asked").touch()
-        while not os.path.exists(gate):
-            time.sleep(0.02)
-    vid = args[1]
-    st = load()
-    st["vms"].pop(vid, None)
-    st["deleted"].append(vid)
-    save(st)
-    print(json.dumps({"deleted": True}))
-elif cmd == "exec":
-    vid = args[1]
-    while (root / "slow").exists():
-        time.sleep(0.02)
-    if (root / "offline").exists():
-        print(json.dumps({"code": "network", "error": "no answer from vm.example as someone"}))
-        sys.exit(1)
-    st = load()
-    if vid not in st["vms"]:
-        print(json.dumps({"code": "not_found", "error": "gone"}))
-        sys.exit(1)
-    idx = args.index("--")
-    sub = ["-c" if a == "-lc" else a for a in args[idx + 1:]]
-    env = vm_env(vid)
-    sub[-1] = own_ports(env["HOME"], sub[-1])
-    code, said = run(sub, env["HOME"], env)
-    print(json.dumps({"exitCode": code, "stdout": said}))
-elif cmd == "scp":
-    st = load()
-    def res_path(spec):
-        if ":" in spec:
-            vid, rel = spec.split(":", 1)
-            return pathlib.Path(st["vms"][vid]["home"]) / rel
-        return pathlib.Path(spec)
-    res_path(args[2]).write_bytes(res_path(args[1]).read_bytes())
-    print(json.dumps({"ok": True}))
-elif cmd == "forward":
-    import socket, threading
-    if os.environ.get("FAKE_CLOUD_NO_TUNNEL") == "1":
-        sys.exit("no route to the sandbox")
-    if (root / "no-route").exists():
-        sys.exit("no answer from vm.example as someone")
-    if args[1] not in load()["vms"] or "--reverse" not in args:
-        sys.exit("no such vm")
-    names = ["--local", "--remote"]
-    if os.environ.get("FAKE_CLOUD_SWAPPED") == "1":
-        names.reverse()
-    to, at = (int(args[args.index(a) + 1]) for a in names)
-    def pump(a, b):
-        try:
-            while data := a.recv(65536):
-                b.sendall(data)
-            b.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass
-    ports = pathlib.Path(vm_env(args[1])["HOME"]) / ".ports"
-    ports.mkdir(exist_ok=True)
-    kept, holder = ports / str(at), os.getpid()
-    door = socket.create_server(("127.0.0.1", int(kept.read_text()) if kept.exists() else 0))
-    if (root / "linger").exists():
-        import subprocess
-        old = subprocess.Popen(["/bin/sleep", "300"], pass_fds=[door.fileno()], start_new_session=True,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        holder = old.pid
-    (ports / f"{at}.held").write_text(str(holder))
-    kept.write_text(str(door.getsockname()[1]))
-    (root / "forward.pid").write_text(str(os.getpid()))
-    while True:
-        far, _ = door.accept()
-        near = socket.create_connection(("127.0.0.1", to))
-        for pair in ((far, near), (near, far)):
-            threading.Thread(target=pump, args=pair, daemon=True).start()
-elif cmd == "ssh":
-    vid = args[1]
-    script = args[2]
-    st = load()
-    if vid not in st["vms"]:
-        sys.exit(1)
-    (pathlib.Path(vm_env(vid)["HOME"]) / ".agents").write_text(str(os.getpid()))
-    os.execvpe("bash", ["bash", "-c", script], vm_env(vid))
-else:
-    sys.exit(2)
-"#;
-
-const AGENT: &str = r#"#!/usr/bin/env -S python3 -I -S
-import json, os, pathlib, sys, time
-
-kept = pathlib.Path(os.environ["CLOUDTEST_HOME"]) / "session"
-how = {"cwd": None, "loaded": False, "args": sys.argv[1:], "env": sorted(os.environ)}
-how["model"], how["effort"] = os.environ.get("CLOUDTEST_MODEL"), None
-offers = os.environ.get("CLOUDTEST_OPTIONS")
-if offers:
-    how["model"] = "plain"
-at, port = os.environ["CLOUDTEST_URL"].rsplit(":", 1)
-port = (pathlib.Path.home() / ".ports" / port).read_text()
-
-def lists():
-    if not offers:
-        return {}
-    models = ["plain"] if (pathlib.Path.home() / "retired").exists() else ["plain", "smart"]
-    efforts = {"effort": ["low", "high"]} if offers == "effort" and how["model"] == "smart" else {}
-    return {"model": models, **efforts}
-
-def options():
-    of = {"model": "model", "effort": "thought_level"}
-    return [{"id": k, "name": k, "category": of[k], "type": "select", "currentValue": how[k],
-        "options": [{"value": v, "name": v} for v in listed]} for k, listed in lists().items()]
-
-def pick(option, value):
-    if value not in lists().get(option, []):
-        return False
-    how[option] = value
-    if option == "model":
-        how["effort"] = "low" if "effort" in lists() else None
-    return True
-
-def until(name):
-    while not (pathlib.Path.home() / name).exists():
-        time.sleep(0.02)
-
-def send(msg):
-    print(json.dumps({"jsonrpc": "2.0", **msg}), flush=True)
-
-def call(path, body=None, wait=30):
-    import urllib.error, urllib.request
-    web = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    url = f"{at}:{port}/v1/{path}"
-    signed = {"Authorization": f"Bearer {os.environ['CLOUDTEST_KEY']}"}
-    try:
-        with web.open(urllib.request.Request(url, data=body, headers=signed), timeout=wait) as got:
-            return got.read().decode()
-    except urllib.error.HTTPError as e:
-        return f"{e.code} {e.read().decode()}"
-
-def patient(word):
-    while True:
-        try:
-            return call(word)
-        except OSError:
-            time.sleep(0.2)
-
-def unlisted():
-    login = pathlib.Path(os.environ["CLOUDTEST_HOME"]) / "auth.json"
-    picked = json.loads(login.read_text())["tokens"].get("account_id") if login.exists() else None
-    if picked is None:
-        return False
-    try:
-        return picked not in [a["id"] for a in json.loads(call(os.environ["CLOUDTEST_LIST"], wait=1))["accounts"]]
-    except OSError:
-        return False
-
-for line in sys.stdin:
-    msg = json.loads(line)
-    method, params, result = msg.get("method"), msg.get("params", {}), {}
-    if method == "initialize":
-        result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}, "authMethods": []}
-    elif method == "session/new":
-        if unlisted():
-            why = {"details": "selected workspace missing from routing discovery"}
-            send({"id": msg["id"], "error": {"code": -32603, "message": "Internal error", "data": why}})
-            continue
-        kept.write_text("s-1")
-        how["cwd"], result = params["cwd"], {"sessionId": "s-1", "configOptions": options()}
-        how["mcp"] = params["mcpServers"]
-    elif method == "session/load":
-        if kept.read_text() != params["sessionId"]:
-            sys.exit("no such session")
-        how.update(cwd=params["cwd"], loaded=True)
-        result = {"configOptions": options()}
-    elif method == "session/set_config_option":
-        if not pick(params["configId"], params["value"]):
-            send({"id": msg["id"], "error": {"code": -32602, "message": f"no such {params['configId']}"}})
-            continue
-        result = {"configOptions": options()}
-    elif method == "session/prompt":
-        word = params["prompt"][0]["text"].split()[0]
-        with open(pathlib.Path.home() / "prompts", "a") as log:
-            log.write(word + "\n")
-        if word == "leave":
-            sys.exit(0)
-        if word == "hang":
-            until("never")
-        if word == "busy":
-            for _ in range(3):
-                call("busy", b"{}")
-            until("open")
-            call("hello", b"{}")
-            until("end")
-        if word in ("frail", "quits", "misset"):
-            try:
-                if (pathlib.Path.home() / "cut").exists():
-                    raise ConnectionRefusedError(61, "Connection refused")
-                call(word)
-            except OSError as e:
-                why = "invalid configuration: no such model" if word == "misset" else f"API Error: {e}"
-                until(word)
-                if word != "quits":
-                    send({"id": msg["id"], "error": {"code": -32603, "message": why}})
-                else:
-                    chunk = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": why}}
-                    send({"method": "session/update", "params": {"sessionId": "s-1", "update": chunk}})
-                    send({"id": msg["id"], "result": {"stopReason": "end_turn"}})
-                (pathlib.Path.home() / "gave-up").touch()
-                continue
-        said = patient(word) if word == "patient" else call(word)
-        text = said if word == "limit" else f"{said}\n{json.dumps(how)}"
-        chunk = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
-        send({"method": "session/update", "params": {"sessionId": "s-1", "update": chunk}})
-        result = {"stopReason": "end_turn"}
-    if msg.get("id") is not None:
-        send({"id": msg["id"], "result": result})
-"#;
 
 fn upstream() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -405,7 +78,7 @@ fn events(dir: &Path) -> impl Iterator<Item = Value> {
     })
 }
 
-fn turn(dir: &Path, name: &str, text: &str) -> String {
+pub(crate) fn turn(dir: &Path, name: &str, text: &str) -> String {
     let mut seen = events(dir);
     run_cli(dir, &["send", name, text], true);
     let mut reply = String::new();
@@ -436,7 +109,7 @@ fn run_cli(dir: &Path, args: &[&str], expect_ok: bool) -> (Output, String) {
 
 const LOCALE: (&str, &str) = ("LANG", "en_US.UTF-8");
 
-fn git_in(dir: &Path, args: &[&str]) -> String {
+pub(crate) fn git_in(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(args)
         .current_dir(dir)
@@ -453,7 +126,7 @@ fn real_git() -> &'static str {
     AT.get_or_init(|| git_in(Path::new("/"), &["--exec-path"]) + "/git")
 }
 
-fn repo(dir: &Path) -> PathBuf {
+pub(crate) fn repo(dir: &Path) -> PathBuf {
     let repo = dir.join("repo");
     fs::create_dir_all(&repo).expect("repo");
     git_in(&repo, &["init", "-q", "-b", "main"]);
@@ -496,7 +169,7 @@ fn live_keys(dir: &Path) -> Vec<Value> {
 
 struct Pace<'a> {
     server: &'a Server,
-    log: PathBuf,
+    root: &'a Path,
     answered: usize,
     polls: u32,
 }
@@ -505,37 +178,42 @@ impl<'a> Pace<'a> {
     const STEPS: u32 = 4;
     const QUIET: u32 = 50;
 
-    fn of(server: &'a Server, root: &Path) -> Self {
+    fn of(server: &'a Server, root: &'a Path) -> Self {
         Self {
             server,
-            log: root.join("answered.log"),
+            root,
             answered: 0,
             polls: 0,
         }
     }
 
     fn advance(&mut self) {
-        let answered = fs::read_to_string(&self.log).unwrap_or_default();
-        let answered = answered.lines().count();
+        let (answered, calls) = answered(self.root);
         if answered != self.answered || self.polls == Self::QUIET {
             (self.answered, self.polls) = (answered, 0);
         }
-        if self.polls < Self::STEPS {
+        let steps = if answered < calls { 1 } else { Self::STEPS };
+        if self.polls < steps {
             self.server.1.advance(std::time::Duration::from_secs(5));
         }
         self.polls += 1;
     }
 }
 
-fn all_answered(root: &Path) {
+fn answered(root: &Path) -> (usize, usize) {
     let lines = |name: &str| fs::read_to_string(root.join(name)).unwrap_or_default();
+    let ended = lines("answered.log").lines().count();
+    let calls = lines("argv.log");
+    let calls = calls.lines().map(serde_json::from_str::<Vec<String>>);
+    let lasts = ["forward", "ssh"];
+    let ends = |c: &Vec<String>| !lasts.iter().any(|l| c.iter().any(|a| a == l));
+    (ended, calls.filter_map(Result::ok).filter(ends).count())
+}
+
+fn all_answered(root: &Path) {
     eventually("every call to the provider has ended", || {
-        let ended = lines("answered.log").lines().count();
-        let calls = lines("argv.log");
-        let calls = calls.lines().map(serde_json::from_str::<Vec<String>>);
-        let lasts = ["forward", "ssh"];
-        let ends = |c: &Vec<String>| !lasts.iter().any(|l| c.iter().any(|a| a == l));
-        ended == calls.filter_map(Result::ok).filter(ends).count()
+        let (ended, calls) = answered(root);
+        ended == calls
     });
 }
 
@@ -554,7 +232,7 @@ fn cloud_lab(name: &str, enabled: bool, env: &[(&str, &str)]) -> (PathBuf, PathB
     record_lab(name, enabled, env, ("", ""))
 }
 
-fn record_lab(
+pub(crate) fn record_lab(
     name: &str,
     enabled: bool,
     env: &[(&str, &str)],
@@ -563,12 +241,9 @@ fn record_lab(
     let dir = temp_dir(name);
     let root = dir.join("provider-state");
     fs::create_dir_all(&root).expect("mkdir");
-    let bin = dir.join("fake-provider.py");
-    fs::write(&bin, FAKE_PROVIDER).expect("write fake provider");
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
-    let agent = dir.join("agent.py");
-    fs::write(&agent, AGENT).expect("write the agent");
-    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let bin = dir.join(stand::PROVIDER);
+    let agent = dir.join("agent");
+    fs::write(&agent, "").expect("write the agent");
     let providers = Paths::in_dir(&dir).providers();
     fs::create_dir_all(&providers).expect("providers");
     let record = format!(
@@ -629,20 +304,14 @@ fn record_lab(
 #[test]
 fn the_fake_provider_reads_a_program_that_fills_stderr_before_it_ends_stdout() {
     let dir = temp_dir("cloud-stderr");
-    let bin = dir.join("fake-provider.py");
-    fs::write(&bin, FAKE_PROVIDER).expect("write");
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let bin = dir.join(stand::PROVIDER);
     let root = dir.to_str().expect("utf8");
     let vm = serde_json::json!({"vms": {"vm": {"home": root, "programs": root}}});
     fs::write(dir.join("state.json"), vm.to_string()).expect("write");
     let script = "head -c 300000 /dev/zero | tr '\\0' e >&2; echo out";
-    let out = run_timeout(
-        &bin,
-        ["exec", "vm", "--", "bash", "-lc", script],
-        None,
-        &[("FAKE_CLOUD_ROOT", root)],
-        clock::PATIENCE,
-    );
+    let args = ["exec", "vm", "--", "bash", "-lc", script];
+    let vars = [("FAKE_CLOUD_ROOT", root)];
+    let out = crate::stand::within(|| run_timeout(&bin, args, None, &vars, clock::PATIENCE));
     let out = out.expect("both outputs were read");
     let told: Value = serde_json::from_slice(&out.stdout).expect("JSON");
     assert_eq!(told["exitCode"], 0);
@@ -650,30 +319,45 @@ fn the_fake_provider_reads_a_program_that_fills_stderr_before_it_ends_stdout() {
 }
 
 #[test]
+fn what_stands_in_for_a_machine_s_shell_answers_each_script_as_the_shell_does() {
+    let held = [("FAKE_CLOUD_HELD", "1"), ("FAKE_CLOUD_ROOT_LOGIN", "1")];
+    let (dir, root, _server) = cloud_lab("cloud-both", true, &held);
+    let repo = repo(&dir);
+    let on = ["--name", "ch", "--account", "work"];
+    run_lane(&dir, &repo, "git", &on, true);
+    turn(&dir, "ch", "hello");
+    vm_commit(&root.join("fake-vm-1/repo"), "vm.txt");
+    turn(&dir, "ch", "hello");
+    run_cli(&dir, &["kill", "ch"], true);
+    let held = fs::read_to_string(root.join("held")).expect("what both answered");
+    let mut kinds = std::collections::BTreeSet::new();
+    for line in held.lines() {
+        type Answer = (i32, String);
+        let (script, [stood_in, real]): (String, [Answer; 2]) =
+            serde_json::from_str(line).expect("both answers");
+        let probe = script.starts_with("PORT=");
+        let ends = |said: &Answer| (said.0, said.1.matches("shed-tunnel-end ").count());
+        if probe {
+            assert_eq!(ends(&stood_in), ends(&real), "{script}");
+        } else {
+            assert_eq!(stood_in, real, "{script}");
+        }
+        kinds.insert(script.chars().take(9).collect::<String>());
+    }
+    let all = ["PORT=", "SHED_VM_P", "VM_MARK=S", "cd ~/repo", "mkdir -p "];
+    let missed = all
+        .iter()
+        .filter(|k| !kinds.iter().any(|seen| seen.starts_with(*k)));
+    assert_eq!(missed.count(), 0, "{kinds:?}");
+}
+
+#[test]
 fn cloud_git_multi_turn_lifecycle_sync_and_delete_on_close() {
     let (dir, root, _server) = setup_cloud_lab("cloud-git", true, false);
     let repo = repo(&dir);
-    let (_, info_json) = run_cli(
-        &dir,
-        &[
-            "run",
-            "--json",
-            "--name",
-            "cg",
-            "--cwd",
-            repo.to_str().expect("utf8"),
-            "--acp",
-            "cloudtest",
-            "--cloud",
-            "--workspace",
-            "git",
-            "--account",
-            "work",
-            "--no-fallback-local",
-        ],
-        true,
-    );
-    let info: Value = serde_json::from_str(&info_json).expect("info json");
+    let on = ["--name", "cg", "--account", "work"];
+    let ran = run_lane(&dir, &repo, "git", &on, true);
+    let info: Value = serde_json::from_slice(&ran.stdout).expect("info json");
     assert_eq!(info["cloud"]["place"], "cloud");
     assert_eq!(info["cloud"]["workspace"], "git");
     assert!(
@@ -722,29 +406,8 @@ fn cloud_git_multi_turn_lifecycle_sync_and_delete_on_close() {
 #[test]
 fn cloud_scratch_multi_turn_lifecycle_and_delete_on_close() {
     let (dir, root, _server) = setup_cloud_lab("cloud-scratch", true, false);
-    let scratch_dir = dir.join("scratch-cwd");
-    fs::create_dir_all(&scratch_dir).expect("mkdir");
-    let (_, sc_json) = run_cli(
-        &dir,
-        &[
-            "run",
-            "--json",
-            "--name",
-            "cs",
-            "--cwd",
-            scratch_dir.to_str().expect("utf8"),
-            "--acp",
-            "cloudtest",
-            "--cloud",
-            "--workspace",
-            "scratch",
-            "--account",
-            "work",
-            "--no-fallback-local",
-        ],
-        true,
-    );
-    let sc: Value = serde_json::from_str(&sc_json).expect("sc json");
+    let ran = on_scratch(&dir, "cs", &[], true);
+    let sc: Value = serde_json::from_slice(&ran.stdout).expect("sc json");
     assert_eq!(sc["cloud"]["place"], "cloud");
     assert_eq!(sc["cloud"]["workspace"], "scratch");
     turn(&dir, "cs", "scratch turn 1");
@@ -759,29 +422,13 @@ fn cloud_startup_failure_falls_back_to_host_and_disabled_is_noop() {
     let (dir, _, _server) = setup_cloud_lab("cloud-fallback", true, true);
     let cwd = dir.join("work");
     fs::create_dir_all(&cwd).expect("mkdir");
-    let (_, info_json) = run_cli(
-        &dir,
-        &[
-            "run",
-            "--json",
-            "--name",
-            "fb",
-            "--cwd",
-            cwd.to_str().expect("utf8"),
-            "--acp",
-            "cloudtest",
-            "--cloud",
-            "--workspace",
-            "scratch",
-            "--account",
-            "work",
-            "--fallback-local",
-            "--",
-            "python3",
-            fake_acp.to_str().expect("utf8"),
-        ],
-        true,
-    );
+    let agent = ["--", "python3", fake_acp.to_str().expect("utf8")];
+    let cwd = cwd.to_str().expect("utf8");
+    let mut run = vec!["run", "--json", "--name", "fb", "--cwd", cwd];
+    run.extend(["--acp", "cloudtest", "--cloud", "--workspace", "scratch"]);
+    run.extend(["--account", "work", "--fallback-local"]);
+    run.extend(agent);
+    let (_, info_json) = run_cli(&dir, &run, true);
     let info: Value = serde_json::from_str(&info_json).expect("json");
     assert_eq!(info["cloud"]["place"], "host");
     assert_eq!(info["cloud"]["name"], "test-host");
@@ -789,28 +436,7 @@ fn cloud_startup_failure_falls_back_to_host_and_disabled_is_noop() {
     run_cli(&dir, &["kill", "fb"], true);
 
     let (off_dir, _, _off_server) = setup_cloud_lab("cloud-off", false, false);
-    let off_cwd = off_dir.join("work");
-    fs::create_dir_all(&off_cwd).expect("mkdir");
-    let (refused, _) = run_cli(
-        &off_dir,
-        &[
-            "run",
-            "--name",
-            "refused",
-            "--cwd",
-            off_cwd.to_str().expect("utf8"),
-            "--acp",
-            "cloudtest",
-            "--cloud",
-            "--workspace",
-            "scratch",
-            "--no-fallback-local",
-            "--",
-            "python3",
-            fake_acp.to_str().expect("utf8"),
-        ],
-        false,
-    );
+    let refused = on_scratch(&off_dir, "refused", &agent, false);
     assert!(!refused.status.success());
     assert!(!off_dir.join("cloud").exists());
 }
@@ -820,9 +446,7 @@ fn a_leaked_vm_is_swept_on_server_start_also_with_cloud_off() {
     let dir = temp_dir("cloud-orphan-sweep");
     let root = dir.join("provider-state");
     fs::create_dir_all(&root).expect("mkdir");
-    let bin = dir.join("fake-provider.py");
-    fs::write(&bin, FAKE_PROVIDER).expect("write");
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let bin = dir.join(stand::PROVIDER);
     let leaked_home = root.join("leaked-1");
     fs::create_dir_all(&leaked_home).expect("mkdir");
     let provider_state = serde_json::json!({
@@ -862,13 +486,8 @@ fn a_killed_lane_s_commits_survive_errors_and_a_dirty_worktree() {
     let repo = repo(&dir);
     let part = repo.join("part");
     fs::create_dir(&part).expect("mkdir");
-    run_lane(
-        &dir,
-        &part,
-        "git",
-        &["--name", "cd", "--account", "work"],
-        true,
-    );
+    let on = ["--name", "cd", "--account", "work"];
+    run_lane(&dir, &part, "git", &on, true);
     let said = turn(&dir, "cd", "hello");
     assert!(said.contains("/fake-vm-1/repo/part\""), "{said}");
     let vm_repo = root.join("fake-vm-1/repo");
@@ -918,13 +537,8 @@ fn a_lane_moves_accounts_and_restarts_its_agent_on_the_same_vm() {
     let (dir, root, _server) = setup_cloud_lab("cloud-switch", true, false);
     let repo = repo(&dir);
     run_cli(&dir, &["account", "use", "cloudtest", "work"], true);
-    run_lane(
-        &dir,
-        &repo,
-        "git",
-        &["--name", "ca", "--account", "auto"],
-        true,
-    );
+    let on = ["--name", "ca", "--account", "auto"];
+    run_lane(&dir, &repo, "git", &on, true);
     assert!(turn(&dir, "ca", "hello").contains("signed with tok-work"));
 
     let moved = json_of(&dir, &["account", "use", "cloudtest", "spare", "--json"]);
@@ -938,7 +552,7 @@ fn a_lane_moves_accounts_and_restarts_its_agent_on_the_same_vm() {
     let set: Value = client.call(Method::Set, &set).expect("set");
     assert_eq!(set, "restarted");
     let said = turn(&dir, "ca", "hello");
-    let now = r#""loaded": true, "args": ["--effort", "high"]"#;
+    let now = r#""loaded":true,"args":["--effort","high"]"#;
     assert!(said.contains("tok-spare") && said.contains(now), "{said}");
 
     run_cli(&dir, &["account", "use", "cloudtest", "work"], true);
@@ -1046,10 +660,7 @@ fn a_lane_with_no_way_to_the_proxy_ends_with_its_reason_and_its_vm() {
     let no_tunnel = [("FAKE_CLOUD_NO_TUNNEL", "1")];
     let (dir, root, server) = cloud_lab("cloud-no-tunnel", true, &no_tunnel);
     let mut pace = Pace::of(&server, &root);
-    let cwd = dir.join("work");
-    fs::create_dir_all(&cwd).expect("mkdir");
-    let on = ["--name", "nt", "--account", "work"];
-    run_lane(&dir, &cwd, "scratch", &on, true);
+    on_scratch(&dir, "nt", &[], true);
     eventually("the lane gives up", || {
         pace.advance();
         info(&dir, "nt")["flow"]["state"] == "gone"
@@ -1077,18 +688,15 @@ fn no_mcp_server_and_no_key_of_this_host_reaches_the_vm_or_a_process_list() {
         r#"{"mcpServers": {"mine": {"command": "sh"}}}"#,
     )
     .expect("a project server");
-    let on = ["--name", "cm", "--account", "work"];
-    run_lane(
-        &dir,
-        &repo,
-        "git",
-        &[&on[..], &["--trust-project"]].concat(),
-        true,
-    );
+    let on = ["--name", "cm", "--account", "work", "--trust-project"];
+    run_lane(&dir, &repo, "git", &on, true);
     let said = turn(&dir, "cm", "hello");
-    assert!(said.contains(r#""mcp": []"#), "{said}");
+    assert!(said.contains(r#""mcp":[]"#), "{said}");
     let argv = fs::read_to_string(root.join("argv.log")).expect("the provider's calls");
     assert!(argv.contains("\"ssh\"") && !argv.contains("shk-"), "{argv}");
+    let shells = fs::read_to_string(root.join("shells.log")).expect("the machine's shells");
+    let reads = shells.contains("#shed:run") && !shells.contains("shk-");
+    assert!(reads && !shells.contains("CLOUDTEST_KEY"), "{shells}");
     run_cli(&dir, &["kill", "cm"], true);
 
     let mut client = Conn::connect(&Paths::in_dir(&dir).socket).expect("connect");
@@ -1281,18 +889,13 @@ fn a_lane_ended_at_its_ttl_reports_what_missed_the_branch() {
         "refs/shed-cloud/{}",
         git_in(&vm_repo, &["rev-parse", "HEAD"])
     );
-    run_lane(
-        &dir,
-        &repo,
-        "scratch",
-        &["--name", "cs", "--account", "work"],
-        true,
-    );
+    let on = ["--name", "cs", "--account", "work"];
+    run_lane(&dir, &repo, "scratch", &on, true);
     turn(&dir, "cs", "hello");
     let config = Paths::in_dir(&dir).config;
     let set = fs::read_to_string(&config).expect("config");
     fs::write(&config, set.replace("ttl_mins = 60", "ttl_mins = 1")).expect("shorter");
-    server.1.advance(std::time::Duration::from_secs(61));
+    server.1.jump(std::time::Duration::from_secs(61));
     let mut pace = Pace::of(&server, &root);
     for (lane, why) in [("ct", kept.as_str()), ("cs", "reached ttl_mins")] {
         eventually("the lane ends and says why", || {
@@ -1333,45 +936,7 @@ fn note(dir: &Path, name: &str) -> String {
 }
 
 #[test]
-fn two_lanes_start_when_the_provider_reads_the_tunnel_s_ports_the_other_way_round() {
-    let swapped = [("FAKE_CLOUD_SWAPPED", "1")];
-    let (dir, root, _server) = cloud_lab("cloud-swapped", true, &swapped);
-    for name in ["one", "two"] {
-        on_scratch(&dir, name, &[], true);
-    }
-    for name in ["one", "two"] {
-        assert!(turn(&dir, name, "hello").contains("signed with tok-work"));
-    }
-    let argv = fs::read_to_string(root.join("argv.log")).expect("the provider's calls");
-    let calls = argv
-        .lines()
-        .map(|l| serde_json::from_str::<Vec<String>>(l).expect("argv"));
-    let ports: std::collections::BTreeSet<String> = calls
-        .filter(|c| c.iter().any(|a| a == "forward"))
-        .map(|c| c.last().expect("a port").clone())
-        .collect();
-    assert_eq!(ports.len(), 2, "each lane has its own port: {ports:?}");
-    for name in ["one", "two"] {
-        run_cli(&dir, &["kill", name], true);
-    }
-}
-
-#[test]
-fn a_vm_without_the_agent_s_program_ends_the_lane_with_its_name() {
-    let (dir, root, _server) = cloud_lab("cloud-no-agent", true, &[("FAKE_CLOUD_AGENT", "")]);
-    on_scratch(&dir, "na", &[], true);
-    eventually("the lane gives up", || {
-        info(&dir, "na")["flow"]["state"] == "gone"
-    });
-    let why = note(&dir, "na");
-    assert!(why.contains("has no `cloud-agent`"), "{why}");
-    let argv = fs::read_to_string(root.join("argv.log")).expect("the provider's calls");
-    assert!(!argv.contains("\"forward\""), "it waited for a tunnel");
-    assert_eq!(cloud_vm_count(&root), 0);
-}
-
-#[test]
-fn the_picks_and_no_other_variable_of_the_host_reach_the_vm() {
+fn bug_910_the_picks_and_no_other_variable_of_the_host_reach_the_vm() {
     let model = ("model_env = \"CLOUDTEST_MODEL\"", "");
     let host = [("HOST_ONLY", "1")];
     let (dir, _root, _server) = record_lab("cloud-picks", true, &host, model);
@@ -1399,70 +964,7 @@ fn the_picks_and_no_other_variable_of_the_host_reach_the_vm() {
     run_cli(&dir, &["kill", "cp"], true);
 }
 
-#[test]
-fn a_model_the_session_sets_is_set_on_the_vm_again_after_a_restart() {
-    let vm = ("", "env = { CLOUDTEST_OPTIONS = \"1\" }");
-    let (dir, root, _server) = record_lab("cloud-session-pick", true, &[], vm);
-    on_scratch(&dir, "sp", &["--model", "smart", "--effort", "low"], true);
-    assert_eq!(how(&turn(&dir, "sp", "hello"))["model"], "smart");
-    let mut client = Conn::connect(&Paths::in_dir(&dir).socket).expect("connect");
-    let set = serde_json::json!({"name": "sp", "effort": "high", "confirm": true});
-    let set: Value = client.call(Method::Set, &set).expect("set");
-    assert_eq!(set, "restarted");
-    let again = how(&turn(&dir, "sp", "hello"));
-    assert_eq!(
-        (&again["model"], &again["loaded"]),
-        (&"smart".into(), &true.into())
-    );
-
-    run_cli(&dir, &["account", "use", "cloudtest", "work"], true);
-    for account in ["work", "auto"] {
-        let more = ["--model", "unheard-of", "--account", account];
-        let cwd = dir.join("work");
-        let refused = run_lane(&dir, &cwd, "scratch", &more, false);
-        let said = String::from_utf8_lossy(&refused.stderr);
-        assert!(
-            said.contains("lists no model unheard-of"),
-            "{account}: {said}"
-        );
-    }
-    assert!(!root.join("fake-vm-2").exists(), "a refused pick made a VM");
-    run_cli(&dir, &["kill", "sp"], true);
-}
-
-#[test]
-fn an_effort_the_vm_s_agent_takes_from_its_session_never_becomes_an_argument() {
-    let vm = ("", "session_effort = true");
-    let (dir, root, _server) = record_lab("cloud-session-effort", true, &[], vm);
-    on_scratch(&dir, "se", &["--effort", "high"], true);
-    eventually("the lane gives up", || {
-        info(&dir, "se")["flow"]["state"] == "gone"
-    });
-    let why = note(&dir, "se");
-    assert!(why.contains("offers no effort option to set high"), "{why}");
-    assert_eq!(cloud_vm_count(&root), 0);
-}
-
-#[test]
-fn a_lane_whose_calls_keep_getting_429_says_so_until_one_goes_through() {
-    let (dir, root, _server) = setup_cloud_lab("cloud-429", true, false);
-    on_scratch(&dir, "cb", &[], true);
-    run_cli(&dir, &["send", "cb", "busy"], true);
-    let state = || info(&dir, "cb")["reported"]["state"].clone();
-    eventually("the lane says why it waits", || {
-        note(&dir, "cb").contains("429 Too Many Requests RESOURCE_EXHAUSTED quota is out")
-    });
-    assert_eq!(state(), "working");
-    let home = root.join("fake-vm-1");
-    fs::write(home.join("open"), "").expect("opened");
-    eventually("the note goes", || note(&dir, "cb").is_empty());
-    assert_eq!(state(), "working");
-    fs::write(home.join("end"), "").expect("ended");
-    eventually("the turn ends", || state() == "done");
-    run_cli(&dir, &["kill", "cb"], true);
-}
-
-fn vm_commit(vm_repo: &Path, file: &str) -> String {
+pub(crate) fn vm_commit(vm_repo: &Path, file: &str) -> String {
     fs::write(vm_repo.join(file), "from the vm\n").expect("vm write");
     git_in(vm_repo, &["add", file]);
     git_in(vm_repo, &["commit", "-q", "-m", file]);
@@ -1470,189 +972,10 @@ fn vm_commit(vm_repo: &Path, file: &str) -> String {
     format!("refs/shed-cloud/{head}")
 }
 
-fn merge_between_syncs(repo: &Path, commit: &str) {
+pub(crate) fn merge_between_syncs(repo: &Path, commit: &str) {
     let one_sync_at_a_time = fs::File::open(repo).expect("the worktree");
     one_sync_at_a_time.lock().expect("no sync runs");
     git_in(repo, &["merge", "-q", "--no-edit", commit]);
-}
-
-#[test]
-fn a_lane_reports_the_ref_its_commit_is_kept_in_until_the_branch_has_it() {
-    let (dir, root, server) = setup_cloud_lab("cloud-kept", true, false);
-    let repo = repo(&dir);
-    let state = |lane: &str| info(&dir, lane)["reported"]["state"].clone();
-    for lane in ["one", "two"] {
-        let on = ["--name", lane, "--account", "work"];
-        run_lane(&dir, &repo, "git", &on, true);
-    }
-    let vm = |n: u32| root.join(format!("fake-vm-{n}"));
-    vm_commit(&vm(1).join("repo"), "one.txt");
-    let kept = vm_commit(&vm(2).join("repo"), "two.txt");
-    turn(&dir, "one", "hello");
-    eventually("the first commit lands", || repo.join("one.txt").is_file());
-    turn(&dir, "two", "hello");
-    eventually("the second lane names the kept ref", || {
-        let said = note(&dir, "two");
-        said.starts_with("end_turn; cloud sync: ") && said.contains(&kept)
-    });
-    assert_eq!(state("two"), "done");
-    assert_eq!(note(&dir, "one"), "end_turn");
-
-    let quota = "quota is out";
-    let busy = || {
-        run_cli(&dir, &["send", "two", "busy"], true);
-        eventually("the refusal comes first, the kept ref after it", || {
-            let said = note(&dir, "two");
-            (said.find(quota), said.find(&kept)) > (Some(0), Some(0))
-                && said.find(quota) < said.find(&kept)
-        });
-        assert_eq!(state("two"), "working");
-    };
-    let (open, end) = (vm(2).join("open"), vm(2).join("end"));
-    busy();
-    fs::write(&open, "").expect("opened");
-    eventually("only the refusal goes", || {
-        let said = note(&dir, "two");
-        said.starts_with("cloud sync: ") && said.contains(&kept)
-    });
-    assert_eq!(state("two"), "working");
-    fs::write(&end, "").expect("ended");
-    eventually("the turn ends", || state("two") == "done");
-    assert!(note(&dir, "two").contains(&kept), "{}", note(&dir, "two"));
-
-    for file in [&open, &end] {
-        fs::remove_file(file).expect("closed");
-    }
-    busy();
-    merge_between_syncs(&repo, &kept);
-    server.1.advance(std::time::Duration::from_mins(5));
-    eventually("only the kept ref goes", || {
-        let said = note(&dir, "two");
-        said.contains(quota) && !said.contains(&kept)
-    });
-    for file in [&open, &end] {
-        fs::write(file, "").expect("opened");
-    }
-    eventually("the turn ends as any other", || {
-        note(&dir, "two") == "end_turn"
-    });
-
-    let kept = vm_commit(&vm(1).join("repo"), "more.txt");
-    turn(&dir, "one", "hello");
-    eventually("the first lane's next commit is kept", || {
-        note(&dir, "one").contains(&kept)
-    });
-    merge_between_syncs(&repo, &kept);
-    let killed = json_of(&dir, &["kill", "--json", "one"]);
-    assert_eq!(killed["reported"]["note"], "end_turn", "{killed}");
-    let ended = &killed["cloud"]["ended"];
-    assert_eq!(ended["branch"], "past", "{ended}");
-    assert_eq!(ended["kept"], Value::Null, "{ended}");
-    assert_eq!(git_in(&repo, &["for-each-ref", "refs/shed-cloud/"]), "");
-    run_cli(&dir, &["kill", "two"], true);
-}
-
-#[test]
-fn a_lane_closed_after_its_commits_landed_names_only_the_ref_of_its_uncommitted_changes() {
-    let (dir, root, _server) = setup_cloud_lab("cloud-landed", true, false);
-    let repo = repo(&dir);
-    for (n, lane) in [(1, "killed"), (2, "left")] {
-        let on = ["--name", lane, "--account", "work"];
-        run_lane(&dir, &repo, "git", &on, true);
-        let vm_repo = root.join(format!("fake-vm-{n}/repo"));
-        let (file, draft) = (format!("{lane}.txt"), vm_repo.join("draft.txt"));
-        let kept = vm_commit(&vm_repo, &file);
-        fs::write(repo.join(&file), "mine\n").expect("in the way");
-        turn(&dir, lane, "hello");
-        eventually("the commit is kept", || note(&dir, lane).contains(&kept));
-        fs::remove_file(repo.join(&file)).expect("out of the way");
-        fs::write(&draft, "draft\n").expect("a draft");
-        if lane == "killed" {
-            run_cli(&dir, &["kill", lane], true);
-        } else {
-            run_cli(&dir, &["send", lane, "leave"], true);
-        }
-        let mark = "its uncommitted changes are kept at ";
-        eventually("the lane names the ref of its draft", || {
-            note(&dir, lane).contains(mark)
-        });
-        let said = note(&dir, lane);
-        assert!(!said.contains(&kept), "{lane}: {said}");
-        let mut ended = Value::Null;
-        eventually("the lane is over", || {
-            ended = json_of(&dir, &["get", "--json", lane])["cloud"]["ended"].clone();
-            ended["deleted"] == true
-        });
-        assert_eq!(ended["branch"], "at", "{lane}: {ended}");
-        assert_eq!(ended["unsaved_lost"], false, "{lane}: {ended}");
-        let (_, unsaved) = said.split_once(mark).expect("a ref");
-        assert!(repo.join(&file).is_file(), "{lane}: the commit landed");
-        assert!(!repo.join("draft.txt").exists(), "{lane}: off the branch");
-        let kept_draft = git_in(&repo, &["show", &format!("{unsaved}:draft.txt")]);
-        assert_eq!(kept_draft, "draft");
-        let refs = ["for-each-ref", "--format=%(refname)", "refs/shed-cloud/"];
-        assert_eq!(git_in(&repo, &refs), unsaved);
-        git_in(&repo, &["update-ref", "-d", unsaved]);
-    }
-    assert_eq!(cloud_vm_count(&root), 0);
-}
-
-fn restarted_by_a_cancel(dir: &Path, server: &Server, name: &str) -> Value {
-    run_cli(dir, &["send", name, "hang"], true);
-    run_cli(dir, &["cancel", name], true);
-    eventually("the hung turn is cancelled", || {
-        server.1.advance(std::time::Duration::from_secs(5));
-        info(dir, name)["reported"]["state"] != "working"
-    });
-    let again = how(&turn(dir, name, "hello"));
-    assert_eq!(again["loaded"], true, "{again}");
-    again
-}
-
-#[test]
-fn a_restart_sets_only_the_picks_the_agent_took_and_outlives_one_it_dropped() {
-    let vm = "session_effort = true\nenv = { CLOUDTEST_OPTIONS = \"effort\" }";
-    let (dir, root, server) = record_lab("cloud-repick", true, &[], ("", vm));
-    on_scratch(&dir, "rp", &["--model", "smart", "--effort", "high"], true);
-    let runs = |seen: &Value| (seen["model"].clone(), seen["effort"].clone());
-    let smart = ("smart".into(), "high".into());
-    assert_eq!(runs(&how(&turn(&dir, "rp", "hello"))), smart);
-
-    let shown = |what: &str, secs: &str, ok: bool| {
-        run_cli(
-            &dir,
-            &["wait", "rp", "--output", what, "--timeout", secs],
-            ok,
-        )
-        .0
-    };
-    let model = || json_of(&dir, &["get", "--json", "rp"])["session"]["model"].clone();
-    run_cli(&dir, &["model", "rp", "typo"], true);
-    shown("no such model", "20", true);
-    assert_eq!(runs(&restarted_by_a_cancel(&dir, &server, "rp")), smart);
-
-    run_cli(&dir, &["model", "rp", "plain"], true);
-    eventually("the agent takes the model", || model() == "plain");
-    let plain = ("plain".into(), Value::Null);
-    assert_eq!(runs(&restarted_by_a_cancel(&dir, &server, "rp")), plain);
-    let told = shown("goes on without", "1", false);
-    assert!(!told.status.success(), "{told:?}");
-
-    run_cli(&dir, &["model", "rp", "smart"], true);
-    eventually("the agent takes the model back", || model() == "smart");
-    let set = serde_json::json!({"name": "rp", "effort": "high"});
-    let mut client = Conn::connect(&Paths::in_dir(&dir).socket).expect("connect");
-    let set: Value = client.call(Method::Set, &set).expect("set");
-    assert_eq!(set, "live");
-    assert_eq!(runs(&restarted_by_a_cancel(&dir, &server, "rp")), smart);
-
-    fs::write(root.join("fake-vm-1/retired"), "").expect("retired");
-    assert_eq!(runs(&restarted_by_a_cancel(&dir, &server, "rp")), plain);
-    for what in ["model", "effort"] {
-        shown(&format!("goes on without its {what} pick"), "20", true);
-    }
-    assert_eq!(cloud_vm_count(&root), 1);
-    run_cli(&dir, &["kill", "rp"], true);
 }
 
 fn signed_in_lab(name: &str, list: &str, account_id: Option<&str>) -> (PathBuf, PathBuf, Server) {
@@ -1668,7 +991,7 @@ fn signed_in_lab(name: &str, list: &str, account_id: Option<&str>) -> (PathBuf, 
 }
 
 #[test]
-fn the_shipped_login_starts_a_lane_when_the_workspace_list_lacks_it_and_when_it_is_late() {
+fn bug_916_the_shipped_login_starts_a_lane_when_the_workspace_list_lacks_it_and_when_it_is_late() {
     for list in ["list", "late-list"] {
         let (dir, _root, _server) = signed_in_lab(&format!("cloud-{list}"), list, None);
         on_scratch(&dir, "ws", &[], true);
@@ -1862,9 +1185,7 @@ impl<'a> Broken<'a> {
     }
 
     fn signal(&self, signal: rustix::process::Signal) {
-        let pid = fs::read_to_string(self.root.join("forward.pid")).expect("a pid");
-        let pid = rustix::process::Pid::from_raw(pid.parse().expect("a number"));
-        rustix::process::kill_process(pid.expect("a pid"), signal).expect("signalled");
+        stand::signal(self.root, signal);
     }
 
     fn set(&self, what: &str, on: bool) {
@@ -1956,9 +1277,9 @@ fn breaks(told: &[Value]) -> Vec<String> {
 const BROKE: &str = "the way to the model broke; shed opens it again";
 
 #[test]
-fn a_tunnel_that_ends_hangs_or_leaves_its_port_taken_is_opened_again_in_the_same_turn() {
+fn bug_987_a_tunnel_that_ends_hangs_or_leaves_its_port_taken_is_opened_again_in_the_same_turn() {
     use rustix::process::Signal;
-    let (dir, root, server) = cloud_lab("cloud-tunnel", true, &[]);
+    let (dir, root, server) = cloud_lab("cloud-tunnel", true, &[("FAKE_CLOUD_ROOT_LOGIN", "1")]);
     let mut lane = Broken::lane(&dir, &root, &server);
     lane.set("linger", true);
     for (times, (how, linger)) in (1..).zip([

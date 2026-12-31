@@ -1,25 +1,31 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use shed_core::clock;
 use shed_proto::{SessionRecord, SessionsLsParams};
 
+pub use crate::files::create;
+
 pub const BRIEF: Duration = Duration::from_millis(100);
 
 fn file(state: &Path, id: &str, ext: &str) -> PathBuf {
-    let name: String = (id.bytes())
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-' => char::from(b).into(),
-            b => format!("%{b:02X}"),
-        })
-        .collect();
+    let name = escaped(id, b"._-");
     state
         .with_file_name("sessions")
         .join(format!("{name}.{ext}"))
+}
+
+/// `text` with each byte that is no ASCII letter or digit, nor in `plain`, as `%XX`.
+#[must_use]
+pub fn escaped(text: &str, plain: &[u8]) -> String {
+    let one = |b: u8| match b {
+        b if b.is_ascii_alphanumeric() || plain.contains(&b) => char::from(b).into(),
+        b => format!("%{b:02X}"),
+    };
+    text.bytes().map(one).collect()
 }
 
 /// The transcript of session `id` of the server whose state file is `state`.
@@ -28,28 +34,9 @@ pub fn transcript(state: &Path, id: &str) -> PathBuf {
     file(state, id, "jsonl")
 }
 
-fn folder(path: &Path) -> io::Result<()> {
-    let dir = path.parent().unwrap_or(path);
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-}
-
 #[must_use]
 pub fn mcp(state: &Path, id: &str) -> PathBuf {
     file(state, id, "mcp.json")
-}
-
-pub fn create(path: &Path, append: bool) -> io::Result<File> {
-    folder(path)?;
-    let mut open = fs::OpenOptions::new();
-    open.create(true).mode(0o600);
-    if append {
-        open.append(true).open(path)
-    } else {
-        open.write(true).truncate(true).open(path)
-    }
 }
 
 #[must_use]
@@ -86,10 +73,9 @@ pub fn title(prompt: &str) -> String {
 
 pub fn list(state: &Path) -> io::Result<Vec<SessionRecord>> {
     let dir = state.with_file_name("sessions");
-    let entries = match fs::read_dir(dir) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        entries => entries?,
-    };
+    let entries = crate::files::found(fs::read_dir(dir))?
+        .into_iter()
+        .flatten();
     let paths = entries.flatten().map(|e| e.path());
     let records = paths.filter(|p| p.extension().is_some_and(|e| e == "json"));
     let mut all: Vec<SessionRecord> = records

@@ -4,21 +4,14 @@ use clap::Subcommand;
 use shed_host::proto::{
     FindParams, FindResult, GrepParams, GrepResult, Method, OutlineParams, OutlineResult,
 };
-use shed_host::runner::ExitCode;
 use shed_host::search;
 
 use crate::cx::{Cx, On};
 
 pub const ON: On = On::Link;
 
-#[derive(clap::Args)]
-pub struct Args {
-    #[command(subcommand)]
-    command: Action,
-}
-
 #[derive(Subcommand)]
-enum Action {
+pub enum Args {
     Grep(GrepArgs),
     Find(FindArgs),
     Outline { file: PathBuf },
@@ -29,7 +22,7 @@ enum Action {
     clippy::struct_excessive_bools,
     reason = "one flag per grep option, as on the wire"
 )]
-struct GrepArgs {
+pub struct GrepArgs {
     #[arg(short = 'F', long)]
     fixed: bool,
     #[arg(short, long)]
@@ -47,7 +40,7 @@ struct GrepArgs {
 }
 
 #[derive(clap::Args)]
-struct FindArgs {
+pub struct FindArgs {
     #[arg(long, value_name = "N")]
     top: Option<usize>,
     #[arg(long)]
@@ -58,12 +51,12 @@ struct FindArgs {
     path: Option<PathBuf>,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let server = &cx.server;
-    let file = match args.command {
-        Action::Grep(args) => return grep(cx, args),
-        Action::Find(args) => return find(cx, args),
-        Action::Outline { file } => file,
+    let file = match args {
+        Args::Grep(args) => return grep(cx, args),
+        Args::Find(args) => return find(cx, args),
+        Args::Outline { file } => file,
     };
     let params = OutlineParams {
         path: server.resolve(file.clone())?,
@@ -76,11 +69,10 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             path,
             ..found.clone()
         })
-    })?;
-    Ok(ExitCode::SUCCESS)
+    })
 }
 
-fn grep(cx: &Cx<'_>, a: GrepArgs) -> anyhow::Result<ExitCode> {
+fn grep(cx: &Cx<'_>, a: GrepArgs) -> anyhow::Result<()> {
     let server = &cx.server;
     let params = GrepParams {
         root: server.resolve(a.path.unwrap_or_else(|| PathBuf::from(".")))?,
@@ -94,11 +86,10 @@ fn grep(cx: &Cx<'_>, a: GrepArgs) -> anyhow::Result<ExitCode> {
         machine: server.machine(),
     };
     let found: GrepResult = server.connect(None)?.call(Method::CodeGrep, &params)?;
-    cx.print(&found, || search::text::grep(&found))?;
-    Ok(ExitCode::SUCCESS)
+    cx.print(&found, || search::text::grep(&found))
 }
 
-fn find(cx: &Cx<'_>, a: FindArgs) -> anyhow::Result<ExitCode> {
+fn find(cx: &Cx<'_>, a: FindArgs) -> anyhow::Result<()> {
     let server = &cx.server;
     let params = FindParams {
         root: server.resolve(a.path.unwrap_or_else(|| PathBuf::from(".")))?,
@@ -109,6 +100,5 @@ fn find(cx: &Cx<'_>, a: FindArgs) -> anyhow::Result<ExitCode> {
         machine: server.machine(),
     };
     let found: FindResult = server.connect(None)?.call(Method::CodeFind, &params)?;
-    cx.print(&found, || search::text::find(&found))?;
-    Ok(ExitCode::SUCCESS)
+    cx.print(&found, || search::text::find(&found))
 }

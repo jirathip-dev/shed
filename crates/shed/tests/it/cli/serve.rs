@@ -128,7 +128,7 @@ fn a_test_temp_dir_is_removed_when_its_test_ends_pass_or_fail() {
 }
 
 #[test]
-fn detached_server_exits_when_a_test_unwinds_before_shutdown() {
+fn bug_843_detached_server_exits_when_a_test_unwinds_before_shutdown() {
     let dir = temp_dir("autostart-early");
     let socket = dir.join("shed.sock");
     let mut pid = String::new();

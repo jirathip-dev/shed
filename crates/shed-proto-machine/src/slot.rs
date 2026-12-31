@@ -2,13 +2,10 @@
 
 use std::collections::BTreeMap;
 
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
-use shed_record::Record;
+use shed_record::record;
 
 /// `slot.take` params and `exec`'s `slot`: a ticket for one heavy command.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Slot {
     /// The command's kind (`build`, `test`), the caller's name for it.
@@ -24,8 +21,7 @@ pub struct Slot {
 }
 
 /// `slot.take` result.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct Taken {
     /// The slot is held until the connection closes or `slot.free`; false: `wait_s` passed first.
     pub admitted: bool,
@@ -34,8 +30,7 @@ pub struct Taken {
 }
 
 /// One ticket in the line.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct Ticket {
     /// The command's kind.
     pub kind: String,
@@ -50,8 +45,7 @@ pub struct Ticket {
 }
 
 /// `slot.ls` result: the limits and the line, running first, then waiting in order.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct Slots {
     /// How many run at once.
     pub max: u32,
@@ -62,22 +56,18 @@ pub struct Slots {
 }
 
 /// `slot.ls` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SlotsParams {
     /// The line on this machine, over its held link.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
 }
 
 /// `slot.limits` params, kept in `slots.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SlotLimits {
     /// Set them on this machine, over its held link.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     /// How many run at once.
     pub max: u32,

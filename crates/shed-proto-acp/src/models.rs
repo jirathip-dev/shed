@@ -1,16 +1,11 @@
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
-use shed_record::Record;
+use shed_record::record;
 
 /// `models.ls` params: every filter given must match.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct ModelsParams {
     /// Only this ACP agent id's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// Only this account's (by name).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
 }
 
@@ -24,8 +19,7 @@ impl ModelsParams {
 }
 
 /// The models an ACP agent last reported on an account, kept with no session running.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct SeenModels {
     /// The ACP agent id.
     pub agent: String,

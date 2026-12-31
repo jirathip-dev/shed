@@ -139,11 +139,7 @@ impl Lane {
             self.steers.drop_held();
             (self.turns, self.auth_checked) = (0, 0);
             self.way.let_go();
-            let text = std::mem::take(&mut self.reply);
-            self.emit(EventKind::Reply {
-                text,
-                stop_reason: "cancelled".to_owned(),
-            });
+            self.end_reply("cancelled");
         }
     }
 
@@ -176,9 +172,7 @@ impl Lane {
             };
             self.emit(call);
         }
-        let text = std::mem::take(&mut self.reply);
-        let stop_reason = "cancelled".to_owned();
-        self.emit(EventKind::Reply { text, stop_reason });
+        self.end_reply("cancelled");
         (self.ended, self.children) = (Some("cancelled".to_owned()), Vec::new());
         self.settle();
     }

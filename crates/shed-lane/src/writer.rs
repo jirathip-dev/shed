@@ -4,8 +4,8 @@ use std::os::fd::{AsFd as _, OwnedFd};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use shed_proto::{EventKind, Method, Reported, SessionRecord};
@@ -46,19 +46,19 @@ impl Drop for Lent {
     }
 }
 
-pub(super) fn lend(master: OwnedFd, at: &Path, told: Arc<Mutex<Told>>) -> io::Result<Lent> {
+pub(super) fn lend(master: OwnedFd, at: &Path, missed: &Missed) -> io::Result<Lent> {
     fs::remove_file(at).ok();
     let listener = UnixListener::bind(at)?;
     fs::set_permissions(at, fs::Permissions::from_mode(0o600))?;
     let over = Arc::<AtomicBool>::default();
     let lent = Lent(at.to_owned(), Arc::clone(&over));
+    let tell = missed.teller();
     shed_core::host::spawn(move || {
         for server in listener.incoming().flatten() {
             if over.load(Ordering::SeqCst) {
                 return;
             }
-            let said = serde_json::to_vec(&*crate::lock(&told)).unwrap_or_default();
-            shed_host::fds::hand_over(&server, &[master.as_fd()], &said).ok();
+            shed_host::fds::hand_over(&server, &[master.as_fd()], &tell()).ok();
         }
     });
     Ok(lent)
@@ -323,7 +323,7 @@ impl Writer {
             transcript.write_all(scratch).ok();
             transcript.write_all(b"\n").ok();
         }
-        Preview::wants(&kind) && self.preview.push(kind)
+        self.preview.push(kind)
     }
 
     fn restamp(&mut self) {
@@ -374,13 +374,14 @@ impl Writer {
                 continue;
             };
             push_emit(calls, &self.name, line.trim().as_bytes(), true);
-            if Preview::wants(&kind) {
-                self.preview.push(kind);
-            }
+            self.preview.push(kind);
         }
     }
 
     async fn send(&mut self, calls: &[u8]) -> bool {
+        if self.missed.taken() {
+            self.server = None;
+        }
         for _ in 0..2 {
             let mut missed: &[u8] = &[];
             if self.server.is_none() {
@@ -458,6 +459,7 @@ mod tests {
     use shed_proto::AcpUsage;
     use std::io::{BufRead as _, Read as _};
     use std::os::unix::net::UnixStream;
+    use std::sync::Mutex;
     use tokio::sync::mpsc::unbounded_channel;
 
     fn nonblocking_pair() -> (UnixStream, File) {
@@ -588,6 +590,70 @@ mod tests {
         assert!(heard.contains(window), "{heard}");
     }
 
+    fn hears(listener: UnixListener, calls: usize) -> tokio::sync::oneshot::Receiver<Vec<String>> {
+        let (say, heard) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let (mut lane, _) = listener.accept().unwrap();
+            lane.set_read_timeout(Some(PATIENCE)).unwrap();
+            let mut lines = io::BufReader::new(lane.try_clone().unwrap()).lines();
+            let hello = lines.next().unwrap().unwrap();
+            let hello: serde_json::Value = serde_json::from_str(&hello).unwrap();
+            let reply =
+                serde_json::json!({"jsonrpc": "2.0", "id": hello["id"], "result": hello["params"]});
+            lane.write_all(format!("{reply}\n").as_bytes()).unwrap();
+            let calls = lines.by_ref().take(calls).map(|line| {
+                let call: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+                call["method"].as_str().unwrap().to_owned()
+            });
+            say.send(calls.collect::<Vec<_>>()).unwrap();
+        });
+        heard
+    }
+
+    #[tokio::test]
+    async fn a_lane_that_was_taken_over_writes_no_more_to_the_old_server() {
+        let dir = crate::temp_dir("writer-taken");
+        let (old, lane) = UnixStream::pair().unwrap();
+        old.set_read_timeout(Some(PATIENCE)).unwrap();
+        lane.set_nonblocking(true).unwrap();
+        let mut writer = writer(dir.join("state.json"), None);
+        writer.server = Some(tokio::net::UnixStream::from_std(lane).unwrap());
+        writer.socket = dir.join("s.sock");
+        let heard = hears(UnixListener::bind(&writer.socket).unwrap(), 1);
+        let at = dir.join("pty.sock");
+        let _lent = lend(File::open("/dev/null").unwrap().into(), &at, &writer.missed).unwrap();
+        let state = |state: &str| {
+            Out::State(Reported {
+                state: state.to_owned(),
+                ..Reported::default()
+            })
+        };
+        let (tx, rx) = unbounded_channel();
+        tx.send(state("working")).unwrap();
+        let task = tokio::spawn(writer.run(rx));
+        let old = tokio::task::spawn_blocking(move || {
+            let mut lines = io::BufReader::new(&old).lines().map(Result::unwrap);
+            let said: Vec<String> = lines.by_ref().take(2).collect();
+            assert!(said.iter().any(|l| l.contains("working")), "{said:?}");
+            old
+        });
+        let old = old.await.unwrap();
+        let taken = UnixStream::connect(&at).unwrap();
+        let (fds, said) = shed_host::fds::take_over(&taken, 4096).unwrap();
+        let said: Told = serde_json::from_slice(&said).unwrap();
+        assert_eq!(
+            (fds.len(), said.reported.unwrap().state),
+            (1, "working".to_owned())
+        );
+        tx.send(state("done")).unwrap();
+        drop(tx);
+        task.await.unwrap();
+        let mut heard_after = String::new();
+        (&old).read_to_string(&mut heard_after).unwrap();
+        assert_eq!(heard_after, "", "the old server's end gets nothing more");
+        assert_eq!(heard.await.unwrap(), ["state"]);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_form_the_server_missed_reaches_it_once_it_listens_again() {
         let dir = crate::temp_dir("writer-missed");
@@ -609,22 +675,7 @@ mod tests {
         let task = tokio::spawn(writer.run(rx));
         wait_state(&told, "blocked", "the writer never ran").await;
         let listener = UnixListener::bind(&at).unwrap();
-        let (say, heard) = tokio::sync::oneshot::channel();
-        std::thread::spawn(move || {
-            let (mut lane, _) = listener.accept().unwrap();
-            lane.set_read_timeout(Some(PATIENCE)).unwrap();
-            let mut lines = io::BufReader::new(lane.try_clone().unwrap()).lines();
-            let hello = lines.next().unwrap().unwrap();
-            let hello: serde_json::Value = serde_json::from_str(&hello).unwrap();
-            let reply =
-                serde_json::json!({"jsonrpc": "2.0", "id": hello["id"], "result": hello["params"]});
-            lane.write_all(format!("{reply}\n").as_bytes()).unwrap();
-            let calls = lines.by_ref().take(3).map(|line| {
-                let call: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
-                call["method"].as_str().unwrap().to_owned()
-            });
-            say.send(calls.collect::<Vec<_>>()).unwrap();
-        });
+        let heard = hears(listener, 3);
         assert_eq!(heard.await.unwrap(), ["emit", "state", "heartbeat"]);
         drop(tx);
         task.await.unwrap();

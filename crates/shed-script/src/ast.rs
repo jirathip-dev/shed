@@ -32,6 +32,25 @@ pub enum Pattern {
     Array(Vec<Option<Binding>>, Option<Box<Pattern>>),
 }
 
+impl Pattern {
+    pub(crate) fn parts(&self) -> (Vec<&Binding>, Option<&Self>) {
+        match self {
+            Self::Name(..) => (Vec::new(), None),
+            Self::Object(props, rest) => (props.iter().map(|p| &p.1).collect(), rest.as_deref()),
+            Self::Array(items, rest) => (items.iter().flatten().collect(), rest.as_deref()),
+        }
+    }
+
+    pub(crate) fn names(&self, see: &mut impl FnMut(Pos, &str)) {
+        if let Self::Name(pos, name) = self {
+            return see(*pos, name);
+        }
+        let (parts, rest) = self.parts();
+        let parts = parts.into_iter().map(|(p, _)| p);
+        parts.chain(rest).for_each(|p| p.names(see));
+    }
+}
+
 /// A property's key in an object literal or pattern.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Key {

@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish = true
 
+[lib]
+doctest = false
+
 [dependencies]
 shed-record-derive.workspace = true
 serde.workspace = true

@@ -1,7 +1,6 @@
 use std::fmt::Write as _;
 
 use shed_host::proto::{AccountMoves, AccountUse, Method};
-use shed_host::runner::ExitCode;
 
 use crate::cx::Cx;
 
@@ -14,7 +13,7 @@ pub struct Args {
     clear: bool,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let mut shed = cx.server.connect(None)?;
     let params = AccountUse {
         provider: args.provider,
@@ -31,6 +30,5 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             writeln!(out, "{}  stayed: {}", s.terminal, s.why).ok();
         }
         out
-    })?;
-    Ok(ExitCode::SUCCESS)
+    })
 }

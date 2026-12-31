@@ -1,0 +1,3 @@
+# Most tests wait for a shell, an agent or a link and use no CPU meanwhile, so more run at once than there are cores (#986).
+[env]
+RUST_TEST_THREADS = "24"

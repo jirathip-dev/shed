@@ -2,7 +2,6 @@ use std::io::BufRead as _;
 
 use serde_json::Value;
 use shed_host::proto::{Event, EventsParams, Method};
-use shed_host::runner::ExitCode;
 
 use crate::args::label;
 use crate::cx::{Cx, On};
@@ -18,7 +17,7 @@ pub struct Args {
     since: Option<u64>,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let server = &cx.server;
     let labels = args.labels.into_iter().collect();
     let mut params = EventsParams {
@@ -31,7 +30,7 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     loop {
         let Some(line) = lines.next() else {
             let Some(Ok(mut client)) = server.on.is_none().then(|| server.connect(None)) else {
-                return Ok(ExitCode::SUCCESS);
+                return Ok(());
             };
             let _: Value = client.call(Method::Events, &params)?;
             lines = client.split().0.lines();

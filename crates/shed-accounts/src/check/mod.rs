@@ -6,18 +6,17 @@ mod status;
 mod usage;
 
 use std::collections::BTreeMap;
+use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use shed_core::runner;
-use shed_proto::{Provider, RpcError};
-
-use crate::store::Store;
+use shed_core::runner::{self, ExitStatus};
+use shed_proto::Provider;
 
 pub(crate) use day::month_of;
 pub use day::{month, today};
 pub use drift::{drift, file_at, landed};
-pub(crate) use drift::{fix, service as keychain_service};
+pub(crate) use drift::{fix, keychain};
 pub use limit::limit;
 pub use status::{stale, status};
 pub use usage::{merge_quota, merge_usage};
@@ -47,9 +46,18 @@ pub fn command(
     cmd
 }
 
-async fn run(cmd: &[String]) -> Result<(bool, String, String), String> {
+async fn exec(
+    cmd: &[String],
+    input: Vec<u8>,
+    timeout: Duration,
+    limit: u64,
+) -> io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
     let env = BTreeMap::new();
-    let ran = runner::exec(cmd, Path::new("/"), &env, Vec::new(), TIMEOUT, LIMIT).await;
+    runner::exec(cmd, Path::new("/"), &env, input, timeout, limit).await
+}
+
+async fn run(cmd: &[String]) -> Result<(bool, String, String), String> {
+    let ran = exec(cmd, Vec::new(), TIMEOUT, LIMIT).await;
     let (status, out, err) = ran.map_err(|e| e.to_string())?;
     Ok((
         status.success(),
@@ -58,20 +66,11 @@ async fn run(cmd: &[String]) -> Result<(bool, String, String), String> {
     ))
 }
 
-pub async fn logout(store: &Store, provider: &Provider, name: &str) -> Result<(), RpcError> {
-    let folder = store.folder(provider, name)?;
+pub async fn logout(provider: &Provider, folder: Option<&Path>) {
     if let Some(line) = &provider.logout {
-        run(&command(
-            provider,
-            folder.as_deref(),
-            line,
-            &BTreeMap::new(),
-            &[],
-        ))
-        .await
-        .ok();
+        let none = BTreeMap::new();
+        run(&command(provider, folder, line, &none, &[])).await.ok();
     }
-    Ok(())
 }
 
 #[cfg(test)]

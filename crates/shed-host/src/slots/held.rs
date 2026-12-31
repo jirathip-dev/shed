@@ -64,9 +64,7 @@ impl Held {
 
     pub fn limit(&self, mut limits: SlotLimits) -> std::io::Result<()> {
         limits.machine = None;
-        let tmp = self.file.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec(&limits)?)?;
-        std::fs::rename(&tmp, &self.file)?;
+        crate::files::replace(&self.file, &serde_json::to_vec(&limits)?)?;
         lock(&self.line).limit(limits, clock::unix_now());
         self.changed.notify_waiters();
         Ok(())

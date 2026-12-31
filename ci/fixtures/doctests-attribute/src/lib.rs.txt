@@ -1,0 +1,8 @@
+#[doc = "Is it empty?"]
+#[doc = ""]
+#[doc = "\x60``"]
+#[doc = "assert!(attribute::is_empty(\"\"));"]
+#[doc = "```"]
+pub fn is_empty(text: &str) -> bool {
+    text.is_empty()
+}

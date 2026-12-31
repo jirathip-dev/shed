@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{self, Write as _};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -13,9 +13,9 @@ use shed_core::proctree::ProcessTable as _;
 use shed_core::{Terminal, Wake};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::call::blocking;
+use crate::call::{blocking, internal, tell};
 use crate::dispatch::connection;
-use crate::proto::{DoctorCheck, ErrorCode, LONG_VERSION, Provider, RpcError, TerminalInfo};
+use crate::proto::{DoctorCheck, LONG_VERSION, Provider, RpcError, TerminalInfo};
 use crate::registry::{self, Registry};
 use crate::{Error, Paths, Shared, handover, links, lock, proctree, runner, stats};
 
@@ -56,7 +56,7 @@ pub(crate) async fn kill_run(
     let info = if let Some(term) = term {
         let killing = Arc::clone(&term);
         let status = blocking(move || killing.kill(registry::GRACE)).await?;
-        let status = status.map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
+        let status = status.map_err(internal)?;
         lock(registry).killed(was, &term, status)
     } else {
         lock(registry).saved(was)
@@ -101,7 +101,7 @@ async fn record_stats(registry: &Mutex<Registry>, config: &Path) -> Duration {
     };
     let save = lock(registry).record(sample, config.to_owned());
     if let Ok(Err(e)) = blocking(save).await {
-        writeln!(io::stderr(), "shed serve: usage days not aged: {e}").ok();
+        tell(format_args!("usage days not aged: {e}"));
     }
     let wait = lock(registry).stats.until_due(shed_core::clock::unix_now());
     Duration::from_secs(wait.max(1))
@@ -212,7 +212,7 @@ pub(crate) fn load(
 ) -> io::Result<(Shared, UnboundedReceiver<()>)> {
     let mut loaded = Registry::load(&paths.state, &paths.socket, masters)?;
     (loaded.config, loaded.providers) = (paths.config.clone(), paths.providers());
-    loaded.hooks = Some((hooks, paths.clone()));
+    loaded.hooks = Some(hooks);
     let (asked, handovers) = tokio::sync::mpsc::unbounded_channel();
     loaded.control = Some(Arc::new(handover::Control { again, asked }));
     let registry = Arc::new(Mutex::new(loaded));
@@ -239,10 +239,7 @@ pub(crate) async fn start(
         }
     });
     let control = paths.socket.parent().unwrap_or(Path::new("."));
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(control)?;
+    shed_host::files::private_dir(control)?;
     let (links, watched) = links::Links::new(paths.config.clone(), control.to_owned());
     let links = Arc::new(links);
     let changes = Arc::clone(&links.changes);
@@ -257,7 +254,7 @@ pub(crate) async fn start(
     crate::proxy::start(registry, watched, bind(&crate::proxy::socket(control))?);
     crate::cloud::spawn_sweeper(registry);
     if let Err(e) = crate::inside::listen(registry, &links, &paths.state) {
-        writeln!(io::stderr(), "shed serve: no inside socket: {e}").ok();
+        tell(format_args!("no inside socket: {e}"));
     }
     Ok(links)
 }
@@ -303,7 +300,7 @@ async fn serving(
                 for (_, term) in back {
                     watch(registry, term);
                 }
-                writeln!(io::stderr(), "shed serve: no handover: {why}").ok();
+                tell(format_args!("no handover: {why}"));
             }
         }
     }
@@ -346,7 +343,7 @@ pub(crate) async fn accept(
                 ));
             }
             Err(e) => {
-                writeln!(io::stderr(), "shed serve: accept: {e}").ok();
+                tell(format_args!("accept: {e}"));
                 shed_core::clock::rest(Duration::from_secs(1)).await;
             }
         }
@@ -377,10 +374,6 @@ fn raise_open_files() {
     if let Err(e) = setrlimit(Resource::Nofile, new) {
         let show = |n: Option<u64>| n.map_or_else(|| "unlimited".to_owned(), |n| n.to_string());
         let (from, to) = (show(old.current), show(new.current));
-        writeln!(
-            io::stderr(),
-            "shed serve: open-file limit {from} -> {to}: {e}"
-        )
-        .ok();
+        tell(format_args!("open-file limit {from} -> {to}: {e}"));
     }
 }

@@ -1,4 +1,3 @@
-use std::fmt::Write as _;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::Path;
@@ -6,7 +5,6 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use sha2::Digest as _;
 use shed_host::{clock, runner};
 
 use super::{Agent, Go};
@@ -176,11 +174,7 @@ fn blocks(agent: &mut Agent, _: &str) -> Go<Value> {
         let (kind, mime) = (str(&b["type"]), str(&b["mimeType"]));
         match kind.as_str() {
             "image" | "audio" => {
-                let sum = sha2::Sha256::digest(decoded(&str(&b["data"])));
-                let sum = sum.iter().fold(String::new(), |mut hex, byte| {
-                    write!(hex, "{byte:02x}").ok();
-                    hex
-                });
+                let sum = crate::common::sha256(&decoded(&str(&b["data"])));
                 format!("{kind} {mime} {sum}")
             }
             "resource" => {

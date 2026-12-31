@@ -39,6 +39,43 @@ So no run on such a record starts with an instruction file in its home. See
 | `account.status` | the record's `status` and `[usage]` probe now, with the folder set and none of the record's `scrub` or `api_vars` inherited |
 | `account.rm` | the record's `logout`, then the folder (an adopted one: only its link), the token and the reading; refused for `default` and while the login runs |
 
+`account.add` gives a new account a random id in `accounts.json`, saved before its folder or token; an add that fails
+leaves neither. A check notes the folder, the id and the key it will send together when it begins, takes the next
+turn, and an add or a removal waits for that. What it learned, a refusal of its key too, goes over the reading of that
+moment, with any balance drop, only while the account it began on is still there and holds that key, and no check of a
+later turn completed first: an account removed meanwhile gets no reading back, and a later account of the same name
+starts with none. A limit and a drift check take turns the same way and write only what they found: a limit counts as
+a completed check, a drift check only against other drift results. The proxy reads an account's id, its refusal and its
+token together, and an upstream's refusal of a call marks a token only while that account still holds it.
+
+What a session reports (its usage, a plan quota, a limit, a login error) goes only to the account it was started on or
+moved to, by id (the `account` event's `account_id`): once that one is replaced, its reports are dropped. A lane on a VM or a linked machine has its calls
+signed by the token proxy, so its reports go to the account its last call was for; `proxy-signers.json`, beside the
+state file, holds that account's id for each key. A quota changes only the usage,
+and a report older than the reading there is dropped whole: none of its windows comes back.
+
+Saving a token drops the refusal of the one before. Another key of a record with `[balance]` also drops the balance,
+`checked_at` and the retry times: the new key is checked at once, and its first balance is no drop. A login saves its
+token, and clears a passed end date, only in the account it began on.
+
+A removal, an add and the start of a login for one account take turns, so a slow `logout` never runs in the folder of
+the next account of that name. A removal notes the account's id before the `logout`, and is refused with `NO_ACCOUNT`
+when another account has the name by the time it ends. It moves the token and the folder (or its link) aside
+(`<name>.token.<hex>.going`, `<name>.<hex>.going`) and drops the reading. If either fails, all of it goes back and the
+account stays; an error names any path that could not go back. Once the reading is gone so is the account: the moved
+paths become `.gone` and are deleted, and one that cannot be deleted yet is tried again every minute. That retry takes
+only the exact names a removal makes (`<name>.<hex>.gone`, `<name>.token.<hex>.gone`, 16 hex digits), and never a folder
+that an account of any provider has adopted, or one holding such a folder. shed never deletes a `.going` path by itself:
+one that stays was left by a crash in the middle of a removal.
+
+An add deletes only what it made. A folder with the name of a key-only account is not that account's: neither an add nor
+a removal touches it. A token file left without its account is moved aside before a new account of that name is made,
+then deleted, or put back when the add fails.
+
+shed changes nothing while `accounts.json` is there but cannot be read: only a missing file counts as empty. A run on an account and the token proxy are refused then too, since a refused
+token could not be told from a good one. A change that would not read back, such as an amount that is no finite number,
+is not written.
+
 An account is `ready` when its status command last said signed in, or when it has a token; else `signed-out`. A
 session's login error signs it out too, until a later check shows the login works
 ([limits.md](limits.md#when-an-account-is-checked-again)).

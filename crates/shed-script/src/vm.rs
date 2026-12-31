@@ -1,6 +1,8 @@
 use std::cmp::Ordering;
 use std::collections::VecDeque;
+use std::fmt;
 use std::future::poll_fn;
+use std::iter;
 use std::sync::Arc;
 use std::task::Poll;
 
@@ -8,7 +10,7 @@ use serde_json::Value as Json;
 use shed_pattern::Pattern;
 
 use crate::ast::{Binary, Pos};
-use crate::builtins::{self, BuiltinId, prelude};
+use crate::builtins::{self, BuiltinId, Group, prelude};
 use crate::compile::{Code, Compiled, Op};
 use crate::heap::{Full, Heap};
 use crate::json;
@@ -91,6 +93,12 @@ pub(crate) enum Flow {
 
 pub(crate) type Done<T = ()> = Result<T, Flow>;
 
+type Moved<'a> = (usize, usize, usize, &'a [Op]);
+
+pub(crate) fn lost(what: &str) -> Flow {
+    Flow::Error("Error", what.into())
+}
+
 pub(crate) fn type_error<T>(message: impl Into<String>) -> Done<T> {
     Err(Flow::Error("TypeError", message.into()))
 }
@@ -110,118 +118,81 @@ pub(crate) fn count(len: usize) -> Value {
     Value::Number(u32::try_from(len).map_or(f64::INFINITY, f64::from))
 }
 
-pub(crate) fn index(x: f64) -> Option<usize> {
-    if x == 0.0 {
-        return Some(0);
-    }
-    if !(1.0..4_294_967_296.0).contains(&x) || x.fract() != 0.0 {
-        return None;
-    }
-    let bits = x.to_bits();
-    let exp = ((bits >> 52) & 0x7ff).checked_sub(1023)?;
+pub(crate) fn magnitude(x: f64) -> u64 {
+    let bits = x.abs().to_bits();
+    let Some(exp) = (bits >> 52).checked_sub(1023) else {
+        return 0;
+    };
     let mantissa = (bits & ((1 << 52) - 1)) | (1 << 52);
-    usize::try_from(mantissa >> 52_u64.checked_sub(exp)?).ok()
+    match exp {
+        0..=52 => mantissa >> (52 - exp),
+        53..=63 => mantissa << (exp - 52),
+        _ => u64::MAX,
+    }
+}
+
+pub(crate) fn index(x: f64) -> Option<usize> {
+    let whole = (0.0..4_294_967_296.0).contains(&x) && x.fract() == 0.0;
+    whole.then(|| usize::try_from(magnitude(x)).ok()).flatten()
 }
 
 pub(crate) fn safe_i64(x: f64) -> Option<i64> {
-    if x == 0.0 {
-        return Some(0);
-    }
-    if !x.is_finite() || x.fract() != 0.0 || x.abs() > 9_007_199_254_740_992.0 {
+    if x.fract() != 0.0 || x.abs() > 9_007_199_254_740_992.0 {
         return None;
     }
-    let neg = x.is_sign_negative();
-    let bits = x.abs().to_bits();
-    let exp = ((bits >> 52) & 0x7ff).checked_sub(1023)?;
-    let mantissa = (bits & ((1 << 52) - 1)) | (1 << 52);
-    let mag = if exp <= 52 {
-        mantissa >> (52 - exp)
-    } else {
-        mantissa.checked_shl(u32::try_from(exp - 52).ok()?)?
-    };
-    let mag = i64::try_from(mag).ok()?;
-    Some(if neg { -mag } else { mag })
+    let size = i64::try_from(magnitude(x)).ok()?;
+    Some(if x < 0.0 { -size } else { size })
 }
 
-fn write_i64(out: &mut String, n: i64) {
-    if n == 0 {
-        out.push('0');
-        return;
-    }
-    if n < 0 {
-        out.push('-');
-    }
-    let mut v = n.unsigned_abs();
-    let mut buf = [0_u8; 20];
-    let mut at = buf.len();
-    while v > 0 {
-        at -= 1;
-        if let Some(slot) = buf.get_mut(at) {
-            *slot = b'0' + u8::try_from(v % 10).unwrap_or(0);
-        }
-        v /= 10;
-    }
-    if let Some(slice) = buf.get(at..)
-        && let Ok(s) = std::str::from_utf8(slice)
-    {
-        out.push_str(s);
-    }
-}
-
-pub(crate) fn write_number(out: &mut String, x: f64) {
+pub(crate) fn write_number(out: &mut impl fmt::Write, x: f64) -> fmt::Result {
     if let Some(n) = safe_i64(x) {
-        write_i64(out, n);
-        return;
+        return write!(out, "{n}");
     }
     if x.is_nan() {
-        out.push_str("NaN");
-        return;
+        return out.write_str("NaN");
     }
     if x.is_infinite() {
-        out.push_str(if x > 0.0 { "Infinity" } else { "-Infinity" });
-        return;
+        return out.write_str(if x > 0.0 { "Infinity" } else { "-Infinity" });
     }
     if x < 0.0 {
-        out.push('-');
+        out.write_char('-')?;
     }
     let exp_form = format!("{:e}", x.abs());
     let (mantissa, exp) = exp_form.split_once('e').unwrap_or((&exp_form, "0"));
     let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
     let k = i64::try_from(digits.len()).unwrap_or(0);
     let e = exp.parse::<i64>().unwrap_or(0) + 1;
+    let zeros = |n: i64| "0".repeat(usize::try_from(n).unwrap_or(0));
     if k <= e && e <= 21 {
-        out.push_str(&digits);
-        for _ in 0..usize::try_from(e - k).unwrap_or(0) {
-            out.push('0');
-        }
+        out.write_str(&digits)?;
+        out.write_str(&zeros(e - k))?;
     } else if 0 < e && e <= 21 {
         let split = usize::try_from(e).unwrap_or(0).min(digits.len());
         let (int, frac) = digits.split_at(split);
-        out.push_str(int);
-        out.push('.');
-        out.push_str(frac);
+        out.write_str(int)?;
+        out.write_char('.')?;
+        out.write_str(frac)?;
     } else if -6 < e && e <= 0 {
-        out.push_str("0.");
-        for _ in 0..usize::try_from(-e).unwrap_or(0) {
-            out.push('0');
-        }
-        out.push_str(&digits);
+        out.write_str("0.")?;
+        out.write_str(&zeros(-e))?;
+        out.write_str(&digits)?;
     } else {
         let (first, rest) = digits.split_at(1.min(digits.len()));
-        out.push_str(first);
+        out.write_str(first)?;
         if !rest.is_empty() {
-            out.push('.');
-            out.push_str(rest);
+            out.write_char('.')?;
+            out.write_str(rest)?;
         }
-        out.push('e');
-        out.push(if e > 0 { '+' } else { '-' });
-        write_i64(out, (e - 1).abs());
+        out.write_char('e')?;
+        out.write_char(if e > 0 { '+' } else { '-' })?;
+        write!(out, "{}", (e - 1).abs())?;
     }
+    Ok(())
 }
 
 pub(crate) fn number_text(x: f64) -> String {
     let mut out = String::new();
-    write_number(&mut out, x);
+    write_number(&mut out, x).ok();
     out
 }
 
@@ -245,21 +216,25 @@ fn num_binary(op: Binary, x: f64, y: f64) -> Value {
 
 #[inline]
 fn code_for(prog: &Compiled, at: usize) -> Option<&Code> {
-    if at < prog.code.len() {
-        prog.code.get(at)
-    } else {
-        prelude().compiled.code.get(at - prog.code.len())
+    match at.checked_sub(prog.code.len()) {
+        None => prog.code.get(at),
+        Some(at) => prelude().compiled.code.get(at),
     }
 }
 
 #[inline]
-fn str_for(prog: &Compiled, code_id: usize, at: u32) -> &str {
+fn ops_for(prog: &Compiled, at: usize) -> &[Op] {
+    code_for(prog, at).map_or(&[], |c| c.ops.as_slice())
+}
+
+#[inline]
+fn string_for(prog: &Compiled, code_id: usize, at: u32) -> Option<&Arc<str>> {
     let unit = if code_id < prog.code.len() {
         prog
     } else {
         &prelude().compiled
     };
-    unit.strings.get(ix(at)).map_or("", AsRef::as_ref)
+    unit.strings.get(ix(at))
 }
 
 /// One run of a program: its heap, tasks, calls in flight and counters. Drop it to cancel.
@@ -430,7 +405,7 @@ impl<H: Host> Run<'_, H> {
         }
     }
 
-    fn finish_err(&mut self, pc: usize, ran: u64) {
+    fn pause(&mut self, pc: usize, ran: u64) {
         if let Some(frame) = self.frames.last_mut() {
             frame.pc = pc;
         }
@@ -446,81 +421,58 @@ impl<H: Host> Run<'_, H> {
             return Ok(());
         };
         let (mut code_id, mut pc, mut base) = (frame.code, frame.pc, frame.base);
-        let mut ops = code_for(&prog, code_id).map_or(&[][..], |c| c.ops.as_slice());
+        let mut ops = ops_for(&prog, code_id);
         let mut ran: u64 = 0;
         while ran < budget {
             let Some(&op) = ops.get(pc) else {
-                self.finish_err(pc + 1, ran + 1);
-                return Err(Flow::Error(
-                    "Error",
-                    "the code ended without a return".into(),
-                ));
+                self.pause(pc + 1, ran + 1);
+                return Err(lost("the code ended without a return"));
             };
             pc += 1;
             ran += 1;
-            if let Some(res) = self.fast_op(&prog, op, code_id, base, &mut pc) {
-                if let Err(flow) = res {
-                    self.finish_err(pc, ran);
-                    return Err(flow);
-                }
-                continue;
-            }
-            match op {
-                Op::Call(argc) if let Some(res) = self.fast_call(&prog, ix(argc), pc) => {
-                    match res {
-                        Ok((next_code, next_base, next_ops)) => {
-                            (code_id, pc, base, ops) = (next_code, 0, next_base, next_ops);
-                        }
-                        Err(flow) => {
-                            self.finish_err(pc, ran);
-                            return Err(flow);
-                        }
+            let moved = match self.fast_op(&prog, op, code_id, base, &mut pc) {
+                Some(Ok(())) => continue,
+                Some(Err(flow)) => Err(flow),
+                None => match op {
+                    Op::Call(argc) if let Some(called) = self.fast_call(&prog, ix(argc), pc) => {
+                        called
                     }
-                }
-                Op::Return => match self.fast_return(&prog) {
-                    Ok((next_code, next_pc, next_base, next_ops)) => {
-                        (code_id, pc, base, ops) = (next_code, next_pc, next_base, next_ops);
-                    }
-                    Err(flow) => {
-                        self.finish_err(pc, ran);
-                        return Err(flow);
+                    Op::Return => self.fast_return(&prog),
+                    _ => {
+                        self.pause(pc, ran);
+                        budget = budget.saturating_sub(ran);
+                        ran = 0;
+                        let before = self.steps;
+                        self.exec_slow(op)?;
+                        self.retries = 0;
+                        budget = budget.saturating_sub(self.steps.saturating_sub(before));
+                        if self.heap.wants_collection()
+                            || self.frames.is_empty()
+                            || self.compiled
+                            || self.steps >= self.limits.fuel
+                        {
+                            return Ok(());
+                        }
+                        if let Some(frame) = self.frames.last() {
+                            if frame.code != code_id {
+                                code_id = frame.code;
+                                ops = ops_for(&prog, code_id);
+                            }
+                            (pc, base) = (frame.pc, frame.base);
+                        }
+                        continue;
                     }
                 },
-                _ => {
-                    if let Some(frame) = self.frames.last_mut() {
-                        frame.pc = pc;
-                    }
-                    if ran > 1 {
-                        self.retries = 0;
-                    }
-                    self.steps += ran;
-                    budget = budget.saturating_sub(ran);
-                    ran = 0;
-                    let before = self.steps;
-                    self.exec_slow(op, base)?;
-                    self.retries = 0;
-                    budget = budget.saturating_sub(self.steps.saturating_sub(before));
-                    if self.heap.wants_collection()
-                        || self.frames.is_empty()
-                        || self.compiled
-                        || self.steps >= self.limits.fuel
-                    {
-                        return Ok(());
-                    }
-                    if let Some(frame) = self.frames.last() {
-                        if frame.code != code_id {
-                            code_id = frame.code;
-                            ops = code_for(&prog, code_id).map_or(&[][..], |c| c.ops.as_slice());
-                        }
-                        (pc, base) = (frame.pc, frame.base);
-                    }
+            };
+            match moved {
+                Ok(to) => (code_id, pc, base, ops) = to,
+                Err(flow) => {
+                    self.pause(pc, ran);
+                    return Err(flow);
                 }
             }
         }
-        if let Some(frame) = self.frames.last_mut() {
-            frame.pc = pc;
-        }
-        self.steps += ran;
+        self.pause(pc, ran);
         if ran > 0 {
             self.retries = 0;
         }
@@ -538,12 +490,8 @@ impl<H: Host> Run<'_, H> {
     ) -> Option<Done> {
         match op {
             Op::Reg(r) => {
-                let v = self
-                    .stack
-                    .get(base + ix(r))
-                    .copied()
-                    .unwrap_or(Value::Undefined);
-                self.stack.push(v);
+                let v = self.stack.get(base + ix(r)).copied();
+                self.stack.push(v.unwrap_or(Value::Undefined));
             }
             Op::SetReg(r) => {
                 let v = self.pop();
@@ -576,12 +524,8 @@ impl<H: Host> Run<'_, H> {
                 *x += delta;
             }
             Op::Str(at) if code_id < prog.code.len() => {
-                let s = self
-                    .strings
-                    .get(ix(at))
-                    .copied()
-                    .map_or(Value::Undefined, Value::Ref);
-                self.stack.push(s);
+                let s = self.strings.get(ix(at)).copied();
+                self.stack.push(s.map_or(Value::Undefined, Value::Ref));
             }
             Op::Binary(bop)
                 if let (Value::Number(x), Value::Number(y)) = (self.peek(1), self.peek(0)) =>
@@ -592,7 +536,7 @@ impl<H: Host> Run<'_, H> {
                 }
             }
             Op::Get(at) if self.host_path(self.peek(0)).is_none() => {
-                let name = str_for(prog, code_id, at);
+                let name = string_for(prog, code_id, at).map_or("", AsRef::as_ref);
                 match self.get(self.peek(0), name) {
                     Ok(v) => self.replace(1, v),
                     Err(flow) => return Some(Err(flow)),
@@ -628,7 +572,7 @@ impl<H: Host> Run<'_, H> {
         prog: &'a Compiled,
         argc: usize,
         pc: usize,
-    ) -> Option<Done<(usize, usize, &'a [Op])>> {
+    ) -> Option<Done<Moved<'a>>> {
         let at = self.stack.len().saturating_sub(argc + 1);
         let Value::Ref(h) = self.stack.get(at).copied()? else {
             return None;
@@ -659,11 +603,11 @@ impl<H: Host> Run<'_, H> {
             base,
             env: scope,
         });
-        Some(Ok((function, base, code.ops.as_slice())))
+        Some(Ok((function, 0, base, code.ops.as_slice())))
     }
 
     #[inline]
-    fn fast_return<'a>(&mut self, prog: &'a Compiled) -> Done<(usize, usize, usize, &'a [Op])> {
+    fn fast_return<'a>(&mut self, prog: &'a Compiled) -> Done<Moved<'a>> {
         let v = self.pop();
         if self.frames.len() <= 1 {
             return Err(Flow::Return(v));
@@ -677,7 +621,7 @@ impl<H: Host> Run<'_, H> {
             (Some(frame), Some(caller)) => {
                 self.stack.truncate(frame.base.saturating_sub(1));
                 self.stack.push(v);
-                let ops = code_for(prog, caller.code).map_or(&[][..], |c| c.ops.as_slice());
+                let ops = ops_for(prog, caller.code);
                 Ok((caller.code, caller.pc, caller.base, ops))
             }
             _ => Err(Flow::Return(v)),
@@ -712,11 +656,8 @@ impl<H: Host> Run<'_, H> {
         let envs = self.frames.iter().filter_map(|f| f.env);
         let handlers = self.handlers.iter().filter_map(|h| h.env);
         let ready = self.ready.iter().flat_map(|(task, outcome)| {
-            let value = match outcome {
-                Settled::Fulfilled(v) | Settled::Rejected(v) => v.handle(),
-                Settled::Pending => None,
-            };
-            [Some(*task), value].into_iter().flatten()
+            let value = outcome.value().and_then(Value::handle);
+            iter::once(*task).chain(value)
         });
         let queued = self.queued.iter().map(|(a, _)| a.promise);
         let flight = self.flight.iter().map(|(a, _)| a.promise);
@@ -766,57 +707,52 @@ impl<H: Host> Run<'_, H> {
             _ if self.frames.is_empty() => self.main_pos(),
             _ => self.pos(),
         };
+        self.stop_at(limit, pos);
+    }
+
+    pub(crate) fn stop_at(&mut self, limit: Limit, pos: Pos) {
         let in_flight = self.drop_calls();
-        let (code, message) = match limit {
+        let Limits {
+            fuel,
+            memory,
+            depth,
+            calls,
+            logs,
+        } = self.limits;
+        let (code, at, why) = match limit {
             Limit::Fuel => (
                 "FUEL",
-                format!(
-                    "stopped after {} steps: a loop that does not end, or too much work for one script",
-                    self.limits.fuel
-                ),
+                format!("after {fuel} steps"),
+                "a loop that does not end, or too much work for one script",
             ),
             Limit::Memory => (
                 "MEMORY",
-                format!(
-                    "stopped at {} bytes of live values: keep less, and return only what is needed",
-                    self.limits.memory
-                ),
+                format!("at {memory} bytes of live values"),
+                "keep less, and return only what is needed",
             ),
             Limit::Depth => (
                 "DEPTH",
-                format!(
-                    "stopped at {} nested calls: recursion too deep, use a loop",
-                    self.limits.depth
-                ),
+                format!("at {depth} nested calls"),
+                "recursion too deep, use a loop",
             ),
             Limit::Logs => (
                 "LOGS",
-                format!(
-                    "stopped at {} bytes of console lines: log less",
-                    self.limits.logs
-                ),
+                format!("at {logs} bytes of console lines"),
+                "log less",
             ),
             Limit::Calls => (
                 "CALLS",
-                format!(
-                    "stopped at {} shed calls: do more in each call, or split the script",
-                    self.limits.calls
-                ),
+                format!("at {calls} shed calls"),
+                "do more in each call, or split the script",
             ),
-            Limit::Deadline if in_flight.is_empty() => {
-                ("DEADLINE", "stopped at the deadline".into())
-            }
-            Limit::Deadline => (
-                "DEADLINE",
-                format!(
-                    "stopped at the deadline; in flight: {}",
-                    in_flight.join(", ")
-                ),
-            ),
-            Limit::Reply => (
-                "REPLY_LIMIT",
-                "the reply is over its limit: return less".into(),
-            ),
+            Limit::Deadline => ("DEADLINE", "at the deadline".into(), ""),
+            Limit::Reply => ("REPLY_LIMIT", String::new(), ""),
+        };
+        let message = match limit {
+            Limit::Reply => "the reply is over its limit: return less".into(),
+            Limit::Deadline if in_flight.is_empty() => format!("stopped {at}"),
+            Limit::Deadline => format!("stopped {at}; in flight: {}", in_flight.join(", ")),
+            _ => format!("stopped {at}: {why}"),
         };
         self.done = Some(Err(ScriptError {
             name: "LimitError".into(),
@@ -853,18 +789,25 @@ impl<H: Host> Run<'_, H> {
     }
 
     pub(crate) fn retry(&mut self) {
+        if self.collect_again() {
+            self.steps -= 1;
+            if let Some(frame) = self.frames.last_mut() {
+                frame.pc -= 1;
+            }
+        }
+    }
+
+    pub(crate) fn collect_again(&mut self) -> bool {
         self.retries += 1;
         if self.retries > 2 {
-            return self.stop(Limit::Memory);
-        }
-        self.steps -= 1;
-        if let Some(frame) = self.frames.last_mut() {
-            frame.pc -= 1;
+            self.stop(Limit::Memory);
+            return false;
         }
         if !self.heap.collecting() {
             let roots = self.roots();
             self.heap.collect(&roots, 1);
         }
+        true
     }
 
     pub(crate) fn alloc(&mut self, cell: Cell) -> Done<Value> {
@@ -910,19 +853,10 @@ impl<H: Host> Run<'_, H> {
     }
 
     pub(crate) fn uncaught(&self, value: Value, pos: Pos) -> ScriptError {
-        let field = |key: &str| match value {
-            Value::Ref(h) => self
-                .heap
-                .get_field(h, key)
-                .and_then(|v| self.str(v))
-                .map(str::to_owned),
-            _ => None,
-        };
-        let number = |key: &str| match value {
-            Value::Ref(h) => match self.heap.get_field(h, key) {
-                Some(Value::Number(x)) => u32::try_from(index(x)?).ok(),
-                _ => None,
-            },
+        let get = |key| self.heap.get_field(value.handle()?, key);
+        let field = |key| Some(self.str(get(key)?)?.to_owned());
+        let number = |key| match get(key)? {
+            Value::Number(x) => u32::try_from(index(x)?).ok(),
             _ => None,
         };
         let (code, method) = (field("code"), field("method"));
@@ -930,14 +864,15 @@ impl<H: Host> Run<'_, H> {
             (Some(_), Some(line), Some(column)) => (line, column),
             _ => (pos.line, pos.column),
         };
-        let (name, message) = match (field("name"), field("message")) {
-            (Some(name), Some(message)) => (name, message),
-            _ => (
-                "Error".into(),
-                self.text(value)
-                    .unwrap_or_else(|_| "a value was thrown".into()),
-            ),
-        };
+        let named = field("name").zip(field("message"));
+        let (name, message) = named.unwrap_or_else(|| {
+            let text = match self.cell(value) {
+                Some(Cell::Array(_) | Cell::Object(_)) => self.json_text(value),
+                _ => self.text(value),
+            };
+            let text = text.unwrap_or_else(|_| "a value was thrown".into());
+            ("Error".into(), text)
+        });
         ScriptError {
             name,
             message,
@@ -1009,22 +944,34 @@ impl<H: Host> Run<'_, H> {
         }
     }
 
-    pub(crate) fn write_text(&self, out: &mut String, value: Value) -> Result<(), String> {
+    pub(crate) fn write_text(&self, out: &mut String, value: Value) -> Done {
         match value {
             Value::Undefined => out.push_str("undefined"),
             Value::Null => out.push_str("null"),
             Value::Bool(true) => out.push_str("true"),
             Value::Bool(false) => out.push_str("false"),
-            Value::Number(x) => write_number(out, x),
-            Value::Ref(_) | Value::Native(_) | Value::Method(..) => match self.str(value) {
-                Some(s) => out.push_str(s),
-                None => out.push_str(&json::write(&self.json(value, "the value", 0)?, "")),
-            },
+            Value::Number(x) => {
+                write_number(out, x).ok();
+            }
+            Value::Ref(_) | Value::Native(_) | Value::Method(..) => {
+                if let Some(s) = self.str(value) {
+                    out.push_str(s);
+                } else {
+                    let style = json::Style::default();
+                    let size = self.json_size(value, style)?;
+                    let bytes = out.len().saturating_add(size);
+                    if bytes > self.limits.memory.saturating_sub(self.heap.bytes()) {
+                        self.room(bytes)?;
+                    }
+                    out.reserve(size);
+                    self.put_json(out, value, style)?;
+                }
+            }
         }
         Ok(())
     }
 
-    pub(crate) fn text(&self, value: Value) -> Result<String, String> {
+    pub(crate) fn text(&self, value: Value) -> Done<String> {
         let mut out = String::new();
         self.write_text(&mut out, value)?;
         Ok(out)
@@ -1035,12 +982,9 @@ impl<H: Host> Run<'_, H> {
     }
 
     fn peek(&self, depth: usize) -> Value {
-        self.stack
-            .len()
-            .checked_sub(depth + 1)
-            .and_then(|at| self.stack.get(at))
-            .copied()
-            .unwrap_or(Value::Undefined)
+        let at = self.stack.len().checked_sub(depth + 1);
+        let v = at.and_then(|at| self.stack.get(at)).copied();
+        v.unwrap_or(Value::Undefined)
     }
 
     pub(crate) fn replace(&mut self, popped: usize, value: Value) {
@@ -1051,7 +995,7 @@ impl<H: Host> Run<'_, H> {
     fn frame(&mut self) -> Done<&mut Frame> {
         self.frames
             .last_mut()
-            .ok_or_else(|| Flow::Error("Error", "the machine has no frame".into()))
+            .ok_or_else(|| lost("the machine has no frame"))
     }
 
     fn env(&self, hops: u32) -> Done<Handle> {
@@ -1062,112 +1006,28 @@ impl<H: Host> Run<'_, H> {
                 _ => None,
             };
         }
-        env.ok_or_else(|| Flow::Error("Error", "a scope is missing".into()))
+        env.ok_or_else(|| lost("a scope is missing"))
     }
 
-    fn name(&self, at: u32) -> Arc<str> {
-        let unit = if self.in_prelude() {
-            &prelude().compiled
-        } else {
-            &*self.program
-        };
-        unit.strings
-            .get(ix(at))
-            .map_or_else(|| "".into(), Arc::clone)
+    fn name(&self, at: u32) -> Option<&Arc<str>> {
+        let code = self.frames.last().map_or(0, |f| f.code);
+        string_for(&self.program, code, at)
     }
 
     fn name_str(&self, at: u32) -> &str {
-        let unit = if self.in_prelude() {
-            &prelude().compiled
-        } else {
-            &*self.program
-        };
-        unit.strings.get(ix(at)).map_or("", AsRef::as_ref)
+        self.name(at).map_or("", AsRef::as_ref)
     }
 
-    fn exec_slow(&mut self, op: Op, base: usize) -> Done {
-        match op {
-            Op::Num(_)
-            | Op::Str(_)
-            | Op::Undefined
-            | Op::Null
-            | Op::Bool(_)
-            | Op::Pop
-            | Op::Dup
-            | Op::Dup2
-            | Op::Nip
-            | Op::Reg(_)
-            | Op::SetReg(_)
-            | Op::Native(_) => self.stack_op(op, base),
-            Op::Load(..)
-            | Op::Store(..)
-            | Op::Global(_)
-            | Op::ConstSet(_)
-            | Op::Enter(_)
-            | Op::Leave
-            | Op::Renew
-            | Op::Closure(_) => self.scope_op(op),
-            Op::Jump(_)
-            | Op::IfFalse(_)
-            | Op::IfTrue(_)
-            | Op::IfSome(_)
-            | Op::IfDefined(_)
-            | Op::Opt(_)
-            | Op::Not
-            | Op::Neg
-            | Op::Plus
-            | Op::Inc(_)
-            | Op::Typeof
-            | Op::NullCheck(_)
-            | Op::Binary(_) => self.flow_op(op),
-            Op::Get(_)
-            | Op::GetIndex
-            | Op::Set(_)
-            | Op::SetIndex
-            | Op::NewArray
-            | Op::Append
-            | Op::Spread
-            | Op::NewObject
-            | Op::Field(_)
-            | Op::FieldIndex
-            | Op::SpreadObject => self.object_op(op),
-            Op::Call(_) | Op::CallSpread | Op::Return | Op::Throw | Op::Try(_) | Op::EndTry => {
-                self.control_op(op)
-            }
-            Op::Template(_)
-            | Op::Iter
-            | Op::Next(_)
-            | Op::Destructure(_)
-            | Op::Item(_)
-            | Op::RestArray(_)
-            | Op::RestObject(_)
-            | Op::NewError(_) => self.build_op(op),
-            Op::Await => self.await_value(self.peek(0)),
-        }
+    fn name_arc(&self, at: u32) -> Arc<str> {
+        self.name(at).map_or_else(|| "".into(), Arc::clone)
     }
 
-    fn stack_op(&mut self, op: Op, base: usize) -> Done {
+    fn exec_slow(&mut self, op: Op) -> Done {
         match op {
-            Op::Num(x) => self.stack.push(Value::Number(x)),
-            Op::Str(at) if self.in_prelude() => {
+            Op::Str(at) => {
                 let s = self.prelude_str(ix(at))?;
                 self.stack.push(s);
             }
-            Op::Str(at) => {
-                let s = self
-                    .strings
-                    .get(ix(at))
-                    .copied()
-                    .map_or(Value::Undefined, Value::Ref);
-                self.stack.push(s);
-            }
-            Op::Undefined => self.stack.push(Value::Undefined),
-            Op::Null => self.stack.push(Value::Null),
-            Op::Bool(b) => self.stack.push(Value::Bool(b)),
-            Op::Pop => {
-                self.pop();
-            }
-            Op::Dup => self.stack.push(self.peek(0)),
             Op::Dup2 => {
                 let (a, b) = (self.peek(1), self.peek(0));
                 self.stack.extend([a, b]);
@@ -1176,22 +1036,9 @@ impl<H: Host> Run<'_, H> {
                 let top = self.pop();
                 self.replace(1, top);
             }
-            Op::Reg(r) => {
-                let v = self
-                    .stack
-                    .get(base + ix(r))
-                    .copied()
-                    .unwrap_or(Value::Undefined);
-                self.stack.push(v);
-            }
-            Op::SetReg(r) => {
-                let v = self.pop();
-                if let Some(slot) = self.stack.get_mut(base + ix(r)) {
-                    *slot = v;
-                }
-            }
             Op::Native(b) => self.stack.push(Value::Native(b)),
-            _ => {}
+            Op::Await => self.await_value(self.peek(0))?,
+            _ => self.scope_op(op)?,
         }
         Ok(())
     }
@@ -1242,11 +1089,8 @@ impl<H: Host> Run<'_, H> {
             }
             Op::Renew => {
                 let env = self.env(0)?;
-                let copy = self
-                    .heap
-                    .get(env)
-                    .cloned()
-                    .ok_or_else(|| Flow::Error("Error", "a scope is missing".into()))?;
+                let copy = self.heap.get(env).cloned();
+                let copy = copy.ok_or_else(|| lost("a scope is missing"))?;
                 let copy = self.heap.alloc(copy).map_err(full)?;
                 self.frame()?.env = Some(copy);
             }
@@ -1263,23 +1107,16 @@ impl<H: Host> Run<'_, H> {
                 })?;
                 self.stack.push(closure);
             }
-            _ => {}
+            _ => self.flow_op(op)?,
         }
         Ok(())
     }
 
     fn flow_op(&mut self, op: Op) -> Done {
         match op {
-            Op::Jump(to) => self.frame()?.pc = ix(to),
-            Op::IfFalse(to) | Op::IfTrue(to) | Op::IfSome(to) | Op::IfDefined(to) => {
+            Op::IfSome(to) | Op::IfDefined(to) => {
                 let v = self.pop();
-                let jump = match op {
-                    Op::IfFalse(_) => !self.truthy(v),
-                    Op::IfTrue(_) => self.truthy(v),
-                    Op::IfSome(_) => !matches!(v, Value::Undefined | Value::Null),
-                    _ => v != Value::Undefined,
-                };
-                if jump {
+                if v != Value::Undefined && (op == Op::IfDefined(to) || v != Value::Null) {
                     self.frame()?.pc = ix(to);
                 }
             }
@@ -1300,12 +1137,7 @@ impl<H: Host> Run<'_, H> {
                         self.kind(self.peek(0))
                     ));
                 };
-                let v = match op {
-                    Op::Neg => -x,
-                    Op::Inc(delta) => x + delta,
-                    _ => x,
-                };
-                self.replace(1, Value::Number(v));
+                self.replace(1, Value::Number(if op == Op::Neg { -x } else { x }));
             }
             Op::Typeof => {
                 let kind = match self.kind(self.peek(0)) {
@@ -1325,7 +1157,7 @@ impl<H: Host> Run<'_, H> {
                 let v = self.binary(op, self.peek(1), self.peek(0))?;
                 self.replace(2, v);
             }
-            _ => {}
+            _ => self.object_op(op)?,
         }
         Ok(())
     }
@@ -1354,7 +1186,7 @@ impl<H: Host> Run<'_, H> {
             }
             Op::Set(at) => {
                 let (object, v) = (self.peek(1), self.peek(0));
-                self.set(object, &self.name(at), v)?;
+                self.set(object, &self.name_arc(at), v)?;
                 self.replace(2, v);
             }
             Op::SetIndex => {
@@ -1392,7 +1224,7 @@ impl<H: Host> Run<'_, H> {
             }
             Op::Field(at) => {
                 let (object, v) = (self.peek(1), self.peek(0));
-                self.field(object, &self.name(at), v)?;
+                self.field(object, &self.name_arc(at), v)?;
                 self.pop();
             }
             Op::FieldIndex => {
@@ -1418,7 +1250,7 @@ impl<H: Host> Run<'_, H> {
                 }
                 self.pop();
             }
-            _ => {}
+            _ => self.control_op(op)?,
         }
         Ok(())
     }
@@ -1433,24 +1265,6 @@ impl<H: Host> Run<'_, H> {
                     _ => Vec::new(),
                 };
                 self.call(at, &args)?;
-            }
-            Op::Return => {
-                let v = self.pop();
-                if self.frames.len() == 1 {
-                    return Err(Flow::Return(v));
-                }
-                let frame = self.frames.pop();
-                let depth = self.frames.len();
-                while self.handlers.last().is_some_and(|h| h.frame >= depth) {
-                    self.handlers.pop();
-                }
-                match frame {
-                    Some(frame) if depth > 0 => {
-                        self.stack.truncate(frame.base.saturating_sub(1));
-                        self.stack.push(v);
-                    }
-                    _ => return Err(Flow::Return(v)),
-                }
             }
             Op::Throw => {
                 let v = self.peek(0);
@@ -1469,7 +1283,7 @@ impl<H: Host> Run<'_, H> {
             Op::EndTry => {
                 self.handlers.pop();
             }
-            _ => {}
+            _ => self.build_op(op)?,
         }
         Ok(())
     }
@@ -1499,8 +1313,7 @@ impl<H: Host> Run<'_, H> {
                 let parts = ix(parts);
                 let mut out = String::new();
                 for depth in (0..parts).rev() {
-                    self.write_text(&mut out, self.peek(depth))
-                        .map_err(|m| Flow::Error("TypeError", m))?;
+                    self.write_text(&mut out, self.peek(depth))?;
                 }
                 let s = self.string(out)?;
                 self.replace(parts, s);
@@ -1561,7 +1374,7 @@ impl<H: Host> Run<'_, H> {
                     0 => String::new(),
                     _ => match self.peek(argc - 1) {
                         Value::Undefined => String::new(),
-                        v => self.text(v).map_err(|m| Flow::Error("TypeError", m))?,
+                        v => self.text(v)?,
                     },
                 };
                 let error = self.error("Error", &message)?;
@@ -1592,11 +1405,7 @@ impl<H: Host> Run<'_, H> {
         };
         let v = match item {
             Ok(v) => v,
-            Err(c) => {
-                let mut buf = [0_u8; 4];
-                let s: &str = c.encode_utf8(&mut buf);
-                self.string(s)?
-            }
+            Err(c) => self.string(String::from(c))?,
         };
         self.replace(
             1,
@@ -1708,40 +1517,27 @@ impl<H: Host> Run<'_, H> {
     }
 
     fn binary(&mut self, op: Binary, a: Value, b: Value) -> Done<Value> {
-        if let (Value::Number(x), Value::Number(y)) = (a, b) {
-            return Ok(num_binary(op, x, y));
-        }
-        match op {
-            Binary::Eq => return Ok(Value::Bool(self.same(a, b))),
-            Binary::Ne => return Ok(Value::Bool(!self.same(a, b))),
-            _ => {}
-        }
-        if let (Some(x), Some(y)) = (self.str(a), self.str(b)) {
-            let v = match op {
-                Binary::Lt => x < y,
-                Binary::Le => x <= y,
-                Binary::Gt => x > y,
-                Binary::Ge => x >= y,
-                _ => false,
-            };
-            if op != Binary::Add {
-                return if matches!(op, Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge) {
-                    Ok(Value::Bool(v))
-                } else {
-                    type_error(format!(
-                        "{} between strings: convert with Number(x)",
-                        symbol(op)
-                    ))
-                };
+        let (x, y) = (self.str(a), self.str(b));
+        match (op, x.zip(y)) {
+            (Binary::Eq, _) => return Ok(Value::Bool(self.same(a, b))),
+            (Binary::Ne, _) => return Ok(Value::Bool(!self.same(a, b))),
+            (Binary::Lt, Some((x, y))) => return Ok(Value::Bool(x < y)),
+            (Binary::Le, Some((x, y))) => return Ok(Value::Bool(x <= y)),
+            (Binary::Gt, Some((x, y))) => return Ok(Value::Bool(x > y)),
+            (Binary::Ge, Some((x, y))) => return Ok(Value::Bool(x >= y)),
+            (Binary::Add, _) if x.or(y).is_some() => {
+                let mut joined = String::new();
+                self.write_text(&mut joined, a)?;
+                self.write_text(&mut joined, b)?;
+                return self.string(joined);
             }
-        }
-        if op == Binary::Add && (self.str(a).is_some() || self.str(b).is_some()) {
-            let mut joined = String::new();
-            self.write_text(&mut joined, a)
-                .map_err(|m| Flow::Error("TypeError", m))?;
-            self.write_text(&mut joined, b)
-                .map_err(|m| Flow::Error("TypeError", m))?;
-            return self.string(joined);
+            (_, Some(_)) => {
+                return type_error(format!(
+                    "{} between strings: convert with Number(x)",
+                    symbol(op)
+                ));
+            }
+            _ => {}
         }
         type_error(format!(
             "{} between {} and {}: no implicit conversion here, use String(x) or Number(x)",
@@ -1787,10 +1583,10 @@ impl<H: Host> Run<'_, H> {
                 }
                 Some(Cell::Array(items)) => match name.parse::<usize>() {
                     Ok(at) => items.get(at).copied().unwrap_or(Value::Undefined),
-                    Err(_) => builtins::array_method_value(name, object),
+                    Err(_) => builtins::method(&[Group::Arr, Group::Prelude], name, h),
                 },
-                Some(Cell::Str(_)) => builtins::string_method_value(name, object),
-                Some(Cell::Promise { .. }) => builtins::promise_method_value(name, object),
+                Some(Cell::Str(_)) => builtins::method(&[Group::Str], name, h),
+                Some(Cell::Promise { .. }) => builtins::method(&[Group::Then], name, h),
                 _ => Value::Undefined,
             });
         }
@@ -1812,31 +1608,20 @@ impl<H: Host> Run<'_, H> {
     }
 
     fn set_index(&mut self, object: Value, x: f64, v: Value) -> Done {
-        let Value::Ref(handle) = object else {
+        let (Value::Ref(handle), Some(Cell::Array(items))) = (object, self.cell(object)) else {
             return Ok(());
         };
-        match self.heap.cell_mut(handle) {
-            Some(Cell::Array(items)) => {
-                let len = items.len();
-                match index(x) {
-                    Some(i) if i < len => {
-                        if let Some(slot) = items.get_mut(i) {
-                            *slot = v;
-                        }
-                        Ok(())
-                    }
-                    Some(i) if i == len => self.heap.push(handle, v).map(|_| ()).map_err(full),
-                    _ => Err(Flow::Error(
-                        "RangeError",
-                        format!(
-                            "index {} of an array of {len}: set one that exists, or the one at its length",
-                            number_text(x)
-                        ),
-                    )),
-                }
-            }
-            _ => Ok(()),
+        let len = items.len();
+        if index(x) == Some(len) {
+            return self.heap.push(handle, v).map(drop).map_err(full);
         }
+        Err(Flow::Error(
+            "RangeError",
+            format!(
+                "index {} of an array of {len}: set one that exists, or the one at its length",
+                number_text(x)
+            ),
+        ))
     }
 
     pub(crate) fn field(&mut self, object: Value, key: &Arc<str>, v: Value) -> Done {
@@ -1851,18 +1636,8 @@ impl<H: Host> Run<'_, H> {
             return Ok(items.get(at).copied());
         }
         if let Some((s, len)) = self.str_info(from) {
-            let slice: Option<Box<str>> = if len == s.len() {
-                s.get(at..=at).map(Into::into)
-            } else {
-                s.char_indices()
-                    .nth(at)
-                    .and_then(|(start, c)| s.get(start..start + c.len_utf8()))
-                    .map(Into::into)
-            };
-            return match slice {
-                Some(c) => Ok(Some(self.string(c)?)),
-                None => Ok(None),
-            };
+            let c: Option<Box<str>> = builtins::char_at(s, len, at).map(Into::into);
+            return c.map(|c| self.string(c)).transpose();
         }
         Ok(None)
     }
@@ -1871,13 +1646,7 @@ impl<H: Host> Run<'_, H> {
         match self.cell(from) {
             Some(Cell::Array(items)) => Ok(items.clone()),
             Some(Cell::Str(s)) => {
-                let chars: Vec<Box<str>> = s
-                    .chars()
-                    .map(|c| {
-                        let mut buf = [0_u8; 4];
-                        Box::<str>::from(c.encode_utf8(&mut buf))
-                    })
-                    .collect();
+                let chars: Vec<Box<str>> = s.chars().map(|c| String::from(c).into()).collect();
                 chars.into_iter().map(|c| self.string(c)).collect()
             }
             _ => type_error(format!("...{}: spread an array or a string", self.a(from))),

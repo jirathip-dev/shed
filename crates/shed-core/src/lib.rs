@@ -12,6 +12,8 @@ pub mod runner;
 pub mod screen;
 pub mod terminal;
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 #[cfg(test)]
 mod log_tests;
 #[cfg(test)]
@@ -22,6 +24,10 @@ pub use proctree::Usage;
 pub use redact::redact;
 pub use screen::{Child, Color, Pen, Report, Run, STATES, Screen, Size, Snapshot};
 pub use terminal::{Detached, Terminal, Wake};
+
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Errors from shed-core.
 #[derive(Debug, thiserror::Error)]

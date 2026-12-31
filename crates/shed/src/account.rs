@@ -1,11 +1,27 @@
 use std::fmt::Write as _;
 
 use shed_host::proto::flow::account::State;
-use shed_host::proto::{Account, AuthError, stamp};
-use shed_host::runner::ExitCode;
+use shed_host::proto::{Account, AccountName, AuthError, stamp};
 
 use crate::cx::Cx;
 use crate::out::age;
+
+#[derive(clap::Args)]
+pub struct Named {
+    provider: String,
+    name: String,
+}
+
+impl Named {
+    pub fn on(self, cx: &Cx<'_>) -> AccountName {
+        AccountName {
+            provider: self.provider,
+            name: self.name,
+            file_at: None,
+            machine: cx.server.machine(),
+        }
+    }
+}
 
 pub fn table(list: &[Account], now: u64) -> String {
     let ago = |at: u64| format!("{} ago", age(now.saturating_sub(at)));
@@ -61,10 +77,9 @@ pub fn table(list: &[Account], now: u64) -> String {
     out
 }
 
-pub fn shown(cx: &Cx<'_>, account: &Account) -> anyhow::Result<ExitCode> {
+pub fn shown(cx: &Cx<'_>, account: &Account) -> anyhow::Result<()> {
     let now = shed_host::clock::unix_now();
-    cx.print(account, || table(std::slice::from_ref(account), now))?;
-    Ok(ExitCode::SUCCESS)
+    cx.print(account, || table(std::slice::from_ref(account), now))
 }
 
 #[cfg(test)]
@@ -100,7 +115,7 @@ mod tests {
     }
 
     #[test]
-    fn ls_shows_how_long_ago_each_account_was_checked() {
+    fn bug_930_ls_shows_how_long_ago_each_account_was_checked() {
         for (secs, age) in [(0, "0s"), (125, "2m"), (10_800, "3h"), (777_600, "9d")] {
             let shown = row(&json!({"checked_at": NOW - secs}));
             assert_eq!(
@@ -113,7 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn ls_shows_no_window_past_its_reset_and_keeps_one_without_a_reset_and_a_balance() {
+    fn bug_930_ls_shows_no_window_past_its_reset_and_keeps_one_without_a_reset_and_a_balance() {
         let window = |id: &str, resets_at: Option<u64>| json!({"id": id, "used_pct": 40, "resets_at": resets_at});
         let usage = |windows: &[Value]| json!({"windows": windows, "read_at": 1});
         let (past, now) = (window("5h", Some(NOW - 1)), window("7d", Some(NOW)));
@@ -135,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn ls_shows_a_login_error_s_time_and_age() {
+    fn bug_930_ls_shows_a_login_error_s_time_and_age() {
         let out = json!({
             "flow": {"state": "signed_out", "since": 0, "row": "A2"},
             "line": "auth required (session s, at 1798181948)",

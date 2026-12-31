@@ -78,6 +78,33 @@ fn top_splits_the_memory_of_a_child_the_agent_started_into_work_and_lists_it_by_
 }
 
 #[test]
+fn bug_890_the_memory_child_writes_to_every_page_for_as_long_as_it_holds_them() {
+    let agent = crate::python_agent();
+    let watched = "import subprocess, sys, time
+held, ticks = [], []
+subprocess.Popen = lambda argv, **_: held.append(argv[2])
+sys.path.insert(0, sys.argv[1])
+import fake_acp
+fake_acp.hog(1)
+class Enough(Exception): pass
+def tick(_):
+    ticks.append(bytes(child['b'][::4096]))
+    if len(ticks) == 3: raise Enough
+time.sleep, child = tick, {}
+try: exec(held[0], child)
+except Enough: pass
+idle = [at for a, b in zip(ticks, ticks[1:]) for at in range(len(a)) if a[at] == b[at]]
+sys.exit(f'{len(ticks)} ticks of {len(ticks[0])} pages, idle: {idle}' if len(ticks) < 3 or len(ticks[0]) != 256 or idle else 0)";
+    let out = std::process::Command::new("python3")
+        .args(["-B", "-c", watched])
+        .arg(agent.parent().expect("a folder"))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("python3 runs");
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
 fn a_child_over_the_memory_limit_is_ended_and_the_agent_carries_on() {
     let dir = temp_dir("acp-mem-max");
     let scoped = shed_host::limit::scoped();

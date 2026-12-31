@@ -16,6 +16,8 @@ mod detached;
 mod handover;
 mod lock;
 mod machines;
+#[path = "../common/program.rs"]
+mod program;
 mod reliability;
 mod run_account;
 mod run_auto;
@@ -27,10 +29,12 @@ mod secret;
 mod server;
 mod service;
 mod stale_lock;
+mod stand;
 #[path = "../common/steady.rs"]
 mod steady;
 mod stream;
 mod update;
+mod world;
 
 fn python_agent() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_acp.py")

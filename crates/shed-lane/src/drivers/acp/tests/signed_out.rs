@@ -59,7 +59,7 @@ async fn fails(at: &'static str, error: Value, rules: Provider) -> (String, Vec<
 const STARTS: [&str; 2] = ["session/new", "session/load"];
 
 #[tokio::test(start_paused = true)]
-async fn the_standard_login_error_is_an_auth_note_with_and_without_auth_failures() {
+async fn bug_933_the_standard_login_error_is_an_auth_note_with_and_without_auth_failures() {
     for id in ["fake-acp", "unknown-acp"] {
         for said in [
             "Authentication required",

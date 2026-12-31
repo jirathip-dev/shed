@@ -59,12 +59,10 @@ impl Store {
         name: &str,
         now: u64,
     ) -> Result<Account, RpcError> {
-        let key = format!("{}/{name}", provider.agent);
-        let reading = self.readings().remove(&key).unwrap_or_default();
-        self.account_with(provider, name, now, reading)
+        self.account_with(provider, name, now, self.reading(provider, name))
     }
 
-    fn account_with(
+    pub(super) fn account_with(
         &self,
         provider: &Provider,
         name: &str,
@@ -259,7 +257,7 @@ mod tests {
         fs::write(folder.join("plugins/store/y.json"), "{}").expect("write");
         let ready = Reading {
             signed_in: true,
-            ..Reading::default()
+            ..store.reading(&p, "jk")
         };
         store.keep(&p, "jk", ready).expect("kept");
         let jk = || store.account(&p, "jk").expect("read");

@@ -4,9 +4,8 @@ use anyhow::Context as _;
 use serde_json::Value;
 use shed_host::config;
 use shed_host::proto::{Caller, Method, ScriptParams, ScriptResult};
-use shed_host::runner::ExitCode;
 
-use crate::cx::{Cx, On, stdin_bytes};
+use crate::cx::{Cx, On, exit, stdin_bytes};
 use crate::out;
 
 pub const ON: On = On::Link;
@@ -26,7 +25,7 @@ pub struct Args {
     role: Option<String>,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let code = match &args.file {
         Some(file) => {
             std::fs::read_to_string(file).with_context(|| file.display().to_string())?
@@ -67,9 +66,5 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             out::err(format_args!("[{} calls, {} ms]", reply.calls, reply.ms));
         }
     }
-    Ok(if reply.error.is_some() {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    })
+    exit(i32::from(reply.error.is_some()))
 }

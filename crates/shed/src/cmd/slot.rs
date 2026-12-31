@@ -3,27 +3,21 @@ use std::fmt::Write as _;
 use clap::{Subcommand, ValueEnum};
 use shed_client::Calls as _;
 use shed_host::proto::{Slot, Slots};
-use shed_host::runner::{self, ExitCode};
+use shed_host::runner;
 
-use crate::cx::{Cx, On};
+use crate::cx::{Cx, On, exit};
 use crate::out;
 
-const LATE_FAIL: u8 = 75;
-
-#[derive(clap::Args)]
-pub struct Args {
-    #[command(subcommand)]
-    action: Action,
-}
+const LATE_FAIL: i32 = 75;
 
 #[derive(Clone, Copy, ValueEnum)]
-enum Late {
+pub enum Late {
     Run,
     Fail,
 }
 
 #[derive(Subcommand)]
-enum Action {
+pub enum Args {
     Run {
         kind: String,
         #[arg(long, value_name = "WAIT", value_parser = crate::args::secs, default_value = "30m")]
@@ -39,9 +33,9 @@ enum Action {
 }
 
 pub fn on(args: &Args) -> On {
-    match args.action {
-        Action::Run { .. } => On::No,
-        Action::Ls => On::Link,
+    match args {
+        Args::Run { .. } => On::No,
+        Args::Ls => On::Link,
     }
 }
 
@@ -57,18 +51,17 @@ fn table(slots: &Slots) -> String {
     out
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
-    let Action::Run {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
+    let Args::Run {
         kind,
         wait,
         late,
         holder,
         cmd,
-    } = args.action
+    } = args
     else {
         let slots = cx.server.connect(None)?.slots(cx.server.machine().as_deref())?;
-        cx.print(&slots, || table(&slots))?;
-        return Ok(ExitCode::SUCCESS);
+        return cx.print(&slots, || table(&slots));
     };
     let mut conn = cx.server.connect(None)?;
     let slot = Slot {
@@ -84,10 +77,10 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             slot.kind, taken.waited_s
         ));
         if matches!(late, Late::Fail) {
-            return Ok(ExitCode::from(LATE_FAIL));
+            return exit(LATE_FAIL);
         }
     }
     let code = runner::child(&cmd)?;
     drop(conn);
-    Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+    exit(code)
 }

@@ -1,6 +1,4 @@
-use serde_json::json;
 use shed_client::Calls as _;
-use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 use crate::out;
@@ -13,7 +11,7 @@ pub struct Args {
     model: String,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let name = cx.server.name(args.name);
     let client = cx.server.connect(None)?;
     let info = client.get(&name)?;
@@ -23,6 +21,5 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             "shed: the model switch drops the prompt cache; the next turn reads the conversation uncached",
         );
     }
-    cx.print(&json!({}), String::new)?;
-    Ok(ExitCode::SUCCESS)
+    cx.done()
 }

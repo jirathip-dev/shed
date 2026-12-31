@@ -1,10 +1,9 @@
-use anyhow::Context as _;
 use shed_client::Calls as _;
 use shed_host::proto::{Children, WaitOutcome, WaitParams, WaitResult};
-use shed_host::runner::ExitCode;
 
 use crate::args::children;
-use crate::cx::{Cx, On};
+use crate::cx::{Cx, On, exit, terminal};
+use crate::table::exited;
 
 pub const ON: On = On::Link;
 
@@ -26,15 +25,10 @@ pub struct Args {
     timeout: Option<f64>,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let server = &cx.server;
-    let name = match args.name {
-        Some(name) => name,
-        None => shed_host::config::var("SHED")
-            .context("no terminal given and $SHED is unset (it is set inside a terminal)")?,
-    };
     let params = WaitParams {
-        name: server.name(name),
+        name: server.name(terminal(args.name)?),
         children: args.children,
         until: args.until,
         kind: args.kind,
@@ -54,31 +48,24 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     })?;
     let t = &done.terminal;
     let state = t.reported.as_ref().map(|r| &r.state);
-    cx.print(&done, || match (done.outcome, t.exit) {
-        (WaitOutcome::Matched, _) if params.children == Some(Children::All) => {
+    cx.print(&done, || match done.outcome {
+        WaitOutcome::Matched if params.children == Some(Children::All) => {
             format!("{} no child working\n", t.name)
         }
-        (WaitOutcome::Matched, code) if params.children.is_some() && !t.live() => {
-            format!(
-                "{} exited{}\n",
-                t.name,
-                code.map(|c| format!(" {c}")).unwrap_or_default()
-            )
-        }
-        (WaitOutcome::Matched, _) if params.children.is_some() => {
+        WaitOutcome::Matched if params.children.is_some() && !t.live() => exited(t),
+        WaitOutcome::Matched if params.children.is_some() => {
             format!("{} {}\n", t.name, state.map_or("running", String::as_str))
         }
-        (WaitOutcome::Matched, _) => match state.filter(|s| params.until.contains(s)) {
+        WaitOutcome::Matched => match state.filter(|s| params.until.contains(s)) {
             Some(state) => format!("{} {state}\n", t.name),
             None => format!("{} output\n", t.name),
         },
-        (WaitOutcome::Exited, Some(code)) => format!("{} exited {code}\n", t.name),
-        (WaitOutcome::Exited, None) => format!("{} exited\n", t.name),
-        (WaitOutcome::Timeout, _) => format!("{} timeout\n", t.name),
+        WaitOutcome::Exited => exited(t),
+        WaitOutcome::Timeout => format!("{} timeout\n", t.name),
     })?;
-    Ok(ExitCode::from(match done.outcome {
+    exit(match done.outcome {
         WaitOutcome::Matched => 0,
         WaitOutcome::Exited => 1,
         WaitOutcome::Timeout => 124,
-    }))
+    })
 }

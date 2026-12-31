@@ -5,7 +5,6 @@ use shed_host::proto::{
     Account, AccountAnswer, AccountLogin, AccountName, Login, LoginAnswer, Method,
     SendParams,
 };
-use shed_host::runner::ExitCode;
 
 use crate::cx::Cx;
 use crate::out;
@@ -20,7 +19,7 @@ pub struct Args {
     remote: bool,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let mut shed = cx.server.connect(None)?;
     let params = AccountLogin {
         provider: args.provider,

@@ -2,6 +2,7 @@ use std::path::Path;
 
 use shed_secrets::{Error, Place, Store};
 
+use crate::call::invalid;
 use crate::proto::{ErrorCode, RpcError};
 
 fn at(state: &Path, scope: Option<&str>) -> Store {
@@ -16,10 +17,9 @@ fn at(state: &Path, scope: Option<&str>) -> Store {
 pub fn scoped(state: &Path, scope: Option<&str>) -> Result<Store, RpcError> {
     let named = |s: &str| s.split('/').all(crate::agents::safe);
     match scope {
-        Some(s) if !named(s) => Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            format!("{s:?} is not a scope: names of A-Z, a-z, 0-9, '.', '_' and '-' joined by '/'"),
-        )),
+        Some(s) if !named(s) => Err(invalid(format!(
+            "{s:?} is not a scope: names of A-Z, a-z, 0-9, '.', '_' and '-' joined by '/'"
+        ))),
         _ => Ok(at(state, scope)),
     }
 }

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
+use sha2::Digest as _;
 use shed_host::clock::Hands;
 use shed_host::host::{self, Host};
 use shed_host::runner::{Stand, stand_in};
@@ -41,6 +42,7 @@ pub struct Lab {
 fn host(vars: Vars, at: (PathBuf, PathBuf), lab: Option<&Lab>) -> Arc<Host> {
     let host = Host::new(vars, at, lab.map(|l| l.hands.clone()));
     host::within(Some(Arc::clone(&host)), || {
+        crate::stand::stand_in_all(&host);
         let bridge = format!("{} acp-bridge", host.exe().display());
         stand_in(&bridge, Arc::new(shed_lane::stand));
         stand_in(crate::agent::FAKE, Arc::new(crate::agent::stand));
@@ -220,6 +222,15 @@ pub fn ok(dir: &Path, args: &[&str]) -> String {
     let out = shed(dir, args);
     assert!(out.status.success(), "shed {args:?} failed: {out:?}");
     String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+pub fn sha256(data: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut hex = String::new();
+    for byte in sha2::Sha256::digest(data) {
+        write!(hex, "{byte:02x}").expect("a string takes it");
+    }
+    hex
 }
 
 pub(crate) fn start_and_two_turns(phases: &[serde_json::Value]) {

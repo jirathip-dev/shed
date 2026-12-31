@@ -11,6 +11,9 @@ readme = "README.md"
 keywords = ["shed", "agents", "catalog", "acp", "cli"]
 categories = ["development-tools", "config"]
 
+[lib]
+doctest = false
+
 [dependencies]
 shed-proto-agents.workspace = true
 toml.workspace = true

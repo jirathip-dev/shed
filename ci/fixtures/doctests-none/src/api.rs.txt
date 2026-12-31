@@ -1,0 +1,23 @@
+//! Docs that hold no example:
+//!
+//! - a list
+//!   and its second line, with `code`
+//! - `~/a` and `~~b~~`
+
+// ```
+// A plain comment is no doc.
+// ```
+
+/* ~~~ nor is this
+~~~ */
+
+///     One indented line is all of this doc, so rustdoc cuts the indent.
+pub const FENCE: &str = "/// ```\n#[doc = \"```\"]\n";
+
+#[doc(hidden)]
+#[doc = r"A `doc` attribute, with no example."]
+pub const QUOTE: char = '"';
+
+pub const TILDES: &str = r#"
+/// ~~~
+"#;

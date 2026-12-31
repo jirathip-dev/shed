@@ -1,4 +1,3 @@
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -52,12 +51,7 @@ pub fn vm_key(id: &str) -> String {
         return format!("shed-{id}");
     }
     let hash = Sha256::digest(id.as_bytes());
-    hash.iter()
-        .take(16)
-        .fold(String::from("shedid-"), |mut key, b| {
-            write!(key, "{b:02x}").ok();
-            key
-        })
+    format!("shedid-{}", crate::install::hex(hash.iter().take(16)))
 }
 
 /// What a lane's last report starts with when it is about its VM.
@@ -82,6 +76,7 @@ impl Closed {
 }
 
 /// Closes the VM of `key`: its commits come back first.
+#[must_use]
 pub fn close<P: CloudProvider>(cloud: Result<Cloud<P>, CloudError>, key: &str) -> Closed {
     let closed = cloud.map(|c| (c.close(key), c.landed(key).unwrap_or_default()));
     let (notes, landed) = closed.unwrap_or_else(|e| (Err(e), false));
@@ -157,6 +152,9 @@ pub fn vm_agent(record: &Provider) -> Vec<String> {
 pub fn on_vm(info: &TerminalInfo) -> bool {
     (info.cloud.as_ref()).is_some_and(|c| c.place == CloudPlace::Cloud)
 }
+
+#[cfg(test)]
+mod props;
 
 #[cfg(test)]
 mod tests {

@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use anyhow::bail;
 use serde_json::Value;
 use shed_host::proto::{FileParams, Method, Span};
-use shed_host::runner::ExitCode;
 
 use crate::args::span;
 use crate::cx::{Cx, On, stdin_bytes};
@@ -20,7 +19,7 @@ pub struct Args {
     lines: Option<Span>,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let server = &cx.server;
     let write = args.action == "write";
     if write && args.lines.is_some() {
@@ -39,6 +38,5 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     };
     let done: Value = server.connect(None)?.call(method, &params)?;
     let bytes: Vec<u8> = serde_json::from_value(done.clone()).unwrap_or_default();
-    out::raw(cx.json, &done, &bytes, &[])?;
-    Ok(ExitCode::SUCCESS)
+    out::raw(cx.json, &done, &bytes, &[])
 }

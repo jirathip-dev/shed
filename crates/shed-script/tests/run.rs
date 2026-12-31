@@ -375,3 +375,88 @@ fn unhandled_rejection_before_main_returns_fails_run() {
     );
     assert_eq!(outcome.unwrap(), json!("NO_SUCH_TERMINAL"));
 }
+
+const TIGHT: Limits = Limits {
+    fuel: 50_000_000,
+    memory: 1 << 20,
+    depth: 200,
+    calls: 2_000,
+    logs: 64 << 10,
+};
+
+#[test]
+fn an_uncaught_throw_keeps_its_value_when_the_heap_is_full() {
+    for (code, message) in [
+        ("throw {reason: 'bad'}", r#"{"reason":"bad"}"#),
+        ("throw [1, 'bad']", r#"[1,"bad"]"#),
+        (
+            "const f = async () => { throw {reason: 'bad'} }\nf()",
+            r#"{"reason":"bad"}"#,
+        ),
+        ("throw {f: () => 1}", "a value was thrown"),
+    ] {
+        for garbage in [0, 1_048_200, 1_048_300] {
+            let code = format!("'x'.repeat({garbage})\n{code}");
+            let (outcome, _) = run_with(&code, TIGHT);
+            let error = outcome.unwrap_err();
+            assert_eq!(
+                (error.name.as_str(), error.message.as_str()),
+                ("Error", message),
+                "{code}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_thrown_value_over_the_memory_limit_is_not_written_out() {
+    let code = "let a = 'x'.repeat(1000)\nfor (let i = 0; i < 60; i++) a = [a, a]\nthrow a";
+    let error = run_with(code, TIGHT).0.unwrap_err();
+    assert_eq!(error.to_string(), "Error 3:1: a value was thrown");
+}
+
+#[test]
+fn a_shared_value_is_counted_once_a_copy_when_it_leaves() {
+    let shared = "let a = 'x'.repeat(1000)\nfor (let i = 0; i < DEPTH; i++) a = [a, a]\n";
+    for (depth, fits) in [("9", true), ("10", false), ("11", false)] {
+        for code in ["return a", "await shed.get({ a })\nreturn 1"] {
+            let code = shared.replace("DEPTH", depth) + code;
+            let (outcome, host, _) = run_on(&code, TIGHT, vec![ok(1)]);
+            let code = outcome.as_ref().err().and_then(|e| e.code.as_deref());
+            assert_eq!(code, (!fits).then_some("MEMORY"), "{depth}");
+            let sent = host.state.lock().unwrap().calls.len();
+            assert!(fits || sent == 0, "{depth}: {sent} calls");
+        }
+    }
+}
+
+#[test]
+fn a_result_as_large_as_the_heap_is_returned() {
+    let (outcome, _) = run_with("return 'x'.repeat(1000000)", TIGHT);
+    assert_eq!(outcome.unwrap().as_str().map(str::len), Some(1_000_000));
+    let (outcome, _) = run_with("return Array.from({ length: 30000 }).fill(1)", TIGHT);
+    assert_eq!(outcome.unwrap().as_array().map(Vec::len), Some(30_000));
+}
+
+#[test]
+fn a_result_over_the_memory_limit_stops_at_its_return() {
+    let code = "let a = 'x'.repeat(1000)\nfor (let i = 0; i < 60; i++) a = [a, a]\nreturn a";
+    let error = run_with(code, TIGHT).0.unwrap_err();
+    assert_eq!((error.line, error.column), (3, 1));
+    assert_eq!(error.name, "LimitError");
+}
+
+#[test]
+fn the_params_of_calls_in_flight_are_counted_together() {
+    let sends = |wait: &str| {
+        format!(
+            "const text = 'x'.repeat(300000)\nfor (let i = 0; i < 20; i++) {wait} shed.send({{ text }})\nreturn 1"
+        )
+    };
+    let (outcome, host, _) = run_on(&sends(""), TIGHT, vec![ok(1)]);
+    assert_eq!(outcome.unwrap_err().code.as_deref(), Some("MEMORY"));
+    assert!(host.state.lock().unwrap().calls.len() <= 3);
+    let (outcome, host, _) = run_on(&sends("await"), TIGHT, vec![ok(1)]);
+    assert_eq!(outcome.unwrap(), json!(1));
+    assert_eq!(host.state.lock().unwrap().calls.len(), 20);
+}

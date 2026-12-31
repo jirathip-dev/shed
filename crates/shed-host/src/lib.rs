@@ -10,6 +10,7 @@ pub mod events;
 #[cfg(test)]
 mod fake;
 pub mod fds;
+pub mod files;
 pub mod install;
 pub mod lane;
 pub mod limit;

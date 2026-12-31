@@ -1,4 +1,4 @@
-use super::{Change, Registry};
+use super::Registry;
 use shed_proto::TerminalInfo;
 use std::sync::Arc;
 
@@ -15,7 +15,7 @@ impl Registry {
     pub(super) fn deliver(&mut self, notes: Vec<(String, String)>) {
         for (parent, note) in notes {
             if let Some(entry) = self.entries.get_mut(&parent) {
-                self.log.append(entry, Change::Note(note));
+                self.log.set(entry, |held| held.notes.push(note));
             }
         }
         for entry in self.entries.values_mut() {
@@ -24,7 +24,7 @@ impl Registry {
                 continue;
             }
             let (term, notes) = (Arc::clone(term), entry.notes.clone());
-            self.log.append(entry, Change::Told);
+            self.log.set(entry, |held| held.notes.clear());
             let text = if entry.info.acp.is_some() {
                 crate::input::working(&term, crate::input::Turn::New);
                 shed_proto::frame(&shed_proto::Input::Prompt(notes.join("\n")))

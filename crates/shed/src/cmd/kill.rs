@@ -1,20 +1,13 @@
 use shed_client::Calls as _;
-use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
+use crate::table::exited;
 
 pub const ON: On = On::Link;
 
-#[derive(clap::Args)]
-pub struct Args {
-    name: String,
-}
+pub use crate::args::Terminal as Args;
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let info = cx.server.connect(None)?.kill(&cx.server.name(args.name))?;
-    cx.print(&info, || match info.exit {
-        Some(code) => format!("{} exited {code}\n", info.name),
-        None => format!("{} exited\n", info.name),
-    })?;
-    Ok(ExitCode::SUCCESS)
+    cx.print(&info, || exited(&info))
 }

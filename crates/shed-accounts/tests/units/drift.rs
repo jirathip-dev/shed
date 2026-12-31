@@ -50,7 +50,7 @@ fn in_use(w: &World, read: &Account) {
 }
 
 #[test]
-fn an_old_file_beside_a_login_that_a_usage_reading_shows_to_work_is_only_a_note() {
+fn bug_930_an_old_file_beside_a_login_that_a_usage_reading_shows_to_work_is_only_a_note() {
     on_a_clock("drift-works", with_usage(), async |mut w| {
         two_copies(&mut w);
         in_use(&w, &w.check().await);

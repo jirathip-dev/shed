@@ -1,0 +1,82 @@
+bug = 931
+kind = "world"
+
+[[world]]
+name = "args"
+record = '''
+id = "fake"
+effort_args = ["--effort", "{effort}"]
+efforts = ["low", "medium", "high", "max"]
+'''
+run = ["run", "--acp", "fake", "--model", "smart"]
+over = [{ from = "default" }, { from = "medium" }]
+step = [
+  { lane = ["{from}", "--effort", "high", "--", "fake-acp", "--effort-from", "{from}"], shown."{from}" = { "/session/effort" = "high", "/session/effort_live" = true } },
+  { turn = ["{from}", "effort"], said = "effort high", told = { lane = "{from}", event = "session", field = "/effort", values = ["high"] } },
+  { turn = ["{from}", "args"], said = { like = "* --effort high" } },
+  { turn = ["{from}", "effort high"], said = "effort high", shown."{from}" = { "/session/effort" = "high", "/session/effort_live" = true } },
+  { call = { method = "acp.set", params = { name = "{from}", effort = "low" } }, said = '"live"', shown."{from}" = { "/session/effort" = "low", "/session/effort_live" = true } },
+  { turn = ["{from}", "effort"], said = "effort low" },
+  { turn = ["{from}", "effort medium"], said = "effort medium", shown."{from}" = { "/session/effort" = "medium", "/session/effort_live" = true } },
+]
+
+[[world]]
+name = "none"
+record = '''
+id = "fake"
+effort_args = ["--effort", "{effort}"]
+efforts = ["low", "medium", "high", "max"]
+'''
+run = ["run", "--acp", "fake", "--model", "smart"]
+step = [
+  { lane = ["none", "--", "fake-acp", "--effort-from", "default"], shown.none = { "/session/effort" = "default", "/session/effort_live" = true } },
+  { lane = ["cannot", "--", "fake-acp"] },
+  { turn = ["cannot", "hi"], shown.cannot = { "/session/effort" = { gone = true }, "/session/effort_live" = { gone = true } } },
+  { lane = ["args", "--effort", "high", "--", "fake-acp"] },
+  { turn = ["args", "hi"], shown.args = { "/session/effort" = "high", "/session/effort_live" = { gone = true } } },
+  { shed = ["read", "args"], said = { unlike = "*effort*" } },
+  { lane = ["unlisted", "--effort", "max", "--", "fake-acp", "--effort-from", "medium"], shown.unlisted = { "/session/effort" = "medium", "/session/effort_live" = true } },
+  { shed = ["wait", "unlisted", "--timeout", "60", "--output", "shed: the session goes on without its effort pick: the agent lists no effort max; it lists default, low, medium, high"] },
+]
+
+[[world]]
+name = "again"
+env = { SHED_ACP_HIBERNATE_AFTER = "20" }
+record = '''
+id = "fake"
+effort_args = ["--effort", "{effort}"]
+efforts = ["low", "medium", "high", "max"]
+'''
+run = ["run", "--acp", "fake", "--model", "smart"]
+step = [
+  { lane = ["a", "--effort", "high", "--", "fake-acp", "--effort-from", "default", "--history", "{dir}/a.jsonl"] },
+  { turn = ["a", "hi"], shown.a = { "/session/effort" = "high", "/session/effort_live" = true } },
+  { ticks = 20, shown.a = { "/reported/state" = "hibernated", "/session/effort" = "high", "/session/effort_live" = true } },
+  { turn = ["a", "effort"], said = "effort high", shown.a = { "/session/effort" = "high", "/session/effort_live" = true } },
+  { call = { method = "acp.set", params = { name = "a", effort = "low" } }, said = '"live"', shown.a = { "/session/effort" = "low", "/session/effort_live" = true } },
+  { ticks = 20, shown.a = { "/reported/state" = "hibernated", "/session/effort" = "low", "/session/effort_live" = true } },
+  { turn = ["a", "effort"], said = "effort low", shown.a = { "/session/effort" = "low", "/session/effort_live" = true } },
+  { turn = ["a", "effort medium"], said = "effort medium", shown.a = { "/session/effort" = "medium", "/session/effort_live" = true } },
+  { ticks = 20, shown.a = { "/reported/state" = "hibernated", "/session/effort" = "medium", "/session/effort_live" = true } },
+  { turn = ["a", "effort"], said = "effort medium", shown.a = { "/session/effort" = "medium", "/session/effort_live" = true } },
+  { shed = ["kill", "a"] },
+  { lane = ["b", "--resume", "sess-1", "--effort", "high", "--", "fake-acp", "--effort-from", "default", "--history", "{dir}/a.jsonl"], shown.b = { "/session/effort" = "high", "/session/effort_live" = true } },
+  { turn = ["b", "effort"], said = "effort high" },
+]
+
+[[world]]
+name = "refused"
+env = { SHED_ACP_HIBERNATE_AFTER = "20" }
+record = '''
+id = "fake"
+effort_args = ["--effort", "{effort}"]
+efforts = ["low", "medium", "high", "max"]
+'''
+run = ["run", "--acp", "fake", "--model", "smart"]
+step = [
+  { lane = ["a", "--effort", "max", "--", "fake-acp", "--effort-from", "medium", "--history", "{dir}/a.jsonl"] },
+  { turn = ["a", "hi"] },
+  { ticks = 20, shown.a = { "/reported/state" = "hibernated", "/session/effort" = "medium", "/session/effort_live" = true } },
+  { turn = ["a", "effort"], said = "effort medium", shown.a = { "/session/effort" = "medium", "/session/effort_live" = true } },
+  { attach = ["a", "effort medium"], said = { like = "*without its effort pick*effort medium*", unlike = "*without its effort pick*without its effort pick*" } },
+]

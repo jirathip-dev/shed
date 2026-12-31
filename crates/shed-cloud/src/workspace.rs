@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, BufRead, ErrorKind, Write};
-use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::symlink;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -47,24 +47,28 @@ pub fn kept(head: &str) -> String {
 }
 
 fn failed(args: &[&str], message: impl Into<String>) -> CloudError {
-    CloudError::CommandFailed {
-        command: format!("git {}", args.first().copied().unwrap_or_default()),
-        message: message.into(),
-    }
+    CloudError::failed("git", args, message)
+}
+
+fn refused(args: &[&str], stderr: &[u8]) -> CloudError {
+    failed(args, String::from_utf8_lossy(stderr).trim())
+}
+
+fn path_of(name: &[u8]) -> PathBuf {
+    OsStr::from_bytes(name).into()
 }
 
 fn names(said: &[u8]) -> impl Iterator<Item = PathBuf> {
     let names = said.split(|b| *b == 0).filter(|name| !name.is_empty());
-    names.map(|name| OsString::from_vec(name.to_vec()).into())
+    names.map(path_of)
 }
 
 fn moved() -> CloudError {
-    CloudError::Other("the local worktree moved independently".to_owned())
+    CloudError::other("the local worktree moved independently")
 }
 
 fn unconcluded() -> CloudError {
-    let why = "a merge, cherry-pick or revert is not concluded in the local worktree";
-    CloudError::Other(why.to_owned())
+    CloudError::other("a merge, cherry-pick or revert is not concluded in the local worktree")
 }
 
 /// The root of the git worktree that holds the folder `at`, and `at`'s path inside it (empty at the root).
@@ -80,7 +84,7 @@ pub fn locate(at: &Path) -> Result<(PathBuf, String), CloudError> {
         (Some(root), Some(inside), None) => (root, inside),
         _ => (ask(&["--show-toplevel"])?, ask(&["--show-prefix"])?),
     };
-    let [root, inside] = [root, inside].map(|path| PathBuf::from(OsString::from_vec(path)));
+    let [root, inside] = [root, inside].map(|path| path_of(&path));
     Ok((root, path_str(&inside)?.to_owned()))
 }
 
@@ -218,8 +222,7 @@ impl Tree<'_> {
     fn exact(&self, args: &[&str]) -> Result<String, CloudError> {
         let mut said = self.raw(args)?;
         said.pop_if(|b| *b == b'\n');
-        String::from_utf8(said)
-            .map_err(|_| CloudError::Other("a ref's name is not valid UTF-8".to_owned()))
+        String::from_utf8(said).map_err(|_| CloudError::other("a ref's name is not valid UTF-8"))
     }
 
     pub(crate) fn paths(&self, args: &[&str]) -> Result<BTreeSet<PathBuf>, CloudError> {
@@ -231,24 +234,25 @@ impl Tree<'_> {
     }
 
     fn raw_with(&self, vars: &[(&str, &str)], args: &[&str]) -> Result<Vec<u8>, CloudError> {
-        let full = GIT_SETTINGS.iter().chain(args);
-        let out = run_timeout("git", full, Some(self.0), vars, GIT_LIMIT);
-        let out = out.map_err(|e| failed(args, e.to_string()))?;
-        if !out.status.success() {
-            return Err(failed(args, String::from_utf8_lossy(&out.stderr).trim()));
-        }
-        Ok(out.stdout)
+        self.ran(vars, args, 0).map(|(_, stdout)| stdout)
     }
 
     fn asks(&self, args: &[&str]) -> Result<bool, CloudError> {
+        self.ran(&GIT_VARS, args, 1).map(|(code, _)| code == 0)
+    }
+
+    fn ran(
+        &self,
+        vars: &[(&str, &str)],
+        args: &[&str],
+        most: i32,
+    ) -> Result<(i32, Vec<u8>), CloudError> {
         let full = GIT_SETTINGS.iter().chain(args);
-        let out = run_timeout("git", full, Some(self.0), &GIT_VARS, GIT_LIMIT);
+        let out = run_timeout("git", full, Some(self.0), vars, GIT_LIMIT);
         let out = out.map_err(|e| failed(args, e.to_string()))?;
-        match out.status.code() {
-            Some(0) => Ok(true),
-            Some(1) => Ok(false),
-            _ => Err(failed(args, String::from_utf8_lossy(&out.stderr).trim())),
-        }
+        let code = out.status.code().filter(|code| *code <= most);
+        let code = code.ok_or_else(|| refused(args, &out.stderr))?;
+        Ok((code, out.stdout))
     }
 
     pub fn branch(&self) -> Result<String, CloudError> {
@@ -258,7 +262,7 @@ impl Tree<'_> {
     pub(crate) fn start_point(&self) -> Result<(String, String), CloudError> {
         let (head, branch) = self.checked_out()?;
         let detached = "the worktree is on a detached HEAD, not a branch";
-        let branch = branch.ok_or_else(|| CloudError::Other(detached.to_owned()))?;
+        let branch = branch.ok_or_else(|| CloudError::other(detached))?;
         Ok((branch, head))
     }
 
@@ -272,8 +276,8 @@ impl Tree<'_> {
         };
         let (name, email) = (last("user.name"), last("user.email"));
         if name.is_empty() || email.is_empty() {
-            return Err(CloudError::Other(
-                "git user.name and user.email must be set".to_owned(),
+            return Err(CloudError::other(
+                "git user.name and user.email must be set",
             ));
         }
         Ok((name, email))
@@ -392,9 +396,7 @@ impl Tree<'_> {
             &spec,
         ])?;
         if !self.keeps(head) {
-            return Err(CloudError::Other(
-                "copied commits do not match the VM's".to_owned(),
-            ));
+            return Err(CloudError::other("copied commits do not match the VM's"));
         }
         Ok(())
     }
@@ -434,7 +436,7 @@ impl Tree<'_> {
         }
         if since.dropped > 0 {
             let why = "VM branch does not fast-forward from the sent commit";
-            return Err(CloudError::Other(why.to_owned()));
+            return Err(CloudError::other(why));
         }
         self.turn(&index, at, head).map_err(or_moved)?;
         let landed = self.advance(branch, at, head).map_err(or_moved);
@@ -480,7 +482,7 @@ impl Tree<'_> {
         let ran = talk_timeout("git", full, Some(self.0), &GIT_VARS, GIT_LIMIT, move_it);
         let (told, out) = ran.map_err(|e| failed(&args, e.to_string()))?;
         if !out.status.success() {
-            return Err(failed(&args, String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(refused(&args, &out.stderr));
         }
         told
     }
@@ -550,7 +552,7 @@ impl Tree<'_> {
             } else {
                 &mut removed
             };
-            changed.insert(PathBuf::from(OsString::from_vec(name.to_vec())));
+            changed.insert(path_of(name));
         }
         for path in &added {
             if let Some(taken) = self.taken(index, path, &removed)? {
@@ -988,7 +990,7 @@ impl Look {
 
 pub fn path_str(path: &Path) -> Result<&str, CloudError> {
     path.to_str()
-        .ok_or_else(|| CloudError::Other("path is not valid UTF-8".to_owned()))
+        .ok_or_else(|| CloudError::other("path is not valid UTF-8"))
 }
 
 #[must_use]

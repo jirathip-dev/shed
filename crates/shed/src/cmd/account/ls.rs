@@ -1,5 +1,4 @@
 use shed_host::proto::{Account, AccountsParams, Method};
-use shed_host::runner::ExitCode;
 
 use crate::cx::Cx;
 
@@ -8,7 +7,7 @@ pub struct Args {
     provider: Option<String>,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let mut shed = cx.server.connect(None)?;
     let params = AccountsParams {
         provider: args.provider,
@@ -16,6 +15,5 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
     };
     let list: Vec<Account> = shed.call(Method::AccountLs, &params)?;
     let now = shed_host::clock::unix_now();
-    cx.print(&list, || crate::account::table(&list, now))?;
-    Ok(ExitCode::SUCCESS)
+    cx.print(&list, || crate::account::table(&list, now))
 }

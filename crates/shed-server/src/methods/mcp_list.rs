@@ -1,9 +1,6 @@
-use crate::call::{Call, Reply, blocking, json};
-use crate::lock;
+use crate::call::{Call, Reply};
 use crate::tools::registry;
 
 pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
-    let state = lock(cx.registry).path.clone();
-    let listed = blocking(move || registry::list(&state)).await??;
-    json(&listed)
+    cx.on_paths(|paths| registry::list(&paths.state)).await
 }

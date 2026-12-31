@@ -51,6 +51,18 @@ pub enum CloudError {
 }
 
 impl CloudError {
+    pub(crate) fn other(why: &str) -> Self {
+        Self::Other(why.to_owned())
+    }
+
+    pub(crate) fn failed(program: &str, args: &[&str], message: impl Into<String>) -> Self {
+        let verb = args.first().copied().unwrap_or_default();
+        Self::CommandFailed {
+            command: format!("{program} {verb}"),
+            message: message.into(),
+        }
+    }
+
     /// Whether this error indicates the VM was not found at the provider.
     #[must_use]
     pub fn is_not_found(&self) -> bool {

@@ -9,6 +9,7 @@ pub mod oauth;
 pub mod proxy;
 pub mod relay;
 pub mod session;
+pub mod signers;
 pub mod store;
 pub mod token;
 

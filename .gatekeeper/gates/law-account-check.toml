@@ -1,0 +1,14 @@
+about = "Kani proof: an account's next check is due 1 to 30 minutes after the last try, never sooner after more tries, and a check that ends late gives way exactly when one that began after it has completed"
+fix = "fix Unanswered::retry_at in crates/shed-accounts/src/store/auth.rs or Began::overtaken or later in store/keep.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-accounts --lib --exact --harness store::auth::laws::the_next_check_is_due_in_one_to_thirty_minutes --harness store::keep::laws::a_check_loses_only_to_one_that_began_after_it -j 2 --output-format terse"
+setup = ["rust"]
+paths = [
+    "crates/shed-accounts/src/store/auth.rs",
+    "crates/shed-accounts/src/store/keep.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-accounts/src/store/auth.rs", "crates/shed-accounts/src/store/keep.rs"]

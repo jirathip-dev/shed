@@ -443,6 +443,37 @@ pub fn bound(method: Method, params: &Value) -> Option<Duration> {
     }
 }
 
+#[cfg(kani)]
+mod laws {
+    use super::{bad_name, bad_target};
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn an_accepted_ssh_target_is_one_plain_word_and_no_option() {
+        let bytes: [u8; 3] = kani::any();
+        let len = kani::any_where(|n: &usize| *n <= bytes.len());
+        let Ok(word) = std::str::from_utf8(&bytes[..len]) else {
+            return;
+        };
+        let bytes = word.as_bytes();
+        if !bad_target(word) {
+            assert!(!bytes.is_empty() && bytes[0] != b'-');
+            for b in bytes {
+                assert!(*b > b' ' && *b != 0x7f && *b != b'"' && *b != b'\\');
+            }
+        }
+        if !bad_name(word) {
+            assert!(!bytes.is_empty());
+            for b in bytes {
+                assert!(b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_');
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod props;
+
 #[cfg(test)]
 mod tests {
     use super::*;

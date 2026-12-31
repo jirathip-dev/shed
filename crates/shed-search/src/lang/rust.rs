@@ -1,6 +1,6 @@
 use shed_proto_machine::Kind;
 
-use super::{ident, strip_any};
+use super::{ident, item, strip_any};
 
 const ITEMS: [(&str, Kind); 10] = [
     ("fn ", Kind::Fn),
@@ -37,10 +37,7 @@ pub(super) fn head(t: &str) -> Option<(Kind, String)> {
             break;
         }
     }
-    if let Some((rest, kind)) = ITEMS
-        .iter()
-        .find_map(|(w, k)| Some((s.strip_prefix(w)?, *k)))
-    {
+    if let Some((rest, kind)) = item(s, &ITEMS) {
         return Some((kind, ident(rest)?));
     }
     if let Some(rest) = s.strip_prefix("mod ") {

@@ -8,26 +8,11 @@ const DUMMY_LIFETIME_SECS: u64 = 30 * 86_400;
 pub fn encode_url(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let b0 = u32::from(chunk.first().copied().unwrap_or(0));
-        let b1 = u32::from(chunk.get(1).copied().unwrap_or(0));
-        let b2 = u32::from(chunk.get(2).copied().unwrap_or(0));
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        let idx = |shift: u32| usize::try_from((triple >> shift) & 0x3f).unwrap_or(0);
-        if let Some(&c) = TABLE.get(idx(18)) {
-            out.push(char::from(c));
-        }
-        if let Some(&c) = TABLE.get(idx(12)) {
-            out.push(char::from(c));
-        }
-        if chunk.len() > 1
-            && let Some(&c) = TABLE.get(idx(6))
-        {
-            out.push(char::from(c));
-        }
-        if chunk.len() > 2
-            && let Some(&c) = TABLE.get(idx(0))
-        {
-            out.push(char::from(c));
+        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let triple = (byte(0) << 16) | (byte(1) << 8) | byte(2);
+        for shift in [18, 12, 6, 0].into_iter().take(chunk.len() + 1) {
+            let six = usize::try_from((triple >> shift) & 0x3f).unwrap_or(0);
+            out.extend(TABLE.get(six).copied().map(char::from));
         }
     }
     out

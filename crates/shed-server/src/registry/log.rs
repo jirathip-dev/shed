@@ -85,6 +85,7 @@ impl Held {
             tools,
             unstamped: false,
             file_at: None,
+            account_id: None,
             info,
         }
     }
@@ -104,12 +105,6 @@ pub(super) enum Change {
         parent: Option<Parent>,
         source: String,
     },
-    Spare(String),
-    Auto,
-    Note(String),
-    Told,
-    Unstamped(bool),
-    FileAt(Option<u64>),
     Emit(EventKind, bool),
 }
 
@@ -121,6 +116,11 @@ pub(crate) struct Log {
 }
 
 impl Log {
+    pub(super) fn set(&mut self, entry: &mut Entry, change: impl FnOnce(&mut Held)) {
+        change(&mut entry.held);
+        self.saver.changed(false);
+    }
+
     pub(super) fn append(&mut self, entry: &mut Entry, change: Change) -> Option<emit::After> {
         if let Change::Emit(kind, false) = &change
             && emit::known(entry, kind)
@@ -194,13 +194,6 @@ impl Log {
                 }
                 told = Some(EventKind::Started);
             }
-            Change::Spare(recipe) => held.recipe = Some(recipe),
-            Change::Auto => info.auto = true,
-            Change::Note(note) => held.notes.push(note),
-            Change::Told => held.notes.clear(),
-            Change::Unstamped(late) if held.unstamped == late => return None,
-            Change::Unstamped(late) => held.unstamped = late,
-            Change::FileAt(at) => held.file_at = at,
         }
         if let Some(kind) = told {
             self.events.emit(&entry.info, kind);

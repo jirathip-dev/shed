@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use shed_core::clock::unix_now;
 use shed_proto::flow::machine::{Action, Fact, Machine, State};
-use shed_proto::flow::{Flow, FlowReport, Link, Mode};
+use shed_proto::flow::{Flow, FlowReport, Link};
 use shed_proto::{LinkInfo, MachineInfo};
 
 use super::{Driven, counts, fresh, write_atomic};
@@ -68,7 +68,7 @@ fn kept_file(state: &Path) -> PathBuf {
 
 pub(crate) fn start(links: &Links, registry: &Shared, state: &Path) {
     let m = &links.machines;
-    *lock(&m.report) = fresh::<Machine>(&counts(state), Mode::Drive);
+    *lock(&m.report) = fresh::<Machine>(&counts(state));
     let file = kept_file(state);
     let kept: BTreeMap<String, Kept> = fs::read(&file)
         .ok()

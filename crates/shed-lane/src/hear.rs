@@ -55,13 +55,13 @@ impl Lane {
             }
             Heard::Modes { mode, modes } => {
                 (self.shown.mode, self.shown.modes) = (Some(mode), modes);
-                self.emit(EventKind::Session(Box::new(self.shown.clone())));
+                self.show();
             }
             Heard::Effort(effort)
                 if !self.shown.effort_live || self.shown.effort.as_ref() != Some(&effort) =>
             {
                 (self.shown.effort, self.shown.effort_live) = (Some(effort), true);
-                self.emit(EventKind::Session(Box::new(self.shown.clone())));
+                self.show();
             }
             Heard::Session {
                 model,
@@ -224,7 +224,7 @@ impl Lane {
         let counts = record.map_or(!model.is_empty(), |r| r.is_model(&model));
         if counts && self.shown.model_used.as_ref() != Some(&model) {
             self.shown.model_used = Some(model);
-            self.emit(EventKind::Session(Box::new(self.shown.clone())));
+            self.show();
         }
     }
 
@@ -279,6 +279,18 @@ impl Lane {
         !self.waiting() && self.turns > 0 && self.open.is_empty() && !self.way.pauses()
     }
 
+    pub(super) fn show(&self) {
+        self.emit(EventKind::Session(Box::new(self.shown.clone())));
+    }
+
+    pub(super) fn may_sleep(&self, typing: bool, resumed: bool) -> bool {
+        !self.waiting()
+            && self.turns == 0
+            && typing
+            && (resumed || self.prompted)
+            && ["done", "idle"].contains(&self.last.0.as_str())
+    }
+
     pub(super) fn next_wake(
         &self,
         polled: tokio::time::Instant,
@@ -292,11 +304,7 @@ impl Lane {
         }
         if self.awaited() {
             soon(self.heard + self.idle);
-        } else if !self.waiting()
-            && self.turns == 0
-            && typing
-            && (resumed || self.prompted)
-            && ["done", "idle"].contains(&self.last.0.as_str())
+        } else if self.may_sleep(typing, resumed)
             && let Some(d) = self.sleep_after
         {
             soon(self.heard + d);

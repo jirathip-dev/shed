@@ -138,13 +138,10 @@ fn signed_in(home: &Path, name: &str, token: &str, summary: Option<&str>) -> std
 }
 
 fn with_fake_curl(name: &str) -> (std::path::PathBuf, Server) {
-    use std::os::unix::fs::PermissionsExt as _;
     let home = temp_dir(name);
     let bin = home.join("curl-bin");
     std::fs::create_dir_all(&bin).expect("bin");
-    std::fs::write(bin.join("curl"), CURL).expect("fake curl");
-    std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755))
-        .expect("chmod");
+    crate::program::program(&bin.join("curl"), CURL);
     let path = crate::common::path_from(&[&bin]);
     let path = path.to_str().expect("utf-8 PATH");
     let h = home.to_str().expect("utf-8");

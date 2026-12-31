@@ -1,12 +1,10 @@
 use std::io;
 
-use anyhow::Context as _;
 use shed_client::Calls as _;
 use shed_host::config;
 use shed_host::proto::Reported;
-use shed_host::runner::ExitCode;
 
-use crate::cx::{Cx, On};
+use crate::cx::{Cx, On, terminal};
 
 pub const ON: On = On::Link;
 
@@ -18,14 +16,10 @@ pub struct Args {
     note: Option<String>,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let Args { mut args, note } = args;
     let state = args.pop().unwrap_or_default();
-    let name = match args.pop() {
-        Some(name) => name,
-        None => config::var("SHED")
-            .context("no terminal given and $SHED is unset (it is set inside a terminal)")?,
-    };
+    let name = terminal(args.pop())?;
     let report = Reported {
         state,
         note,
@@ -43,6 +37,5 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             }
             _ => e,
         })?;
-    cx.print(&info, String::new)?;
-    Ok(ExitCode::SUCCESS)
+    cx.print(&info, String::new)
 }

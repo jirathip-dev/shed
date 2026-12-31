@@ -140,7 +140,8 @@ impl World {
 
     pub(crate) fn session_fails(&self) -> u64 {
         let now = clock::unix_now();
-        let marked = self.store.unauthed(&self.provider, "work", "s", now);
+        let id = self.store.reading(&self.provider, "work").id;
+        let marked = (self.store).unauthed(&self.provider, "work", id.as_deref(), "s", now);
         marked.expect("marked");
         now
     }
@@ -165,7 +166,7 @@ impl World {
 }
 
 #[test]
-fn a_login_error_ends_with_a_check_a_minute_later_that_shows_the_login_works() {
+fn bug_929_a_login_error_ends_with_a_check_a_minute_later_that_shows_the_login_works() {
     for (name, provider) in records() {
         on_a_clock(&format!("again-{name}"), provider, async |w| {
             w.set("in", "");
@@ -257,7 +258,7 @@ fn a_login_error_on_an_account_that_is_only_a_key_ends_with_a_later_balance() {
 }
 
 #[test]
-fn a_status_that_says_signed_out_is_read_again_every_half_hour_until_a_login_elsewhere() {
+fn bug_929_a_status_that_says_signed_out_is_read_again_every_half_hour_until_a_login_elsewhere() {
     for (name, provider) in records() {
         on_a_clock(&format!("again-out-{name}"), provider, async |w| {
             w.set("usage", USED);

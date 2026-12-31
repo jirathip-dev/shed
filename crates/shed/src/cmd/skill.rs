@@ -1,10 +1,9 @@
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use shed_host::runner::ExitCode;
 use shed_skills::{Folder, Limit, Name};
 
-use crate::cx::{Cx, On};
+use crate::cx::{Cx, On, exit};
 use crate::{out, table};
 
 pub const ON: On = On::No;
@@ -40,7 +39,7 @@ fn folder(from: Option<PathBuf>) -> anyhow::Result<Folder> {
     }
 }
 
-pub fn run(cx: &Cx<'_>, Args { to, action }: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, Args { to, action }: Args) -> anyhow::Result<()> {
     match action {
         Some(Action::Ls { from }) => {
             let listing = folder(from)?.list()?;
@@ -53,22 +52,16 @@ pub fn run(cx: &Cx<'_>, Args { to, action }: Args) -> anyhow::Result<ExitCode> {
             for r in &listing.refused {
                 out::err(format_args!("shed: {}: {}", r.path.display(), r.why));
             }
-            Ok(if listing.refused.is_empty() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            })
+            exit(i32::from(!listing.refused.is_empty()))
         }
         Some(Action::Read { name, from }) => {
             let skill = folder(from)?.read(&name.parse::<Name>()?)?;
-            cx.print(&skill, || format!("{}\n", skill.body()))?;
-            Ok(ExitCode::SUCCESS)
+            cx.print(&skill, || format!("{}\n", skill.body()))
         }
         None => {
             let to = to.context("shed skill needs --to DIR, ls or read")?;
             let written = crate::skill::write(&to)?;
-            cx.print(&written, || written.join("\n") + "\n")?;
-            Ok(ExitCode::SUCCESS)
+            cx.print(&written, || written.join("\n") + "\n")
         }
     }
 }

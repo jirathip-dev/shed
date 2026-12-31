@@ -5,9 +5,9 @@ use shed_client::Conn;
 use shed_host::Paths;
 use shed_host::proto::{ErrorCode, Input, Method, SendParams, Upload, UploadParams, frame};
 
-use super::{ok, sha256, until};
+use super::{ok, sha256_file, until};
 use crate::agent::FAKE;
-use crate::common::{Server, eventually, temp_dir};
+use crate::common::{Server, eventually, sha256, temp_dir};
 
 const MB: usize = 1 << 20;
 
@@ -104,19 +104,13 @@ fn delivered(dir: &Path, name: &str, files: &[File]) -> Vec<String> {
 
 fn link(dir: &Path, name: &str, mime: &str, n: usize, file: &File) -> String {
     let path = folder(dir, name).join(format!("{n}-{}", file.name));
-    assert_eq!(sha256(&path), sha256_of(dir, &file.data), "{}", file.name);
+    assert_eq!(sha256_file(&path), sha256(&file.data), "{}", file.name);
     format!(
         "resource_link {mime} file://{} {} {n}-{}",
         path.display(),
         file.data.len(),
         file.name
     )
-}
-
-fn sha256_of(dir: &Path, data: &[u8]) -> String {
-    let path = dir.join("original");
-    std::fs::write(&path, data).expect("write the original");
-    sha256(&path)
 }
 
 #[test]
@@ -135,7 +129,7 @@ fn each_file_goes_as_the_block_its_type_size_and_the_agents_capabilities_allow()
     ];
     start(&dir, "all", "image,audio,embeddedContext");
     let got = delivered(&dir, "all", &files);
-    let sha = |i: usize| sha256_of(&dir, &files[i].data);
+    let sha = |i: usize| sha256(&files[i].data);
     let uri = |n: &str| format!("file://{}", folder(&dir, "all").join(n).display());
     assert_eq!(
         got,
@@ -182,7 +176,7 @@ fn a_pty_gets_the_paths_an_upload_over_the_cap_is_refused_and_rm_deletes_the_fil
     let again = upload(&dir, "p", "notes v2.txt", b"x").expect("a second upload");
     assert_eq!(again.handle, "2-notes_v2.txt");
     let saved = folder(&dir, "p").join(&fits.handle);
-    assert_eq!(sha256(&saved), sha256_of(&dir, &bytes(MB, 6)));
+    assert_eq!(sha256_file(&saved), sha256(&bytes(MB, 6)));
     let over = upload(&dir, "p", "big.bin", &bytes(MB + 1, 7)).expect_err("over the cap");
     assert_eq!(over.code(), Some(ErrorCode::Limit), "{over}");
     assert!(!folder(&dir, "p").join("3-big.bin").exists());

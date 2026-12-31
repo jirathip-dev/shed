@@ -4,11 +4,11 @@ use std::sync::Arc;
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
 use shed_proto::flow::account::{self as table, Action, Fact, State};
-use shed_proto::{Account, Event, EventKind};
+use shed_proto::{Account, Event};
 
 use super::{Fold, placed};
 use crate::links::Links;
-use crate::registry::Registry;
+use crate::registry::{Registry, moved_to};
 use crate::{Shared, lock};
 
 pub(super) fn held() -> Arc<Fold<table::Account>> {
@@ -66,26 +66,17 @@ async fn switch(registry: &Shared, links: &Links, id: &str) {
             return;
         };
         keys.repoint(&terminal, &to);
-        if lock(registry).account_moved(&terminal, name, &to) {
-            crate::proxy::go_on(registry, links, &terminal).await;
-            continue;
-        }
-        let kind = EventKind::Account {
-            account: to,
-            was: Some(name.to_owned()),
-            why: "limit".to_owned(),
-        };
-        lock(registry).log.events.push(
-            Event {
+        if !lock(registry).account_moved(&terminal, name, &to) {
+            let moved = Event {
                 seq: 0,
                 name: terminal.clone(),
                 labels: BTreeMap::new(),
                 parent: None,
-                kind,
+                kind: moved_to(name, &to, "limit"),
                 replay: false,
-            },
-            false,
-        );
+            };
+            lock(registry).log.events.push(moved, false);
+        }
         crate::proxy::go_on(registry, links, &terminal).await;
     }
 }
@@ -98,13 +89,14 @@ mod tests {
 
     use shed_accounts::check;
     use shed_accounts::store::Reading;
-    use shed_proto::{AccountAdd, EventsParams, Provider};
+    use shed_proto::{AccountAdd, EventKind, EventsParams, Provider};
 
     use super::*;
 
     async fn limit(registry: &Shared, p: &Provider, until: u64) -> Account {
         let store = Store::beside(&lock(registry).path);
-        let a = check::limit(&store, p, "a", Some(until), None)
+        let id = store.reading(p, "a").id;
+        let a = check::limit(&store, p, ("a", id.as_deref()), Some(until), None)
             .await
             .unwrap();
         stepped(registry, a)
@@ -121,7 +113,7 @@ mod tests {
         let store = Store::beside(&lock(registry).path);
         let past = Reading {
             limited_until: Some(1),
-            ..Reading::default()
+            ..store.reading(p, "a")
         };
         store.keep(p, "a", past).unwrap();
         stepped(registry, store.account(p, "a").unwrap())
@@ -190,6 +182,7 @@ mod tests {
         let moved: Vec<_> = moved.collect();
         let want = EventKind::Account {
             account: "b".into(),
+            account_id: None,
             was: Some("a".into()),
             why: "limit".into(),
         };

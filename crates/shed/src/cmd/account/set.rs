@@ -1,6 +1,5 @@
 use shed_client::Calls as _;
 use shed_host::proto::AccountSet;
-use shed_host::runner::ExitCode;
 
 use crate::cx::Cx;
 
@@ -18,7 +17,7 @@ pub struct Args {
     clear_ends: bool,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let shed = cx.server.connect(None)?;
     let set = AccountSet {
         provider: args.provider,

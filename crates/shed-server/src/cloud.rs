@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -17,9 +16,9 @@ pub(crate) use shed_host::cloud::on_vm;
 use shed_host::cloud::{Closed, CloudOrder, TOLD, close, split_kept, vm_key, with_kept};
 use tokio::sync::OwnedMutexGuard;
 
-use crate::call::blocking;
+use crate::call::{blocking, internal, invalid};
 use crate::config::{self, CloudConfig};
-use crate::{Shared, lock, providers, proxy};
+use crate::{Paths, Shared, lock, providers, proxy};
 
 const SWEEP_EVERY: Duration = Duration::from_mins(1);
 
@@ -117,7 +116,7 @@ pub(crate) async fn turn(run: &str) -> OwnedMutexGuard<()> {
 }
 
 fn tell(what: &str) {
-    writeln!(io::stderr(), "shed serve: cloud: {what}").ok();
+    crate::call::tell(format_args!("cloud: {what}"));
 }
 
 pub(crate) fn last(was: Option<Reported>, closed: Closed) -> Option<Reported> {
@@ -196,7 +195,7 @@ fn open_from_config(
         clock::unix_now,
     )
     .map(|cloud| cloud.sharing(cfg.shared_repos.clone()))
-    .map_err(|e| RpcError::new(ErrorCode::Internal, format!("cloud ledger: {e}")))
+    .map_err(|e| internal(format!("cloud ledger: {e}")))
 }
 
 fn host_fallback(cfg: &CloudConfig, p: &mut RunParams) -> PreparedCloud {
@@ -213,17 +212,13 @@ fn host_fallback(cfg: &CloudConfig, p: &mut RunParams) -> PreparedCloud {
 
 fn resolve_provider_and_account(
     registry: &Shared,
-    state: &Path,
-    providers_dir: &Path,
+    paths: &Paths,
     p: &RunParams,
 ) -> Result<(Provider, String, bool), RpcError> {
     let Some(acp_id) = p.acp.as_deref() else {
-        return Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            "cloud requires acp",
-        ));
+        return Err(invalid("cloud requires acp"));
     };
-    let catalog = providers::Catalog::load(providers_dir).0;
+    let catalog = providers::Catalog::load(&paths.providers()).0;
     let Some(provider) = catalog.by_id(acp_id).cloned() else {
         return Err(RpcError::new(
             ErrorCode::NoAccount,
@@ -236,7 +231,7 @@ fn resolve_provider_and_account(
             format!("{acp_id} has no [proxy] record for cloud runs"),
         ));
     }
-    let store = Store::beside(state);
+    let store = Store::beside(&paths.state);
     let asked = p.account.clone().unwrap_or_else(|| "auto".to_owned());
     let (account, auto) = match Choice::from(asked.as_str()) {
         Choice::Named(name) => {
@@ -318,38 +313,22 @@ pub(crate) async fn prepare_run(
     let Some(cloud_run) = p.cloud.clone() else {
         return Ok(None);
     };
-    let (state, config_path, providers_dir, control_dir) = {
-        let reg = lock(registry);
-        let control = reg
-            .socket_path()
-            .parent()
-            .unwrap_or(Path::new("."))
-            .to_owned();
-        (
-            reg.path.clone(),
-            reg.config.clone(),
-            reg.providers.clone(),
-            control,
-        )
-    };
-    let cfg =
-        config::cloud(&config_path).map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
+    let paths = lock(registry).paths();
+    let cfg = config::cloud(&paths.config).map_err(invalid)?;
     let fallback = cloud_run.fallback_local.unwrap_or(cfg.fallback_local);
     if !cfg.enabled {
         return if fallback {
             Ok(Some(host_fallback(&cfg, p)))
         } else {
-            Err(RpcError::new(
-                ErrorCode::InvalidParams,
+            Err(invalid(
                 "cloud lanes are disabled; set [cloud] enabled = true in config.toml",
             ))
         };
     }
-    let (provider, account_name, auto) =
-        resolve_provider_and_account(registry, &state, &providers_dir, p)?;
+    let (provider, account_name, auto) = resolve_provider_and_account(registry, &paths, p)?;
     let mut on_account = p.clone();
     on_account.account = Some(account_name.clone());
-    crate::lane::launch::lane(&mut on_account, &state, &providers_dir)?;
+    crate::lane::launch::lane(&mut on_account, &paths.state, &paths.providers())?;
     let run_id = match p.id.clone() {
         Some(id) => id,
         None => shed_accounts::keys::random_hex(8)?,
@@ -358,7 +337,7 @@ pub(crate) async fn prepare_run(
     let key = vm_key(&run_id);
     let forbid = forbid_paths(&provider);
     let (cwd, workspace, upstream) = (p.cwd.clone(), cloud_run.workspace, cloud_run.upstream);
-    let (cfg_c, state_c, key_c) = (cfg.clone(), state.clone(), key.clone());
+    let (cfg_c, state_c, key_c) = (cfg.clone(), paths.state.clone(), key.clone());
     let show = shows_setup(registry, on_account, (&cfg, workspace), source);
     let started = blocking(move || -> Result<Start, RpcError> {
         let cloud = open_from_config(&state_c, &cfg_c)?.preparing(cfg_c.setup.clone(), show);
@@ -369,26 +348,21 @@ pub(crate) async fn prepare_run(
         Start::Ready(machine) => {
             p.account = Some(account_name.clone());
             let who = (provider.agent, account_name, auto);
-            let at = (state.as_path(), control_dir.as_path());
+            let control = paths.socket.parent().unwrap_or(Path::new("."));
+            let at = (paths.state.as_path(), control);
             Ok(Some(build_ready(&cfg, at, machine, key, who)))
         }
-        Start::Fallback(CloudError::AlreadyActive(_)) => Err(RpcError::new(
-            ErrorCode::Internal,
-            format!("run {run_id} still has a cloud VM; try again once it is deleted"),
-        )),
-        Start::Fallback(err @ (CloudError::Shared(_) | CloudError::Setup(_))) => {
-            Err(RpcError::new(ErrorCode::InvalidParams, err))
-        }
+        Start::Fallback(CloudError::AlreadyActive(_)) => Err(internal(format!(
+            "run {run_id} still has a cloud VM; try again once it is deleted"
+        ))),
+        Start::Fallback(err @ (CloudError::Shared(_) | CloudError::Setup(_))) => Err(invalid(err)),
         Start::Fallback(err) if fallback => {
             tell(&format!(
                 "run {run_id} is on this host, its VM did not start: {err}"
             ));
             Ok(Some(host_fallback(&cfg, p)))
         }
-        Start::Fallback(err) => Err(RpcError::new(
-            ErrorCode::Internal,
-            format!("cloud VM start failed: {err}"),
-        )),
+        Start::Fallback(err) => Err(internal(format!("cloud VM start failed: {err}"))),
     }
 }
 
@@ -396,10 +370,7 @@ pub(crate) async fn end(registry: &Shared, info: &TerminalInfo) -> Closed {
     if !on_vm(info) {
         return Closed::default();
     }
-    let (config, state) = {
-        let reg = lock(registry);
-        (reg.config.clone(), reg.path.clone())
-    };
+    let Paths { state, config, .. } = lock(registry).paths();
     let run = info.id.clone();
     let ended = blocking(move || {
         crate::flows::key::end_local(&state, &run);
@@ -454,10 +425,7 @@ async fn end_lanes_without(registry: &Shared, swept: &Swept) {
 }
 
 fn sweep(registry: &Shared) -> Swept {
-    let (config, state) = {
-        let reg = lock(registry);
-        (reg.config.clone(), reg.path.clone())
-    };
+    let Paths { state, config, .. } = lock(registry).paths();
     let ledger = ledger_dir(&state);
     if !ledger.is_dir() {
         return Swept::default();

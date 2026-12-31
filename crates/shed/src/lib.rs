@@ -27,7 +27,7 @@ use shed_host::host::Host;
 use shed_host::runner::ExitCode;
 use shed_server::guest::Guest;
 
-use crate::cx::{Cx, Server};
+use crate::cx::{Cx, Exit, Server};
 
 #[derive(Parser)]
 #[command(name = "shed", version = shed_host::proto::LONG_VERSION)]
@@ -88,16 +88,17 @@ pub fn guest(host: Arc<Host>, dir: &Path, sample: f64) -> Result<Guest, shed_hos
 }
 
 fn done(cli: Cli) -> ExitCode {
-    match run(cli) {
-        Ok(code) => code,
-        Err(e) => {
-            out::err(format_args!("shed: {e:#}"));
-            ExitCode::FAILURE
-        }
+    let Err(e) = run(cli) else {
+        return ExitCode::SUCCESS;
+    };
+    if let Some(Exit(code)) = e.downcast_ref() {
+        return ExitCode::from(*code);
     }
+    out::err(format_args!("shed: {e:#}"));
+    ExitCode::FAILURE
 }
 
-fn run(cli: Cli) -> anyhow::Result<ExitCode> {
+fn run(cli: Cli) -> anyhow::Result<()> {
     let paths = match &cli.dir {
         Some(dir) => Paths::in_dir(dir),
         None => Paths::user()?,

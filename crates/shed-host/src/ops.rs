@@ -1,8 +1,6 @@
 use std::backtrace::Backtrace;
-use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::net::{Ipv4Addr, SocketAddr};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::panic::{self, PanicHookInfo};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -71,54 +69,53 @@ pub fn record_fatal(err: &Error) {
 }
 
 fn crash_log_path() -> Option<PathBuf> {
-    if let Some(path) = crate::lock(&CRASH_LOG).clone() {
-        return Some(path);
-    }
-    default_crash_log()
+    let set = crate::lock(&CRASH_LOG).clone();
+    set.or_else(default_crash_log)
 }
 
 fn default_crash_log() -> Option<PathBuf> {
-    if let Some(state) = config::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(state).join("shed/crashes.jsonl"));
-    }
-    config::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(|home| PathBuf::from(home).join(".local/state/shed/crashes.jsonl"))
+    let under = |key: &str, file: &str| {
+        let folder = config::var_os(key).filter(|v| !v.is_empty())?;
+        Some(PathBuf::from(folder).join(file))
+    };
+    under("XDG_STATE_HOME", "shed/crashes.jsonl")
+        .or_else(|| under("HOME", ".local/state/shed/crashes.jsonl"))
 }
 
 fn panic_record(info: &PanicHookInfo<'_>) -> CrashRecord {
     let message = info.payload_as_str().unwrap_or("panic");
-    let first = message.lines().next().unwrap_or_default();
-    let title = if first.is_empty() { "panic" } else { first };
-    let fingerprint = info.location().map_or_else(
+    let at = info.location().map_or_else(
         || "panic:unknown".to_owned(),
-        |loc| cut(&format!("panic:{}:{}", loc.file(), loc.line()), 128),
+        |loc| format!("panic:{}:{}", loc.file(), loc.line()),
     );
-    CrashRecord {
-        kind: "panic",
-        at: rfc3339::utc(unix_now()),
-        version: VERSION,
-        fingerprint,
-        title: cut(title, 500),
-        detail: cut(&Backtrace::force_capture().to_string(), 4000),
-    }
+    crash_record(
+        "panic",
+        &at,
+        (message, "panic"),
+        &Backtrace::force_capture(),
+    )
 }
 
 fn fatal_record(err: &Error) -> CrashRecord {
     let full = err.to_string();
-    let first = full.lines().next().unwrap_or_default();
-    let title = if first.is_empty() {
-        "fatal error"
-    } else {
-        first
-    };
+    let title = (full.as_str(), "fatal error");
+    crash_record("fatal", &fatal_fingerprint(err), title, &full)
+}
+
+fn crash_record(
+    kind: &'static str,
+    fingerprint: &str,
+    (message, untitled): (&str, &str),
+    detail: &dyn std::fmt::Display,
+) -> CrashRecord {
+    let title = message.lines().next().filter(|first| !first.is_empty());
     CrashRecord {
-        kind: "fatal",
+        kind,
         at: rfc3339::utc(unix_now()),
         version: VERSION,
-        fingerprint: cut(&fatal_fingerprint(err), 128),
-        title: cut(title, 500),
-        detail: cut(&full, 4000),
+        fingerprint: cut(fingerprint, 128),
+        title: cut(title.unwrap_or(untitled), 500),
+        detail: cut(&detail.to_string(), 4000),
     }
 }
 
@@ -154,19 +151,7 @@ fn append_record(path: &Path, record: CrashRecord) {
     let Some(line) = serialize_record(record) else {
         return;
     };
-    if let Some(parent) = path.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)
-            .ok();
-    }
-    let file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path);
-    if let Ok(mut file) = file {
+    if let Ok(mut file) = crate::files::create(path, true) {
         file.write_all(line.as_bytes()).ok();
     }
 }

@@ -1,15 +1,9 @@
-use shed_host::runner::ExitCode;
-
 use crate::cx::{Cx, On};
 
 pub const ON: On = On::Ssh;
 
-#[derive(clap::Args)]
-pub struct Args {
-    name: String,
-}
+pub use crate::args::Terminal as Args;
 
-pub fn run(cx: &Cx<'_>, Args { name }: Args) -> anyhow::Result<ExitCode> {
-    crate::attach::attach(cx.server.connect(None)?, &name)?;
-    Ok(ExitCode::SUCCESS)
+pub fn run(cx: &Cx<'_>, Args { name }: Args) -> anyhow::Result<()> {
+    crate::attach::attach(cx.server.connect(None)?, &name)
 }

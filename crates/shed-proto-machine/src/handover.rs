@@ -2,13 +2,10 @@
 
 use std::path::PathBuf;
 
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
-use shed_record::Record;
+use shed_record::record;
 
 /// `handover.check` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct HandoverCheckParams {
     /// The build the binary must be.
     pub build: String,
@@ -17,16 +14,14 @@ pub struct HandoverCheckParams {
 }
 
 /// `handover` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct HandoverParams {
     /// The build the server's own binary must be now.
     pub build: String,
 }
 
 /// The answer to `handover.check` and `handover`.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 pub struct Handover {
     /// The server's build.
     pub from: String,

@@ -1,23 +1,19 @@
 use std::path::Path;
 
+use crate::call::{internal, invalid};
 use crate::lane::order::Driver;
-use shed_proto::{DriverKind, ErrorCode, Policy, RpcError, RunParams};
-
-fn bad(what: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, what)
-}
+use shed_proto::{DriverKind, Policy, RpcError, RunParams};
 
 pub fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<Driver, RpcError> {
-    let internal = |e: String| RpcError::new(ErrorCode::Internal, e);
     let cmd = std::mem::take(&mut p.cmd);
     let id = p.acp.as_deref().unwrap_or_default();
     let policy = p.policy.unwrap_or_default();
     p.policy = Some(policy);
     if policy == Policy::Judge && p.judge.is_empty() {
-        return Err(bad("policy judge needs a judge command"));
+        return Err(invalid("policy judge needs a judge command"));
     }
     let policy = super::setting::word(policy);
-    let installed = crate::agents::list(state).map_err(|e| internal(e.to_string()))?;
+    let installed = crate::agents::list(state).map_err(internal)?;
     let adapter = installed
         .iter()
         .find(|a| a.id == id)
@@ -25,7 +21,7 @@ pub fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<Driver,
     let catalog = crate::providers::Catalog::load(providers).0;
     let mut record = catalog.by_id(id).cloned().unwrap_or_default();
     if p.cloud.is_some() {
-        record = crate::cloud::vm_record(record, p.effort.as_deref()).map_err(bad)?;
+        record = crate::cloud::vm_record(record, p.effort.as_deref()).map_err(invalid)?;
     }
     let chosen = if p.fork.is_some() || p.cloud.is_some() || p.questions {
         Err("ACP required".to_owned())
@@ -35,11 +31,11 @@ pub fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<Driver,
     let kind = chosen
         .as_ref()
         .map_or(DriverKind::Acp, |_| DriverKind::Stream);
-    let picked = (record.pick(kind, p.model.as_deref(), p.effort.as_deref())).map_err(bad)?;
+    let picked = (record.pick(kind, p.model.as_deref(), p.effort.as_deref())).map_err(invalid)?;
     let account = p.account.as_deref();
     let account = account.or_else(|| (p.cloud.is_none()).then_some(shed_accounts::store::DEFAULT));
     if let (Some(model), Some(account)) = (&picked.session_model, account) {
-        crate::models::listed(state, (id, account), model).map_err(bad)?;
+        crate::models::listed(state, (id, account), model).map_err(invalid)?;
     }
     let driver = match &chosen {
         Ok(_) => Driver::Stream,
@@ -57,7 +53,7 @@ pub fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<Driver,
             let ids: Vec<_> = installed.iter().map(|a| a.id.as_str()).collect();
             let ids = Some(ids.join(", ")).filter(|s| !s.is_empty());
             let ids = ids.unwrap_or_else(|| "none".to_owned());
-            return Err(bad(format!(
+            return Err(invalid(format!(
                 "ACP agent {id} is not installed; installed: {ids}; `shed agents add {id}`"
             )));
         }
@@ -70,7 +66,7 @@ pub fn lane(p: &mut RunParams, state: &Path, providers: &Path) -> Result<Driver,
         let named = record.env.get(var).map_or("shed", String::as_str);
         p.env.entry(var.clone()).or_insert_with(|| named.to_owned());
     }
-    let exe = shed_core::host::exe().map_err(|e| internal(e.to_string()))?;
+    let exe = shed_core::host::exe().map_err(internal)?;
     let bridge = [
         exe.to_string_lossy().into_owned(),
         "acp-bridge".to_owned(),

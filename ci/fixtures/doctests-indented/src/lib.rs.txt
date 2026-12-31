@@ -1,0 +1,10 @@
+pub struct Door;
+
+impl Door {
+    ///The indent is cut to the least indented line, here none.
+    ///
+    ///    assert!(indented::Door.open());
+    pub fn open(&self) -> bool {
+        true
+    }
+}

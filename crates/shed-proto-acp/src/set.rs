@@ -1,25 +1,19 @@
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use shed_record::Record;
+use shed_record::record;
 
 use crate::Policy;
 
 /// An effort and a policy to change to; each left out stays.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct Setting {
     /// The effort, one of the provider record's `efforts` (or the agent's `thought_level` values when live).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     /// The policy.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<Policy>,
 }
 
 /// `acp.set` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq, Serialize, Deserialize)]
 pub struct SetParams {
     /// The terminal's name.
     pub name: String,
@@ -32,8 +26,7 @@ pub struct SetParams {
 }
 
 /// How `acp.set` made its change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Copy, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Applied {
     /// Changed on the running agent.

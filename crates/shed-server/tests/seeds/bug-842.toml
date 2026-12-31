@@ -1,0 +1,30 @@
+bug = 842
+kind = "key_literals"
+
+[[rule]]
+pattern = ["gh", "p_[A-Za-z0-9]{20,}"]
+caught = ["gh", "p_0123456789abcdefghij"]
+
+[[rule]]
+pattern = ["github_", "pat_[A-Za-z0-9_]{20,}"]
+caught = ["github_", "pat_0123456789_abcdefghi"]
+
+[[rule]]
+pattern = ["sk-", "ant-[A-Za-z0-9_-]{20,}"]
+caught = ["let key = \"sk-", "ant-api03-0123456789abcdef\";"]
+
+[[rule]]
+pattern = ["sk-", "proj-[A-Za-z0-9_-]{20,}"]
+caught = ["sk-", "proj-0123456789-abcdefghi"]
+
+[[rule]]
+pattern = ["xox", "[baprs]-[A-Za-z0-9-]{20,}"]
+caught = ["xox", "b-0123456789-abcdefghi"]
+
+[[rule]]
+pattern = ["AK", "IA[0-9A-Z]{16}"]
+caught = ["AK", "IA0123456789ABCDEF"]
+
+[[rule]]
+pattern = ["-----BEGIN ", "[A-Z ]*PRIV", "ATE KEY-----"]
+caught = ["-----BEGIN ", "OPENSSH PRIV", "ATE KEY-----"]

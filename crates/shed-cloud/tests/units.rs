@@ -1,19 +1,24 @@
+#[path = "common/program.rs"]
+mod program;
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use program::program;
 use shed_cloud::{
     BridgeConfig, Cloud, CloudError, CreateOrder, Limits, Provider, Setup, SpawnSpec, Start, Tree,
-    TunnelSpec, acp_authenticate, agent_command, free_port_script, open_provider, probe_script,
-    render_remote_script, tunnel_ends,
+    TunnelSpec, acp_authenticate, agent_command, free_port_script, open_cloud, open_provider,
+    probe_script, render_remote_script, tunnel_ends,
 };
 use shed_core::clock::{PATIENCE, poll};
 use shed_core::host::{Host, within};
@@ -350,7 +355,7 @@ const LOCALE: (&str, &str) = ("LANG", "en_US.UTF-8");
 const NO_PS: &str = "/usr/bin/true";
 const NO_SYSTEM: (&str, &str) = ("GIT_CONFIG_NOSYSTEM", "1");
 const LEAN: [(&str, &str); 2] = [NO_SYSTEM, ("LC_ALL", "C")];
-const NO_UPKEEP: &str = "[maintenance]\nauto = false\n[pack]\nthreads = 1\n[core]\nfsync = none\n";
+const NO_UPKEEP: &str = "[maintenance]\nauto = false\n[pack]\nthreads = 1\n[core]\nfsync = none\nlogAllRefUpdates = false\n";
 
 fn programs(home: &Path) -> PathBuf {
     home.with_extension("bin")
@@ -429,9 +434,7 @@ impl Lanes {
 
 fn fake_ps(home: &Path, script: &str) {
     let at = programs(home).join("ps");
-    fs::remove_file(&at).ok();
-    fs::write(&at, format!("#!/bin/sh\n{script}\n")).expect("write");
-    fs::set_permissions(at, fs::Permissions::from_mode(0o755)).expect("chmod");
+    program(&at, &format!("#!/bin/sh\n{script}\n"));
 }
 
 fn git_in(dir: &Path, args: &[&str]) -> String {
@@ -811,6 +814,31 @@ fn the_agent_s_script_renders_its_templates_and_keeps_its_config_folder() {
 }
 
 #[test]
+fn a_caller_can_name_the_opened_cloud_and_open_one_over_a_boxed_provider() {
+    struct Caller {
+        cloud: Cloud<Box<dyn Provider>>,
+    }
+    fn name<P: Provider>(provider: &P) -> &'static str {
+        provider.name()
+    }
+    let tmp = TempDir::new("caller");
+    let limits = || Limits {
+        size: "small".into(),
+        ttl: Duration::from_mins(1),
+        max_machines: 1,
+    };
+    let bin = PathBuf::from("/opt/boat");
+    let opened = open_cloud(tmp.path(), "boat", bin.clone(), None, limits(), test_clock);
+    let caller = Caller {
+        cloud: opened.expect("a cloud"),
+    };
+    assert_eq!(name(caller.cloud.provider()), "boat");
+    let boxed: Box<dyn Provider> = open_provider("boat", bin, None).expect("boat");
+    let cloud = Cloud::<Box<dyn Provider>>::open(tmp.path(), boxed, limits(), test_clock);
+    assert_eq!(name(cloud.expect("a cloud").provider()), "boat");
+}
+
+#[test]
 fn the_tunnel_command_has_one_port_at_both_ends() {
     let boat = open_provider("boat", "/opt/boat".into(), Some("key".into())).expect("boat");
     let spec = TunnelSpec {
@@ -889,15 +917,13 @@ fn only_whole_lines_of_the_probe_name_what_listens() {
     assert_eq!(tunnel_ends(said), ["12:345", "13:Mon_Dec_1"]);
 }
 
-fn fake_vm(home: &Path) -> String {
+fn fake_vm(home: &Path, sudo: bool) -> String {
     let programs = home.join("programs");
     fs::create_dir_all(&programs).expect("mkdir");
     let write = |name: &str, script: &str| {
-        let at = programs.join(name);
-        fs::write(&at, format!("#!/bin/sh\n{script}\n")).expect("written");
-        fs::set_permissions(&at, fs::Permissions::from_mode(0o755)).expect("chmod");
+        program(&programs.join(name), &format!("#!/bin/sh\n{script}\n"));
     };
-    write("sudo", "shift\nexec \"$@\"");
+    write("sudo", if sudo { "shift\nexec \"$@\"" } else { "exit 1" });
     write(
         "ps",
         "[ \"$1\" = axeww ] || exec /bin/ps \"$@\"\ncat \"$HOME/table\"",
@@ -930,7 +956,7 @@ fn born(pid: u32) -> String {
 #[test]
 fn a_listener_that_only_shares_the_tunnels_port_number_is_never_recorded_or_ended() {
     let tmp = TempDir::new("shared-port");
-    let path = fake_vm(tmp.path());
+    let path = fake_vm(tmp.path(), false);
     let home = tmp.path().to_str().expect("utf8");
     let run = |script: &str| {
         let env = [("HOME", home), ("PATH", path.as_str())];
@@ -988,7 +1014,7 @@ fn a_listener_that_only_shares_the_tunnels_port_number_is_never_recorded_or_ende
 #[test]
 fn freeing_the_port_ends_only_the_tunnels_old_end_and_never_what_the_agent_needs() {
     let tmp = TempDir::new("free-port");
-    let path = fake_vm(tmp.path());
+    let path = fake_vm(tmp.path(), true);
     let home = tmp.path().to_str().expect("utf8");
     let free = |table: &dyn Fn(u32) -> String, ends: &dyn Fn(u32) -> Vec<String>| {
         let mut holder = std::process::Command::new("sleep");
@@ -1655,8 +1681,8 @@ input()";
     let up = || home.join("up").exists();
     assert!(poll(PATIENCE, up), "the agent never came up");
     let id = agent.0.id().to_string();
-    let only = format!("shift; exec /bin/ps eww \"$@\" -p {id}");
-    fake_ps(&home, &only);
+    fs::write(home.join("frozen"), &id).expect("written");
+    fake_ps(&home, "shift; exec /bin/ps eww \"$@\" -p $(cat ~/frozen)");
     lab.during_look(move || {
         fs::write(home.join("go"), "").expect("go");
         let stopped = || {
@@ -2220,7 +2246,7 @@ impl GitLab {
         let home = self.provider.vm_home(&machine.id);
         fs::remove_file(programs(&home).join("ps")).expect("the real ps from here on");
         agent.args(["-c", &script]).env("HOME", home);
-        agent.stdin(Stdio::piped());
+        agent.stdin(Stdio::piped()).process_group(0);
         Running(agent.spawn().expect("ran"))
     }
 
@@ -2347,7 +2373,7 @@ fn a_local_commit_made_while_the_commits_land_is_put_back() {
 }
 
 #[test]
-fn a_branch_switched_to_while_the_commits_land_gets_none_of_them() {
+fn bug_934_a_branch_switched_to_while_the_commits_land_gets_none_of_them() {
     let meanwhile = "git symbolic-ref HEAD refs/heads/other";
     let (tmp, [base, at, theirs]) = moving_repo("switch-in-move", true, meanwhile);
     let repo = tmp.path();
@@ -2906,7 +2932,7 @@ fn amend(repo: &Path) -> String {
 }
 
 #[test]
-fn a_vm_without_commits_closes_with_no_note_after_its_start_commit_is_rewritten() {
+fn bug_934_a_vm_without_commits_closes_with_no_note_after_its_start_commit_is_rewritten() {
     let (lab, machine) = ready_lab("amended");
     let sent = head_of(&lab.repo);
     let mine = amend(&lab.repo);
@@ -2956,7 +2982,7 @@ fn uncommitted_work_that_cannot_be_copied_is_told_lost_after_the_start_commit_is
 }
 
 #[test]
-fn commits_wait_in_a_ref_while_another_branch_is_checked_out() {
+fn bug_934_commits_wait_in_a_ref_while_another_branch_is_checked_out() {
     let (lab, machine, work) = git_lab("switched");
     let vm_repo = lab.provider.vm_home(&machine.id).join("repo");
     let sync = || lab.cloud.bring_back("lane", &[]);

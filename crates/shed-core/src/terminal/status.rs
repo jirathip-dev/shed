@@ -2,10 +2,10 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
 
-use super::{Terminal, lock};
-use crate::Error;
+use super::Terminal;
 use crate::runner::ExitStatus;
 use crate::screen::Report;
+use crate::{Error, lock};
 
 /// Why [`Terminal::wait_until`] returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

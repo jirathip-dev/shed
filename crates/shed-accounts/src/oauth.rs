@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use shed_core::{clock, rfc3339, runner};
+use shed_core::{clock, rfc3339};
 use shed_proto::{ErrorCode, OAuthRefreshFormat, Provider, ProxyOAuth, RpcError};
-use tokio::io::AsyncWriteExt as _;
 
-use crate::check::keychain_service;
-use crate::store::{DEFAULT, Store, owners, write_private};
+use crate::check::keychain;
+use crate::proxy::{curl, quoted};
+use crate::store::{DEFAULT, Setup, Store, owners, write_private};
 use crate::token::Token;
 
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -21,6 +21,7 @@ const MS_FROM: u64 = 10_000_000_000;
 pub use shed_core::b64::{decode_url as b64url_decode, dummy_jwt, encode_url as b64url_encode};
 
 pub(crate) struct ResolvedAuth {
+    pub(crate) id: Option<String>,
     pub(crate) token: Token,
     pub(crate) account_id: Option<String>,
     pub(crate) is_oauth: bool,
@@ -44,6 +45,7 @@ pub(crate) struct Login<'a> {
 }
 
 struct OAuthState {
+    id: Option<String>,
     file: PathBuf,
     keychain: bool,
     raw: Value,
@@ -64,14 +66,8 @@ pub fn extract_proxy_key(raw: &str) -> Option<String> {
         return Some(trimmed.to_owned());
     }
     let payload = jwt_payload(trimmed)?;
-    for field in ["shed_key", "sub"] {
-        if let Some(val) = payload.get(field).and_then(Value::as_str)
-            && val.starts_with("shk-")
-        {
-            return Some(val.to_owned());
-        }
-    }
-    None
+    let mut named = (["shed_key", "sub"].into_iter()).filter_map(|f| payload.get(f)?.as_str());
+    named.find(|v| v.starts_with("shk-")).map(str::to_owned)
 }
 
 /// Decodes the JSON payload of a JWT token, if well-formed.
@@ -89,21 +85,21 @@ fn jwt_expiry(token: &str) -> Option<u64> {
 }
 
 fn parse_expiry(val: &Value) -> Option<u64> {
+    let secs = |n: u64| if n > MS_FROM { n / 1000 } else { n };
     if let Some(n) = val.as_u64() {
-        return Some(if n > MS_FROM { n / 1000 } else { n });
+        return Some(secs(n));
     }
     let text = val.as_str()?.trim();
-    if let Ok(n) = text.parse::<u64>() {
-        return Some(if n > MS_FROM { n / 1000 } else { n });
-    }
-    rfc3339::parse(text).map(|(secs, _)| secs)
+    let number = text.parse().ok().map(secs);
+    number.or_else(|| rfc3339::parse(text).map(|(secs, _)| secs))
 }
 
-fn account_dir(store: &Store, provider: &Provider, name: &str, home: &Path) -> Option<PathBuf> {
-    if name == DEFAULT {
-        return owners(provider, home);
-    }
-    store.folder(provider, name).ok().flatten()
+fn signed_out(why: impl std::fmt::Display) -> RpcError {
+    RpcError::new(ErrorCode::AccountSignedOut, why)
+}
+
+fn io(why: impl std::fmt::Display) -> RpcError {
+    RpcError::new(ErrorCode::Io, why)
 }
 
 fn read_json_file(path: &Path) -> Option<Value> {
@@ -112,27 +108,8 @@ fn read_json_file(path: &Path) -> Option<Value> {
 }
 
 async fn read_keychain(provider: &Provider, folder: Option<&Path>) -> Option<Value> {
-    let creds = provider.credentials.as_ref()?;
-    let service = keychain_service(creds, folder);
-    let cmd: Vec<String> = creds
-        .keychain
-        .iter()
-        .map(|a| a.replace("{service}", &service))
-        .collect();
-    if cmd.is_empty() {
-        return None;
-    }
-    let env = BTreeMap::new();
-    let (status, out, _) = runner::exec(
-        &cmd,
-        Path::new("/"),
-        &env,
-        Vec::new(),
-        Duration::from_secs(10),
-        REFRESH_LIMIT,
-    )
-    .await
-    .ok()?;
+    let creds = (provider.credentials.as_ref()).filter(|c| !c.keychain.is_empty())?;
+    let (status, out, _) = keychain(creds, folder, REFRESH_LIMIT).await.ok()?;
     if !status.success() {
         return None;
     }
@@ -142,29 +119,23 @@ async fn read_keychain(provider: &Provider, folder: Option<&Path>) -> Option<Val
 /// Whether `name` has either a live setup token file or an interactive OAuth credential file on this host.
 #[must_use]
 pub fn has_credentials(store: &Store, provider: &Provider, name: &str, home: &Path) -> bool {
-    if let Ok(account) = store.account(provider, name)
-        && account.token.is_some_and(|t| !t.rejected)
-    {
+    let account = store.account(provider, name).ok();
+    if (account.as_ref().and_then(|a| a.token)).is_some_and(|t| !t.rejected) {
         return true;
     }
     let Some(oauth) = provider.proxy.as_ref().and_then(|p| p.oauth.as_ref()) else {
         return false;
     };
-    let Some(dir) = account_dir(store, provider, name, home) else {
-        return false;
+    let dir = if name == DEFAULT {
+        owners(provider, home)
+    } else {
+        store.folder(provider, name).ok().flatten()
     };
-    if dir.join(&oauth.file).is_file() {
-        return true;
-    }
-    if oauth.keychain
-        && let Ok(account) = store.account(provider, name)
-        && account
-            .flow
-            .is_some_and(|f| f.state != shed_proto::flow::account::State::SignedOut)
-    {
-        return true;
-    }
-    false
+    let signed_in = || {
+        let flow = account.and_then(|a| a.flow);
+        flow.is_some_and(|f| f.state != shed_proto::flow::account::State::SignedOut)
+    };
+    dir.is_some_and(|d| d.join(&oauth.file).is_file() || (oauth.keychain && signed_in()))
 }
 
 fn ptr_str(val: &Value, ptr: &str) -> Option<String> {
@@ -181,11 +152,12 @@ async fn load_oauth_state(login: &Login<'_>, oauth: &ProxyOAuth) -> Result<OAuth
         name,
         home,
     } = *login;
-    let dir = account_dir(store, provider, name, home).ok_or_else(|| {
-        RpcError::new(
-            ErrorCode::NoAccount,
-            format!("{}/{name} has no credential folder", provider.agent),
-        )
+    let agent = &provider.agent;
+    let (folder, id) = store.whose(provider, name)?;
+    let folder = folder.or_else(|| owners(provider, home).filter(|_| name == DEFAULT));
+    let dir = folder.ok_or_else(|| {
+        let why = format!("{agent}/{name} has no credential folder");
+        RpcError::new(ErrorCode::NoAccount, why)
     })?;
     let file = dir.join(&oauth.file);
     let named_folder = (name != DEFAULT).then_some(dir.as_path());
@@ -196,40 +168,25 @@ async fn load_oauth_state(login: &Login<'_>, oauth: &ProxyOAuth) -> Result<OAuth
     };
     let file = fs::canonicalize(&file).unwrap_or(file);
     let keychain = from_kc.is_some();
-    let raw = from_kc.or_else(|| read_json_file(&file)).ok_or_else(|| {
-        RpcError::new(
-            ErrorCode::AccountSignedOut,
-            format!(
-                "{}/{name} has no OAuth credentials at {}",
-                provider.agent,
-                file.display()
-            ),
-        )
+    let read = || from_kc.or_else(|| read_json_file(&file));
+    let raw = store.while_still(provider, name, id.as_deref(), read)?;
+    let raw = raw.ok_or_else(|| {
+        let at = file.display();
+        signed_out(format!("{agent}/{name} has no OAuth credentials at {at}"))
     })?;
+    let held = |ptr: &Option<String>| ptr_str(&raw, ptr.as_deref()?);
     let access_token = ptr_str(&raw, &oauth.access_token);
     let refresh_token = ptr_str(&raw, &oauth.refresh_token);
-    let expires_at = oauth
-        .expires_at
-        .as_deref()
+    let expires_at = (oauth.expires_at.as_deref())
         .and_then(|p| raw.pointer(p))
         .and_then(parse_expiry)
         .or_else(|| access_token.as_deref().and_then(jwt_expiry));
-    let account_id = oauth.account_id.as_deref().and_then(|p| ptr_str(&raw, p));
-    let refresh_url = oauth
-        .token_uri_pointer
-        .as_deref()
-        .and_then(|p| ptr_str(&raw, p))
-        .or_else(|| oauth.refresh_url.clone());
-    let client_id = oauth
-        .client_id_pointer
-        .as_deref()
-        .and_then(|p| ptr_str(&raw, p))
-        .or_else(|| oauth.client_id.clone());
-    let client_secret = oauth
-        .client_secret_pointer
-        .as_deref()
-        .and_then(|p| ptr_str(&raw, p));
+    let account_id = held(&oauth.account_id);
+    let refresh_url = held(&oauth.token_uri_pointer).or_else(|| oauth.refresh_url.clone());
+    let client_id = held(&oauth.client_id_pointer).or_else(|| oauth.client_id.clone());
+    let client_secret = held(&oauth.client_secret_pointer);
     Ok(OAuthState {
+        id,
         file,
         keychain,
         raw,
@@ -245,21 +202,21 @@ async fn load_oauth_state(login: &Login<'_>, oauth: &ProxyOAuth) -> Result<OAuth
 
 fn set_pointer(root: &mut Value, ptr: &str, new_val: Value) {
     let parts: Vec<&str> = ptr.trim_start_matches('/').split('/').collect();
-    if parts.is_empty() || parts.iter().any(|p| p.is_empty()) {
+    let whole = parts.iter().all(|p| !p.is_empty());
+    let Some((last, folders)) = parts.split_last().filter(|_| whole) else {
         return;
-    }
+    };
     let mut cur = root;
-    for part in parts.iter().take(parts.len().saturating_sub(1)) {
+    for part in folders {
         if !cur.is_object() {
             *cur = json!({});
         }
-        if let Some(map) = cur.as_object_mut() {
-            cur = map.entry((*part).to_owned()).or_insert_with(|| json!({}));
-        } else {
+        let Some(map) = cur.as_object_mut() else {
             return;
-        }
+        };
+        cur = map.entry((*part).to_owned()).or_insert_with(|| json!({}));
     }
-    if let (Some(last), Some(map)) = (parts.last(), cur.as_object_mut()) {
+    if let Some(map) = cur.as_object_mut() {
         map.insert((*last).to_owned(), new_val);
     }
 }
@@ -277,116 +234,82 @@ fn expiry_like(old: &Value, secs: u64) -> Option<Value> {
     Some(Value::from(form.write(secs)))
 }
 
-fn curl_quote(v: &str) -> String {
-    v.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
 fn build_refresh_config(state: &OAuthState, oauth: &ProxyOAuth) -> Result<String, RpcError> {
     let url = state
         .refresh_url
         .as_deref()
         .ok_or_else(|| RpcError::new(ErrorCode::Internal, "OAuth refresh URL is not configured"))?;
-    let refresh_tok = state.refresh_token.as_deref().ok_or_else(|| {
-        RpcError::new(
-            ErrorCode::AccountSignedOut,
-            "OAuth credentials have no refresh_token",
-        )
-    })?;
-    let mut conf = format!("url = \"{}\"\n", curl_quote(url));
+    let refresh_tok = (state.refresh_token.as_deref())
+        .ok_or_else(|| signed_out("OAuth credentials have no refresh_token"))?;
+    let mut pairs = vec![
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_tok),
+    ];
+    pairs.extend(state.client_id.as_deref().map(|id| ("client_id", id)));
+    pairs.extend((state.client_secret.as_deref()).map(|sec| ("client_secret", sec)));
+    let mut conf = format!("url = \"{}\"\n", quoted(url));
     match oauth.refresh_format {
         OAuthRefreshFormat::Form => {
-            let mut pairs = vec![
-                ("grant_type", "refresh_token"),
-                ("refresh_token", refresh_tok),
-            ];
-            if let Some(id) = state.client_id.as_deref() {
-                pairs.push(("client_id", id));
-            }
-            if let Some(sec) = state.client_secret.as_deref() {
-                pairs.push(("client_secret", sec));
-            }
             for (k, v) in pairs {
-                writeln!(conf, "data-urlencode = \"{k}={}\"", curl_quote(v)).ok();
+                writeln!(conf, "data-urlencode = \"{k}={}\"", quoted(v)).ok();
             }
         }
         OAuthRefreshFormat::Json => {
-            let mut obj = serde_json::Map::new();
-            obj.insert("grant_type".into(), Value::String("refresh_token".into()));
-            obj.insert("refresh_token".into(), Value::String(refresh_tok.into()));
-            if let Some(id) = state.client_id.as_deref() {
-                obj.insert("client_id".into(), Value::String(id.into()));
-            }
-            if let Some(sec) = state.client_secret.as_deref() {
-                obj.insert("client_secret".into(), Value::String(sec.into()));
-            }
-            let body = Value::Object(obj).to_string();
+            let body = pairs.into_iter().collect::<Value>().to_string();
             conf.push_str("header = \"Content-Type: application/json\"\n");
-            writeln!(conf, "data-raw = \"{}\"", curl_quote(&body)).ok();
+            writeln!(conf, "data-raw = \"{}\"", quoted(&body)).ok();
         }
     }
     Ok(conf)
 }
 
 fn apply_refresh_response(
+    login: &Login<'_>,
     state: &mut OAuthState,
     oauth: &ProxyOAuth,
     stdout: &[u8],
 ) -> Result<(), RpcError> {
-    let parsed: Value = serde_json::from_slice(stdout).map_err(|_| {
-        RpcError::new(
-            ErrorCode::AccountSignedOut,
-            "OAuth token refresh returned non-JSON",
-        )
-    })?;
-    let new_access = parsed
-        .get("access_token")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            RpcError::new(
-                ErrorCode::AccountSignedOut,
-                "OAuth refresh response held no access_token",
-            )
-        })?;
-    set_pointer(
-        &mut state.raw,
-        &oauth.access_token,
-        Value::String(new_access.clone()),
-    );
-    if let Some(new_refresh) = parsed
-        .get("refresh_token")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        set_pointer(
-            &mut state.raw,
-            &oauth.refresh_token,
-            Value::String(new_refresh.to_owned()),
-        );
+    let parsed: Value = serde_json::from_slice(stdout)
+        .map_err(|_| signed_out("OAuth token refresh returned non-JSON"))?;
+    let new_access = ptr_str(&parsed, "/access_token")
+        .ok_or_else(|| signed_out("OAuth refresh response held no access_token"))?;
+    let sent = state.refresh_token.take();
+    let raw = &mut state.raw;
+    set_pointer(raw, &oauth.access_token, new_access.clone().into());
+    if let Some(new_refresh) = ptr_str(&parsed, "/refresh_token") {
+        set_pointer(raw, &oauth.refresh_token, new_refresh.into());
     }
     if let (Some(exp_ptr), Some(expires_in)) = (
         oauth.expires_at.as_deref(),
         parsed.get("expires_in").and_then(Value::as_u64),
     ) {
         let new_exp = clock::unix_now().saturating_add(expires_in);
-        let old = state.raw.pointer(exp_ptr);
-        if let Some(stored) = old.and_then(|v| expiry_like(v, new_exp)) {
-            set_pointer(&mut state.raw, exp_ptr, stored);
+        if let Some(stored) = raw.pointer(exp_ptr).and_then(|v| expiry_like(v, new_exp)) {
+            set_pointer(raw, exp_ptr, stored);
         }
     }
-    let bytes = serde_json::to_vec_pretty(&state.raw).map_err(|e| unsaved(&state.file, &e))?;
-    write_private(&state.file, &bytes).map_err(|e| unsaved(&state.file, &e))?;
+    let bytes = serde_json::to_vec_pretty(raw).map_err(|e| unsaved(&state.file, &e))?;
+    let file = &state.file;
+    let save = || {
+        let now = read_json_file(file).and_then(|now| ptr_str(&now, &oauth.refresh_token));
+        if now != sent {
+            return Err(unsaved(file, &"another login is there now"));
+        }
+        write_private(file, &bytes).map_err(|e| unsaved(file, &e))
+    };
+    let id = state.id.as_deref();
+    (login
+        .store
+        .while_still(login.provider, login.name, id, save))??;
     state.access_token = Some(new_access);
     Ok(())
 }
 
 fn unsaved(file: &Path, why: &dyn std::fmt::Display) -> RpcError {
     let file = file.display();
-    RpcError::new(
-        ErrorCode::Io,
-        format!("the refreshed login could not be saved to {file}: {why}; sign in again"),
-    )
+    io(format!(
+        "the refreshed login could not be saved to {file}: {why}; sign in again"
+    ))
 }
 
 fn check_writable(file: &Path) -> Result<(), RpcError> {
@@ -395,36 +318,30 @@ fn check_writable(file: &Path) -> Result<(), RpcError> {
     fs::remove_file(&probe).ok();
     wrote.map_err(|e| {
         let file = file.display();
-        let why = format!("{file} cannot be written, so its login is not refreshed: {e}");
-        RpcError::new(ErrorCode::Io, why)
+        io(format!(
+            "{file} cannot be written, so its login is not refreshed: {e}"
+        ))
     })
 }
 
-async fn refresh_oauth(state: &mut OAuthState, oauth: &ProxyOAuth) -> Result<(), RpcError> {
+async fn refresh_oauth(
+    login: &Login<'_>,
+    state: &mut OAuthState,
+    oauth: &ProxyOAuth,
+) -> Result<(), RpcError> {
     let conf = build_refresh_config(state, oauth)?;
     check_writable(&state.file)?;
     let args = ["-sS", "--max-time", "30", "-K", "-"];
-    let none = BTreeMap::new();
-    let mut child = runner::piped("curl", args, Path::new("/"), (&[], &none))
-        .map_err(|e| RpcError::new(ErrorCode::Io, format!("curl refresh: {e}")))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(conf.as_bytes())
-            .await
-            .map_err(|e| RpcError::new(ErrorCode::Io, format!("curl refresh stdin: {e}")))?;
-    }
-    drop(conf);
+    let child =
+        (curl(&args, conf).await).map_err(|(at, e)| io(format!("curl refresh{at}: {e}")))?;
     let out = clock::timeout(REFRESH_TIMEOUT, child.output())
         .await
-        .map_err(|_| RpcError::new(ErrorCode::Io, "OAuth token refresh timed out"))?
-        .map_err(|e| RpcError::new(ErrorCode::Io, format!("curl refresh wait: {e}")))?;
+        .map_err(|_| io("OAuth token refresh timed out"))?
+        .map_err(|e| io(format!("curl refresh wait: {e}")))?;
     if !out.status.success() {
-        return Err(RpcError::new(
-            ErrorCode::AccountSignedOut,
-            "OAuth token refresh failed",
-        ));
+        return Err(signed_out("OAuth token refresh failed"));
     }
-    apply_refresh_response(state, oauth, &out.stdout)
+    apply_refresh_response(login, state, oauth, &out.stdout)
 }
 
 impl OAuthState {
@@ -439,6 +356,7 @@ impl OAuthState {
 
     fn fresh(&self) -> Option<ResolvedAuth> {
         Some(ResolvedAuth {
+            id: self.id.clone(),
             token: Token::from_raw(self.access_token.clone()?),
             account_id: self.account_id.clone(),
             is_oauth: true,
@@ -470,35 +388,28 @@ pub(crate) async fn resolve(
         ..
     } = *login;
     let agent = &provider.agent;
-    let account = store
-        .account(provider, name)
-        .map_err(|e| (502, e.message))?;
-    let setup = account.token.as_ref();
-    if setup.is_some_and(|t| !t.rejected) {
-        let token = Token::read(&store.token_file(provider, name)).map_err(|e| (502, e.message))?;
-        return Ok(ResolvedAuth {
-            token,
-            account_id: None,
-            is_oauth: false,
-        });
-    }
-    let rejected = || {
-        setup.map(|_| {
-            format!("the upstream refused {agent}/{name}'s token: `shed account login {agent} {name} --token`")
-        })
+    let (id, setup) = (store.setup(provider, name)).map_err(|e| (502, e.message))?;
+    let refusal = match setup {
+        Setup::Live(token) => {
+            return Ok(ResolvedAuth {
+                id,
+                token,
+                account_id: None,
+                is_oauth: false,
+            });
+        }
+        Setup::Refused => Some(format!(
+            "the upstream refused {agent}/{name}'s token: `shed account login {agent} {name} --token`"
+        )),
+        Setup::None => None,
     };
     let Some(oauth) = provider.proxy.as_ref().and_then(|p| p.oauth.as_ref()) else {
-        return Err(rejected().map_or_else(
-            || {
-                let why =
-                    format!("{agent}/{name} has no setup token and no [proxy.oauth] configuration");
-                (502, why)
-            },
-            |why| (401, why),
-        ));
+        let none =
+            || format!("{agent}/{name} has no setup token and no [proxy.oauth] configuration");
+        return Err(refusal.map_or_else(|| (502, none()), |why| (401, why)));
     };
     let load = || load_oauth_state(login, oauth);
-    let gone = |e: RpcError| (401, rejected().unwrap_or(e.message));
+    let gone = |e: RpcError| (401, refusal.clone().unwrap_or(e.message));
     let first = load().await.map_err(gone)?;
     if let Some(auth) = first.usable(refused) {
         return Ok(auth);
@@ -512,7 +423,7 @@ pub(crate) async fn resolve(
     if state.keychain {
         return Err((401, expired_keychain(provider, name)));
     }
-    let failed = match refresh_oauth(&mut state, oauth).await {
+    let failed = match refresh_oauth(login, &mut state, oauth).await {
         Ok(()) => return state.fresh().ok_or((502, "no access token".to_owned())),
         Err(e) => e.message,
     };

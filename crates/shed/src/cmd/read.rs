@@ -1,6 +1,5 @@
 use shed_client::Calls as _;
 use shed_host::proto::ReadParams;
-use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 
@@ -21,7 +20,7 @@ pub struct Args {
     before: Option<u64>,
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
     let mut params = ReadParams {
         name: cx.server.name(args.name),
         lines: args.lines,
@@ -41,6 +40,5 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
         read.text = preview.draw(cols, color, usize::MAX).join("\n");
     }
     let end = if read.text.is_empty() { "" } else { "\n" };
-    cx.print(&read, || format!("{}{end}", read.text))?;
-    Ok(ExitCode::SUCCESS)
+    cx.print(&read, || format!("{}{end}", read.text))
 }

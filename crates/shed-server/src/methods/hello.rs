@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 
-use crate::call::{Call, Reply, json};
-use crate::proto::{BUILD, ErrorCode, Hello, RpcError};
+use crate::call::{Call, Reply, invalid, json};
+use crate::proto::{BUILD, Hello, RpcError};
 
 pub(super) fn call(cx: &mut Call<'_>) -> Reply {
     let p: Hello = cx.params()?;
@@ -12,7 +12,7 @@ pub(super) fn call(cx: &mut Call<'_>) -> Reply {
         && (!t.exe.is_absolute() || t.exe.file_name() != Some(OsStr::new(&t.name)))
     {
         let why = "tool: exe must be an absolute path whose last part is its name";
-        return Err(RpcError::new(ErrorCode::InvalidParams, why));
+        return Err(invalid(why));
     }
     let mut answer = Hello::answer(&p);
     let mut reg = crate::lock(cx.registry);

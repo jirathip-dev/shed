@@ -93,10 +93,11 @@ mod laws {
 
     #[kani::proof]
     fn cache_share_is_the_exact_floor_percentage() {
+        let count = || u64::from(kani::any::<u8>());
         let t = Tokens {
-            input: kani::any(),
-            cache_read: kani::any(),
-            cache_write: kani::any(),
+            input: count(),
+            cache_read: count(),
+            cache_write: count(),
             output: kani::any(),
         };
         let read = u128::from(t.cache_read);

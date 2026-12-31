@@ -3,20 +3,16 @@ use serde_json::{Value, json};
 pub(crate) const USER_AGENT: &str =
     "antigravity/acp/1.5.2 (aidev_client; host_path=shed/0; proxy_client=antigravity/sdk)";
 
-pub(crate) enum Translation {
-    Models {
-        upstream_path: String,
-        body: Vec<u8>,
-    },
-    Generate {
-        upstream_path: String,
-        body: Vec<u8>,
-        streaming: bool,
-    },
+pub(crate) struct Translation {
+    pub(crate) upstream_path: String,
+    pub(crate) body: Vec<u8>,
+    pub(crate) reply: Reply,
 }
 
-fn split_path_query(path: &str) -> (&str, &str) {
-    path.split_once('?').unwrap_or((path, ""))
+pub(crate) enum Reply {
+    AsIs,
+    Whole(fn(&[u8]) -> Result<Vec<u8>, String>),
+    Lines(fn(&str) -> String),
 }
 
 pub(crate) fn translate_request(
@@ -25,7 +21,7 @@ pub(crate) fn translate_request(
     body: &[u8],
     project: Option<&str>,
 ) -> Result<Translation, (u16, String)> {
-    let (clean, query) = split_path_query(path);
+    let (clean, query) = path.split_once('?').unwrap_or((path, ""));
     let project = project.filter(|p| !p.is_empty()).ok_or_else(|| {
         (
             502,
@@ -33,10 +29,10 @@ pub(crate) fn translate_request(
         )
     })?;
     if method == "GET" && matches!(clean, "/v1beta/models" | "/v1/models") {
-        let req_body = json!({ "project": project }).to_string().into_bytes();
-        return Ok(Translation::Models {
+        return Ok(Translation {
             upstream_path: "/v1internal:fetchAvailableModels".to_owned(),
-            body: req_body,
+            body: json!({ "project": project }).to_string().into_bytes(),
+            reply: Reply::Whole(translate_models_response),
         });
     }
     let rest = clean
@@ -65,16 +61,20 @@ pub(crate) fn translate_request(
         } else {
             format!("?{query}")
         };
-        return Ok(Translation::Generate {
+        return Ok(Translation {
             upstream_path: format!("/v1internal:{action}{suffix}"),
             body: wrapped,
-            streaming: action == "streamGenerateContent",
+            reply: if action == "streamGenerateContent" {
+                Reply::Lines(unwrap_sse_line)
+            } else {
+                Reply::Whole(|body| Ok(unwrap_json_body(body)))
+            },
         });
     }
     Err((400, format!("unsupported cloud-code gateway path {path:?}")))
 }
 
-pub(crate) fn translate_models_response(bytes: &[u8]) -> Result<Vec<u8>, String> {
+fn translate_models_response(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let parsed: Value =
         serde_json::from_slice(bytes).map_err(|e| format!("invalid models response: {e}"))?;
     let mut out = Vec::new();
@@ -103,22 +103,15 @@ pub(crate) fn translate_models_response(bytes: &[u8]) -> Result<Vec<u8>, String>
     serde_json::to_vec(&json!({ "models": out })).map_err(|e| e.to_string())
 }
 
-#[must_use]
-pub(crate) fn unwrap_sse_line(line: &str) -> String {
+fn unwrap_sse_line(line: &str) -> String {
+    unwrapped(line).unwrap_or_else(|| line.to_owned())
+}
+
+fn unwrapped(line: &str) -> Option<String> {
     let trimmed = line.trim_end_matches(['\r', '\n']);
-    let Some(payload) = trimmed
-        .strip_prefix("data: ")
-        .or_else(|| trimmed.strip_prefix("data:"))
-    else {
-        return line.to_owned();
-    };
-    let payload = payload.trim();
-    let Ok(parsed) = serde_json::from_str::<Value>(payload) else {
-        return line.to_owned();
-    };
-    let Some(inner) = parsed.get("response") else {
-        return line.to_owned();
-    };
+    let payload = trimmed.strip_prefix("data:")?.trim();
+    let parsed: Value = serde_json::from_str(payload).ok()?;
+    let inner = parsed.get("response")?;
     let eol = if line.ends_with("\r\n") {
         "\r\n"
     } else if line.ends_with('\n') {
@@ -126,16 +119,11 @@ pub(crate) fn unwrap_sse_line(line: &str) -> String {
     } else {
         ""
     };
-    format!("data: {inner}{eol}")
+    Some(format!("data: {inner}{eol}"))
 }
 
-#[must_use]
-pub(crate) fn unwrap_json_body(bytes: &[u8]) -> Vec<u8> {
-    let Ok(parsed) = serde_json::from_slice::<Value>(bytes) else {
-        return bytes.to_vec();
-    };
-    let Some(inner) = parsed.get("response") else {
-        return bytes.to_vec();
-    };
-    serde_json::to_vec(inner).unwrap_or_else(|_| bytes.to_vec())
+fn unwrap_json_body(bytes: &[u8]) -> Vec<u8> {
+    let parsed: Value = serde_json::from_slice(bytes).unwrap_or_default();
+    let inner = parsed.get("response").map(serde_json::to_vec);
+    inner.and_then(Result::ok).unwrap_or_else(|| bytes.to_vec())
 }

@@ -1,6 +1,7 @@
+use crate::call::invalid;
 use crate::registry::Registry;
 use crate::sandbox::{self, Own, Wrap};
-use shed_proto::{ErrorCode, RpcError, RunParams, Sandbox};
+use shed_proto::{RpcError, RunParams, Sandbox};
 
 impl Registry {
     pub(super) fn wrapped(
@@ -13,10 +14,7 @@ impl Registry {
             return Ok((false, Vec::new()));
         };
         if p.keep {
-            return Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                "sandbox takes no keep",
-            ));
+            return Err(invalid("sandbox takes no keep"));
         }
         let wrap = self.sandbox(name, sandbox, p.acp.as_ref(), vars)?;
         vars.extend(wrap.env.iter().cloned());
@@ -34,7 +32,7 @@ impl Registry {
         acp: Option<&String>,
         vars: &[(String, String)],
     ) -> Result<Wrap, RpcError> {
-        let catalog = crate::providers::Catalog::load(&self.providers).0;
+        let catalog = self.catalog();
         let record = acp.and_then(|id| catalog.by_id(id));
         let config = record.and_then(|r| crate::providers::config_folder(r, vars));
         let own = Own {

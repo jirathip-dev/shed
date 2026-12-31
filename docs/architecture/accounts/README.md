@@ -200,7 +200,8 @@ over the link no longer shows is ended.
 | | `choice.rs` | `Choice`, the ranking; pure | proto |
 | | `env.rs` | `Injected`: what a run on the main host gets and loses | `store`, `token`, `keys` |
 | | `keys.rs` | mint, find by sha256, end, revoke; `proxy-keys.json` | core |
-| | `proxy.rs` | the Unix listener, the checks, the upstream call | `keys`, `token`, core, proto |
+| | `signers.rs` | which account a key's last call was for, by id; `proxy-signers.json` | core |
+| | `proxy.rs` | the Unix listener, the checks, the upstream call | `keys`, `signers`, `token`, core, proto |
 | | `relay.rs` | the machine side: loopback TCP to the forwarded socket | core |
 | | `session.rs` | copying a session's `session_files` between two folders | core |
 | shed-server | `methods/account_*.rs`, `proxy_*.rs`, `machine_*.rs`, `terminal_procs.rs` | one handler per method (#249's layout) | accounts, the registry |

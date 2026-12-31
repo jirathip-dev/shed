@@ -1,6 +1,6 @@
 use super::{Driver, Lane, Policy};
 use crate::drivers::stream;
-use shed_proto::{EventKind, Setting};
+use shed_proto::Setting;
 
 impl Lane {
     pub(super) fn set_model(&mut self, model: String) -> Result<(), String> {
@@ -33,7 +33,7 @@ impl Lane {
         if let Some(effort) = to.effort.filter(changed) {
             driver.effort(&effort)?;
         }
-        self.emit(EventKind::Session(Box::new(self.shown.clone())));
+        self.show();
         Ok(())
     }
 
@@ -54,6 +54,6 @@ impl Lane {
         if let Some(policy) = to.policy {
             (self.policy, self.shown.policy) = (policy, Some(policy));
         }
-        self.emit(EventKind::Session(Box::new(self.shown.clone())));
+        self.show();
     }
 }

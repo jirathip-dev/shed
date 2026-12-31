@@ -2,6 +2,7 @@ use agent_client_protocol::v1::schema::{
     AudioContent, ContentBlock, EmbeddedResource, EmbeddedResourceResource, ImageContent,
     PromptCapabilities, ResourceLink, TextResourceContents,
 };
+use shed_host::lane::sessions::escaped;
 use std::fs;
 use std::path::Path;
 
@@ -24,14 +25,7 @@ pub(super) fn base64(bytes: &[u8]) -> String {
 }
 
 pub(super) fn file_uri(path: &Path) -> String {
-    let encoded: String = (path.to_string_lossy().bytes())
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-' | b'~' | b'/' => {
-                char::from(b).into()
-            }
-            b => format!("%{b:02X}"),
-        })
-        .collect();
+    let encoded = escaped(&path.to_string_lossy(), b"._-~/");
     format!("file://{encoded}")
 }
 

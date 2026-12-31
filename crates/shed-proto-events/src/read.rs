@@ -1,14 +1,11 @@
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use shed_proto_terminal::Cursor;
-use shed_record::Record;
+use shed_record::record;
 
 use crate::EventKind;
 
 /// `read` result.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct ReadResult {
     /// Plain text, one line per row, trailing blanks dropped.
     pub text: String,
@@ -18,7 +15,6 @@ pub struct ReadResult {
     /// Where this read ends: the next `read`'s `since`.
     pub cursor: Cursor,
     /// With `since`: lines that scrolled off after it but are no longer kept.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost: Option<u64>,
     /// With `since`: the screen changed, and `text` ends with it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -26,8 +22,7 @@ pub struct ReadResult {
 }
 
 /// One event of an ACP terminal's transcript.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq, Serialize, Deserialize)]
 pub struct Logged {
     /// Its place in the transcript, from 1.
     pub seq: u64,

@@ -8,18 +8,11 @@ use shed_client::Calls as _;
 use shed_host::clock;
 use shed_host::proto::flow::Machine;
 use shed_host::proto::{MachineInfo, MachineParams, MachineStats, Method, StatsParams};
-use shed_host::runner::ExitCode;
 
 use crate::cx::{Cx, On};
 
-#[derive(clap::Args)]
-pub struct Args {
-    #[command(subcommand)]
-    command: Action,
-}
-
 #[derive(Subcommand)]
-enum Action {
+pub enum Args {
     Add {
         name: String,
         target: String,
@@ -37,16 +30,16 @@ enum Action {
 }
 
 pub fn on(args: &Args) -> On {
-    match args.command {
-        Action::Stats { .. } => On::Ssh,
+    match args {
+        Args::Stats { .. } => On::Ssh,
         _ => On::No,
     }
 }
 
-pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
-    let server = || crate::cx::connect(cx.paths, cx.dir, Some(true), None);
-    match args.command {
-        Action::Add {
+pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<()> {
+    let server = || cx.server.connect(Some(true));
+    match args {
+        Args::Add {
             name,
             target,
             ssh_config,
@@ -59,19 +52,16 @@ pub fn run(cx: &Cx<'_>, args: Args) -> anyhow::Result<ExitCode> {
             let _: Value = server()?.call(Method::MachineAdd, &added)?;
             cx.print(&added, || format!("{} added\n", added.name))
         }
-        Action::Ls => {
+        Args::Ls => {
             let list = server()?.machines()?;
             cx.print(&list, || table(&list, clock::unix_now()))
         }
-        Action::Rm { name } => {
+        Args::Rm { name } => {
             server()?.machine_rm(&name)?;
             cx.print(&json!({"name": name}), || format!("{name} removed\n"))
         }
-        Action::Stats { since } => {
-            return stats(cx, since);
-        }
-    }?;
-    Ok(ExitCode::SUCCESS)
+        Args::Stats { since } => stats(cx, since),
+    }
 }
 
 fn target(m: &MachineInfo) -> String {
@@ -116,7 +106,7 @@ fn wire(state: impl Serialize) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
-fn stats(cx: &Cx<'_>, since: Option<u64>) -> anyhow::Result<ExitCode> {
+fn stats(cx: &Cx<'_>, since: Option<u64>) -> anyhow::Result<()> {
     let server = &cx.server;
     let params = StatsParams {
         since,
@@ -142,6 +132,5 @@ fn stats(cx: &Cx<'_>, since: Option<u64>) -> anyhow::Result<ExitCode> {
             "load/cpu {load:.2}  memory {mem}%  swap {swap}M  disk free {disk}M  cpus {}  up {}s  terminals {terminals}\n",
             s.cpus, s.uptime_s
         )
-    })?;
-    Ok(ExitCode::SUCCESS)
+    })
 }

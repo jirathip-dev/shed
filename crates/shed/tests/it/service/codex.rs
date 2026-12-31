@@ -1,4 +1,3 @@
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -29,8 +28,7 @@ fn codex_reads_its_windows_from_the_app_server_in_the_account_s_folder() {
     let bin = home.join(".config/nvm/versions/node/v22.23.2/bin");
     std::fs::create_dir_all(&bin).expect("bin");
     let codex = bin.join("codex");
-    std::fs::write(&codex, FAKE).expect("fake codex");
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    crate::program::program(&codex, FAKE);
     let stale = home.join(".local/bin");
     std::fs::create_dir_all(&stale).expect("stale");
     std::os::unix::fs::symlink(home.join("gone"), stale.join("codex")).expect("link");

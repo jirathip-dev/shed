@@ -35,12 +35,6 @@ fn an_expired_login_ends_the_turn_as_an_auth_error() {
     assert_eq!(out.status.code(), Some(124), "{out:?}");
 }
 
-fn recorded(name: &str) -> String {
-    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let file = here.join(format!("tests/fixtures/signed-out/{name}.jsonl"));
-    file.to_str().expect("utf-8").to_owned()
-}
-
 pub(super) fn replay(dir: &Path, lane: &str, (id, provider, name): (&str, &str, &str), file: &str) {
     let key = dir.join("work.key");
     std::fs::write(&key, "k").expect("write the key");
@@ -88,59 +82,20 @@ pub(super) fn kept(dir: &Path, provider: &str, name: &str) -> Value {
 }
 
 #[test]
-fn every_recorded_login_failure_ends_as_an_auth_error_and_marks_its_account() {
-    let dir = temp_dir("rpo");
-    let _server = Server::start(&dir);
-    let refused = "Your access token could not be refreshed. Please log out and sign in again.";
-    let deepseek = "Authentication Fails, Your api key: ****-000 is invalid";
-    let cases = [
-        (
-            "codex-expired",
-            "codex-acp",
-            "codex",
-            false,
-            "Authentication required",
-        ),
-        ("codex-refused", "codex-acp", "codex", false, refused),
-        (
-            "gemini-none",
-            "gemini",
-            "gemini",
-            false,
-            "Gemini API key is missing or not configured.",
-        ),
-        ("gemini-key", "gemini", "gemini", true, "API_KEY_INVALID"),
-        ("opencode-key", "opencode", "deepseek", true, deepseek),
-        ("pi-acp-key", "pi-acp", "deepseek", true, deepseek),
-    ];
-    let fixtures = Path::new(&recorded("x"))
-        .parent()
-        .expect("a folder")
-        .to_owned();
-    let count = std::fs::read_dir(fixtures).expect("the fixtures").count();
-    assert_eq!(count, cases.len(), "every recording is replayed");
-    for (n, (name, id, provider, turn, said)) in cases.into_iter().enumerate() {
-        let lane = &format!("o{n}");
-        let file = recorded(name);
-        let text = std::fs::read_to_string(&file).expect("a recording");
+fn bug_933_every_recorded_login_failure_is_private_and_a_world_plays_it() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/signed-out");
+    let mut names = Vec::new();
+    for file in std::fs::read_dir(fixtures).expect("the fixtures") {
+        let path = file.expect("a recording").path();
+        let text = std::fs::read_to_string(&path).expect("a recording");
         let found = super::replay::private(&text);
-        assert!(found.is_empty(), "{name}: {found:?}");
-        replay(&dir, lane, (id, provider, name), &file);
-        if turn {
-            prompt(&dir, lane);
-        }
-        ends(&dir, lane, "error");
-        let note = reported(&dir, lane)["note"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        assert!(
-            note.starts_with("auth: ") && note.contains(said),
-            "{name}: {note}"
-        );
-        let marked = mark(&dir, provider, name);
-        assert_eq!(marked["session"], **lane, "{name}: {marked}");
+        assert!(found.is_empty(), "{}: {found:?}", path.display());
+        let name = path.file_name().and_then(|n| n.to_str()).expect("utf-8");
+        names.push(name.to_owned());
     }
+    names.sort();
+    let played = crate::world::recordings_played("/fixtures/signed-out/");
+    assert_eq!(played, names, "a world plays each recording once");
 }
 
 pub(super) fn turn(dir: &Path, lane: &str, said: &[&str], end: &Value) -> String {

@@ -2,20 +2,17 @@ use std::fs;
 use std::io::Read as _;
 use std::path::Path;
 
+use crate::call::invalid;
 use shed_proto::tools::Source;
 use shed_proto::{
-    ErrorCode, McpServerEntry, Ref, RpcError, RunParams, Tools, merge, parse, parse_mcp_json,
+    McpServerEntry, Ref, RpcError, RunParams, Server, Tools, merge, parse, parse_mcp_json,
 };
-
-fn bad(what: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, what)
-}
 
 const MAX_PROJECT_FILE: u64 = 1 << 20;
 
 fn read_opt(path: &Path) -> Result<Option<String>, RpcError> {
     use rustix::fs::{Mode, OFlags};
-    let failed = |e: std::io::Error| bad(format!("{}: {e}", path.display()));
+    let failed = |e: std::io::Error| invalid(format!("{}: {e}", path.display()));
     let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let handle = match rustix::fs::open(path, flags, Mode::empty()) {
         Ok(fd) => fs::File::from(fd),
@@ -23,7 +20,7 @@ fn read_opt(path: &Path) -> Result<Option<String>, RpcError> {
         Err(e) => return Err(failed(e.into())),
     };
     if !handle.metadata().map_err(failed)?.is_file() {
-        return Err(bad(format!("{}: not a regular file", path.display())));
+        return Err(invalid(format!("{}: not a regular file", path.display())));
     }
     let mut text = String::new();
     handle
@@ -31,7 +28,7 @@ fn read_opt(path: &Path) -> Result<Option<String>, RpcError> {
         .read_to_string(&mut text)
         .map_err(failed)?;
     if u64::try_from(text.len()).map_or(true, |n| n > MAX_PROJECT_FILE) {
-        return Err(bad(format!(
+        return Err(invalid(format!(
             "{}: larger than {MAX_PROJECT_FILE} bytes",
             path.display()
         )));
@@ -56,20 +53,20 @@ fn host_defaults(state: &Path) -> Result<Option<Tools>, RpcError> {
 }
 
 fn untrusted(mut tools: Tools) -> Result<Tools, RpcError> {
-    let reads_keys =
-        |s: &&shed_proto::Server| (s.source.refs().values()).any(|r| !matches!(r, Ref::Plain(_)));
-    if let Some(server) = tools.servers.iter().find(reads_keys) {
-        return Err(bad(format!(
-            "project server {} reads a secret or env key: trust the project (--trust-project) or skip it (--no-default-mcp)",
-            server.name
-        )));
-    }
-    let runs_a_command = |s: &&shed_proto::Server| matches!(s.source, Source::Stdio { .. });
-    if let Some(server) = tools.servers.iter().find(runs_a_command) {
-        return Err(bad(format!(
-            "project server {} runs a command: trust the project (--trust-project) or skip it (--no-default-mcp)",
-            server.name
-        )));
+    let reads_a_key = |s: &&Server| (s.source.refs().values()).any(|r| !matches!(r, Ref::Plain(_)));
+    let runs_a_command = |s: &&Server| matches!(s.source, Source::Stdio { .. });
+    for (server, does) in [
+        (
+            tools.servers.iter().find(reads_a_key),
+            "reads a secret or env key",
+        ),
+        (tools.servers.iter().find(runs_a_command), "runs a command"),
+    ] {
+        if let Some(Server { name, .. }) = server {
+            return Err(invalid(format!(
+                "project server {name} {does}: trust the project (--trust-project) or skip it (--no-default-mcp)"
+            )));
+        }
     }
     tools.keys = None;
     for server in &mut tools.servers {
@@ -96,15 +93,15 @@ fn listed(cwd: &Path, role: Option<&str>) -> Result<Option<Tools>, RpcError> {
     let mcp = read_opt(&mcp_path)?;
     let tools = match (toml, mcp) {
         (Some(toml), mcp) => {
-            let listed = parse(&toml, mcp.as_deref().unwrap_or("{}")).map_err(bad)?;
+            let listed = parse(&toml, mcp.as_deref().unwrap_or("{}")).map_err(invalid)?;
             role.map_or_else(|| listed.unrestricted(), |r| listed.for_role(r))
         }
-        (None, Some(mcp)) => parse_mcp_json(&mcp).map_err(bad)?,
+        (None, Some(mcp)) => parse_mcp_json(&mcp).map_err(invalid)?,
         (None, None) => return Ok(None),
     };
     for server in &tools.servers {
         if let Some(why) = server.source.bad_endpoint() {
-            return Err(bad(format!("project server {}: {why}", server.name)));
+            return Err(invalid(format!("project server {}: {why}", server.name)));
         }
     }
     Ok(Some(tools))

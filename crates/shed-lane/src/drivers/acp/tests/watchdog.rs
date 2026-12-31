@@ -139,8 +139,10 @@ async fn a_child_left_running_after_the_turn_keeps_the_lane_running_until_it_exi
         api: 60,
         api_vars: Vec::new(),
     });
+    let job = seed.job_note.strip_prefix("running: ");
+    let job = job.and_then(|j| j.strip_suffix(" (")).unwrap();
     let steps = vec![
-        Step::Spawn(stdin, Vec::new()),
+        Step::Spawn(stdin, vec![job.to_owned()]),
         Step::EndTurn("started it"),
         Step::Wait(70),
         Step::Kill,

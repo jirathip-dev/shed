@@ -2,25 +2,19 @@
 
 use std::path::PathBuf;
 
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
 use serde_json::Value;
-use shed_record::Record;
+use shed_record::record;
 
 /// `script` params.
-#[derive(Debug, Clone, Default, PartialEq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default)]
 pub struct ScriptParams {
     /// The program: the body of an async function, in shed's JavaScript subset; at most 256 KiB.
     pub code: String,
     /// Stop it after this many seconds: 60 unless given, at most 600.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<f64>,
     /// Run it on this machine's server, over its held link.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     /// Who sends it, as the sender says; the guard gets it unchanged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller: Option<Caller>,
     /// Parse and compile only: nothing runs, no call is made, no guard is asked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -28,29 +22,22 @@ pub struct ScriptParams {
 }
 
 /// What a script's sender says about itself. shed proves none of it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct Caller {
     /// The terminal it runs in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<String>,
     /// Its working directory.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<PathBuf>,
     /// Its role (`impl`, `rev`, `orchestrator`, …), for the guard to refuse by; it never allows more.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
 }
 
 /// `script` result: `result` when the program returned, `error` when it did not; never both.
-#[derive(Debug, Clone, Default, PartialEq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default)]
 pub struct ScriptResult {
     /// What the program returned, as JSON; `null` when it returned nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
     /// Why it stopped.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<ScriptError>,
     /// One entry per `console` call, in order.
     pub logs: Vec<String>,
@@ -65,25 +52,20 @@ pub struct ScriptResult {
 /// One acting call: `result` when it was answered, `error` when the guard refused it, it failed or it was
 /// still in flight when the run stopped (`CANCELLED`); never both. Over `REPLY_LIMIT` only `method` and
 /// `error` (or `result: true`) are kept.
-#[derive(Debug, Clone, PartialEq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record]
 pub struct Acting {
     /// The method's wire name.
     pub method: String,
     /// Its params, as the script gave them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<Value>,
     /// What it answered.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
     /// Its refusal (`GUARD_REFUSED`, …), shed's error or `CANCELLED`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<ActingError>,
 }
 
 /// Why an acting call came to nothing.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 pub struct ActingError {
     /// `GUARD_REFUSED`, `GUARD_FAILED`, `GUARD_TIMEOUT`, `NO_GUARD`, `CANCELLED` or shed's own code.
     pub code: String,
@@ -92,8 +74,7 @@ pub struct ActingError {
 }
 
 /// A script's error: where, and what.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Eq)]
 pub struct ScriptError {
     /// `SyntaxError`, `ReferenceError`, `TypeError`, `RangeError`, `Error`, `ShedError`, `GuardError` or `LimitError`.
     pub name: String,
@@ -104,10 +85,8 @@ pub struct ScriptError {
     /// The column, from 1, in code points.
     pub column: u32,
     /// A shed error's name (`NO_SUCH_TERMINAL`), a guard's verdict (`GUARD_REFUSED`) or the limit (`FUEL`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     /// The shed method that failed or was refused.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
 }
 

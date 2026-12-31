@@ -13,18 +13,18 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use rustix::process::Pid;
 use rustix::termios::tcgetwinsize;
 use tokio::sync::{mpsc, watch};
 
-use crate::Error;
 use crate::history::{History, Log};
 use crate::proctree::terminal_pid;
 use crate::runner::ExitStatus;
 use crate::screen::{Screen, Size, Snapshot};
+use crate::{Error, lock};
 use exit::{is_child, reap, runtime};
 use io::{batches, feed_loop, read_loop, stage, write_loop};
 use status::{Status, bump};
@@ -52,10 +52,6 @@ pub struct Detached {
 
 type Outputs = Mutex<Option<Vec<mpsc::Sender<Arc<[u8]>>>>>;
 type Input = (Vec<u8>, SyncSender<std::io::Result<()>>);
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 fn checked_pid(raw: i32) -> Result<Pid, Error> {
     terminal_pid(raw).ok_or_else(|| Error::Io(std::io::ErrorKind::InvalidInput.into()))
@@ -113,6 +109,7 @@ impl Terminal {
         repaint: Option<&str>,
     ) -> Result<Self, Error> {
         let child_pid = checked_pid(pid)?;
+        crate::runner::stand::real(pid);
         let ws = tcgetwinsize(&master).map_err(std::io::Error::from)?;
         let size = Size {
             rows: ws.ws_row,
@@ -120,8 +117,6 @@ impl Terminal {
         };
         let mut screen = history.restore(size, repaint)?;
         screen.rejoin(repaint.unwrap_or_default());
-        screen.take_replies();
-        screen.take_reports();
         let log = Log::open(history)?;
         let child = repaint.is_some() && is_child(child_pid);
         Self::start(master.into(), child_pid, child, screen, log)
@@ -160,15 +155,12 @@ impl Terminal {
         let reader = crate::host::spawn(move || {
             let (screen, outputs) = (Arc::clone(&sink), Arc::clone(&subs));
             let watch = Arc::clone(&watcher);
-            let (logs, logger) = match log {
-                Some(mut log) => {
-                    let (tx, handle) = stage(move |rx: Receiver<Vec<u8>>| {
-                        batches(&rx).try_for_each(|bytes| log.append(&bytes).ok())
-                    });
-                    (Some(tx), Some(handle))
-                }
-                None => (None, None),
+            let write = |mut log: Log| {
+                stage(move |rx: Receiver<Vec<u8>>| {
+                    batches(&rx).try_for_each(|bytes| log.append(&bytes).ok())
+                })
             };
+            let (logs, logger) = log.map(write).unzip();
             let (chunks, feeder) =
                 stage(move |rx| feed_loop(&rx, &replies, &screen, &outputs, &watch, logs));
             let detached = read_loop(&reader, &stopped, &chunks);

@@ -22,7 +22,7 @@ fn quota_record(dir: &Path) {
 }
 
 #[test]
-fn a_turns_tokens_without_a_usage_update_show_no_context_window() {
+fn bug_886_a_turns_tokens_without_a_usage_update_show_no_context_window() {
     let dir = temp_dir("acp-tokens");
     let _server = Server::start(&dir);
     quota_record(&dir);

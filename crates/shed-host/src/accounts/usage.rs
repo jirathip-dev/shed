@@ -2,7 +2,6 @@ use std::path::Path;
 
 use serde_json::Value;
 use shed_accounts::Store;
-use shed_accounts::store::Reading;
 
 use crate::proto::{AcpUsage, Money, RpcError, Tokens, Usage};
 use crate::providers;
@@ -46,7 +45,7 @@ fn cost_since(was: Option<Money>, now: Money) -> Money {
 pub fn spent(
     providers: &Path,
     path: &Path,
-    (acp, name): (&str, &str),
+    (acp, name, id): (&str, &str, Option<&str>),
     was: Option<&AcpUsage>,
     now: &AcpUsage,
     day: &str,
@@ -63,24 +62,18 @@ pub fn spent(
     if tokens == Tokens::default() && cost.as_ref().is_none_or(|c| c.amount <= 0.0) {
         return Ok(());
     }
-    Store::beside(path).spent(provider, name, (acp, day), tokens, cost)
+    Store::beside(path).spent(provider, name, id, (acp, day), tokens, cost)
 }
 
 pub fn quota(
     providers: &Path,
     path: &Path,
-    (acp, name): (&str, &str),
+    (acp, name, id): (&str, &str, Option<&str>),
     usage: Usage,
 ) -> Result<(), RpcError> {
     let catalog = providers::Catalog::load(providers).0;
     let Some(provider) = catalog.by_id(acp).filter(|p| p.config_dir_var.is_some()) else {
         return Ok(());
     };
-    let store = Store::beside(path);
-    let old = store.reading(provider, name);
-    let reading = Reading {
-        usage: Some(shed_accounts::check::merge_quota(old.usage, usage)),
-        ..old
-    };
-    store.keep(provider, name, reading)
+    Store::beside(path).quota(provider, name, id, usage)
 }

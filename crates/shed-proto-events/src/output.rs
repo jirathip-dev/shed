@@ -1,18 +1,14 @@
 //! What a command printed, on its `tool_call` event.
 
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
-use shed_record::Record;
+use shed_record::record;
 
 /// The end of what a command printed, at most 8 KiB of it, as its agent gives it: it may hold secrets and terminal
 /// escapes. The line ends after the last line are left out.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[record(Default, Eq)]
 pub struct ToolOutput {
     /// The text, from a character's start.
     pub text: String,
     /// The bytes shed left out before `text`; absent when it left out none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut: Option<u64>,
 }
 

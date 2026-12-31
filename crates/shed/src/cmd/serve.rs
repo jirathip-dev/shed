@@ -1,7 +1,6 @@
 use std::time::Duration;
 
 use anyhow::Context as _;
-use shed_host::runner::ExitCode;
 use shed_server::handover;
 
 use crate::cx::{Cx, HOOKS, On, restart, serve_detached};
@@ -21,15 +20,14 @@ pub struct Args {
     preflight: bool,
 }
 
-pub fn run(cx: &Cx<'_>, Args { detach, sample, inherit, preflight }: Args) -> anyhow::Result<ExitCode> {
+pub fn run(cx: &Cx<'_>, Args { detach, sample, inherit, preflight }: Args) -> anyhow::Result<()> {
     let (paths, dir) = (cx.paths, cx.dir);
     if preflight {
         out::line(handover::preflight(paths)?);
-        return Ok(ExitCode::SUCCESS);
+        return Ok(());
     }
     if detach {
-        serve_detached(paths, dir, Some(sample))?;
-        return Ok(ExitCode::SUCCESS);
+        return serve_detached(paths, dir, Some(sample));
     }
     let every = Duration::try_from_secs_f64(sample)
         .ok()
@@ -40,6 +38,5 @@ pub fn run(cx: &Cx<'_>, Args { detach, sample, inherit, preflight }: Args) -> an
         out::banner();
     }
     let status = shed_host::config::status_port(dir.is_none());
-    shed_server::serve(paths, every, inherit, again, HOOKS, status).context("shed serve")?;
-    Ok(ExitCode::SUCCESS)
+    shed_server::serve(paths, every, inherit, again, HOOKS, status).context("shed serve")
 }

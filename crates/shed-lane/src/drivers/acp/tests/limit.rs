@@ -48,7 +48,7 @@ fn capped() -> Provider {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_reply_that_quotes_the_limit_message_is_a_normal_reply() {
+async fn bug_961_a_reply_that_quotes_the_limit_message_is_a_normal_reply() {
     let review = "1. `limits.rs:40`: the banner says \"You've reached the cap.\" too early.\n\
         2. No test covers it.\n\nVERDICT: FAIL";
     let (states, _) = lane(vec![Step::EndTurn(review)], None, capped()).await;

@@ -9,7 +9,7 @@ use shed_core::{Wake, clock, runner};
 
 use super::{home, login_running, open};
 use crate::Shared;
-use crate::call::{Call, blocking};
+use crate::call::{Call, blocking, invalid, io_error};
 use crate::lock;
 use crate::proto::{
     Account, AccountAnswer, AccountLogin, ErrorCode, Login, LoginAnswer, Provider, RemoteLogin,
@@ -23,7 +23,8 @@ const LAST_WORDS: Duration = Duration::from_secs(10);
 
 pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcError> {
     let (store, provider) = open(cx, &p.provider).await?;
-    let folder = store.folder(&provider, &p.name)?;
+    let alone = super::alone(&p.provider, &p.name).await;
+    let (folder, id) = store.whose(&provider, &p.name)?;
     let token = provider.token.as_ref().filter(|_| p.token);
     let remote = provider.remote_login.clone().filter(|_| p.remote);
     let line = match (&remote, token) {
@@ -34,7 +35,7 @@ pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcEr
     };
     let Some(line) = line else {
         let why = format!("{} has no login command for that", provider.agent);
-        return Err(RpcError::new(ErrorCode::InvalidParams, why));
+        return Err(invalid(why));
     };
     let prefix = token.map(|t| t.prefix.clone());
     let registry = lock(cx.registry).path.clone();
@@ -75,10 +76,11 @@ pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcEr
             (terminal, term, file_at, true)
         }
     };
+    drop(alone);
     if let Some(term) = term.as_ref().filter(|_| fresh) {
         crate::serve::watch(cx.registry, Arc::clone(term));
         let (registry, name) = (Arc::clone(cx.registry), terminal.clone());
-        let account = (store, provider, p.name);
+        let account = (store, provider, p.name, id);
         let before = file_at.filter(|_| prefix.is_none());
         tokio::spawn(checked(
             registry,
@@ -108,7 +110,10 @@ async fn linked(
     let (Some(term), Some(remote)) = (term, remote) else {
         return login;
     };
-    let shown = |t: &shed_core::Terminal| remote.read(&t.screen()).is_some();
+    let shown = |t: &shed_core::Terminal| {
+        let read = remote.read(&t.screen());
+        read.is_some_and(|(_, code)| code.is_some() || remote.code.is_none())
+    };
     term.wait_until(shown, Some(clock::now() + LINK)).await.ok();
     if let Some((link, code)) = remote.read(&term.screen()) {
         (login.link, login.code) = (Some(link), code);
@@ -140,7 +145,7 @@ async fn no_browser(
         Ok::<_, std::io::Error>(())
     })
     .await?
-    .map_err(|e| RpcError::new(ErrorCode::Io, e.to_string()))?;
+    .map_err(io_error)?;
     Ok(env)
 }
 
@@ -148,12 +153,11 @@ pub(crate) async fn answer(cx: &Call<'_>, p: AccountAnswer) -> Result<(), RpcErr
     let (_, provider) = open(cx, &p.provider).await?;
     let Some(remote) = provider.remote_login else {
         let why = format!("{} has no remote login", provider.agent);
-        return Err(RpcError::new(ErrorCode::InvalidParams, why));
+        return Err(invalid(why));
     };
     let text = p.answer.trim();
     if text.is_empty() || text.chars().any(char::is_control) {
-        let why = "the answer is one line of text";
-        return Err(RpcError::new(ErrorCode::InvalidParams, why));
+        return Err(invalid("the answer is one line of text"));
     }
     let Some(terminal) = login_running(&*cx.reg()?, &p.provider, &p.name) else {
         let why = format!("no login runs for {}/{}", p.provider, p.name);
@@ -176,7 +180,7 @@ pub(crate) async fn answer(cx: &Call<'_>, p: AccountAnswer) -> Result<(), RpcErr
                 "{}'s login takes no answer: finish the link's page",
                 provider.agent
             );
-            Err(RpcError::new(ErrorCode::InvalidParams, why))
+            Err(invalid(why))
         }
     }
 }
@@ -185,7 +189,7 @@ async fn callback(address: &str) -> Result<(), RpcError> {
     let local = ["http://localhost:", "http://127.0.0.1:"];
     if !local.iter().any(|l| address.starts_with(l)) {
         let why = "a callback is a http://localhost: or http://127.0.0.1: address";
-        return Err(RpcError::new(ErrorCode::InvalidParams, why));
+        return Err(invalid(why));
     }
     let cmd = [
         "curl",
@@ -207,9 +211,9 @@ async fn callback(address: &str) -> Result<(), RpcError> {
                 "the login took no callback: {}",
                 String::from_utf8_lossy(&err).trim()
             );
-            Err(RpcError::new(ErrorCode::InvalidParams, why))
+            Err(invalid(why))
         }
-        Err(e) => Err(RpcError::new(ErrorCode::Io, e.to_string())),
+        Err(e) => Err(io_error(e)),
     }
 }
 
@@ -217,7 +221,7 @@ async fn checked(
     registry: Shared,
     terminal: String,
     term: Arc<shed_core::Terminal>,
-    (store, provider, name): (Store, Provider, String),
+    (store, provider, name, id): (Store, Provider, String, Option<String>),
     prefix: Option<String>,
     file_at: Option<u64>,
 ) {
@@ -229,8 +233,12 @@ async fn checked(
         term.read_out(LAST_WORDS).await;
     }
     let token = prefix.and_then(|p| Token::on_screen(&term.screen(), &p));
+    let id = id.as_deref();
     if let Some(token) = token {
-        store.save_token(&provider, &name, &token).ok();
+        store.save_token(&provider, &name, id, &token).ok();
+    }
+    if !(store.whose(&provider, &name)).is_ok_and(|(_, now)| now.as_deref() == id) {
+        return;
     }
     let read = check::status(&store, &provider, &name, &home()).await;
     let landed =
@@ -240,7 +248,7 @@ async fn checked(
             && a.flow
                 .is_some_and(|f| f.state == shed_proto::flow::account::State::SignedIn)
     }) {
-        store.signed_in(&provider, &name, clock::unix_now()).ok();
+        (store.signed_in(&provider, &name, id, clock::unix_now())).ok();
     }
 }
 
@@ -257,21 +265,19 @@ mod tests {
 
     const RECORD: &str = "id = \"key\"\nagent = \"key\"\nconfig_dir_var = \"KEY_HOME\"\n";
 
-    #[tokio::test]
-    async fn a_login_that_ends_before_its_last_output_is_read_has_its_token_saved() {
-        let state = crate::temp_dir("login-token").join("state.json");
+    async fn ends_late(
+        test: &str,
+        meanwhile: impl FnOnce(&Store, &Provider, &Path),
+    ) -> (Store, Provider, PathBuf) {
+        let state = crate::temp_dir(test).join("state.json");
         let reg = Registry::load(&state, Path::new("shed.sock"), Vec::new()).unwrap();
         fs::create_dir_all(&reg.providers).unwrap();
         fs::write(reg.providers.join("key.toml"), RECORD).unwrap();
         let mut records = super::super::records_in(&reg.providers).into_iter();
         let provider = records.find(|p| p.id == "key").unwrap();
         let store = Store::beside(&state);
-        let add = shed_proto::AccountAdd {
-            provider: "key".into(),
-            name: "work".into(),
-            ..shed_proto::AccountAdd::default()
-        };
-        store.add(&provider, &add).unwrap();
+        store.add(&provider, &work(None)).unwrap();
+        let (_, id) = store.whose(&provider, "work").unwrap();
         let (host, say) = crate::late::ends_before_its_words("login", "sk-test-last-words");
         let term = host::within(Some(host), || {
             let (env, size): ([(&str, &str); 0], _) = ([], Size { rows: 24, cols: 80 });
@@ -281,14 +287,92 @@ mod tests {
         let patience = Some(clock::now() + clock::PATIENCE);
         let ended = term.wait_until(|_| false, patience).await;
         assert!(matches!(ended, Ok(Wake::Exited)), "{ended:?}");
-        let (reg, on) = (Arc::new(Mutex::new(reg)), (store, provider, "work".into()));
+        let on = (Store::beside(&state), provider.clone(), "work".into(), id);
+        let reg = Arc::new(Mutex::new(reg));
         let login = checked(reg, "login".into(), term, on, Some("sk-test-".into()), None);
         let mut login = std::pin::pin!(login);
         let early = clock::timeout(Duration::ZERO, &mut login).await;
         assert!(early.is_err(), "it waits for the last words");
+        meanwhile(&store, &provider, &state);
         say.send(()).unwrap();
         login.await;
-        let token = fs::read_to_string(state.with_file_name("accounts/key/work.token"));
-        assert_eq!(token.unwrap(), "sk-test-last-words");
+        (store, provider, state)
+    }
+
+    fn work(token_file: Option<PathBuf>) -> shed_proto::AccountAdd {
+        shed_proto::AccountAdd {
+            provider: "key".into(),
+            name: "work".into(),
+            token_file,
+            ..shed_proto::AccountAdd::default()
+        }
+    }
+
+    fn token(state: &Path) -> String {
+        fs::read_to_string(state.with_file_name("accounts/key/work.token")).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_login_that_ends_before_its_last_output_is_read_has_its_token_saved() {
+        let (.., state) = ends_late("login-token", |_, _, _| ()).await;
+        assert_eq!(token(&state), "sk-test-last-words");
+    }
+
+    #[tokio::test]
+    async fn a_login_whose_account_is_replaced_before_its_last_output_changes_nothing() {
+        let replace = |store: &Store, provider: &Provider, state: &Path| {
+            let id = store.reading(provider, "work").id;
+            store.remove(provider, "work", id.as_deref()).unwrap();
+            let own = state.with_file_name("own");
+            fs::write(&own, "sk-test-its-own").unwrap();
+            fs::set_permissions(&own, fs::Permissions::from_mode(0o600)).unwrap();
+            store.add(provider, &work(Some(own))).unwrap();
+            store
+                .set_ends(provider, "work", Some("2026-01-01"))
+                .unwrap();
+        };
+        let (store, provider, state) = ends_late("login-replaced", replace).await;
+        assert_eq!(token(&state), "sk-test-its-own");
+        let ends = store.reading(&provider, "work").ends;
+        assert_eq!(ends.map(|e| e.on).as_deref(), Some("2026-01-01"));
+    }
+
+    #[tokio::test]
+    async fn a_device_login_whose_code_comes_after_its_link_answers_with_both() {
+        let (say, said) = std::sync::mpsc::channel::<&str>();
+        let said = Mutex::new(Some(said));
+        let says = move |run: runner::Run| {
+            let mut tty = fs::File::from(std::os::fd::OwnedFd::from(run.line));
+            for words in said.lock().unwrap().take().unwrap() {
+                std::io::Write::write_all(&mut tty, words.as_bytes()).unwrap();
+            }
+            0
+        };
+        let host = host::Host::new([].into(), ("".into(), "/".into()), None);
+        let term = host::within(Some(host), || {
+            runner::stand_in("login", Arc::new(says));
+            let (env, size): ([(&str, &str); 0], _) = ([], Size { rows: 24, cols: 80 });
+            Arc::new(Terminal::spawn(&["login"], Path::new("/"), env, size).unwrap())
+        });
+        let remote = RemoteLogin {
+            command: None,
+            link: "https://fake.example/device".into(),
+            code: Some("one-time code".into()),
+            answer: LoginAnswer::None,
+        };
+        say.send("Open https://fake.example/device\r\n").unwrap();
+        let link = |t: &Terminal| t.screen().contains(&remote.link);
+        let patience = Some(clock::now() + clock::PATIENCE);
+        let woke = term.wait_until(link, patience).await;
+        assert!(matches!(woke, Ok(Wake::Matched)), "{woke:?}");
+        let login = linked("login".into(), Some(Arc::clone(&term)), Some(&remote));
+        let mut login = std::pin::pin!(login);
+        let early = clock::timeout(Duration::ZERO, &mut login).await;
+        assert!(early.is_err(), "it waits for the code");
+        say.send("Enter this one-time code\r\n   ABCD-1234\r\n")
+            .unwrap();
+        let login = login.await;
+        assert_eq!(login.link.as_ref(), Some(&remote.link));
+        assert_eq!(login.code.as_deref(), Some("ABCD-1234"));
     }
 }

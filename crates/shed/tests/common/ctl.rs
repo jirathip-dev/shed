@@ -1,15 +1,24 @@
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
+use crate::program::program;
+
 pub const TOOLS: &str = "SHED_SERVICE_TOOLS";
+
+/// What the fakes of an installed `shed` do after they log their call.
+pub const SERVES: &str = "case \"$1 $CTL_STATE\" in 'print inactive') exit 3; esac\n\
+    case \"$*\" in *\" show \"*) printf 'ActiveState=%s\\n\\n' \"${CTL_STATE:-active}\" \"${CTL_STATE:-active}\"; esac\n\
+    case \"$1$CTL_PROGRAM\" in print/*) echo \"program = $CTL_PROGRAM\"; esac\n\
+    case \"$*\" in *\" start \"*|kickstart*) \"$SHED_BIN\" serve </dev/null >/dev/null 2>&1 & esac\n";
+
+pub fn text(then: &str) -> String {
+    let log = "echo \"$(basename \"$0\") $*\" >> \"$(dirname \"$0\")/ctl.log\"";
+    format!("#!/bin/sh\n{log}\n{then}")
+}
 
 pub fn fake(bin: &Path, then: &str) {
     std::fs::create_dir_all(bin).expect("fake bin");
     for ctl in ["launchctl", "systemctl"] {
-        let file = bin.join(ctl);
-        let log = "echo \"$(basename \"$0\") $*\" >> \"$(dirname \"$0\")/ctl.log\"";
-        std::fs::write(&file, format!("#!/bin/sh\n{log}\n{then}")).expect("fake ctl");
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        program(&bin.join(ctl), &text(then));
     }
 }
 

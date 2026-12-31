@@ -8,9 +8,12 @@ license.workspace = true
 repository.workspace = true
 publish = true
 
+[lib]
+doctest = false
+
 [dependencies]
 pty-process.workspace = true
-rustix = { workspace = true, features = ["event", "net", "termios"] }
+rustix = { workspace = true, features = ["event", "fs", "net", "termios"] }
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }

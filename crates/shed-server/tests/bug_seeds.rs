@@ -2,7 +2,10 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::{Duration, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -13,6 +16,7 @@ use shed_core::proctree::{ProcessInfo, tree};
 use shed_core::redact::redact;
 use shed_core::screen::{Screen, Size};
 use shed_host::stale_lock;
+use shed_pattern::{Finder, Flags, Pattern};
 use shed_proto::flow::{
     Table, Tracker, account as account_flow, drain, key, link, machine, terminal,
 };
@@ -20,6 +24,8 @@ use shed_proto::{
     Account, AccountAdd, Cost, CredentialsRecord, Drift, EventKind, Hello, Money, OLDEST_PROTOCOL,
     PROTOCOL, Provider, Tokens, Usage, Window,
 };
+use shed_script::vm::{Limits, Run, Step};
+use shed_script::{Call, Host, Program};
 
 struct Temp(PathBuf);
 
@@ -62,6 +68,60 @@ enum SeedCase {
     StaleLock(StaleLockSeed),
     WireFields(WireFieldsSeed),
     ProcessTree(ProcessTreeSeed),
+    World(WorldSeed),
+    FoldedLetters(FoldedLettersSeed),
+    ScriptReads(ScriptReadsSeed),
+    KeyLiterals(KeyLiteralsSeed),
+    CheckedAgain(CheckedAgainSeed),
+    LimitQuoted(LimitQuotedSeed),
+}
+
+#[derive(Deserialize)]
+struct WorldSeed {
+    world: Vec<toml::Table>,
+}
+
+#[derive(Deserialize)]
+struct FoldedLettersSeed {
+    wrappers: Vec<String>,
+    cases: Vec<FoldedLetter>,
+}
+
+#[derive(Deserialize)]
+struct FoldedLetter {
+    letter: String,
+    r#as: Vec<String>,
+    not: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ScriptReadsSeed {
+    of: Vec<String>,
+    at: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct KeyLiteralsSeed {
+    rule: Vec<KeyRule>,
+}
+
+#[derive(Deserialize)]
+struct KeyRule {
+    pattern: Vec<String>,
+    caught: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct CheckedAgainSeed {
+    checked_at: u64,
+    within: u64,
+}
+
+#[derive(Deserialize)]
+struct LimitQuotedSeed {
+    leads: Vec<String>,
+    real: Vec<String>,
+    quoted: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -365,13 +425,14 @@ fn run_account_backoff(s: &AccountBackoffSeed) {
         signed_in: true,
         checked_at: Some(checked_at),
         line: "in".into(),
-        ..Reading::default()
+        ..store.reading(&p, "work")
     };
     store
         .keep(&p, "work", ready(s.unauthed_at - 10))
         .expect("kept");
+    let id = store.reading(&p, "work").id;
     store
-        .unauthed(&p, "work", "s", s.unauthed_at)
+        .unauthed(&p, "work", id.as_deref(), "s", s.unauthed_at)
         .expect("unauthed");
     store.keep(&p, "work", ready(s.unauthed_at)).expect("same");
     assert_eq!(
@@ -601,7 +662,7 @@ async fn run_login_drift(s: &LoginDriftSeed) {
         let signed = Reading {
             signed_in: true,
             checked_at: Some(1),
-            ..Reading::default()
+            ..store.reading(&provider, "work")
         };
         store.keep(&provider, "work", signed).expect("kept");
         let found = drift(&store, &provider, "work", &dir.0).await;
@@ -706,6 +767,271 @@ fn run_process_tree(s: &ProcessTreeSeed) {
     }
 }
 
+fn run_folded_letters(s: &FoldedLettersSeed) {
+    let folds = |ignore_case| Flags {
+        ignore_case,
+        ..Flags::default()
+    };
+    let plain = ('a'..='z').flat_map(|lower| {
+        let both = [lower, lower.to_ascii_uppercase()].map(String::from);
+        let other = if lower == 'z' { "y" } else { "z" };
+        both.clone().map(|letter| FoldedLetter {
+            letter,
+            r#as: both.to_vec(),
+            not: vec![other.to_owned()],
+        })
+    });
+    let plain: Vec<_> = plain.collect();
+    for c in s.cases.iter().chain(&plain) {
+        for way in s.wrappers.iter().map(|w| w.replace("{}", &c.letter)) {
+            let [exact, folded] =
+                [false, true].map(|f| Pattern::with(&way, folds(f)).expect("a pattern"));
+            let finder = Finder::new(folded.needles(), true);
+            for text in &c.r#as {
+                let within = format!("- {text}.");
+                assert!(folded.is_match(&within), "{way} on {within}");
+                let line = finder
+                    .as_ref()
+                    .is_none_or(|f| f.find(within.as_bytes(), 0).is_some());
+                assert!(line, "{way}: no needle in {within}");
+                assert_eq!(exact.is_match(text), *text == c.letter, "{way} on {text}");
+            }
+            for text in &c.not {
+                assert!(!folded.is_match(text), "{way} on {text}");
+            }
+        }
+    }
+}
+
+struct NoCalls;
+
+impl Host for NoCalls {
+    fn call(&self, method: &str, _: serde_json::Value) -> Call<'_> {
+        panic!("the seed called {method}")
+    }
+}
+
+fn run_script_reads(s: &ScriptReadsSeed) {
+    for of in &s.of {
+        for at in &s.at {
+            let code = format!("return {of}[{at}] === undefined");
+            let program = Program::parse(&code).expect("a script");
+            let mut run = Run::new(&program, Limits::default(), &NoCalls);
+            let Step::Done(outcome) = run.step() else {
+                panic!("{code}: it waits");
+            };
+            assert_eq!(outcome, Ok(serde_json::Value::Bool(true)), "{code}");
+        }
+    }
+}
+
+fn git_command(repo: &Path, args: &[&str]) -> Command {
+    let mut git = Command::new("git");
+    git.args(args)
+        .current_dir(repo)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE");
+    git
+}
+
+fn git(repo: &Path, args: &[&str]) -> Vec<u8> {
+    let out = git_command(repo, args).output().expect("git runs");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    out.stdout
+}
+
+struct Tracked {
+    blob: String,
+    path: String,
+}
+
+fn tracked_files(repo: &Path) -> Vec<Tracked> {
+    let listed = String::from_utf8(git(repo, &["ls-files", "--stage", "-z"])).expect("UTF-8");
+    let entries = listed.split_terminator('\0');
+    entries
+        .map(|entry| entry.split_once('\t').expect("a mode and a path"))
+        .filter(|(staged, _)| staged.starts_with("100"))
+        .map(|(staged, path)| Tracked {
+            blob: staged.split(' ').nth(1).expect("a blob").to_owned(),
+            path: path.to_owned(),
+        })
+        .collect()
+}
+
+fn key_shaped(repo: &Path, files: &[Tracked], rules: &[Pattern]) -> Result<Vec<String>, String> {
+    let mut git = git_command(repo, &["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("git runs");
+    let mut ask = git.stdin.take().expect("its input");
+    let mut told = BufReader::new(git.stdout.take().expect("its output"));
+    let mut found = Vec::new();
+    let mut unread = None;
+    for Tracked { blob, path } in files {
+        writeln!(ask, "{blob}").expect("asked");
+        let mut head = String::new();
+        told.read_line(&mut head).expect("an answer");
+        let size = head.trim_end().strip_prefix(&format!("{blob} blob "));
+        let Some(size) = size.and_then(|n| n.parse::<usize>().ok()) else {
+            unread = Some(format!("{path} is not read: {}", head.trim_end()));
+            break;
+        };
+        let mut bytes = vec![0; size + 1];
+        told.read_exact(&mut bytes).expect("the whole blob");
+        let text = String::from_utf8_lossy(&bytes[..size]);
+        if rules.iter().any(|r| r.is_match(&text)) {
+            found.push(path.clone());
+        }
+    }
+    drop(ask);
+    assert!(git.wait().expect("git ends").success(), "git cat-file");
+    unread.map_or(Ok(found), Err)
+}
+
+fn run_key_literals(s: &KeyLiteralsSeed) {
+    let rules: Vec<Pattern> = (s.rule.iter())
+        .map(|rule| {
+            let pattern = Pattern::new(&rule.pattern.concat()).expect("a pattern");
+            let caught = rule.caught.concat();
+            assert!(pattern.is_match(&caught), "{caught} is let through");
+            pattern
+        })
+        .collect();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let files = tracked_files(&repo);
+    for file in ["README.md", "crates/shed-server/tests/bug_seeds.rs"] {
+        assert!(
+            files.iter().any(|f| f.path == file),
+            "{file} is not looked at"
+        );
+    }
+    assert_eq!(
+        key_shaped(&repo, &files, &rules),
+        Ok(Vec::new()),
+        "the mirror push refuses a key-shaped literal, build it at run time"
+    );
+}
+
+#[test]
+fn bug_842_the_mirror_guard_reads_what_git_tracks_and_nothing_a_link_leads_to() {
+    let rules = [Pattern::new("KEY[0-9]{4}").expect("a pattern")];
+    let (dir, away) = (temp("mirror"), temp("mirror-outside"));
+    let (repo, outside) = (&dir.0, &away.0);
+    let key = b"a KEY0123 \xff";
+    fs::create_dir_all(repo.join("docs")).expect("a folder");
+    fs::create_dir_all(repo.join("target")).expect("a folder");
+    fs::write(outside.join("key"), key).expect("a file");
+    for file in ["clean", "a page.md"] {
+        fs::write(outside.join(file), "no key").expect("a file");
+    }
+    fs::write(repo.join(".gitignore"), "/target\n").expect("a file");
+    fs::write(repo.join("clean.md"), "no key").expect("a file");
+    for file in ["README.md", "docs/a page.md", "target/built", "untracked"] {
+        fs::write(repo.join(file), key).expect("a file");
+    }
+    symlink(outside.join("key"), repo.join("link")).expect("a link");
+    symlink(outside, repo.join("docs/folder")).expect("a link");
+    git(repo, &["init", "--quiet"]);
+    let tracked = [".gitignore", "README.md", "clean.md", "docs", "link"];
+    git(repo, &[&["add"], &tracked[..]].concat());
+
+    let look = |when: &str| {
+        let files = tracked_files(repo);
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        let want = [".gitignore", "README.md", "clean.md", "docs/a page.md"];
+        assert_eq!(paths, want, "{when}");
+        let found = key_shaped(repo, &files, &rules).expect("every file is read");
+        assert_eq!(found, ["README.md", "docs/a page.md"], "{when}");
+    };
+    look("as added");
+
+    for (file, to) in [("README.md", "clean"), ("clean.md", "key")] {
+        fs::remove_file(repo.join(file)).expect("the file");
+        symlink(outside.join(to), repo.join(file)).expect("a link");
+    }
+    look("a tracked file is now a link out of the checkout");
+
+    fs::remove_dir_all(repo.join("docs")).expect("the folder");
+    symlink(outside, repo.join("docs")).expect("a link");
+    look("a tracked folder is now a link out of the checkout");
+
+    let lost = Tracked {
+        blob: "0".repeat(40),
+        path: "lost.md".into(),
+    };
+    let unread = key_shaped(repo, &[lost], &rules).expect_err("no such blob");
+    assert!(unread.starts_with("lost.md is not read: "), "{unread}");
+}
+
+fn run_checked_again(s: &CheckedAgainSeed) {
+    use account_flow::State;
+    let mut seen = 0;
+    for entry in Catalog::built_in_ref().iter() {
+        let record = &entry.provider;
+        if record.status.is_none() {
+            continue;
+        }
+        seen += 1;
+        for state in [State::SignedIn, State::SignedOut, State::AtLimit] {
+            for drift in [None, Some(Drift::Drifted)] {
+                let account = Account {
+                    checked_at: Some(s.checked_at),
+                    drift,
+                    flow: Some(shed_proto::flow::Flow {
+                        state,
+                        since: s.checked_at,
+                        row: "A1".into(),
+                        stuck: None,
+                    }),
+                    ..Account::default()
+                };
+                let who = format!("{} {state:?} {drift:?}", record.agent);
+                assert!(!stale(record, &account, s.checked_at), "{who}: at once");
+                let by = s.checked_at + s.within;
+                assert!(stale(record, &account, by), "{who}: never checked again");
+            }
+        }
+    }
+    assert!(seen > 1, "{seen} providers have a status command");
+}
+
+fn run_limit_quoted(s: &LimitQuotedSeed) {
+    let mut seen = 0;
+    for entry in Catalog::built_in_ref().iter() {
+        let record = &entry.provider;
+        for message in &record.limit {
+            seen += 1;
+            let whole = !message.starts_with("hit ");
+            let lines: Vec<String> = if whole {
+                vec![message.clone()]
+            } else {
+                s.leads.iter().map(|l| format!("{l}{message}")).collect()
+            };
+            for line in &lines {
+                let is_limit = |form: &String| {
+                    let text = form.replace("{}", line);
+                    (record.limit_reply(&text, 0).is_some(), text)
+                };
+                for (limit, text) in s.real.iter().map(is_limit) {
+                    assert!(limit, "{}: missed {text:?}", record.agent);
+                }
+                for (limit, text) in s.quoted.iter().map(is_limit) {
+                    assert!(!limit, "{}: only quoted in {text:?}", record.agent);
+                }
+            }
+        }
+    }
+    assert!(seen > 1, "{seen} limit messages in the records");
+}
+
+fn run_world(bug: u64, s: &WorldSeed) {
+    let runner = Path::new(env!("CARGO_MANIFEST_DIR")).join("../shed/tests/it/world.rs");
+    assert!(runner.is_file(), "bug {bug}: shed-cli's tests play a world");
+    assert!(!s.world.is_empty(), "bug {bug}: no world");
+}
+
 async fn execute_seed(path: &Path) -> u64 {
     let raw = fs::read_to_string(path).expect("read seed");
     let seed: SeedFile = toml::from_str(&raw).expect("parse seed");
@@ -731,6 +1057,12 @@ async fn execute_seed(path: &Path) -> u64 {
         SeedCase::StaleLock(s) => run_stale_lock(s),
         SeedCase::WireFields(s) => run_wire_fields(s),
         SeedCase::ProcessTree(s) => run_process_tree(s),
+        SeedCase::World(s) => run_world(seed.bug, s),
+        SeedCase::FoldedLetters(s) => run_folded_letters(s),
+        SeedCase::ScriptReads(s) => run_script_reads(s),
+        SeedCase::KeyLiterals(s) => run_key_literals(s),
+        SeedCase::CheckedAgain(s) => run_checked_again(s),
+        SeedCase::LimitQuoted(s) => run_limit_quoted(s),
     }
     seed.bug
 }
@@ -754,7 +1086,8 @@ async fn deterministic_bug_seed_corpus_runs_every_seed() {
         bugs,
         [
             90, 116, 125, 195, 241, 295, 301, 308, 385, 395, 403, 405, 408, 486, 487, 504, 740,
-            759, 763, 767, 781, 806, 811, 817, 822, 830, 836, 837, 838, 844, 852, 860, 876, 894
+            759, 763, 767, 781, 806, 811, 817, 822, 830, 836, 837, 838, 842, 844, 852, 860, 867,
+            869, 876, 883, 894, 910, 917, 929, 931, 933, 961
         ]
     );
 }

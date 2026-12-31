@@ -1,0 +1,11 @@
+[package]
+name = "unstated"
+edition = "2024"
+
+[lib]
+path = "src/api.rs"
+
+[package.metadata.docs]
+doctest = false
+
+[workspace]

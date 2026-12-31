@@ -7,18 +7,23 @@ use std::sync::{Arc, Mutex};
 use shed_accounts::Store;
 use shed_accounts::keys::Keys;
 use shed_accounts::proxy::{Proxy, Refusals};
+use shed_core::clock;
 use shed_proto::flow::{Flow, key::State};
 use shed_proto::{AccountAdd, Provider, ProxyRecord};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::support::Temp;
+use crate::support::{Temp, removed};
 
 const TOKEN: &str = "sk-fake-oat01-0123456789abcdef";
 
 type Seen = Arc<Mutex<Vec<String>>>;
 
 fn upstream(status: &'static str) -> (u16, Seen) {
+    upstream_held(status, Arc::default())
+}
+
+fn upstream_held(status: &'static str, gate: Arc<Mutex<()>>) -> (u16, Seen) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bound");
     let port = listener.local_addr().expect("addr").port();
     let seen = Seen::default();
@@ -43,6 +48,7 @@ fn upstream(status: &'static str) -> (u16, Seen) {
             kept.lock()
                 .expect("seen")
                 .push(head + &String::from_utf8_lossy(&body));
+            drop(gate.lock().expect("gate"));
             let reply = "event: message_stop\n";
             let answer = format!(
                 "HTTP/1.1 {status}\r\ncontent-length: {}\r\nx-up: yes\r\nSet-Cookie: sid=up\r\n\r\n{reply}",
@@ -170,7 +176,8 @@ async fn an_oversized_or_malformed_body_is_refused_before_upstream() {
 }
 
 #[tokio::test]
-async fn a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_reaches_upstream() {
+async fn bug_956_a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_reaches_upstream()
+ {
     let dir = Temp::new("proxy-signed");
     let (port, seen) = upstream("200 OK");
     let (state, socket) = served(&dir.0, &record(port));
@@ -254,6 +261,52 @@ async fn a_live_key_is_signed_with_the_token_and_a_bad_path_or_dead_key_never_re
 }
 
 #[tokio::test]
+async fn bug_956_only_a_refusal_that_no_retry_can_change_tells_the_client_not_to_try_again() {
+    let dir = Temp::new("proxy-no-retry");
+    let (port, seen) = upstream("401 Unauthorized");
+    let (state, socket) = served(&dir.0, &record(port));
+    let keys = Keys::beside(&state);
+    let mint = |lane: &str, account: &str| {
+        let minted = keys.mint((lane, lane), ("fake", account), false);
+        minted.expect("minted")
+    };
+    let final_word = |body: &str| body.contains("x-should-retry: false\r\n");
+    let mut dead = vec!["shk-nope".to_owned(), String::new()];
+    for row in ["K4", "K6"] {
+        let (secret, key) = mint(row, "work");
+        for _ in 0..2 {
+            let (status, body) = call(&socket, &secret, "/v1/messages").await;
+            assert!(status.contains("401"), "{status} {body}");
+            assert!(!final_word(&body), "a live key, its token rejected: {body}");
+        }
+        let ended = Flow {
+            state: State::Ended,
+            since: 0,
+            row: row.into(),
+            stuck: None,
+        };
+        keys.flowed(&key.id, &ended, None);
+        dead.push(secret);
+    }
+    assert_eq!(
+        seen.lock().expect("seen").len(),
+        1,
+        "the first 401 is the upstream's, the rest are the proxy's own"
+    );
+    for key in &dead {
+        let (status, body) = call(&socket, key, "/v1/messages").await;
+        assert!(
+            status.contains("401") && final_word(&body),
+            "{status} {body}"
+        );
+    }
+    let (signed_out, _) = mint("box/out", "nobody");
+    let (status, body) = call(&socket, &signed_out, "/v1/messages").await;
+    assert!(status.contains("502"), "{status} {body}");
+    assert!(!final_word(&body), "a login may come back: {body}");
+}
+
+#[tokio::test]
 async fn the_path_is_checked_before_the_token_file_opens() {
     let dir = Temp::new("proxy-path-first");
     let (port, seen) = upstream("200 OK");
@@ -274,6 +327,47 @@ async fn the_path_is_checked_before_the_token_file_opens() {
         "the token file opened: {status} {body}"
     );
     assert!(seen.lock().expect("seen").is_empty());
+}
+
+#[tokio::test]
+async fn a_late_401_for_a_removed_account_leaves_the_next_one_of_its_name_its_token() {
+    for token in [TOKEN, "sk-fake-oat01-another"] {
+        let dir = Temp::new("proxy-late");
+        let gate = Arc::new(Mutex::new(()));
+        let (port, seen) = upstream_held("401 Unauthorized", Arc::clone(&gate));
+        let provider = record(port);
+        let (state, socket) = served(&dir.0, &provider);
+        let (key, _) = Keys::beside(&state)
+            .mint(("box/a", "ra"), ("fake", "work"), false)
+            .expect("minted");
+        let (held, ready) = tokio::sync::oneshot::channel();
+        let swap = {
+            let (provider, store) = (provider.clone(), Store::beside(&state));
+            let file = dir.0.join("work.token");
+            tokio::task::spawn_blocking(move || {
+                let _shut = gate.lock().expect("gate");
+                held.send(()).expect("waited for");
+                let asked = || !seen.lock().expect("seen").is_empty();
+                assert!(clock::poll(clock::PATIENCE, asked), "it never asked");
+                removed(&store, &provider);
+                std::fs::write(&file, token).expect("write");
+                let add = AccountAdd {
+                    provider: "fake".into(),
+                    name: "work".into(),
+                    token_file: Some(file),
+                    ..AccountAdd::default()
+                };
+                store.add(&provider, &add).expect("added again");
+            })
+        };
+        ready.await.expect("held");
+        let (status, _) = call(&socket, &key, "/v1/messages").await;
+        assert!(status.contains("401"), "{status}");
+        swap.await.expect("swapped");
+        let now = Store::beside(&state).account(&provider, "work");
+        let held = now.expect("account").token.expect("a token");
+        assert!(!held.rejected, "{held:?}");
+    }
 }
 
 #[tokio::test]

@@ -21,6 +21,7 @@ pub use bridge::{
     render_remote_script, tunnel_ends,
 };
 pub use error::CloudError;
+use ledger::START_SECS;
 pub use ledger::{Ledger, Outcome, Record, State};
 pub use provider::{CreateOrder, Provider, SpawnSpec, TunnelSpec};
 pub use setup::Setup;
@@ -33,7 +34,6 @@ pub const DEFAULT_PROVIDER: &str = "boat";
 
 const STEP: Duration = Duration::from_mins(2);
 const COPY: Duration = Duration::from_mins(3);
-const START_SECS: u64 = 20 * 60;
 const GRACE: Duration = Duration::from_mins(15);
 const HANDOFF_BYTES: usize = 256 * 1024;
 const LABEL: &str = "shed-cloud";
@@ -352,9 +352,10 @@ impl<P: Provider> Cloud<P> {
             if records.iter().any(|r| r.name == name) {
                 return Err(CloudError::Other(format!("{name} was already used")));
             }
-            let hold = self.ledger.hold(&name)?.ok_or_else(|| {
-                CloudError::Other("another process holds this machine".to_owned())
-            })?;
+            let hold = self
+                .ledger
+                .hold(&name)?
+                .ok_or_else(|| CloudError::other("another process holds this machine"))?;
             for old in records.iter_mut().filter(|r| r.key == key) {
                 old.note = None;
             }
@@ -408,29 +409,23 @@ impl<P: Provider> Cloud<P> {
         };
         self.save(name, |r| r.id = Some(id.clone()))?;
         let prep = workspace::prepare_script(self.provider.preflight_checks(), forbid_paths);
-        self.provider
-            .exec_ok(&id, &prep, STEP, "verifying clean VM")?;
+        self.on_vm(&id, &prep, "verifying clean VM")?;
         if let Some(setup) = &source.setup {
             (self.on_setup)(name);
             let scratch = self.ledger.scratch(name);
-            setup.run(&self.provider, (&id, &prep), &scratch, (COPY, STEP))?;
+            setup.run(self.provider(), (&id, &prep), &scratch, (COPY, STEP))?;
         }
         let top = match workspace {
             CloudWorkspace::Git => {
                 let from = source.branch.as_deref().zip(source.base.as_deref());
-                let from = from
-                    .ok_or_else(|| CloudError::Other("missing branch or base commit".to_owned()))?;
+                let from =
+                    from.ok_or_else(|| CloudError::other("missing branch or base commit"))?;
                 let (tree, upstream) = (Tree(&source.root), source.upstream.as_deref());
                 let bundle = self.ledger.scratch(name);
                 tree.pack(&bundle, upstream)?;
-                self.provider.scp(
-                    workspace::path_str(&bundle)?,
-                    &format!("{id}:code.bundle"),
-                    COPY,
-                )?;
+                self.send(&bundle, &id, "code.bundle")?;
                 let script = workspace::unpack_script(&tree, from, upstream)?;
-                self.provider
-                    .exec_ok(&id, &script, STEP, "unpacking git workspace")?;
+                self.on_vm(&id, &script, "unpacking git workspace")?;
                 self.share(name, &id, &source.shared)?;
                 "repo"
             }
@@ -438,17 +433,15 @@ impl<P: Provider> Cloud<P> {
         };
         let at = format!("~/{top}/{}", workspace::quote(&source.inside));
         let enter = format!("mkdir -p {at} && cd {at} && pwd -P");
-        let workdir = self
-            .provider
-            .exec_ok(&id, &enter, STEP, "entering the VM's folder")?;
+        let workdir = self.on_vm(&id, &enter, "entering the VM's folder")?;
         let record = self.save(name, |r| {
             if r.state == State::Starting {
                 r.state = State::Up;
             }
         })?;
         if record.state != State::Up {
-            return Err(CloudError::Other(
-                "the cloud machine was doomed while starting".to_owned(),
+            return Err(CloudError::other(
+                "the cloud machine was doomed while starting",
             ));
         }
         Ok(Machine {
@@ -468,13 +461,25 @@ impl<P: Provider> Cloud<P> {
             drop(fs::remove_dir_all(&folder));
             packed?;
             let sent = format!("shared-{nth}.bundle");
-            let from = workspace::path_str(&bundle)?;
-            self.provider.scp(from, &format!("{id}:{sent}"), COPY)?;
+            self.send(&bundle, id, &sent)?;
             let script = repo.unpack_script(nth, &sent);
-            self.provider
-                .exec_ok(id, &script, STEP, "unpacking a shared repository")?;
+            self.on_vm(id, &script, "unpacking a shared repository")?;
         }
         Ok(())
+    }
+
+    fn on_vm(&self, id: &str, script: &str, what: &str) -> Result<String, CloudError> {
+        self.provider.exec_ok(id, script, STEP, what)
+    }
+
+    fn send(&self, bundle: &Path, id: &str, to: &str) -> Result<(), CloudError> {
+        let from = workspace::path_str(bundle)?;
+        self.provider.scp(from, &format!("{id}:{to}"), COPY)
+    }
+
+    fn fetch(&self, id: &str, bundle: &Path) -> Result<(), CloudError> {
+        let to = workspace::path_str(bundle)?;
+        self.provider.scp(&format!("{id}:back.bundle"), to, COPY)
     }
 
     fn not_made(&self, name: &str, why: &CloudError) -> Result<(), CloudError> {
@@ -513,7 +518,7 @@ impl<P: Provider> Cloud<P> {
             });
         }
         let root = record.worktree.as_deref();
-        let root = root.ok_or_else(|| CloudError::Other("record has no worktree".to_owned()))?;
+        let root = root.ok_or_else(|| CloudError::other("record has no worktree"))?;
         let brought = self.copy_back(record, id, &Tree(root), handoff_files);
         drop(fs::remove_file(self.ledger.scratch(&record.name)));
         brought.map_err(|e| {
@@ -539,16 +544,16 @@ impl<P: Provider> Cloud<P> {
         let base = record
             .base
             .as_deref()
-            .ok_or_else(|| CloudError::Other("record has no base commit".to_owned()))?;
+            .ok_or_else(|| CloudError::other("record has no base commit"))?;
         let left_at = record.local.as_deref().unwrap_or(base);
         let line = record.line();
         let look = "cd ~/repo && git rev-parse HEAD";
-        let said = self.provider.exec_ok(id, look, STEP, "reading VM branch")?;
+        let said = self.on_vm(id, look, "reading VM branch")?;
         let head = said
             .split_whitespace()
             .next()
             .filter(|w| workspace::is_commit(w))
-            .ok_or_else(|| CloudError::Other("the VM named no commit".to_owned()))?;
+            .ok_or_else(|| CloudError::other("the VM named no commit"))?;
         let holds = |tip: &str, since: Since| match since.new {
             0 => true,
             _ => tip != base && tree.has(tip, head),
@@ -559,13 +564,9 @@ impl<P: Provider> Cloud<P> {
         let here = merged || (known.is_some() && tree.keeps(head));
         if !here {
             let pack = format!("cd ~/repo && git bundle create -q ~/back.bundle {base}..HEAD");
-            self.provider.exec_ok(id, &pack, STEP, "packing commits")?;
+            self.on_vm(id, &pack, "packing commits")?;
             let bundle = self.ledger.scratch(&record.name);
-            self.provider.scp(
-                &format!("{id}:back.bundle"),
-                workspace::path_str(&bundle)?,
-                COPY,
-            )?;
+            self.fetch(id, &bundle)?;
             tree.keep(&bundle, head)?;
         }
         let commits = known.map_or_else(|| tree.commits(base, head), Ok)?;
@@ -764,9 +765,7 @@ impl<P: Provider> Cloud<P> {
 
     fn freeze(&self, id: &str) -> Result<(), CloudError> {
         let script = workspace::freeze_script();
-        self.provider
-            .exec_ok(id, &script, STEP, "freezing the agent")
-            .map(drop)
+        self.on_vm(id, &script, "freezing the agent").map(drop)
     }
 
     fn sync_last(&self, record: &Record, id: &str, left: &mut Left) -> Result<(), CloudError> {
@@ -792,9 +791,7 @@ impl<P: Provider> Cloud<P> {
         last: bool,
     ) -> Result<(), CloudError> {
         let (Some(root), Some(base)) = (&record.worktree, &record.base) else {
-            return Err(CloudError::Other(
-                "record has no worktree or base commit".to_owned(),
-            ));
+            return Err(CloudError::other("record has no worktree or base commit"));
         };
         let tree = Tree(root);
         for _ in 0..LAST_LOOKS {
@@ -836,7 +833,7 @@ impl<P: Provider> Cloud<P> {
                     .map_or(Ok(()), |why| Err(CloudError::Other(why)));
             }
         }
-        Err(CloudError::Other("the VM's files keep changing".to_owned()))
+        Err(CloudError::other("the VM's files keep changing"))
     }
 
     fn look_unsaved(
@@ -848,9 +845,8 @@ impl<P: Provider> Cloud<P> {
     ) -> Result<Look, CloudError> {
         let message = format!("Uncommitted changes of cloud machine {}", record.name);
         let script = workspace::unsaved_script(base, &message, kept);
-        let what = "committing uncommitted changes";
-        let said = self.provider.exec_ok(id, &script, STEP, what)?;
-        Look::read(&said).ok_or_else(|| CloudError::Other("the VM named no commit".to_owned()))
+        let said = self.on_vm(id, &script, "committing uncommitted changes")?;
+        Look::read(&said).ok_or_else(|| CloudError::other("the VM named no commit"))
     }
 
     fn copy_unsaved(
@@ -861,10 +857,8 @@ impl<P: Provider> Cloud<P> {
         commit: &str,
     ) -> Result<(), CloudError> {
         let bundle = self.ledger.scratch(&record.name);
-        let to = workspace::path_str(&bundle)?;
         let copied = self
-            .provider
-            .scp(&format!("{id}:back.bundle"), to, COPY)
+            .fetch(id, &bundle)
             .and_then(|()| tree.keep_unsaved(&bundle, commit));
         drop(fs::remove_file(&bundle));
         copied
@@ -881,14 +875,8 @@ impl<P: Provider> Cloud<P> {
         let mut swept = Swept::default();
         for record in self.ledger.read()? {
             let age = now.saturating_sub(record.created);
-            let limit = match record.state {
-                State::Starting if record.id.is_none() => START_SECS,
-                State::Starting => START_SECS
-                    .saturating_add(record.setup_secs.unwrap_or_default())
-                    .min(self.limits.ttl.as_secs()),
-                State::Up => self.limits.ttl.as_secs(),
-                State::Doomed => 0,
-                State::Gone => continue,
+            let Some(limit) = record.lasts(self.limits.ttl.as_secs()) else {
+                continue;
             };
             let last = age >= limit;
             let hold = if last || live(&record.key) {

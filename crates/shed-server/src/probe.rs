@@ -1,12 +1,11 @@
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use shed_accounts::Store;
 
-use crate::call::blocking;
+use crate::call::{blocking, tell};
 use crate::models::load;
 use crate::proto::{Account, DriverKind, RunParams};
 use crate::{Shared, lock};
@@ -32,8 +31,7 @@ async fn pass(registry: &Shared, config: &Path) {
     let found = blocking(move || due(&held, &config, now)).await;
     for (agent, account) in found.unwrap_or_default() {
         if let Err(why) = probe(registry, &agent, &account).await {
-            let line = format!("shed serve: models probe {agent}/{account}: {why}");
-            writeln!(std::io::stderr(), "{line}").ok();
+            tell(format_args!("models probe {agent}/{account}: {why}"));
         }
     }
 }
@@ -42,20 +40,16 @@ fn due(registry: &Shared, config: &Path, now: u64) -> Vec<(String, String)> {
     if !crate::config::models_probe(config) {
         return Vec::new();
     }
-    let (state, providers) = {
-        let reg = lock(registry);
-        (reg.path.clone(), reg.providers.clone())
-    };
-    let (state, providers) = (state.as_path(), providers.as_path());
-    let installed = crate::agents::list(state).unwrap_or_default();
-    let kept = load(state);
+    let paths = lock(registry).paths();
+    let installed = crate::agents::list(&paths.state).unwrap_or_default();
+    let kept = load(&paths.state);
     let fresh = |agent: &str, account: &str| {
         kept.iter().any(|k| {
             k.agent == agent && k.account == account && now.saturating_sub(k.seen) < STALE_MS
         })
     };
-    let store = Store::beside(state);
-    let records = crate::accounts::records_in(providers).into_iter();
+    let store = Store::beside(&paths.state);
+    let records = crate::accounts::records_in(&paths.providers()).into_iter();
     let records = records.filter(|r| r.driver != DriverKind::Stream || r.stream.is_none());
     let records = records.filter(|r| installed.iter().any(|a| a.id == r.id));
     let ready = records.flat_map(|r| {
@@ -118,7 +112,7 @@ async fn close(registry: &Shared, name: &str) {
     let removed = lock(registry).rm(name);
     if let Ok((info, files)) = removed {
         blocking(files).await.ok();
-        let hooks = lock(registry).hooks();
+        let hooks = lock(registry).hooks;
         blocking(move || hooks.map(|h| (h.close)(&info))).await.ok();
     }
 }
