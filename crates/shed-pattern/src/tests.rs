@@ -286,3 +286,14 @@ fn a_folded_needle_holds_what_the_folded_pattern_matches() {
         assert!(found, "{re}");
     }
 }
+
+#[test]
+fn a_fixed_dot_matches_only_a_dot() {
+    let flags = Flags {
+        fixed: true,
+        ..Flags::default()
+    };
+    let pattern = Pattern::with("v1.2", flags).expect("valid pattern");
+    assert!(pattern.is_match("at v1.2 now"));
+    assert!(!pattern.is_match("at v1x2 now"));
+}
