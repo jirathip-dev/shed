@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 
-use shed_record::record;
-
 use shed_proto_acp::Tokens;
 
 use crate::{Cost, LoginAnswer};
 
 /// One account's tokens and cost on one day from one agent's lanes on this machine (`account.usage`).
-#[record]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct UsageDay {
     /// `YYYY-MM-DD`, in the machine's local time.
     pub day: String,
@@ -24,7 +24,9 @@ pub struct UsageDay {
 }
 
 /// `account.usage` params: the days `from` to `to` (both `YYYY-MM-DD`, both included); every filter given must match.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct UsageParams {
     /// The first day.
     pub from: String,
@@ -47,7 +49,9 @@ impl UsageParams {
 }
 
 /// `account.add` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountAdd {
     /// The record's `agent` name.
     pub provider: String,
@@ -62,7 +66,9 @@ pub struct AccountAdd {
 }
 
 /// `account.status`, `account.login` and `account.rm` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountName {
     /// The record's `agent` name.
     pub provider: String,
@@ -75,7 +81,9 @@ pub struct AccountName {
 }
 
 /// `account.set` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountSet {
     /// The record's `agent` name.
     pub provider: String,
@@ -88,7 +96,9 @@ pub struct AccountSet {
 }
 
 /// `account.use` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountUse {
     /// The record's `agent` name.
     pub provider: String,
@@ -99,7 +109,9 @@ pub struct AccountUse {
 }
 
 /// `account.use`'s result.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountMoves {
     /// The lanes told to move.
     pub moved: Vec<String>,
@@ -108,7 +120,9 @@ pub struct AccountMoves {
 }
 
 /// A terminal `account.use` leaves where it is.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Stayed {
     /// The terminal.
     pub terminal: String,
@@ -117,7 +131,9 @@ pub struct Stayed {
 }
 
 /// `account.ls` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountsParams {
     /// Only this provider's.
     pub provider: Option<String>,
@@ -126,7 +142,9 @@ pub struct AccountsParams {
 }
 
 /// `account.login`'s result.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Login {
     /// The redacted terminal the login runs in.
     pub terminal: String,
@@ -142,24 +160,34 @@ pub struct Login {
 }
 
 /// `account.login` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountLogin {
     /// The record's `agent` name.
     pub provider: String,
     /// The account.
     pub name: String,
     /// Run the record's `token.command` and save the setup token it prints (0600).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub token: bool,
     /// Run the record's `remote_login`: no browser on the host, the link handed back.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub remote: bool,
     /// Run it on this machine, over its held link.
     pub machine: Option<String>,
 }
 
 /// `account.answer` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AccountAnswer {
     /// The record's `agent` name.
     pub provider: String,
@@ -170,3 +198,5 @@ pub struct AccountAnswer {
     /// Run it on this machine, over its held link.
     pub machine: Option<String>,
 }
+
+shed_record::tables!("calls");

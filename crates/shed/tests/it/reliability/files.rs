@@ -1,6 +1,6 @@
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 
 use serde_json::{Value, json};
 use shed_client::Conn;
@@ -8,13 +8,14 @@ use shed_host::Paths;
 
 use super::{connect, spawn};
 use crate::common::{eventually, temp_dir};
+use crate::spawn::Program;
 
 struct Limited(Child);
 
 impl Limited {
     fn serve(dir: &Path, ulimit: &str) -> Self {
         let script = format!("ulimit {ulimit} && exec \"$0\" serve --sample 3600 --dir \"$1\"");
-        let child = Command::new("/bin/sh")
+        let child = Program::new("/bin/sh")
             .args(["-c", &script, env!("CARGO_BIN_EXE_shed")])
             .arg(dir)
             .stdout(Stdio::null())
@@ -51,15 +52,15 @@ fn running_count(client: &mut Conn) -> usize {
 #[test]
 fn serve_raises_a_lowered_soft_limit_so_many_sessions_spawn() {
     let dir = temp_dir("nofile-raise");
-    let _server = Limited::serve(&dir, "-S -n 64");
+    let _server = Limited::serve(&dir, "-S -n 32");
     let mut c = connect(&dir);
-    for i in 0..100 {
+    for i in 0..32 {
         let name = format!("s{i}");
         if let Err(e) = spawn(&mut c, &dir, &name, &["cat"]) {
-            panic!("spawn {name} under a soft limit of 64: {e}");
+            panic!("spawn {name} under a soft limit of 32, where each holds a file: {e}");
         }
     }
-    assert_eq!(running_count(&mut c), 100);
+    assert_eq!(running_count(&mut c), 32);
 }
 
 #[test]

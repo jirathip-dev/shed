@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
-use shed_record::record;
-
 use crate::Hello;
 
 /// One machine's held link, as `machine.ls` shows it.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LinkInfo {
     /// Its place in the link flow: down, reconnecting, up, slow or hung, since when and by which row.
     pub flow: crate::flow::Flow<crate::flow::Link>,
@@ -26,7 +26,9 @@ pub struct LinkInfo {
 }
 
 /// One row of `machine.ls`: a machine in the list, or one removed in the last 24 h.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MachineInfo {
     /// The name `--on` takes.
     pub name: String,
@@ -41,3 +43,5 @@ pub struct MachineInfo {
     /// Its held link; none once removed or `key_changed`.
     pub link: Option<LinkInfo>,
 }
+
+shed_record::tables!("machines");

@@ -7,7 +7,6 @@ mod skill;
 use std::io::Write as _;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::{Value, json};
 use shed_client::Conn;
@@ -15,6 +14,7 @@ use shed_host::Paths;
 use shed_host::proto::{Hello, Method, Request};
 
 use crate::SHED;
+use crate::spawn::Program;
 
 const GUARD: &str = r#"
 import json, os, sys
@@ -73,7 +73,7 @@ fn lines(dir: &Path, name: &str) -> Vec<String> {
 }
 
 fn alive(pid: &str) -> bool {
-    Command::new("kill")
+    Program::new("kill")
         .args(["-0", pid])
         .status()
         .unwrap()

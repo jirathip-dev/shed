@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use shed_record::record;
-
 /// The calling tool, named at `hello`: the one binary besides shed's own the `install` methods move.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Tool {
     /// Its name, as its release assets start (`orch`); the last part of `exe`.
     pub name: String,
@@ -15,7 +15,9 @@ pub struct Tool {
 }
 
 /// Where a release is: `<releases>/<tag>/SHA256SUMS` and `<releases>/<tag>/<tool>-<arch>-<os>`.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Source {
     /// `shed` or the caller's [`Tool`] name.
     pub tool: String,
@@ -26,7 +28,9 @@ pub struct Source {
 }
 
 /// `install.find` result: a release's assets.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Release {
     /// The tag.
     pub tag: String,
@@ -35,7 +39,9 @@ pub struct Release {
 }
 
 /// `install.stage` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Stage {
     /// The release.
     pub source: Source,
@@ -46,7 +52,9 @@ pub struct Stage {
 }
 
 /// `install.swap` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Swap {
     /// The live binary.
     pub dest: PathBuf,
@@ -55,22 +63,28 @@ pub struct Swap {
 }
 
 /// `install.ls` and `install.back` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Dest {
     /// The live binary.
     pub dest: PathBuf,
 }
 
 /// An install's three files, each by its `--version` line; none when missing or not answering.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Install {
     /// `<dest>`.
-    #[record(null)]
+    #[cfg_attr(false, null)]
     pub live: Option<String>,
     /// `<dest>.new`.
-    #[record(null)]
+    #[cfg_attr(false, null)]
     pub staged: Option<String>,
     /// `<dest>.prev`.
-    #[record(null)]
+    #[cfg_attr(false, null)]
     pub prev: Option<String>,
 }
+
+shed_record::tables!("install");

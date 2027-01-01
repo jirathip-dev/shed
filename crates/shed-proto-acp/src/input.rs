@@ -65,8 +65,13 @@ pub enum Input {
 }
 
 /// What became of a message sent to join the running turn.
-#[shed_record::record(Copy, Default, Eq)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "snake_case")
+)]
 pub enum SteerOutcome {
     /// It joined the running turn.
     Joined,
@@ -94,6 +99,8 @@ pub fn unframe(text: &str) -> Option<Vec<Input>> {
         .map(|line| serde_json::from_str(line.strip_prefix('\x1e')?).ok())
         .collect()
 }
+
+shed_record::tables!("input");
 
 #[cfg(test)]
 mod tests {

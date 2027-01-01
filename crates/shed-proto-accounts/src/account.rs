@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
-use shed_record::Record;
 
 use crate::Spend;
 use crate::time::{DAY, iso};
@@ -19,7 +18,8 @@ pub struct Status {
 }
 
 /// A usage reading.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Usage {
     /// Its windows.
@@ -27,12 +27,13 @@ pub struct Usage {
     /// When it was read.
     pub read_at: u64,
     /// Whether the account draws paid extra usage now; none when its source does not say.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub extra: Option<bool>,
 }
 
 /// One usage window.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Window {
     /// Its name.
@@ -40,11 +41,13 @@ pub struct Window {
     /// The percentage used.
     pub used_pct: u32,
     /// When it resets.
+    #[cfg_attr(false, null)]
     pub resets_at: Option<u64>,
 }
 
 /// A balance reading.
-#[derive(Debug, Clone, PartialEq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Balance {
     /// Its currency.
@@ -56,7 +59,8 @@ pub struct Balance {
 }
 
 /// An account: a provider's login in a config folder shed keeps, and what shed last read of it.
-#[derive(Debug, Clone, Default, PartialEq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Account {
     /// The record's `agent` name.
@@ -64,63 +68,67 @@ pub struct Account {
     /// `[a-z0-9-]+`, or `default`: the CLI's own default folder.
     pub name: String,
     /// Its config folder; none for `default`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub folder: Option<PathBuf>,
     /// An adopted folder, linked in: `account.rm` removes the link, never the folder.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub adopted: bool,
     /// Its place in the account flow: signed in, signed out, at its limit or switched, since when and by which row.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub flow: Option<shed_proto_flow::flow::Flow<shed_proto_flow::flow::account::State>>,
     /// The email or organisation the status command reports.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub who: Option<String>,
     /// The status on one line, redacted.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub line: String,
     /// Whether its keychain item and credentials file agree; none without a check.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub drift: Option<Drift>,
     /// When the status command last ran.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub checked_at: Option<u64>,
     /// After a status check that did not complete: when it is checked again.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub retry_at: Option<u64>,
     /// While `flow.state` is `at_limit` or `switched`: when the limit ends.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub limited_until: Option<u64>,
     /// The last usage reading.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub usage: Option<Usage>,
     /// The last balance reading.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub balance: Option<Balance>,
     /// An API-key account's tokens and cost this month on this machine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub spend: Option<Spend>,
     /// Its setup token's dates, never the token.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub token: Option<TokenInfo>,
     /// The record's `setup_files` found in its folder; not empty: no run.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub setup: Vec<String>,
     /// The terminals on it now.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub runs: u32,
     /// Its login terminal, while one runs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub login: Option<String>,
     /// `auto` picks it first while it is signed in (`account.use`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub preferred: bool,
     /// Its end date (`account.set`); `auto` skips it from the day before.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub ends: Option<AccountEnd>,
 }
 
 /// An account's end date and where now stands against it.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct AccountEnd {
     /// `YYYY-MM-DD`, in UTC.
@@ -130,9 +138,13 @@ pub struct AccountEnd {
 }
 
 /// Where now stands against an account's end date.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "kebab-case")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(JsonSchema),
+    serde(rename_all = "kebab-case")
+)]
 pub enum EndPhase {
     /// More than a day before it.
     Ends,
@@ -163,9 +175,13 @@ pub fn day_start(date: &str) -> Option<u64> {
 }
 
 /// What the drift check found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "kebab-case")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(JsonSchema),
+    serde(rename_all = "kebab-case")
+)]
 pub enum Drift {
     /// They agree, or one of them is missing.
     Clear,
@@ -176,18 +192,21 @@ pub enum Drift {
 }
 
 /// A setup token's dates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct TokenInfo {
     /// When it was saved.
     pub saved_at: u64,
     /// When it lapses, by the record's `token.days`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub expires_at: Option<u64>,
     /// The upstream refused it.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub rejected: bool,
 }
+
+shed_record::tables!("account");
 
 #[cfg(kani)]
 mod laws {

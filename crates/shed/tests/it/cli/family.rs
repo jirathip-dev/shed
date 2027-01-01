@@ -1,9 +1,10 @@
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use serde_json::{Value, json};
 
 use super::{SHED, info, shed_in, shed_ok, start};
 use crate::common::{Server, eventually, temp_dir};
+use crate::spawn::Program;
 
 #[test]
 fn a_child_started_inside_a_terminal_has_that_parent() {
@@ -38,7 +39,7 @@ fn wait_children_all_returns_only_after_both_children_report_done() {
         start(&dir, kid, &["--parent", "lead"], &["sleep", "100"]);
     }
     let all = ["wait", "--children", "all", "lead", "--timeout"];
-    let mut waiter = Command::new(SHED)
+    let mut waiter = Program::new(SHED)
         .arg("--dir")
         .arg(&dir)
         .args([&all[..], &["20"]].concat())
@@ -66,7 +67,7 @@ fn wait_children_any_returns_on_the_next_child_with_news() {
     for kid in ["a", "b"] {
         start(&dir, kid, &["--parent", "lead"], &["sleep", "100"]);
     }
-    let mut waiter = Command::new(SHED)
+    let mut waiter = Program::new(SHED)
         .arg("--dir")
         .arg(&dir)
         .args([

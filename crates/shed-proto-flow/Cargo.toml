@@ -21,6 +21,7 @@ schema = ["dep:schemars"]
 
 [dev-dependencies]
 serde_json.workspace = true
+shed-gen = { path = "../shed-gen" }
 
 [package.metadata.gate]
 test_secs = 5

@@ -12,7 +12,7 @@ mod secret;
 mod terminal;
 
 mod examples {
-    include!(concat!(env!("OUT_DIR"), "/examples.rs"));
+    include!("../../generated/examples.rs");
 }
 
 use serde_json::{Map, Value, json, to_value};

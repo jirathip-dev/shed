@@ -5,4 +5,4 @@ pub mod flow;
 #[cfg(kani)]
 mod flow_laws;
 
-include!(concat!(env!("OUT_DIR"), "/errors.rs"));
+include!("../generated/errors.rs");

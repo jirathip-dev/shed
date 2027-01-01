@@ -2,17 +2,16 @@
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
-use shed_record::{Record, record};
 
 /// `secret.set` params, whose `Debug` leaves the value out.
-#[derive(Clone, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema), serde(deny_unknown_fields))]
 pub struct SecretSet {
     /// `[A-Za-z0-9._-]`, 1 to 128, not starting with a dot.
     pub name: String,
     /// The caller's part of the store (`drover/app`, `cooee`): `/`-separated names; none: shed's own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub scope: Option<String>,
     /// 1 to 8,192 bytes; never logged, saved in the state file or echoed in an error.
     pub value: String,
@@ -28,8 +27,13 @@ impl std::fmt::Debug for SecretSet {
 }
 
 /// `secret.rm` params.
-#[record(Default, Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct SecretName {
     /// The secret's name.
     pub name: String,
@@ -38,10 +42,14 @@ pub struct SecretName {
 }
 
 /// One of shed's own secrets in `secret.ls`: its name, never its value.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SavedSecret {
     /// The secret's name.
     pub name: String,
     /// When it was saved, when the store says.
     pub saved_at: Option<u64>,
 }
+
+shed_record::tables!("secret");

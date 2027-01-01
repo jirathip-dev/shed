@@ -1,49 +1,77 @@
 use serde_json::Value;
-use shed_record::record;
 
 use crate::{AcpUsage, Capabilities, Policy, Question};
 
 /// An ACP terminal's agent session, as its bridge last reported it.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AcpSession {
     /// The agent's session id, for `run --acp … --resume`.
     pub id: String,
     /// How the lane talks to its agent: `acp`.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "String::is_empty")
+    )]
     pub driver: String,
     /// The current model, when the agent offers models.
     pub model: Option<String>,
     /// The models `acp.model` switches to: id and name.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub models: Vec<[String; 2]>,
     /// The exact model id of the agent's latest reply, as the provider writes it; absent when not known, never the picked `model`.
     pub model_used: Option<String>,
     /// The current mode, when the agent offers modes.
     pub mode: Option<String>,
     /// The modes `acp.mode` switches to, in the agent's order: id, name and description.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub modes: Vec<[String; 3]>,
     /// The current effort: what the agent's `thought_level` option reads once `run`'s `effort` is set in it, else `run`'s `effort`.
     pub effort: Option<String>,
     /// Whether `acp.set` changes the effort live (the agent offers a `thought_level` option), not by a restart.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub effort_live: bool,
     /// The current policy, how the lane answers permission requests.
     pub policy: Option<Policy>,
     /// Whether `acp.set` changes the policy live (the ACP driver: the bridge answers), not by a restart.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub policy_live: bool,
     /// Whether the lane lets its agent ask a person questions (`run`'s `questions`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub takes_questions: bool,
     /// The forms that wait for `acp.answer`, oldest first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub questions: Vec<Question>,
     /// The `run`'s `mcp_servers`, each env and header value as `***`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub mcp_servers: Vec<Value>,
     /// The agent's slash commands (a prompt `/name …` runs one): name, description, input hint.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub commands: Vec<[String; 3]>,
     /// The agent's last `usage_update`.
     pub usage: Option<AcpUsage>,
@@ -60,12 +88,17 @@ pub struct AcpSession {
     /// The turns shed counted and timed from the session's stream, once a turn has ended.
     pub stats: Option<AcpStats>,
     /// What the session's agent can do; a flag neither the agent nor its provider record states is absent.
-    #[serde(default, skip_serializing_if = "Capabilities::is_unknown")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Capabilities::is_unknown")
+    )]
     pub capabilities: Capabilities,
 }
 
 /// An ACP session's completed turns and where their time went, measured by shed from the agent's stream.
-#[record(Copy, Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AcpStats {
     /// Prompt turns completed this session.
     pub turns: u64,
@@ -76,7 +109,9 @@ pub struct AcpStats {
 }
 
 /// Where a turn's time went, in milliseconds, and how fast the agent wrote.
-#[record(Copy, Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TurnTime {
     /// The agent generating: streaming its reply and thoughts, with no tool call running and nothing waiting.
     pub generating_ms: u64,
@@ -95,3 +130,5 @@ impl AcpSession {
         Some(now.saturating_sub(self.turn_ended?) < self.cache_lifetime?)
     }
 }
+
+shed_record::tables!("session");

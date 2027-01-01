@@ -1,5 +1,4 @@
 use std::io::Read as _;
-use std::process::Command;
 
 use serde_json::{Value, json};
 
@@ -11,6 +10,7 @@ use shed_host::proto::{Handover, Method};
 use super::{first_turn, ok, start_fake, stop, until};
 use crate::agent::FAKE;
 use crate::common::{self, Process, Server, temp_dir};
+use crate::spawn::Program;
 
 #[test]
 fn a_lane_runs_on_across_a_serve_restart_and_its_client_reattaches() {
@@ -151,7 +151,7 @@ fn lanes_saved_without_their_protocol_do_not_block_a_handover() {
     ok(&dir, &replied);
     until(&dir, "h", "hibernated");
     let pid = server.0.id().to_string();
-    let sent = Command::new("kill").args(["-TERM", &pid]).status();
+    let sent = Program::new("kill").args(["-TERM", &pid]).status();
     assert!(sent.expect("kill runs").success());
     server.0.wait().expect("shed serve stops");
     let state = Paths::in_dir(&dir).state;

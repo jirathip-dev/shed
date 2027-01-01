@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use shed_client::proto::{
-    BUILD, ErrorCode, Event, EventKind, EventsParams, Hello, Method, PROTOCOL, Request, RpcError,
-    RunParams,
+    ErrorCode, Event, EventKind, EventsParams, Hello, Method, PROTOCOL, Request, RpcError,
+    RunParams, build,
 };
 use shed_client::{Calls as _, Conn, Error, MIN_PROTOCOL, Shed, Streamed, once};
 
@@ -345,7 +345,7 @@ fn once_shakes_hands_and_calls_in_one_exchange() {
     assert_eq!(methods, ["hello", "agents"]);
     let hello: Request = serde_json::from_str(sent.lines().next().expect("hello")).expect("hello");
     assert_eq!(hello.params["oldest"], MIN_PROTOCOL);
-    assert_eq!(Hello::ours().build, BUILD);
+    assert_eq!(Hello::ours().build, build());
 }
 
 #[test]

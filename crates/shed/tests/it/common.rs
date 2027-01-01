@@ -17,6 +17,8 @@ use shed_host::host::{self, Host};
 use shed_host::runner::{Stand, stand_in};
 use shed_server::guest::Guest;
 
+use crate::spawn::Program;
+
 pub use spawned::{Server as Process, eventually, path_from, temp_dir};
 
 type Vars = BTreeMap<OsString, OsString>;
@@ -164,7 +166,7 @@ impl Shed {
 
     /// Its output, run as a process of its own.
     pub fn forked(&self) -> io::Result<Output> {
-        let mut command = std::process::Command::new(&self.exe);
+        let mut command = Program::new(&self.exe);
         if let Some(cwd) = &self.cwd {
             command.current_dir(cwd);
         }

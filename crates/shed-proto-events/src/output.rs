@@ -1,16 +1,18 @@
 //! What a command printed, on its `tool_call` event.
 
-use shed_record::record;
-
 /// The end of what a command printed, at most 8 KiB of it, as its agent gives it: it may hold secrets and terminal
 /// escapes. The line ends after the last line are left out.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ToolOutput {
     /// The text, from a character's start.
     pub text: String,
     /// The bytes shed left out before `text`; absent when it left out none.
     pub cut: Option<u64>,
 }
+
+shed_record::tables!("output");
 
 #[cfg(test)]
 mod tests {

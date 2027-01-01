@@ -135,7 +135,7 @@ pub(super) fn known(entry: &Entry, kind: &EventKind) -> bool {
 pub(super) fn note(entry: &mut Entry, kind: &mut EventKind, replay: bool, now: Instant) -> Noted {
     match kind {
         EventKind::Turn { agent, .. } => turn(entry, std::mem::take(agent), replay, now),
-        EventKind::Session(s) => session(entry, s, replay, now),
+        EventKind::Session(s) if !replay => session(entry, s, now),
         EventKind::Reply { .. } if !replay => reply(entry),
         EventKind::Account {
             account: to,
@@ -174,19 +174,18 @@ fn turn(entry: &mut Entry, agent: Vec<i32>, replay: bool, now: Instant) -> Noted
     (false, None)
 }
 
-fn session(entry: &mut Entry, s: &AcpSession, replay: bool, now: Instant) -> Noted {
+fn session(entry: &mut Entry, s: &AcpSession, now: Instant) -> Noted {
     let old = entry.held.info.session.clone().unwrap_or_default();
-    let ready = (!replay).then_some(entry.started).flatten();
     let new = AcpSession {
         turn_ended: old.turn_ended,
-        ready_ms: old.ready_ms.or_else(|| ready.map(|since| ms(since, now))),
+        ready_ms: (old.ready_ms).or_else(|| entry.started.map(|since| ms(since, now))),
         first_token_ms: old.first_token_ms,
         ..s.clone()
     };
     let save = (entry.held.info.session)
         .replace(new.clone())
         .is_none_or(|old| old != new);
-    let reported = (s.driver == "acp" && !s.models.is_empty() && !replay).then_some(());
+    let reported = (s.driver == "acp" && !s.models.is_empty()).then_some(());
     let after = (entry.held.info.acp.clone())
         .zip(reported)
         .map(|(acp, ())| {
@@ -465,6 +464,30 @@ mod tests {
             reported(&mut reg, "lane-a", ("acp", &[]), replay);
             assert_eq!(sessions::read(&reg.path, "s").as_ref(), Some(&record));
         }
+        lane.kill(Duration::ZERO).unwrap();
+        fs::remove_dir_all(reg.path.parent().unwrap()).ok();
+    }
+
+    #[tokio::test]
+    async fn a_replayed_session_never_shows_as_the_one_that_runs() {
+        let (mut reg, store) = registry("session-replayed", PRICED);
+        let lane = account(&mut reg, &store, "a");
+        let mut tell = |id: &str, model_used: Option<&str>, replay| {
+            let session = AcpSession {
+                id: id.into(),
+                model_used: model_used.map(str::to_owned),
+                ..AcpSession::default()
+            };
+            let kind = EventKind::Session(Box::new(session));
+            let name = "lane-a".into();
+            reg.emit(EmitParams { name, kind, replay }).unwrap();
+            let shown = reg.get("lane-a").unwrap().session;
+            shown.map(|s| (s.id, s.model_used))
+        };
+        assert_eq!(tell("s", Some("old"), true), None);
+        let live = Some(("s".to_owned(), None));
+        assert_eq!(tell("s", None, false), live);
+        assert_eq!(tell("s", Some("old"), true), live);
         lane.kill(Duration::ZERO).unwrap();
         fs::remove_dir_all(reg.path.parent().unwrap()).ok();
     }

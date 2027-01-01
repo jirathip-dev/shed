@@ -3,10 +3,11 @@ use std::io::{BufRead as _, Read as _, Write as _};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 use std::sync::OnceLock;
 
 use crate::common::{Server, Shed, eventually, shed, temp_dir};
+use crate::spawn::Program;
 use crate::stand::cloud as stand;
 use serde_json::Value;
 use shed_client::Conn;
@@ -110,7 +111,7 @@ fn run_cli(dir: &Path, args: &[&str], expect_ok: bool) -> (Output, String) {
 const LOCALE: (&str, &str) = ("LANG", "en_US.UTF-8");
 
 pub(crate) fn git_in(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    let out = Program::new("git")
         .args(args)
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")

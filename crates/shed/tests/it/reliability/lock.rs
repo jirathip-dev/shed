@@ -1,12 +1,13 @@
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Output, Stdio};
 
 use shed_host::Paths;
 
 use super::{SHED, alive, ok};
 use crate::common::{Process, eventually, temp_dir};
 use crate::detached::Detached;
+use crate::spawn::Program;
 use shed_host::clock;
 
 #[test]
@@ -19,7 +20,7 @@ fn bug_116_a_second_server_is_refused_and_a_dead_ones_lock_is_taken_over() {
     let paths = Paths::in_dir(&dir);
     let first = Process::start(&dir);
     std::fs::remove_file(&paths.socket).expect("remove the socket");
-    let mut second = Command::new(SHED)
+    let mut second = Program::new(SHED)
         .arg("--dir")
         .arg(&dir)
         .args(["serve", "--sample", "3600"])
@@ -53,7 +54,7 @@ fn bug_116_a_second_server_is_refused_and_a_dead_ones_lock_is_taken_over() {
 
 fn autostart(dir: &Path, name: &str) -> Child {
     let d = dir.to_str().expect("utf-8 dir");
-    Command::new(SHED)
+    Program::new(SHED)
         .arg("--dir")
         .arg(dir)
         .env_remove("SHED")
@@ -113,7 +114,7 @@ fn a_failure_right_after_the_first_autostart_leaves_no_server() {
     }));
     assert!(failed.is_err());
     eventually("the launcher to finish", || {
-        let out = Command::new("ps")
+        let out = Program::new("ps")
             .args(["-o", "stat=", "-p", &launcher.to_string()])
             .output()
             .expect("ps");

@@ -1,13 +1,14 @@
 use std::io::{BufRead as _, BufReader, Lines, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde_json::{Value, json};
 use shed_host::proto::{Hello, Method};
 
 use super::{SHED, shed_in};
 use crate::common::{Server, eventually, temp_dir};
+use crate::spawn::Program;
 struct Holder {
     lines: Lines<BufReader<UnixStream>>,
     out: UnixStream,
@@ -41,7 +42,7 @@ fn slot_run_passes_its_commands_stdin_stdout_and_exit_code_through() {
     let input = dir.join("input");
     std::fs::write(&input, "fed through\n").expect("input");
     let stdin = std::fs::File::open(&input).expect("input");
-    let mut child = Command::new(SHED);
+    let mut child = Program::new(SHED);
     child
         .arg("--dir")
         .arg(&dir)

@@ -1,44 +1,58 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use shed_record::record;
 
 /// How the status command's output reads; without it, exit 0 is signed in and the output is the status.
-#[record(Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct StatusRead {
     /// The output's format.
     pub format: StatusFormat,
     /// The key whose `true` means signed in.
     pub signed_in: String,
     /// The keys that name who it is signed in as, the first one set wins.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub who: Vec<String>,
     /// The key that names how it signed in.
-    #[serde(default)]
-    #[record(null)]
+    #[cfg_attr(feature = "schema", serde(default))]
+    #[cfg_attr(false, null)]
     pub how: Option<String>,
 }
 
 /// A status command's output format.
-#[record(Copy, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum StatusFormat {
     /// One JSON object.
     Json,
 }
 
 /// The usage probe: the command that prints an account's usage, and how its lines read.
-#[record(Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct UsageProbe {
     /// The command.
     pub command: String,
     /// Variables it runs with.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub env: BTreeMap<String, String>,
     /// Variables it runs without.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub unset: Vec<String>,
     /// Seconds a reading stands.
     pub fresh: u64,
@@ -47,14 +61,19 @@ pub struct UsageProbe {
     /// The windows it reads.
     pub windows: Vec<WindowRead>,
     /// The text the line that says paid extra usage is in use starts with; none: the probe does not say.
-    #[serde(default)]
-    #[record(null)]
+    #[cfg_attr(feature = "schema", serde(default))]
+    #[cfg_attr(false, null)]
     pub extra: Option<String>,
 }
 
 /// How one usage window's line reads.
-#[record(Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct WindowRead {
     /// The window's name.
     pub id: String,
@@ -67,8 +86,13 @@ pub struct WindowRead {
 }
 
 /// The balance probe: the API that answers an account's balance for its key, and where the answer holds it.
-#[record(Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct BalanceProbe {
     /// The URL.
     pub url: String,
@@ -83,8 +107,13 @@ pub struct BalanceProbe {
 }
 
 /// The setup token: the command that makes one, how it starts and how long it lasts.
-#[record(Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct TokenSetup {
     /// The command that prints a new token.
     pub command: String,
@@ -95,26 +124,36 @@ pub struct TokenSetup {
 }
 
 /// A login the owner finishes on another device: the sign-in link it prints, and how the answer comes back.
-#[record(Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct RemoteLogin {
     /// The command that logs in this way; the record's `login` when unset.
-    #[serde(default)]
-    #[record(null)]
+    #[cfg_attr(feature = "schema", serde(default))]
+    #[cfg_attr(false, null)]
     pub command: Option<String>,
     /// The text the sign-in link starts with.
     pub link: String,
     /// Text on the line before the one-time code the link's page asks for.
-    #[serde(default)]
-    #[record(null)]
+    #[cfg_attr(feature = "schema", serde(default))]
+    #[cfg_attr(false, null)]
     pub code: Option<String>,
     /// How the answer comes back.
     pub answer: LoginAnswer,
 }
 
 /// How the answer to a remote login comes back.
-#[record(Copy, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum LoginAnswer {
     /// The code the link's page shows, typed into the waiting login.
     Paste,
@@ -140,8 +179,13 @@ impl RemoteLogin {
 }
 
 /// Refresh request body format for interactive OAuth tokens.
-#[record(Copy, Default, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum OAuthRefreshFormat {
     /// `application/x-www-form-urlencoded` fields.
     #[default]
@@ -151,8 +195,13 @@ pub enum OAuthRefreshFormat {
 }
 
 /// Interactive OAuth credential source and local refresh specification on the host.
-#[record(Default, Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct ProxyOAuth {
     /// Relative path to the login JSON file inside the account folder (or default folder).
     pub file: String,
@@ -177,16 +226,24 @@ pub struct ProxyOAuth {
     /// Optional JSON pointer to `client_secret` inside the file.
     pub client_secret_pointer: Option<String>,
     /// Encoding of the OAuth refresh POST body (`form` or `json`).
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub refresh_format: OAuthRefreshFormat,
     /// Read the `[credentials]` keychain item before `file`; a login found there is never refreshed.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub keychain: bool,
 }
 
 /// Proxy translation mode.
-#[record(Copy, Default, Eq)]
-#[serde(rename_all = "kebab-case")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "kebab-case")
+)]
 pub enum ProxyMode {
     /// Forward allowed HTTP paths directly to `upstream`.
     #[default]
@@ -196,20 +253,37 @@ pub enum ProxyMode {
 }
 
 /// How a throwaway remote VM configures the agent to reach the forwarded loopback proxy.
-#[record(Default, Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct ProxyVm {
     /// Remote command to run the ACP agent on the VM when no explicit command is given; its program is looked up on a login shell's `PATH`, and a pick's arguments follow its last word.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub cmd: Vec<String>,
     /// Whether that agent takes its effort from the ACP session, not from the record's `effort_args`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub session_effort: bool,
     /// Extra environment variables on the VM (`{port}`, `{key}`, `{config_dir}` are expanded).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
     pub env: BTreeMap<String, String>,
     /// Placeholder files written into the VM's clean config directory (`{port}`, `{key}`, `{config_dir}`, `{jwt}`, `{now_rfc3339}`).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
     pub files: BTreeMap<String, String>,
     /// ACP `authenticate` method id sent right after `initialize` (e.g. `gateway`).
     pub acp_auth_method: Option<String>,
@@ -218,31 +292,39 @@ pub struct ProxyVm {
 }
 
 /// The token proxy: where a run on another machine's calls go, and how they are signed.
-#[record(Default, Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct ProxyRecord {
     /// The provider's API.
     pub upstream: String,
     /// The path prefixes it signs; a request outside them is refused.
     pub paths: Vec<String>,
     /// The variable that points the agent at the proxy; without it a run on another machine is refused.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub base_url_var: String,
     /// The variable that carries the run's key; without it a run on another machine is refused.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub key_var: String,
     /// The header that carries the token, `{token}` standing for it.
     pub auth: String,
     /// Values added to a header's list when the request lacks them.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub append: BTreeMap<String, String>,
     /// Extra caller headers stripped before forwarding upstream.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub strip: Vec<String>,
     /// Local path answered synthetically with a fresh dummy JWT so remote clients never sign out.
     pub synthetic_refresh_path: Option<String>,
     /// Optional request/response translation mode.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub mode: ProxyMode,
     /// Interactive OAuth token source and local refresh config on the host.
     pub oauth: Option<ProxyOAuth>,
@@ -252,8 +334,13 @@ pub struct ProxyRecord {
 
 /// Where a login lives besides its status command: a file in the config folder and a keychain item, whose
 /// sha256 are compared for drift.
-#[record(Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct CredentialsRecord {
     /// The file under the config folder.
     pub file: String,
@@ -268,3 +355,5 @@ pub struct CredentialsRecord {
     /// The command's exit status when the item is missing.
     pub missing: i32,
 }
+
+shed_record::tables!("record");

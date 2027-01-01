@@ -27,11 +27,11 @@ mod warm;
 use std::io::BufRead as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use crate::agent::FAKE;
 use crate::common::{Server, eventually, ok, shed};
+use crate::spawn::Program;
 use serde_json::{Value, json};
 use shed_client::Conn;
 use shed_host::Paths;
@@ -56,7 +56,7 @@ fn npm_package(dir: &Path, name: &str, manifest: &Value) -> String {
     std::fs::write(pkg.join("package.json"), manifest.to_string()).expect("package.json");
     std::fs::write(pkg.join("bin.js"), "console.log('npx-agent ran')\n").expect("bin.js");
     let tgz = dir.join(format!("{name}.tgz"));
-    let tar = Command::new("tar")
+    let tar = Program::new("tar")
         .arg("-czf")
         .arg(&tgz)
         .arg("-C")
@@ -76,7 +76,7 @@ fn registry(dir: &Path) -> PathBuf {
     let mode = std::fs::Permissions::from_mode(0o755);
     std::fs::set_permissions(pkg.join(FAKE), mode).expect("chmod");
     let archive = dir.join("fake-acp.tar.gz");
-    let tar = Command::new("tar")
+    let tar = Program::new("tar")
         .arg("-czf")
         .arg(&archive)
         .arg("-C")

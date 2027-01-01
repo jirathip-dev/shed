@@ -3,7 +3,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use shed_host::proto::{BUILD, EventsParams, Method};
+use shed_cli::BUILD;
+use shed_host::proto::{EventsParams, Method};
 
 use super::{
     OLD, VERSION, box_ssh, eventually, fault, joins_script, link, linked, local_events, ok, server,

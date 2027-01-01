@@ -1,12 +1,13 @@
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde_json::{Value, json};
 use shed_host::Paths;
 
 use super::{SHED, ok, run_sh, shed_in};
 use crate::common::{Server, eventually, temp_dir};
+use crate::spawn::Program;
 
 #[test]
 fn a_terminal_replaced_under_the_same_name_gets_the_messages() {
@@ -120,7 +121,7 @@ fn a_quiet_terminal_is_surfaced_as_idle_on_the_events_stream() {
     let dir = temp_dir("rel-idle");
     let d = dir.to_str().expect("utf-8 dir");
     let _server = Server::start(&dir);
-    let mut events = Command::new(SHED)
+    let mut events = Program::new(SHED)
         .arg("--dir")
         .arg(&dir)
         .args(["events", "--since", "0", "--label", "rel=idle"])

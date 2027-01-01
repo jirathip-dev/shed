@@ -2,8 +2,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+use shed_cli::BUILD;
 use shed_host::clock;
-use shed_host::proto::BUILD;
 
 use super::{VERSION, script};
 use crate::SHED;

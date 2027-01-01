@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
-use shed_record::record;
 
 use crate::EventKind;
 
 /// `emit` params.
-#[record(Default, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EmitParams {
     /// The terminal's name.
     pub name: String,

@@ -1,7 +1,6 @@
-use crate::table as flows;
-
 use std::path::Path;
 
+use shed_gen::flows;
 use shed_proto_flow::ErrorCode;
 use shed_proto_flow::flow::link::{Action as LinkAction, Fact as LinkFact, Link as LinkTable};
 use shed_proto_flow::flow::terminal::{Action, Fact, Terminal};

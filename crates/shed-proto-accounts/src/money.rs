@@ -1,14 +1,13 @@
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use shed_record::Record;
 
 use shed_proto_acp::Tokens;
 
 /// What a million tokens of each kind cost, for agents whose usage carries no cost.
-#[derive(Debug, Clone, PartialEq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema), serde(deny_unknown_fields))]
 pub struct Price {
     /// Its currency.
     pub currency: String,
@@ -41,7 +40,8 @@ impl Price {
 }
 
 /// An amount in a currency.
-#[derive(Debug, Clone, PartialEq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Money {
     /// The amount.
@@ -62,9 +62,13 @@ pub enum Cost {
 }
 
 /// The `"unknown"` cost.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum Unknown {
     /// `"unknown"`.
     Unknown,
@@ -102,7 +106,8 @@ fn saturating_add(a: f64, b: f64) -> f64 {
 }
 
 /// An API-key account's tokens and cost in one calendar month on one machine.
-#[derive(Debug, Clone, PartialEq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Spend {
     /// `YYYY-MM`, in the machine's local time.
@@ -112,14 +117,18 @@ pub struct Spend {
     /// What they cost.
     pub cost: Cost,
     /// Where `cost` comes from.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub source: SpendSource,
 }
 
 /// Where a month's cost comes from.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum SpendSource {
     /// The lanes' usage: their own cost, else their tokens by the record's `[price]`.
     #[default]
@@ -163,6 +172,8 @@ impl Spend {
         }
     }
 }
+
+shed_record::tables!("money");
 
 #[cfg(kani)]
 mod laws {

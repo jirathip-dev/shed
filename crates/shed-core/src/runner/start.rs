@@ -9,7 +9,8 @@ use std::sync::Mutex;
 
 static STARTING: Mutex<()> = Mutex::new(());
 
-pub(crate) fn one_at_a_time<T>(start: impl FnOnce() -> T) -> T {
+/// Runs `start` while no other thread starts a program: on macOS one started beside it can keep its pipes open.
+pub fn one_at_a_time<T>(start: impl FnOnce() -> T) -> T {
     let _held = crate::lock(&STARTING);
     start()
 }

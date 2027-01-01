@@ -5,7 +5,7 @@ mod requests;
 mod signals;
 
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use crate::common::{eventually, ok};
 use serde_json::{Value, json};
@@ -13,6 +13,7 @@ use shed_client::{Conn, Error};
 use shed_host::Paths;
 
 use crate::SHED;
+use crate::spawn::Program;
 
 fn shed_in(dir: &Path, args: &[&str]) -> Output {
     crate::common::Shed::new(crate::SHED)
@@ -33,7 +34,7 @@ fn run_sh(dir: &Path, name: &str, script: &str) {
 }
 
 fn alive(pid: &str) -> bool {
-    Command::new("kill")
+    Program::new("kill")
         .args(["-0", pid])
         .stderr(Stdio::null())
         .status()

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use shed_proto::BUILD;
+use shed_proto::build;
 use shed_proto::flow::{
     Flow, FlowReport, Mode, Report, Step, Table, Tracker, Within, account::Account, key::Key,
     link::Link, machine::Machine, terminal::Terminal,
@@ -65,7 +65,7 @@ pub(crate) fn report(state: &Path, since: Option<u64>, now: u64) -> Report {
         fresh::<Key>(&kept),
     ];
     Report {
-        build: BUILD.to_owned(),
+        build: build().to_owned(),
         since,
         flows,
     }

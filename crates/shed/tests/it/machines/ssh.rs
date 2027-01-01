@@ -5,13 +5,14 @@ use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use shed_host::clock;
 use shed_host::runner::{Killed, Run};
+
+use crate::spawn::Program;
 
 const CLOSED: &str = "Connection to host closed by remote host.";
 const REKEYED: &str = "Host key verification failed.";
@@ -189,7 +190,7 @@ impl Ssh {
                 });
             }
             Far::Script(dir) => {
-                let mut sh = Command::new("sh");
+                let mut sh = Program::new("sh");
                 sh.args(["-c", command])
                     .env("PATH", crate::common::path_from(&[&dir]))
                     .stdin(stdio(&theirs))

@@ -91,7 +91,7 @@ $ shed self-update --resume
 ```
 
 `--dry-run` (`dry_run`) and `--force` are one pass's flags and neither goes with `--pause` or `--resume`; the
-command reads its paths from its `cx` (crates/shed/src/cmd/self_update.rs).
+command reads its paths from its `cx` (crates/shed-commands/src/cmd/self_update.rs).
 
 `shed doctor`'s `update` row shows the last pass (a `held` one with its reason) and the source, says `off` when `enabled = false`, and fails on
 a `rejected`, `deferred` or `unreachable` one with its reason (an unreachable one names the URL and the error,

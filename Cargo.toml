@@ -18,6 +18,7 @@ shed-proto-events = { path = "crates/shed-proto-events", version = "0.7.0" }
 shed-proto-flow = { path = "crates/shed-proto-flow", version = "0.7.0" }
 shed-proto-machine = { path = "crates/shed-proto-machine", version = "0.7.0" }
 shed-proto-terminal = { path = "crates/shed-proto-terminal", version = "0.7.0" }
+shed-commands = { path = "crates/shed-commands", version = "0.7.0" }
 shed-client = { path = "crates/shed-client", version = "0.7.0" }
 shed-catalog = { path = "crates/shed-catalog", version = "0.7.0" }
 shed-accounts = { path = "crates/shed-accounts", version = "0.7.0" }
@@ -28,7 +29,6 @@ shed-search = { path = "crates/shed-search", version = "0.7.0" }
 shed-script = { path = "crates/shed-script", version = "0.7.0" }
 shed-secrets = { path = "crates/shed-secrets", version = "0.7.0" }
 shed-record = { path = "crates/shed-record", version = "0.7.0" }
-shed-record-derive = { path = "crates/shed-record-derive", version = "0.7.0" }
 shed-tools = { path = "crates/shed-tools", version = "0.7.0" }
 shed-host = { path = "crates/shed-host", version = "0.7.0" }
 shed-lane = { path = "crates/shed-lane", version = "0.7.0" }

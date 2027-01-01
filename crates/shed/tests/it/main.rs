@@ -28,6 +28,7 @@ mod script;
 mod secret;
 mod server;
 mod service;
+mod spawn;
 mod stale_lock;
 mod stand;
 #[path = "../common/steady.rs"]

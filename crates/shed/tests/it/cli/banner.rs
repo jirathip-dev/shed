@@ -1,6 +1,6 @@
+use shed_cli::LONG_VERSION;
 use shed_core::{Size, Terminal};
 use shed_host::clock;
-use shed_host::proto::LONG_VERSION;
 
 use crate::SHED;
 use crate::common::temp_dir;

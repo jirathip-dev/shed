@@ -2,26 +2,31 @@
 
 use std::collections::BTreeMap;
 
-use shed_record::record;
-
 /// `slot.take` params and `exec`'s `slot`: a ticket for one heavy command.
-#[record(Default, Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct Slot {
     /// The command's kind (`build`, `test`), the caller's name for it.
     pub kind: String,
     /// Who waits or runs (a lane's key).
     pub holder: String,
     /// The command, shown in `slot.ls`.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub cmd: String,
     /// Seconds to wait for a slot before answering `admitted: false`.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub wait_s: u64,
 }
 
 /// `slot.take` result.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Taken {
     /// The slot is held until the connection closes or `slot.free`; false: `wait_s` passed first.
     pub admitted: bool,
@@ -30,7 +35,9 @@ pub struct Taken {
 }
 
 /// One ticket in the line.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Ticket {
     /// The command's kind.
     pub kind: String,
@@ -45,7 +52,9 @@ pub struct Ticket {
 }
 
 /// `slot.ls` result: the limits and the line, running first, then waiting in order.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Slots {
     /// How many run at once.
     pub max: u32,
@@ -56,23 +65,36 @@ pub struct Slots {
 }
 
 /// `slot.ls` params.
-#[record(Default, Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct SlotsParams {
     /// The line on this machine, over its held link.
     pub machine: Option<String>,
 }
 
 /// `slot.limits` params, kept in `slots.json`.
-#[record(Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct SlotLimits {
     /// Set them on this machine, over its held link.
     pub machine: Option<String>,
     /// How many run at once.
     pub max: u32,
     /// How many of a kind run at once.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
     pub kinds: BTreeMap<String, u32>,
 }
 
@@ -85,3 +107,5 @@ impl Default for SlotLimits {
         }
     }
 }
+
+shed_record::tables!("slot");

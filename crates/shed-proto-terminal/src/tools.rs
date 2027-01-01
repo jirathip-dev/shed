@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use shed_record::record;
 
 pub use shed_tools::{
     AgentConfig, CheckParams, CheckReply, Cli, Kind, Loaded, MCP_SECRET_SCOPE, Missing, Ref, Refs,
@@ -12,8 +11,13 @@ pub use shed_tools::{
 };
 
 /// `tools.proxy` params: which server of which terminal's list.
-#[record(Default, Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct ProxyParams {
     /// The terminal whose `run` listed it.
     pub terminal: String,
@@ -26,7 +30,8 @@ fn default_true() -> bool {
 }
 
 /// One host-level MCP server definition (`mcp.set`, persisted in `mcp-servers.json`).
-#[record(Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct McpServerEntry {
     /// The server's name, as the agent sees it.
     pub name: String,
@@ -34,8 +39,10 @@ pub struct McpServerEntry {
     #[serde(flatten)]
     pub source: Source,
     /// The tools the agent may see and call; absent: all.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
     /// The secret store scope for `secret:` refs; absent: `"shed/mcp"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub keys: Option<String>,
     /// Whether this server is injected into ACP runs by default (`true` when absent).
     #[serde(default = "default_true")]
@@ -56,7 +63,8 @@ impl McpServerEntry {
 }
 
 /// A host-level MCP server as returned by `mcp.list`, `mcp.set` and `mcp.enable`; never exposes secret values.
-#[record(Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct McpServerInfo {
     /// The server's name, as the agent sees it.
     pub name: String,
@@ -64,8 +72,10 @@ pub struct McpServerInfo {
     #[serde(flatten)]
     pub source: Source,
     /// The tools the agent may see and call; absent: all.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
     /// The secret store scope for `secret:` refs; absent: `"shed/mcp"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub keys: Option<String>,
     /// Whether this server is injected into ACP runs by default.
     pub enabled: bool,
@@ -75,8 +85,13 @@ pub struct McpServerInfo {
 }
 
 /// `mcp.enable` params: enable or disable a host-level MCP server.
-#[record(Default, Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct McpEnableParams {
     /// The server's name.
     pub name: String,
@@ -85,9 +100,16 @@ pub struct McpEnableParams {
 }
 
 /// `mcp.remove` params: remove a host-level MCP server.
-#[record(Default, Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct McpRemoveParams {
     /// The server's name.
     pub name: String,
 }
+
+shed_record::tables!("tools");

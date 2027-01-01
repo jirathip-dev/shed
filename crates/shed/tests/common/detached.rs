@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use shed_host::clock;
+use shed_host::{clock, runner::one_at_a_time};
 
 /// `/proc/locks` comes a page at a time: a lock let go between two pages can hide one still held.
 #[cfg(target_os = "linux")]
@@ -85,11 +85,14 @@ fn lsof(args: &[&str], path: Option<&Path>) -> String {
     let mut lsof = Command::new("/usr/sbin/lsof");
     lsof.args(["-a", "-c", "shed"])
         .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null());
     if let Some(path) = path {
         lsof.arg("--").arg(path);
     }
-    lsof.output()
+    one_at_a_time(|| lsof.spawn())
+        .and_then(std::process::Child::wait_with_output)
         .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
         .unwrap_or_default()
 }
@@ -128,12 +131,9 @@ fn runs(pid: u32, shed: &Path) -> bool {
 }
 
 fn signal(pid: u32, flag: &str) -> bool {
-    Command::new("kill")
-        .arg(flag)
-        .arg(pid.to_string())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    let mut kill = Command::new("kill");
+    kill.arg(flag).arg(pid.to_string()).stderr(Stdio::null());
+    one_at_a_time(|| kill.status()).is_ok_and(|status| status.success())
 }
 
 impl Drop for Detached {

@@ -6,21 +6,25 @@ use std::path::PathBuf;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use shed_record::record;
 
 use crate::Provider;
 
 /// How this harness's tool calls read beyond ACP's own fields.
-#[record(Default, Eq)]
-#[serde(default, deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(default, deny_unknown_fields)
+)]
 pub struct Calls {
     /// The title of an MCP tool call, as `<before>{server}<between>{tool}`.
     pub mcp: Option<McpTitle>,
     /// Whether an execute call's command is its title.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "schema", serde(skip_serializing_if = "std::ops::Not::not"))]
     pub run_title: bool,
     /// Whether its calls name their path, command or URL reliably enough to judge one.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "schema", serde(skip_serializing_if = "std::ops::Not::not"))]
     pub subjects: bool,
 }
 
@@ -79,8 +83,13 @@ impl McpTitle {
 }
 
 /// The class of a tool call.
-#[record(Copy, Default, Eq, PartialOrd, Ord, Hash)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Default, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "snake_case")
+)]
 pub enum Class {
     /// Reads a file.
     Read,
@@ -195,3 +204,5 @@ impl Provider {
         }
     }
 }
+
+shed_record::tables!("calls");

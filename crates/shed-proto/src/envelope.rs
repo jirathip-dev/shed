@@ -3,23 +3,23 @@
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde_json::Value;
-use shed_record::Record;
 
-use crate::{BUILD, ErrorCode, JSONRPC, Method, OLDEST_PROTOCOL, PROTOCOL, VERSION};
+use crate::{ErrorCode, JSONRPC, Method, OLDEST_PROTOCOL, PROTOCOL, VERSION, build};
 
 /// A JSON-RPC request. Without an `id` it is a notification and gets no response.
-#[derive(Debug, Clone, PartialEq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Request {
     /// Always `"2.0"`.
     pub jsonrpc: String,
     /// The request id, echoed in the response.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub id: Option<Value>,
     /// The method name; see [`Method`].
     pub method: String,
     /// The method's parameters.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub params: Value,
 }
 
@@ -37,7 +37,8 @@ impl Request {
 }
 
 /// A JSON-RPC response: exactly one of `result` and `error` is set.
-#[derive(Debug, Clone, PartialEq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Response {
     /// Always `"2.0"`.
@@ -45,10 +46,10 @@ pub struct Response {
     /// The id of the request this answers (`null` when the request could not be read).
     pub id: Value,
     /// The result on success.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub result: Option<Value>,
     /// The error on failure.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub error: Option<RpcError>,
 }
 
@@ -77,7 +78,8 @@ impl Response {
 }
 
 /// A JSON-RPC error object.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct RpcError {
     /// The numeric code; see [`ErrorCode`].
@@ -85,7 +87,7 @@ pub struct RpcError {
     /// `NAME: detail`, where `NAME` is the [`ErrorCode::name`].
     pub message: String,
     /// What the refusal found: `NAME_TAKEN`'s and `STILL_RUNNING`'s holder, `{id, flow}`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub data: Option<Box<serde_json::Value>>,
 }
 
@@ -139,45 +141,49 @@ impl std::fmt::Display for RpcError {
 }
 
 /// `hello` params and result: the sender's product, version, build and protocol range.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Hello {
     /// The product, `shed`; a peer that sends none is refused like another protocol.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub product: String,
     /// The shed version.
     pub version: String,
     /// The git commit the sender was built from.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub build: String,
     /// The sender's [`PROTOCOL`]; a peer that sends none counts as protocol 0. A server answers a client on an older protocol it still serves with that protocol.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub protocol: u32,
     /// The oldest protocol the sender still speaks: a server's oldest served, a client's oldest accepted server; none means `protocol` alone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub oldest: Option<u32>,
     /// A client's own tool, which the `install` methods may move besides shed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub tool: Option<crate::Tool>,
     /// A client's own name, which the server stamps as the `source` of each terminal the connection runs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub client: Option<String>,
     /// A server's binary, the one it was started from and hands over to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub exe: Option<std::path::PathBuf>,
     /// Set by a machine link's own connection: the server serves it only its own terminals and events, one hop.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub link: bool,
 }
 
 impl Hello {
-    /// This build's hello: `shed`, [`VERSION`], [`BUILD`], [`PROTOCOL`] and [`OLDEST_PROTOCOL`].
+    /// This build's hello: `shed`, [`VERSION`], [`build`], [`PROTOCOL`] and [`OLDEST_PROTOCOL`].
     #[must_use]
     pub fn ours() -> Self {
         Self {
             product: "shed".to_owned(),
             version: VERSION.to_owned(),
-            build: BUILD.to_owned(),
+            build: build().to_owned(),
             protocol: PROTOCOL,
             oldest: Some(OLDEST_PROTOCOL),
             tool: None,
@@ -234,6 +240,8 @@ impl Hello {
         }
     }
 }
+
+shed_record::tables!("envelope");
 
 #[cfg(kani)]
 mod laws {

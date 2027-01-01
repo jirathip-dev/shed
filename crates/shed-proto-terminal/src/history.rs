@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use shed_record::record;
-
 /// A session shed ran, `sessions/<id>.json` beside the state file: `agents sessions` lists these, `run
 /// --resume <id>` continues one. Its transcript is `sessions/<id>.jsonl`; in a file name each byte of `id`
 /// outside `[A-Za-z0-9._-]` is `%XX`. Kept `keep_days` of `[sessions]` in the config file days (else
 /// `$SHED_SESSIONS_KEEP`, else 30) after its last turn; `rm` of its terminal deletes both at once.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SessionRecord {
     /// The agent's session id.
     pub id: String,
@@ -22,7 +22,10 @@ pub struct SessionRecord {
     /// How many turns it has had.
     pub turns: u64,
     /// Its terminal's labels: those of `run`, then each `label.set`.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
     pub labels: BTreeMap<String, String>,
     /// Its terminal's `source`, the server's stamp at `run`.
     pub source: Option<String>,
@@ -31,17 +34,25 @@ pub struct SessionRecord {
     /// The resolved layered MCP servers and CLIs of this session (refs only, never secret values), reused on `--resume`.
     pub tools: Option<shed_tools::Tools>,
     /// Whether this session opted out of default MCP servers (`--no-default-mcp`), preserved on `--resume`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub no_default_mcp: bool,
 }
 
 /// `sessions.ls` params: every filter given must match.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SessionsLsParams {
     /// Only sessions of this agent id.
     pub agent: Option<String>,
     /// Only sessions carrying every one of these labels.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
     pub labels: BTreeMap<String, String>,
     /// Only sessions of this `source`.
     pub source: Option<String>,
@@ -56,3 +67,5 @@ impl SessionsLsParams {
             && (self.labels.iter()).all(|(k, v)| record.labels.get(k) == Some(v))
     }
 }
+
+shed_record::tables!("history");

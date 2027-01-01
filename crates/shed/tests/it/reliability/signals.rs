@@ -1,12 +1,13 @@
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::Duration;
 
 use shed_host::Paths;
 
 use super::{SHED, alive, ok, pids, run_sh};
 use crate::common::{eventually, temp_dir};
+use crate::spawn::Program;
 use shed_host::clock;
 
 struct Serve(Child);
@@ -14,7 +15,7 @@ struct Serve(Child);
 impl Serve {
     fn start(dir: &Path, prelude: &str, stderr: Stdio) -> Self {
         let script = format!("{prelude} exec \"$0\" serve --sample 3600 --dir \"$1\"");
-        let child = Command::new("sh")
+        let child = Program::new("sh")
             .args(["-c", &script, SHED])
             .arg(dir)
             .env("SHELL", "/bin/sh")
@@ -30,7 +31,7 @@ impl Serve {
 
     fn signal(&self, sig: &str) {
         let pid = self.0.id().to_string();
-        let sent = Command::new("kill").args([sig, &pid]).status();
+        let sent = Program::new("kill").args([sig, &pid]).status();
         assert!(sent.expect("kill").success());
     }
 }
@@ -53,7 +54,7 @@ fn survivors(trees: &[(String, String)], within: Duration) -> Vec<String> {
             .collect();
         if live.is_empty() || clock::now() > deadline {
             for pid in &live {
-                Command::new("kill").args(["-KILL", pid]).status().ok();
+                Program::new("kill").args(["-KILL", pid]).status().ok();
             }
             return live;
         }

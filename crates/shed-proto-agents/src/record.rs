@@ -3,17 +3,21 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use shed_record::record;
 
 use shed_proto_accounts::{Price, time_at_start, when};
 use shed_proto_acp::Tokens;
 
-include!(concat!(env!("OUT_DIR"), "/record.rs"));
+include!("../generated/provider.rs");
 
 /// The sign-in a persona's config folder shares from the owner's `default_folder`: paths under the config
 /// folder, sign-in only, never settings, MCP config, connectors, instructions, skills or plugins.
-#[record(Default, Eq)]
-#[serde(default, deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(default, deny_unknown_fields)
+)]
 pub struct LoginShare {
     /// Paths symlinked to the owner's: the agent rewrites them in place, so a refresh reaches both.
     pub link: Vec<String>,
@@ -27,8 +31,13 @@ pub struct LoginShare {
 }
 
 /// The `rawInput` keys of an agent's `execute` tool call, each list in the order a client tries them.
-#[record(Default, Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct ExecuteKeys {
     /// The keys that carry the shell command.
     pub command_keys: Vec<String>,
@@ -38,8 +47,13 @@ pub struct ExecuteKeys {
 
 /// A lock file in the config folder that an agent killed mid-write leaves behind: an empty one unchanged for
 /// longer than `secs` is stale.
-#[record(Default, Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct StaleLock {
     /// Its name in the config folder.
     pub file: String,
@@ -48,8 +62,13 @@ pub struct StaleLock {
 }
 
 /// The driver a provider's lanes run on.
-#[record(Copy, Default, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum DriverKind {
     /// Its ACP adapter.
     #[default]
@@ -59,15 +78,20 @@ pub enum DriverKind {
 }
 
 /// How the stream driver starts an agent in its own JSON-lines mode.
-#[record(Default, Eq)]
-#[serde(default, deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(default, deny_unknown_fields)
+)]
 pub struct Stream {
     /// The provider's line format: `providers/<wire>.rs`.
     pub wire: String,
     /// The agent's command line, before the arguments of one start.
     pub command: Vec<String>,
     /// Text that names the ACP adapter when it is the last argument of a caller's own command.
-    #[record(null)]
+    #[cfg_attr(false, null)]
     pub adapter: Option<String>,
     /// The words an adapter is started with; `command` replaces them and the adapter.
     pub launchers: Vec<String>,
@@ -88,13 +112,18 @@ pub struct Stream {
     /// Each tool's ACP kind and the input key that is its title.
     pub tools: BTreeMap<String, [String; 2]>,
     /// The tool, and its input key, whose list is the plan.
-    #[record(null)]
+    #[cfg_attr(false, null)]
     pub plan: Option<[String; 2]>,
 }
 
 /// The prompt cache's lifetime on a plan and on an API key, and the variables that mean an API key.
-#[record(Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct Cache {
     /// Seconds on a subscription plan, the login without an API variable.
     pub plan: u64,
@@ -105,8 +134,13 @@ pub struct Cache {
 }
 
 /// The keys of a turn's tokens in a prompt response's `_meta`.
-#[record(Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct Quota {
     /// The keys from `_meta` down to the object of counters.
     pub path: Vec<String>,
@@ -121,8 +155,13 @@ pub struct Quota {
 }
 
 /// Where an agent says which model wrote a reply.
-#[record(Default, Eq)]
-#[serde(default, deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(default, deny_unknown_fields)
+)]
 pub struct ModelUsed {
     /// The `sessionUpdate` kind that carries the model.
     pub update: String,
@@ -158,8 +197,13 @@ impl ModelUsed {
 }
 
 /// How an agent gives what a command printed, beyond ACP's own `content` text on the call's last update.
-#[record(Default, Eq)]
-#[serde(default, deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(default, deny_unknown_fields)
+)]
 pub struct CommandOutput {
     /// The `_meta` keys of a tool call's update whose `data` is the next piece of the output.
     pub pieces: Vec<String>,
@@ -368,3 +412,5 @@ impl Provider {
             .find(|l| self.auth_failures.iter().any(|s| l.contains(s)))
     }
 }
+
+shed_record::tables!("record");

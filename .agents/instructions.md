@@ -1,7 +1,7 @@
 # shed
 
 `shed` is a headless Rust runtime and CLI for running ACP agents and PTY terminals side by side over a JSON-RPC Unix socket.
-One binary (`crates/shed`) is backed by `crates/shed-server`, `crates/shed-core`, `crates/shed-proto` and supporting crates.
+One binary (`crates/shed`) is backed by `crates/shed-commands`, `crates/shed-server`, `crates/shed-core`, `crates/shed-proto` and supporting crates.
 
 ## Layout
 

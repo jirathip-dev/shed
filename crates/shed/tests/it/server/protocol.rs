@@ -2,11 +2,12 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use serde_json::{Value, json};
+use shed_cli::BUILD;
 use shed_client::{Calls as _, Conn as Client};
 use shed_host::Paths;
 use shed_host::proto::{
-    AgentInfo, BUILD, Method, OLDEST_PROTOCOL, PROTOCOL, ReadParams, ReadResult, SendParams,
-    TerminalInfo, flow::Life,
+    AgentInfo, Method, OLDEST_PROTOCOL, PROTOCOL, ReadParams, ReadResult, SendParams, TerminalInfo,
+    flow::Life,
 };
 use shed_host::providers::Catalog;
 

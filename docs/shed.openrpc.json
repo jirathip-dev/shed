@@ -2101,7 +2101,8 @@
             ],
             "format": "uint64",
             "minimum": 0,
-            "description": "Kept for older callers, unix seconds; default the last 7 days."
+            "description": "Kept for older callers, unix seconds; default the last 7 days.",
+            "default": null
           }
         },
         {
@@ -2112,7 +2113,8 @@
               "string",
               "null"
             ],
-            "description": "Ask this machine, over its held link."
+            "description": "Ask this machine, over its held link.",
+            "default": null
           }
         }
       ],
@@ -2258,7 +2260,8 @@
             ],
             "format": "uint32",
             "minimum": 0,
-            "description": "The oldest protocol the sender still speaks: a server's oldest served, a client's oldest accepted server; none means `protocol` alone."
+            "description": "The oldest protocol the sender still speaks: a server's oldest served, a client's oldest accepted server; none means `protocol` alone.",
+            "default": null
           }
         },
         {
@@ -2273,7 +2276,8 @@
                 "type": "null"
               }
             ],
-            "description": "A client's own tool, which the `install` methods may move besides shed."
+            "description": "A client's own tool, which the `install` methods may move besides shed.",
+            "default": null
           }
         },
         {
@@ -2284,7 +2288,8 @@
               "string",
               "null"
             ],
-            "description": "A client's own name, which the server stamps as the `source` of each terminal the connection runs."
+            "description": "A client's own name, which the server stamps as the `source` of each terminal the connection runs.",
+            "default": null
           }
         },
         {
@@ -2295,7 +2300,8 @@
               "string",
               "null"
             ],
-            "description": "A server's binary, the one it was started from and hands over to."
+            "description": "A server's binary, the one it was started from and hands over to.",
+            "default": null
           }
         },
         {
@@ -3768,7 +3774,8 @@
               "string",
               "null"
             ],
-            "description": "The caller's part of the store (`drover/app`, `cooee`): `/`-separated names; none: shed's own."
+            "description": "The caller's part of the store (`drover/app`, `cooee`): `/`-separated names; none: shed's own.",
+            "default": null
           }
         },
         {
@@ -4669,7 +4676,8 @@
               "string",
               "null"
             ],
-            "description": "Its config folder; none for `default`."
+            "description": "Its config folder; none for `default`.",
+            "default": null
           },
           "adopted": {
             "type": "boolean",
@@ -4685,14 +4693,16 @@
                 "type": "null"
               }
             ],
-            "description": "Its place in the account flow: signed in, signed out, at its limit or switched, since when and by which row."
+            "description": "Its place in the account flow: signed in, signed out, at its limit or switched, since when and by which row.",
+            "default": null
           },
           "who": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The email or organisation the status command reports."
+            "description": "The email or organisation the status command reports.",
+            "default": null
           },
           "line": {
             "type": "string",
@@ -4708,7 +4718,8 @@
                 "type": "null"
               }
             ],
-            "description": "Whether its keychain item and credentials file agree; none without a check."
+            "description": "Whether its keychain item and credentials file agree; none without a check.",
+            "default": null
           },
           "checked_at": {
             "type": [
@@ -4717,7 +4728,8 @@
             ],
             "format": "uint64",
             "minimum": 0,
-            "description": "When the status command last ran."
+            "description": "When the status command last ran.",
+            "default": null
           },
           "retry_at": {
             "type": [
@@ -4726,7 +4738,8 @@
             ],
             "format": "uint64",
             "minimum": 0,
-            "description": "After a status check that did not complete: when it is checked again."
+            "description": "After a status check that did not complete: when it is checked again.",
+            "default": null
           },
           "limited_until": {
             "type": [
@@ -4735,7 +4748,8 @@
             ],
             "format": "uint64",
             "minimum": 0,
-            "description": "While `flow.state` is `at_limit` or `switched`: when the limit ends."
+            "description": "While `flow.state` is `at_limit` or `switched`: when the limit ends.",
+            "default": null
           },
           "usage": {
             "anyOf": [
@@ -4746,7 +4760,8 @@
                 "type": "null"
               }
             ],
-            "description": "The last usage reading."
+            "description": "The last usage reading.",
+            "default": null
           },
           "balance": {
             "anyOf": [
@@ -4757,7 +4772,8 @@
                 "type": "null"
               }
             ],
-            "description": "The last balance reading."
+            "description": "The last balance reading.",
+            "default": null
           },
           "spend": {
             "anyOf": [
@@ -4768,7 +4784,8 @@
                 "type": "null"
               }
             ],
-            "description": "An API-key account's tokens and cost this month on this machine."
+            "description": "An API-key account's tokens and cost this month on this machine.",
+            "default": null
           },
           "token": {
             "anyOf": [
@@ -4779,7 +4796,8 @@
                 "type": "null"
               }
             ],
-            "description": "Its setup token's dates, never the token."
+            "description": "Its setup token's dates, never the token.",
+            "default": null
           },
           "setup": {
             "type": "array",
@@ -4801,7 +4819,8 @@
               "string",
               "null"
             ],
-            "description": "Its login terminal, while one runs."
+            "description": "Its login terminal, while one runs.",
+            "default": null
           },
           "preferred": {
             "type": "boolean",
@@ -4816,7 +4835,8 @@
                 "type": "null"
               }
             ],
-            "description": "Its end date (`account.set`); `auto` skips it from the day before."
+            "description": "Its end date (`account.set`); `auto` skips it from the day before.",
+            "default": null
           }
         },
         "required": [
@@ -4952,7 +4972,8 @@
               "boolean",
               "null"
             ],
-            "description": "Whether the account draws paid extra usage now; none when its source does not say."
+            "description": "Whether the account draws paid extra usage now; none when its source does not say.",
+            "default": null
           }
         },
         "required": [
@@ -5153,7 +5174,8 @@
             ],
             "format": "uint64",
             "minimum": 0,
-            "description": "When it lapses, by the record's `token.days`."
+            "description": "When it lapses, by the record's `token.days`.",
+            "default": null
           },
           "rejected": {
             "type": "boolean",
@@ -6040,7 +6062,8 @@
                 "type": "null"
               }
             ],
-            "description": "The title of an MCP tool call, as `<before>{server}<between>{tool}`."
+            "description": "The title of an MCP tool call, as `<before>{server}<between>{tool}`.",
+            "default": null
           },
           "run_title": {
             "type": "boolean",
@@ -6064,98 +6087,112 @@
               "boolean",
               "null"
             ],
-            "description": "A prompt takes images (ACP `promptCapabilities.image`)."
+            "description": "A prompt takes images (ACP `promptCapabilities.image`).",
+            "default": null
           },
           "audio": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "A prompt takes audio (ACP `promptCapabilities.audio`)."
+            "description": "A prompt takes audio (ACP `promptCapabilities.audio`).",
+            "default": null
           },
           "embedded_context": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "A prompt takes embedded resources (ACP `promptCapabilities.embeddedContext`)."
+            "description": "A prompt takes embedded resources (ACP `promptCapabilities.embeddedContext`).",
+            "default": null
           },
           "resume": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "`run`'s `resume` and a restart load the session (ACP `agentCapabilities.loadSession`)."
+            "description": "`run`'s `resume` and a restart load the session (ACP `agentCapabilities.loadSession`).",
+            "default": null
           },
           "fork": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "The session can be forked."
+            "description": "The session can be forked.",
+            "default": null
           },
           "close": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "`rm` closes the session at the agent (ACP `sessionCapabilities.close`)."
+            "description": "`rm` closes the session at the agent (ACP `sessionCapabilities.close`).",
+            "default": null
           },
           "steer": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "`send`'s `steer`: a message sent during a turn joins the running turn (ACP `_meta.steering.supported`)."
+            "description": "`send`'s `steer`: a message sent during a turn joins the running turn (ACP `_meta.steering.supported`).",
+            "default": null
           },
           "mode": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "The session has modes to switch between (ACP `modes` in the session's answer)."
+            "description": "The session has modes to switch between (ACP `modes` in the session's answer).",
+            "default": null
           },
           "effort": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "`acp.set` changes the effort."
+            "description": "`acp.set` changes the effort.",
+            "default": null
           },
           "model": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "`acp.model` switches the model."
+            "description": "`acp.model` switches the model.",
+            "default": null
           },
           "compact": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "The agent compacts its context on `/compact`."
+            "description": "The agent compacts its context on `/compact`.",
+            "default": null
           },
           "mcp": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "The agent loads MCP servers at all."
+            "description": "The agent loads MCP servers at all.",
+            "default": null
           },
           "mcp_http": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "The agent takes an http MCP server as it is (ACP `mcpCapabilities.http`)."
+            "description": "The agent takes an http MCP server as it is (ACP `mcpCapabilities.http`).",
+            "default": null
           },
           "mcp_sse": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "The agent takes an sse MCP server as it is (ACP `mcpCapabilities.sse`)."
+            "description": "The agent takes an sse MCP server as it is (ACP `mcpCapabilities.sse`).",
+            "default": null
           }
         },
         "description": "What a session's agent can do. Each flag is `true` or `false` where the ACP handshake, the session or the\nprovider record's `[capabilities]` states it, and absent where none does: absent is unknown, never `false`."
@@ -6190,7 +6227,8 @@
               "string",
               "null"
             ],
-            "description": "The words before the exit code on the line the agent itself puts above a failed command's output."
+            "description": "The words before the exit code on the line the agent itself puts above a failed command's output.",
+            "default": null
           }
         },
         "description": "How an agent gives what a command printed, beyond ACP's own `content` text on the call's last update."
@@ -6765,7 +6803,8 @@
                 "type": "null"
               }
             ],
-            "description": "Where the brief goes; none: the first prompt."
+            "description": "Where the brief goes; none: the first prompt.",
+            "default": null
           },
           "hide": {
             "anyOf": [
@@ -6776,7 +6815,8 @@
                 "type": "null"
               }
             ],
-            "description": "The constants that hide the user's global instructions, settings and MCP servers; none: a gap."
+            "description": "The constants that hide the user's global instructions, settings and MCP servers; none: a gap.",
+            "default": null
           },
           "tools": {
             "anyOf": [
@@ -6787,7 +6827,8 @@
                 "type": "null"
               }
             ],
-            "description": "The tool list that `tools` switches go through."
+            "description": "The tool list that `tools` switches go through.",
+            "default": null
           },
           "builtins": {
             "type": "object",
@@ -6805,7 +6846,8 @@
                 "type": "null"
               }
             ],
-            "description": "How it is made to ask before it acts; none: it acts on every class unasked."
+            "description": "How it is made to ask before it acts; none: it acts on every class unasked.",
+            "default": null
           },
           "settings": {
             "anyOf": [
@@ -6816,7 +6858,8 @@
                 "type": "null"
               }
             ],
-            "description": "Where an app merges its own settings object."
+            "description": "Where an app merges its own settings object.",
+            "default": null
           }
         },
         "description": "How an app sets up a session on this harness: where each wish goes, and by absence what it cannot be told."
@@ -6997,7 +7040,8 @@
                 "type": "null"
               }
             ],
-            "description": "The tools it is told one by one to ask for."
+            "description": "The tools it is told one by one to ask for.",
+            "default": null
           },
           "silent": {
             "type": "array",
@@ -8219,7 +8263,8 @@
             ],
             "format": "uint64",
             "minimum": 0,
-            "description": "Tokens in context, once the agent has reported them."
+            "description": "Tokens in context, once the agent has reported them.",
+            "default": null
           },
           "size": {
             "type": [
@@ -8228,10 +8273,12 @@
             ],
             "format": "uint64",
             "minimum": 0,
-            "description": "The context window, in tokens, once the agent has reported it."
+            "description": "The context window, in tokens, once the agent has reported it.",
+            "default": null
           },
           "cost": {
-            "description": "The session's total cost so far (`amount`, `currency`), when the agent reports it."
+            "description": "The session's total cost so far (`amount`, `currency`), when the agent reports it.",
+            "default": null
           },
           "turn": {
             "anyOf": [
@@ -8242,7 +8289,8 @@
                 "type": "null"
               }
             ],
-            "description": "The last turn's tokens, when the agent's prompt responses carry them."
+            "description": "The last turn's tokens, when the agent's prompt responses carry them.",
+            "default": null
           },
           "total": {
             "anyOf": [
@@ -8253,7 +8301,8 @@
                 "type": "null"
               }
             ],
-            "description": "The session's tokens over its turns so far, when the agent's prompt responses carry them."
+            "description": "The session's tokens over its turns so far, when the agent's prompt responses carry them.",
+            "default": null
           }
         },
         "description": "An ACP session's context window use and cost, as the agent last reported it."
@@ -10425,7 +10474,8 @@
             ],
             "format": "uint32",
             "minimum": 0,
-            "description": "The oldest protocol the sender still speaks: a server's oldest served, a client's oldest accepted server; none means `protocol` alone."
+            "description": "The oldest protocol the sender still speaks: a server's oldest served, a client's oldest accepted server; none means `protocol` alone.",
+            "default": null
           },
           "tool": {
             "anyOf": [
@@ -10436,21 +10486,24 @@
                 "type": "null"
               }
             ],
-            "description": "A client's own tool, which the `install` methods may move besides shed."
+            "description": "A client's own tool, which the `install` methods may move besides shed.",
+            "default": null
           },
           "client": {
             "type": [
               "string",
               "null"
             ],
-            "description": "A client's own name, which the server stamps as the `source` of each terminal the connection runs."
+            "description": "A client's own name, which the server stamps as the `source` of each terminal the connection runs.",
+            "default": null
           },
           "exe": {
             "type": [
               "string",
               "null"
             ],
-            "description": "A server's binary, the one it was started from and hands over to."
+            "description": "A server's binary, the one it was started from and hands over to.",
+            "default": null
           },
           "link": {
             "type": "boolean",

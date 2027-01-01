@@ -1,12 +1,12 @@
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
-use std::process::Command;
 
 use serde_json::Value;
 use shed_host::proto::VERSION;
 
 use crate::common::{Process, Server, eventually, temp_dir};
+use crate::spawn::Program;
 
 fn is_rfc3339_utc(v: &Value) -> bool {
     v.as_str()
@@ -18,7 +18,7 @@ fn a_panic_appends_one_crash_record_to_default_crashes_jsonl() {
     let dir = temp_dir("ops-panic");
     let (reader, writer) = std::io::pipe().expect("pipe");
     drop(reader);
-    let status = Command::new(crate::SHED)
+    let status = Program::new(crate::SHED)
         .arg("schema")
         .env("HOME", &dir)
         .env_remove("XDG_STATE_HOME")
@@ -54,7 +54,7 @@ fn a_panic_honors_xdg_state_home_for_crashes_jsonl() {
     let xdg = dir.join("xdg-state");
     let (reader, writer) = std::io::pipe().expect("pipe");
     drop(reader);
-    let status = Command::new(crate::SHED)
+    let status = Program::new(crate::SHED)
         .arg("schema")
         .env("HOME", &dir)
         .env("XDG_STATE_HOME", &xdg)

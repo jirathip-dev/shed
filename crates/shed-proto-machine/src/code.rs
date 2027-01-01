@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use shed_record::record;
-
 /// One symbol of an outline: lines are 1-based and inclusive, `start` the first comment or attribute above it.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Symbol {
     /// What it is.
     pub kind: Kind,
@@ -20,8 +20,13 @@ pub struct Symbol {
 }
 
 /// A symbol's kind.
-#[record(Copy, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum Kind {
     /// A function or method.
     Fn,
@@ -52,8 +57,13 @@ pub enum Kind {
 }
 
 /// A file's language, by its extension.
-#[record(Copy, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum Lang {
     /// `rs`.
     Rust,
@@ -72,7 +82,9 @@ pub enum Lang {
 }
 
 /// `code.outline` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OutlineParams {
     /// The file.
     pub path: PathBuf,
@@ -81,7 +93,9 @@ pub struct OutlineParams {
 }
 
 /// `code.outline` result.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OutlineResult {
     /// The file, as asked for.
     pub path: String,
@@ -94,7 +108,9 @@ pub struct OutlineResult {
 }
 
 /// `code.grep` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "the wire shape: one flag per grep option"
@@ -105,29 +121,34 @@ pub struct GrepParams {
     /// A pattern in the `regex` crate's syntax with ASCII `\d \w \s \b`, or plain text with `fixed`.
     pub pattern: String,
     /// The pattern is plain text.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub fixed: bool,
     /// Letters match in either case.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub ignore_case: bool,
     /// A match starts and ends at a word boundary.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub word: bool,
     /// Per-file counts only: no lines, no outline.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub count: bool,
     /// Also dot files and dot folders, never `.git`.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub hidden: bool,
     /// `*.rs` keeps, `!tests/` drops, in `.gitignore` syntax: a brace is plain, an empty one is skipped.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub glob: Vec<String>,
     /// The machine it is on, over its held link.
     pub machine: Option<String>,
 }
 
 /// `code.grep` result.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GrepResult {
     /// The files with a match, in name order, paths relative to `root` with `/`.
     pub files: Vec<FileMatches>,
@@ -138,7 +159,9 @@ pub struct GrepResult {
 }
 
 /// One file's matches.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FileMatches {
     /// Relative to `root`, with `/`.
     pub path: String,
@@ -151,7 +174,9 @@ pub struct FileMatches {
 }
 
 /// Matched lines under one symbol.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Group {
     /// The symbols around the lines, outermost first; empty at top level.
     pub scope: Vec<Symbol>,
@@ -160,21 +185,28 @@ pub struct Group {
 }
 
 /// One matched line.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GrepLine {
     /// 1-based.
     pub n: usize,
     /// The line as it is in the file, without its line end.
     pub text: String,
     /// `text` is only the line's first 4,096 bytes.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub clipped: bool,
     /// With `clipped`, the line's full length in bytes.
     pub length: Option<usize>,
 }
 
 /// `code.find` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FindParams {
     /// A folder or one file.
     pub root: PathBuf,
@@ -183,17 +215,22 @@ pub struct FindParams {
     /// How many files to return: default 10, at most 50.
     pub top: Option<usize>,
     /// Also dot files and dot folders, never `.git`.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub hidden: bool,
     /// `*.rs` keeps, `!tests/` drops, in `.gitignore` syntax: a brace is plain, an empty one is skipped.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub glob: Vec<String>,
     /// The machine it is on, over its held link.
     pub machine: Option<String>,
 }
 
 /// `code.find` result.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FindResult {
     /// The best files, best first, ties by path.
     pub files: Vec<Found>,
@@ -204,7 +241,9 @@ pub struct FindResult {
 }
 
 /// One ranked file.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Found {
     /// Relative to `root`, with `/`.
     pub path: String,
@@ -221,7 +260,9 @@ pub struct Found {
 }
 
 /// A span of lines, 1-based and inclusive.
-#[record(Copy, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Span {
     /// The first line.
     pub start: usize,
@@ -266,6 +307,8 @@ impl Lang {
         }
     }
 }
+
+shed_record::tables!("code");
 
 #[cfg(test)]
 mod tests {

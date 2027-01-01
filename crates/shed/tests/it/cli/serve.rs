@@ -1,11 +1,12 @@
 use std::io::{BufRead as _, BufReader};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
-use shed_host::proto::LONG_VERSION;
+use shed_cli::LONG_VERSION;
 
 use super::{SHED, shed_in, stdout};
 use crate::common::{eventually, temp_dir};
 use crate::detached::Detached;
+use crate::spawn::Program;
 
 #[test]
 fn run_autostart_starts_a_detached_server() {
@@ -41,7 +42,7 @@ fn run_autostart_starts_a_detached_server() {
     assert!(!again.status.success(), "a second server is refused");
     drop(guard);
     eventually("the server to exit", || {
-        !Command::new("kill")
+        !Program::new("kill")
             .args(["-0", &server])
             .stderr(Stdio::null())
             .status()
@@ -61,7 +62,7 @@ impl Drop for Reap {
 #[test]
 fn serve_prints_one_ready_line_once_its_socket_accepts() {
     let dir = temp_dir("ready");
-    let serve = Command::new(SHED)
+    let serve = Program::new(SHED)
         .arg("--dir")
         .arg(&dir)
         .arg("serve")
@@ -157,7 +158,7 @@ fn bug_843_detached_server_exits_when_a_test_unwinds_before_shutdown() {
     assert!(result.is_err());
     assert!(pid.parse::<u32>().is_ok_and(|n| n > 1));
     assert!(
-        !Command::new("kill")
+        !Program::new("kill")
             .args(["-0", &pid])
             .stderr(Stdio::null())
             .status()
@@ -208,7 +209,7 @@ fn a_guard_leaves_a_process_that_only_opens_the_lock_alone() {
         .open(&lock)
         .expect("lock for writing");
     let mut reader = Reap(
-        Command::new("sleep")
+        Program::new("sleep")
             .arg("100")
             .stdin(std::fs::File::open(&lock).expect("lock for reading"))
             .stdout(writer)
@@ -241,7 +242,7 @@ fn a_guard_leaves_another_server_writing_to_its_lock_alone() {
         .open(dir.join("state.lock"))
         .expect("lock for writing");
     let mut theirs = Reap(
-        Command::new(SHED)
+        Program::new(SHED)
             .arg("--dir")
             .arg(&other)
             .arg("serve")

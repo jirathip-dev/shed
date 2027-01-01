@@ -1,8 +1,7 @@
 use serde_json::{from_value, json, to_value};
 use shed_proto::{CloudBranch, CloudEnded, CloudInfo, CloudPlace};
-use shed_record::Record;
 
-#[derive(Debug, PartialEq, Record)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct CloudInfoBeforeEnded {
     place: CloudPlace,
     name: String,

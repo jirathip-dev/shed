@@ -1,11 +1,12 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use serde_json::{Value, json};
 
 use super::{box_ssh, linked, shed_on};
 use crate::common::{self, temp_dir};
+use crate::spawn::Program;
 
 fn fed(root: &Path, args: &[&str], input: &[u8]) -> Output {
     shed_on(root, args)
@@ -17,7 +18,7 @@ fn fed(root: &Path, args: &[&str], input: &[u8]) -> Output {
 fn gone(pid_file: &Path) {
     let pid = std::fs::read_to_string(pid_file).expect("the child's pid");
     common::eventually("the background child to end", || {
-        let alive = Command::new("kill")
+        let alive = Program::new("kill")
             .args(["-0", pid.trim()])
             .stderr(Stdio::null())
             .status();

@@ -1,7 +1,8 @@
 use std::io::{BufRead as _, BufReader, Write as _};
 
 use serde_json::json;
-use shed_host::proto::{BUILD, LONG_VERSION, PROTOCOL};
+use shed_cli::{BUILD, LONG_VERSION};
+use shed_host::proto::PROTOCOL;
 
 use super::install::old_files;
 use super::{job_file, shed, shed_with, text};

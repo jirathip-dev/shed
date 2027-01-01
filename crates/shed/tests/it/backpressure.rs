@@ -1,7 +1,7 @@
 use std::io::{BufRead as _, Read as _, Write as _};
-use std::process::Command;
 
 use crate::common::{Process, temp_dir};
+use crate::spawn::Program;
 use serde_json::{Value, json};
 use shed_client::{Conn, notification};
 use shed_host::Paths;
@@ -13,7 +13,7 @@ fn serve(name: &str) -> (Process, std::path::PathBuf) {
 }
 
 fn rss_kb(pid: u32) -> u64 {
-    let ps = Command::new("ps")
+    let ps = Program::new("ps")
         .args(["-o", "rss=", "-p", &pid.to_string()])
         .output()
         .expect("ps");

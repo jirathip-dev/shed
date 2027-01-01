@@ -1,7 +1,7 @@
 use std::io::Write as _;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -10,6 +10,7 @@ use shed_host::proto::{Hello, Method, Request};
 
 use super::{SHED, box_ssh, linked, shed_on};
 use crate::common::{self, temp_dir};
+use crate::spawn::Program;
 
 fn allow_all(dir: &Path) {
     let guard = "import json, sys\nfor l in sys.stdin:\n    print(json.dumps({'id': json.loads(l)['id'], 'allow': True}), flush=True)";
@@ -48,7 +49,7 @@ fn sleeping(dir: &Path) -> (Value, Box<dyn Fn() -> bool>) {
 fn ended(dir: &Path) {
     let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
     common::eventually("the remote exec's group to end", || {
-        let alive = Command::new("kill")
+        let alive = Program::new("kill")
             .args(["-0", pid.trim()])
             .stderr(Stdio::null())
             .status();
@@ -91,7 +92,7 @@ fn shed_connect_ends_when_its_reader_is_gone() {
     let _server = common::Server::start(&dir);
     allow_all(&dir);
     let (params, started) = sleeping(&dir);
-    let mut connect = Command::new(SHED)
+    let mut connect = Program::new(SHED)
         .arg("--dir")
         .arg(&dir)
         .arg("connect")

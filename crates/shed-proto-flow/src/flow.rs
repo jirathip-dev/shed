@@ -7,20 +7,23 @@ use std::fmt::Debug;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use shed_record::Record;
 
 use crate::ErrorCode;
 
-include!(concat!(env!("OUT_DIR"), "/flows.rs"));
+include!("../generated/flows.rs");
 
 pub use link::State as Link;
 pub use machine::State as Machine;
 pub use terminal::State as Life;
 
 /// The flows, as events and reports name them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "schema",
+    derive(JsonSchema),
+    serde(rename_all = "snake_case")
+)]
 pub enum FlowName {
     /// A terminal name on one shed.
     Terminal,
@@ -133,7 +136,8 @@ pub struct Flow<S> {
 }
 
 /// An escalation that stands.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Stuck {
     /// The row's `or`.
@@ -145,9 +149,13 @@ pub struct Stuck {
 }
 
 /// Whether a flow's table only watches today's code or drives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Record)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(JsonSchema),
+    serde(rename_all = "snake_case")
+)]
 pub enum Mode {
     /// Facts step the table, no action runs.
     Shadow,
@@ -156,19 +164,21 @@ pub enum Mode {
 }
 
 /// `flow.report` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct ReportParams {
     /// Kept for older callers, unix seconds; default the last 7 days.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub since: Option<u64>,
     /// Ask this machine, over its held link.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub machine: Option<String>,
 }
 
 /// `flow.report` result.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Report {
     /// The build that answered.
@@ -180,7 +190,8 @@ pub struct Report {
 }
 
 /// One flow in a [`Report`]: its counts since they were first kept.
-#[derive(Debug, Clone, PartialEq, Eq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct FlowReport {
     /// The flow.
@@ -352,6 +363,8 @@ fn step<T: Table>(row: &'static Row<T>, from: T::State, to: T::State) -> Step<T>
         unexpected: act == Do::Never,
     }
 }
+
+shed_record::tables!("flow");
 
 #[cfg(kani)]
 mod laws {

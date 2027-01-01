@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use shed_client::Conn;
 use shed_host::proto::{LsParams, Method, TerminalInfo};
-use shed_host::{Paths, clock};
+use shed_host::{Paths, clock, runner::one_at_a_time};
 
 struct Made(RefCell<Vec<PathBuf>>);
 
@@ -69,7 +69,8 @@ impl Server {
     }
 
     pub fn of(exe: &Path, dir: &Path, secs: &str, env: &[(&str, &str)]) -> Self {
-        let child = Command::new(exe)
+        let mut serve = Command::new(exe);
+        serve
             .args(["serve", "--sample", secs, "--dir"])
             .arg(dir)
             .env("PATH", path_from(&[]))
@@ -80,9 +81,8 @@ impl Server {
             .env_remove("SHED_ACP_HIBERNATE_AFTER")
             .envs(env.iter().copied())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("shed serve starts");
+            .stderr(Stdio::null());
+        let child = one_at_a_time(|| serve.spawn()).expect("shed serve starts");
         let socket = Paths::in_dir(dir).socket;
         let server = Self(child, socket.clone());
         eventually("the socket", || UnixStream::connect(&socket).is_ok());
@@ -101,10 +101,9 @@ impl Drop for Server {
             .filter_map(|t| t.pid)
         {
             let group = format!("-{pid}");
-            Command::new("kill")
-                .args(["-KILL", "--", &group])
-                .status()
-                .ok();
+            let mut kill = Command::new("kill");
+            kill.args(["-KILL", "--", &group]);
+            one_at_a_time(|| kill.status()).ok();
         }
         self.0.kill().ok();
         self.0.wait().ok();

@@ -1,7 +1,7 @@
-use shed_record::record;
-
 /// `models.ls` params: every filter given must match.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ModelsParams {
     /// Only this ACP agent id's.
     pub agent: Option<String>,
@@ -19,7 +19,9 @@ impl ModelsParams {
 }
 
 /// The models an ACP agent last reported on an account, kept with no session running.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SeenModels {
     /// The ACP agent id.
     pub agent: String,
@@ -30,6 +32,8 @@ pub struct SeenModels {
     /// When they were reported, unix milliseconds.
     pub seen: u64,
     /// Seconds since `seen`.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub age_secs: u64,
 }
+
+shed_record::tables!("models");

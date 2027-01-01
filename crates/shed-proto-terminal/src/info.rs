@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use shed_record::record;
 
 use shed_proto_acp::AcpSession;
 
@@ -21,7 +20,9 @@ pub struct StateParams {
 }
 
 /// A state a terminal's program reported.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Reported {
     /// `working`, `blocked`, `done` or `error`; `idle` from OSC 7501 or the `idle_after` fallback.
     pub state: String,
@@ -44,12 +45,17 @@ pub struct Reported {
     /// A one-line description (OSC 7501's `msg`, decoded).
     pub msg: Option<String>,
     /// ACP, `running` after the turn ended: every live process the agent left running, with those below it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub children: Vec<ChildProc>,
 }
 
 /// A process an ACP agent started that outlived its turn, as `reported.children` lists it.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ChildProc {
     /// Its id.
     pub pid: i32,
@@ -62,7 +68,9 @@ pub struct ChildProc {
 }
 
 /// A terminal's process tree's resource use at the last sample.
-#[record(Copy, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Resources {
     /// Summed resident memory, in MiB.
     pub rss_mb: u64,
@@ -91,7 +99,9 @@ pub struct Resources {
 /// `outlive` and `notify` as `run` set them; `redacted` (a login's terminal) means `read`, `screen.watch`,
 /// `wait`'s `output` and its events show its text with anything like a token as `[redacted]`, and `attach` is refused;
 /// `account` is the account it runs on.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each is an independent fact of the wire shape"
@@ -100,7 +110,10 @@ pub struct TerminalInfo {
     /// The unique name.
     pub name: String,
     /// The run's id: `run`'s `id`, else one shed made; the same id again answers this run.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "String::is_empty")
+    )]
     pub id: String,
     /// Labels, `k=v`.
     pub labels: BTreeMap<String, String>,
@@ -111,18 +124,21 @@ pub struct TerminalInfo {
     /// Comes back as a shell after a server restart.
     pub keep: bool,
     /// Its place in the terminal flow: `starting`, `running`, `asleep`, `done`, `exited` or `gone`, since when, by which row.
-    #[serde(default = "crate::life::free")]
+    #[cfg_attr(feature = "schema", serde(default = "crate::life::free"))]
     pub flow: Flow<Life>,
     /// The exit status once exited (128 + N for signal N); `null` while running or when lost.
-    #[record(null)]
+    #[cfg_attr(false, null)]
     pub exit: Option<i32>,
     /// The program's pid while running.
-    #[record(null)]
+    #[cfg_attr(false, null)]
     pub pid: Option<i32>,
     /// The state the program last reported, if any.
     pub reported: Option<Reported>,
     /// The OSC 7501 records the program reported with an `id`, least recently updated first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub records: Vec<Reported>,
     /// The `idle` fallback's silence, in seconds, if on.
     pub idle_after: Option<u64>,
@@ -137,15 +153,24 @@ pub struct TerminalInfo {
     /// The most memory its process tree may hold, in MB, if limited.
     pub mem_max_mb: Option<u64>,
     /// Its screen passes through `redact` on every read, and `attach` is refused.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub redacted: bool,
     /// The account it runs on (`run`'s `account`).
     pub account: Option<String>,
     /// Its account is `auto`'s pick: a limit or `account.use` moves it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub auto: bool,
     /// It runs inside `srt` (`run`'s `sandbox`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub sandboxed: bool,
     /// The client that ran it, as the server stamped it from that connection's `hello`; no client sets or changes it.
     pub source: Option<String>,
@@ -157,10 +182,14 @@ pub struct TerminalInfo {
 pub const SOURCE: &str = "source";
 
 /// `label.set` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LabelSetParams {
     /// The terminal's name, `<machine>/<name>` for one on a linked machine.
     pub name: String,
     /// The changes, in order: `k=v` sets `k` to `v`, a bare `k` removes it.
     pub labels: Vec<String>,
 }
+
+shed_record::tables!("info");

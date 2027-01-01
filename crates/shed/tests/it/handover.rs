@@ -2,11 +2,12 @@ use std::io::{BufRead as _, Read as _, Write as _};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use crate::SHED;
 use crate::common::{Process, ok, shed, temp_dir};
+use crate::spawn::Program;
 use serde_json::{Value, json};
 use shed_client::Conn;
 use shed_host::Paths;
@@ -42,7 +43,7 @@ fn attach(dir: &Path, name: &str) -> std::io::BufReader<UnixStream> {
 }
 
 fn parent(pid: i32) -> String {
-    let out = Command::new("ps")
+    let out = Program::new("ps")
         .args(["-o", "ppid=", "-p", &pid.to_string()])
         .output()
         .expect("ps");
@@ -151,7 +152,7 @@ fn a_lock_still_held_by_a_forked_child_does_not_end_the_new_image() {
     let listener = UnixListener::bind(&paths.socket).expect("the old image's socket");
     let mut queue = UnixStream::connect(&paths.socket).expect("the queue");
     queue.write_all(b".").expect("no terminals to hand over");
-    let new = Command::new(SHED)
+    let new = Program::new(SHED)
         .args(["serve", "--inherit", "--sample", "3600", "--dir"])
         .arg(&dir)
         .stdin(OwnedFd::from(listener))

@@ -3,10 +3,11 @@
 use std::path::PathBuf;
 
 use serde_json::Value;
-use shed_record::record;
 
 /// `script` params.
-#[record(Default)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScriptParams {
     /// The program: the body of an async function, in shed's JavaScript subset; at most 256 KiB.
     pub code: String,
@@ -17,12 +18,17 @@ pub struct ScriptParams {
     /// Who sends it, as the sender says; the guard gets it unchanged.
     pub caller: Option<Caller>,
     /// Parse and compile only: nothing runs, no call is made, no guard is asked.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub check: bool,
 }
 
 /// What a script's sender says about itself. shed proves none of it.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Caller {
     /// The terminal it runs in.
     pub terminal: Option<String>,
@@ -33,7 +39,9 @@ pub struct Caller {
 }
 
 /// `script` result: `result` when the program returned, `error` when it did not; never both.
-#[record(Default)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScriptResult {
     /// What the program returned, as JSON; `null` when it returned nothing.
     pub result: Option<Value>,
@@ -52,7 +60,9 @@ pub struct ScriptResult {
 /// One acting call: `result` when it was answered, `error` when the guard refused it, it failed or it was
 /// still in flight when the run stopped (`CANCELLED`); never both. Over `REPLY_LIMIT` only `method` and
 /// `error` (or `result: true`) are kept.
-#[record]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Acting {
     /// The method's wire name.
     pub method: String,
@@ -65,7 +75,9 @@ pub struct Acting {
 }
 
 /// Why an acting call came to nothing.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ActingError {
     /// `GUARD_REFUSED`, `GUARD_FAILED`, `GUARD_TIMEOUT`, `NO_GUARD`, `CANCELLED` or shed's own code.
     pub code: String,
@@ -74,7 +86,9 @@ pub struct ActingError {
 }
 
 /// A script's error: where, and what.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScriptError {
     /// `SyntaxError`, `ReferenceError`, `TypeError`, `RangeError`, `Error`, `ShedError`, `GuardError` or `LimitError`.
     pub name: String,
@@ -112,3 +126,5 @@ impl Access {
         }
     }
 }
+
+shed_record::tables!("script");

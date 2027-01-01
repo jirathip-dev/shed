@@ -3,6 +3,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::common::{Process, eventually, temp_dir};
+use crate::spawn::Program;
 use serde_json::{Value, json};
 use shed_client::Conn;
 use shed_host::Paths;
@@ -82,7 +83,7 @@ fn a_state_save_that_never_finishes_holds_up_no_other_request() {
     let mut c = client(&dir);
     run(&mut c, &dir, "other", "echo ready; exec cat >/dev/null");
     let tmp = Paths::in_dir(&dir).state.with_extension("json.tmp");
-    let made = std::process::Command::new("mkfifo").arg(&tmp).status();
+    let made = Program::new("mkfifo").arg(&tmp).status();
     assert!(made.expect("mkfifo").success());
     let cwd = dir.clone();
     let saving = in_thread(&dir, move |c| {

@@ -2,19 +2,20 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
-use shed_host::proto::BUILD;
+use shed_cli::BUILD;
 
 use super::{SHED, VERSION, fault, server, shed_on};
 use crate::common::{Server, temp_dir};
+use crate::spawn::Program;
 
 #[test]
 fn connect_carries_the_protocol_over_a_socketpair() {
     let dir = temp_dir("connect");
     let _server = Server::start(&dir);
     let (ours, theirs) = UnixStream::pair().expect("socketpair");
-    let mut child = Command::new(SHED)
+    let mut child = Program::new(SHED)
         .arg("--dir")
         .arg(&dir)
         .arg("connect")

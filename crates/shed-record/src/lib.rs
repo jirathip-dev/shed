@@ -8,7 +8,6 @@ use serde::de::{
     MapAccess, SeqAccess, VariantAccess as _, Visitor,
 };
 use serde::ser::{SerializeStruct, Serializer};
-pub use shed_record_derive::{Record, record};
 
 /// A struct with named fields, as a table.
 pub trait Record: Sized {
@@ -35,6 +34,35 @@ pub trait Unit: Sized + 'static {
 
     fn nth(at: usize) -> Option<Self>;
     fn wire(&self) -> (u32, &'static str);
+}
+
+#[macro_export]
+macro_rules! tables {
+    ($module:literal) => {
+        include!(concat!("../generated/tables/", $module, ".rs"));
+    };
+}
+
+#[macro_export]
+macro_rules! codec {
+    ($type:ident: $write:ident, $read:ident) => {
+        impl serde::Serialize for $type {
+            fn serialize<S: serde::Serializer>(
+                &self,
+                to: S,
+            ) -> ::core::result::Result<S::Ok, S::Error> {
+                $crate::$write(self, to)
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $type {
+            fn deserialize<D: serde::Deserializer<'de>>(
+                from: D,
+            ) -> ::core::result::Result<Self, D::Error> {
+                $crate::$read(from)
+            }
+        }
+    };
 }
 
 /// Write a record.

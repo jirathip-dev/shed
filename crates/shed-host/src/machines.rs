@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::Error;
-use crate::proto::{BUILD, ErrorCode, ExecParams, ExecResult, Method, RpcError};
+use crate::proto::{ErrorCode, ExecParams, ExecResult, Method, RpcError, build};
 use shed_client::Conn;
 use shed_core::clock;
 use shed_core::runner::Over;
@@ -375,7 +375,7 @@ fn dial(
             };
             Err(Error::MachineVersion {
                 machine: machine.name.clone(),
-                here: BUILD.to_owned(),
+                here: build().to_owned(),
                 there,
             })
         }

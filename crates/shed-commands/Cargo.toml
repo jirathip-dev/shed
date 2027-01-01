@@ -1,0 +1,30 @@
+[package]
+name = "shed-commands"
+description = "The shed CLI's commands: the thin client of the server's socket."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+
+[lib]
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+farrier-service.workspace = true
+shed-client.workspace = true
+shed-host.workspace = true
+shed-lane.workspace = true
+shed-skills.workspace = true
+clap.workspace = true
+rustix = { workspace = true, features = ["termios"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+
+[package.metadata.gate]
+test_secs = 5
+
+[lints]
+workspace = true

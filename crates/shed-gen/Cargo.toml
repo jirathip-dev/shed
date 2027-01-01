@@ -1,0 +1,18 @@
+[package]
+name = "shed-gen"
+description = "Writes the Rust shed's crates commit under generated/: tables, module lists and matches."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+doctest = false
+
+[package.metadata.gate]
+test_secs = 5
+
+[lints]
+workspace = true

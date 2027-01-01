@@ -1,5 +1,5 @@
 use serde_json::Value;
-use shed_proto::{BUILD, ErrorCode, Hello, OLDEST_PROTOCOL, PROTOCOL, RpcError, Tool};
+use shed_proto::{ErrorCode, Hello, OLDEST_PROTOCOL, PROTOCOL, RpcError, Tool, build};
 
 fn peer(protocol: u32, oldest: Option<u32>) -> Hello {
     Hello {
@@ -27,7 +27,7 @@ fn bug_767_hello_window_boundaries() {
     assert_eq!(Hello::answer(&peer(PROTOCOL + 1, None)), Hello::ours());
     let older = Hello::answer(&peer(PROTOCOL - 1, Some(OLDEST_PROTOCOL)));
     assert_eq!((older.protocol, older.oldest), (PROTOCOL - 1, None));
-    assert_eq!(older.build, BUILD);
+    assert_eq!(older.build, build());
 }
 
 #[test]

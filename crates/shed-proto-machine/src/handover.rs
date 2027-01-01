@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use shed_record::record;
-
 /// `handover.check` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HandoverCheckParams {
     /// The build the binary must be.
     pub build: String,
@@ -14,14 +14,18 @@ pub struct HandoverCheckParams {
 }
 
 /// `handover` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HandoverParams {
     /// The build the server's own binary must be now.
     pub build: String,
 }
 
 /// The answer to `handover.check` and `handover`.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Handover {
     /// The server's build.
     pub from: String,
@@ -30,3 +34,5 @@ pub struct Handover {
     /// The running terminals that cross.
     pub terminals: usize,
 }
+
+shed_record::tables!("handover");

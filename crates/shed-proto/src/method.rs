@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 #[cfg(feature = "schema")]
 use crate::{ErrorCode, OLDEST_PROTOCOL, PROTOCOL, SessionRecord, VERSION};
 
-include!(concat!(env!("OUT_DIR"), "/methods.rs"));
+include!("../generated/methods.rs");
 
 /// The field that names the machine a held link carries a request to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

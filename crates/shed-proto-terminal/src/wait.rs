@@ -1,16 +1,16 @@
-use shed_record::record;
-
 use crate::TerminalInfo;
 
 /// `wait` params.
-#[record(Default)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WaitParams {
     /// The terminal's name; with `children`, the parent's.
     pub name: String,
     /// Wait on the terminal's children instead of the terminal.
     pub children: Option<Children>,
     /// Reported states that end the wait.
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub until: Vec<String>,
     /// With `blocked` in `until`: only a block of this kind (`permission`, `question` or `auth`) ends the wait.
     pub kind: Option<String>,
@@ -21,8 +21,13 @@ pub struct WaitParams {
 }
 
 /// Which children end a `wait`.
-#[record(Copy, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum Children {
     /// No child is working: each has exited or reports something other than `working`.
     All,
@@ -31,8 +36,13 @@ pub enum Children {
 }
 
 /// How a `wait` ended.
-#[record(Copy, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum WaitOutcome {
     /// A state in `until` or the `output` pattern matched.
     Matched,
@@ -43,10 +53,14 @@ pub enum WaitOutcome {
 }
 
 /// `wait` result.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WaitResult {
     /// How the wait ended.
     pub outcome: WaitOutcome,
     /// The terminal at that moment.
     pub terminal: TerminalInfo,
 }
+
+shed_record::tables!("wait");

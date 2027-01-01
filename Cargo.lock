@@ -1296,18 +1296,16 @@ name = "shed-cli"
 version = "0.7.0"
 dependencies = [
  "anyhow",
- "clap",
- "farrier-service",
  "rustix",
  "serde",
  "serde_json",
  "sha2",
  "shed-client",
+ "shed-commands",
  "shed-core",
  "shed-host",
  "shed-lane",
  "shed-server",
- "shed-skills",
  "toml",
 ]
 
@@ -1335,6 +1333,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "shed-commands"
+version = "0.7.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "farrier-service",
+ "rustix",
+ "serde",
+ "serde_json",
+ "shed-client",
+ "shed-host",
+ "shed-lane",
+ "shed-skills",
+]
+
+[[package]]
 name = "shed-core"
 version = "0.7.0"
 dependencies = [
@@ -1347,6 +1361,10 @@ dependencies = [
  "unicode-width",
  "vte",
 ]
+
+[[package]]
+name = "shed-gen"
+version = "0.7.0"
 
 [[package]]
 name = "shed-host"
@@ -1472,6 +1490,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "shed-gen",
  "shed-record",
 ]
 
@@ -1505,12 +1524,7 @@ version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
- "shed-record-derive",
 ]
-
-[[package]]
-name = "shed-record-derive"
-version = "0.7.0"
 
 [[package]]
 name = "shed-script"

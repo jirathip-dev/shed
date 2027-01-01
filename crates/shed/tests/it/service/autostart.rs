@@ -1,8 +1,9 @@
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use super::{ctl_log, shed, shed_with, text, uid};
 use crate::common::{self, temp_dir};
+use crate::spawn::Program;
 
 fn autostart(home: &Path) -> Output {
     let guard = crate::detached::Detached::guard(home);
@@ -17,6 +18,7 @@ fn autostart(home: &Path) -> Output {
             "echo $PPID; exec sleep 100",
         ],
     );
+    assert!(out.status.success(), "{out:?}");
     let mut server = String::new();
     common::eventually("the server's pid", || {
         server = String::from_utf8_lossy(&shed(home, &["read", "t1"]).stdout)
@@ -26,7 +28,7 @@ fn autostart(home: &Path) -> Output {
     });
     drop(guard);
     common::eventually("the server to exit", || {
-        !Command::new("kill")
+        !Program::new("kill")
             .args(["-0", &server])
             .stderr(std::process::Stdio::null())
             .status()

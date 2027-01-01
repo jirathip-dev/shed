@@ -4,7 +4,7 @@ run = "{tool:kani} kani -p shed-proto-flow --lib --exact --harness flow::laws::a
 setup = ["rust"]
 paths = [
     "crates/shed-proto-flow/flows/account.md",
-    "crates/shed-proto-flow/build/flows.rs",
+    "crates/shed-proto-flow/generated/flows.rs",
     "crates/shed-proto-flow/src/flow.rs",
     "Cargo.toml",
     "Cargo.lock",

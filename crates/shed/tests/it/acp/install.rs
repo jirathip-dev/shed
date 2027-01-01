@@ -1,5 +1,4 @@
 use std::os::unix::net::UnixStream;
-use std::process::Command;
 
 use serde_json::{Value, json};
 use shed_client::Conn;
@@ -8,6 +7,7 @@ use shed_host::proto::{ErrorCode, Method};
 
 use super::{ok, registry, shed};
 use crate::common::{Server, eventually, temp_dir};
+use crate::spawn::Program;
 
 #[test]
 fn registry_installs_pinned_agents_from_a_fixture() {
@@ -21,7 +21,7 @@ fn registry_installs_pinned_agents_from_a_fixture() {
     ok(&dir, &["agents", "add", "npx-agent", "--registry", reg]);
     ok(&dir, &["agents", "add", "uvx-agent", "--registry", reg]);
     let npx_bin = dir.join("agents/npx-agent/1.2.3/node_modules/npx-agent/bin.js");
-    let ran = Command::new("node")
+    let ran = Program::new("node")
         .arg(&npx_bin)
         .output()
         .expect("node runs");

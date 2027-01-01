@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 
 use crate::call::{Call, Reply, invalid, json};
-use crate::proto::{BUILD, Hello, RpcError};
+use crate::proto::{Hello, RpcError, build};
 
 pub(super) fn call(cx: &mut Call<'_>) -> Reply {
     let p: Hello = cx.params()?;
@@ -17,7 +17,7 @@ pub(super) fn call(cx: &mut Call<'_>) -> Reply {
     let mut answer = Hello::answer(&p);
     let mut reg = crate::lock(cx.registry);
     answer.exe = (reg.control.as_ref()).map(|c| c.again.exe.clone());
-    if p.build != BUILD {
+    if p.build != build() {
         let who = format!("{} ({})", p.source(), p.label());
         reg.clients.insert(who, (p.protocol, shed_core::clock::unix_now()));
     }

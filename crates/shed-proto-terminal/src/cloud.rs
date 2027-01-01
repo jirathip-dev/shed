@@ -1,8 +1,11 @@
-use shed_record::record;
-
 /// Workspace synchronization mode for a cloud run.
-#[record(Copy, Default, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum CloudWorkspace {
     /// Bundle the local git branch and upstream ref out, and pull verified fast-forward commits back.
     #[default]
@@ -12,8 +15,13 @@ pub enum CloudWorkspace {
 }
 
 /// Where a cloud-requested lane is running (`host` or `cloud`).
-#[record(Copy, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum CloudPlace {
     /// Running locally on the host (for example after fallback from cloud).
     Host,
@@ -22,8 +30,13 @@ pub enum CloudPlace {
 }
 
 /// Where a cloud machine's last commit is, seen from the lane's local branch.
-#[record(Copy, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum CloudBranch {
     /// The branch is at exactly that commit.
     At,
@@ -34,7 +47,9 @@ pub enum CloudBranch {
 }
 
 /// How a cloud lane ended, as shed last saw it; a field that is absent is unknown, never fine.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CloudEnded {
     /// The machine's name.
     pub machine: String,
@@ -51,10 +66,12 @@ pub struct CloudEnded {
 }
 
 /// Cloud execution options on `run`.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CloudRun {
     /// Workspace mode (`git` or `scratch`, default `git`).
-    #[serde(default)]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub workspace: CloudWorkspace,
     /// Override whether a cloud start failure falls back to running locally in the same lane.
     pub fallback_local: Option<bool>,
@@ -63,7 +80,9 @@ pub struct CloudRun {
 }
 
 /// Cloud location metadata exposed on a terminal (`place` and display `name`).
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CloudInfo {
     /// Where the lane is running (`cloud` or `host` after fallback).
     pub place: CloudPlace,
@@ -78,3 +97,5 @@ pub struct CloudInfo {
     /// How it ended, once a lane on a cloud machine has.
     pub ended: Option<CloudEnded>,
 }
+
+shed_record::tables!("cloud");

@@ -214,7 +214,9 @@ const ACCOUNTS: [Method; 7] = [
     Method::AccountUse,
 ];
 
-include!(concat!(env!("OUT_DIR"), "/methods.rs"));
+mod methods {
+    include!("../generated/methods.rs");
+}
 
 #[cfg(test)]
 mod tests {

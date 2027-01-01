@@ -1,7 +1,7 @@
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -9,6 +9,7 @@ use shed_host::{clock, runner};
 
 use super::{Agent, Go};
 use crate::common::eventually;
+use crate::spawn::Program;
 
 pub(super) fn run(agent: &mut Agent, text: &str) -> Go<Value> {
     let word = text.split(' ').next().unwrap_or_default();
@@ -283,7 +284,7 @@ fn talk(server: &Value) -> String {
     let host = shed_host::host::given().expect("a host");
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let env = list(&server["env"]).into_iter();
-    let mut child = Command::new(str(&server["command"]))
+    let mut child = Program::new(str(&server["command"]))
         .args(list(&server["args"]).iter().map(str))
         .env_clear()
         .envs(host.vars())

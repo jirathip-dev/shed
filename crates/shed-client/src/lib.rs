@@ -84,7 +84,7 @@ macro_rules! calls {
     };
 }
 
-include!(concat!(env!("OUT_DIR"), "/calls.rs"));
+include!("../generated/calls.rs");
 
 fn to_bridge<C: Calls + ?Sized>(
     calls: &C,

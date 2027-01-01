@@ -1,8 +1,9 @@
 use serde_json::{Map, Number, Value};
-use shed_record::record;
 
 /// A form an ACP agent put to a person (`elicitation/create`), which `acp.answer` answers.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Question {
     /// Its id, unique among the lane's forms, which `acp.answer`'s `request` names.
     pub id: String,
@@ -15,12 +16,17 @@ pub struct Question {
     /// The id of the tool call that asks.
     pub tool_call: Option<String>,
     /// The fields, in the agent's order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub fields: Vec<QuestionField>,
 }
 
 /// One field of a [`Question`].
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct QuestionField {
     /// Its id: its key in `acp.answer`'s `content`.
     pub id: String,
@@ -32,10 +38,16 @@ pub struct QuestionField {
     /// What it asks for.
     pub description: Option<String>,
     /// Whether an accepted answer must have it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub required: bool,
     /// The choices.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub options: Vec<QuestionOption>,
     /// The value to show first.
     pub default: Option<Value>,
@@ -54,7 +66,9 @@ pub struct QuestionField {
 }
 
 /// One choice of a [`QuestionField`].
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct QuestionOption {
     /// What an answer sends for it.
     pub value: String,
@@ -65,8 +79,13 @@ pub struct QuestionOption {
 }
 
 /// What a person does with a [`Question`].
-#[record(Copy, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum AnswerAction {
     /// Send the `content`.
     Accept,
@@ -89,7 +108,9 @@ impl AnswerAction {
 }
 
 /// `acp.answer` params.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AnswerParams {
     /// The terminal's name.
     pub name: String,
@@ -98,7 +119,10 @@ pub struct AnswerParams {
     /// Accept, decline or cancel.
     pub action: AnswerAction,
     /// With `accept`: each answered field's value by its id: a string, a number, a boolean or a list of strings.
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Map::is_empty")
+    )]
     pub content: Map<String, Value>,
 }
 
@@ -180,6 +204,8 @@ impl Question {
         Ok(())
     }
 }
+
+shed_record::tables!("question");
 
 #[cfg(test)]
 mod tests {

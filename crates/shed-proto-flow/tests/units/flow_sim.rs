@@ -1,9 +1,8 @@
-use crate::table as flows;
-
 use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::path::Path;
 
+use shed_gen::flows;
 use shed_proto_flow::flow::{
     Flow, Step, Stuck, Table, Tracker, account, drain, key, link, machine, terminal,
 };

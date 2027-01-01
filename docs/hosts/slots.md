@@ -56,4 +56,4 @@ shed slot ls --on box                              # max 3  kinds build=1, then 
 | the line and its admission, no I/O | `crates/shed-host/src/slots.rs` |
 | the shared line, the lease, `slots.json` | `crates/shed-host/src/slots/held.rs` |
 | the handlers | `crates/shed-server/src/methods/slot_*.rs`; `exec`'s `slot` in `methods/exec.rs` |
-| `shed slot run` and `ls` | `crates/shed/src/cmd/slot.rs` |
+| `shed slot run` and `ls` | `crates/shed-commands/src/cmd/slot.rs` |

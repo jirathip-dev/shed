@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use shed_proto_agents::{Addr, AgentInfo, Provider, Session, Switch};
 use toml::Table;
 
-const BUILT_IN: &[(&str, &[(&str, &str)])] = include!(concat!(env!("OUT_DIR"), "/providers.rs"));
+const BUILT_IN: &[(&str, &[(&str, &str)])] = include!("../generated/providers.rs");
 
 static BUILT_IN_CACHE: OnceLock<Catalog> = OnceLock::new();
 

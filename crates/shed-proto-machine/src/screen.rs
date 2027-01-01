@@ -1,10 +1,11 @@
 //! The `screen.watch` stream and the `terminal.*` methods a person's client uses.
 
 use serde::{Deserialize, Serialize};
-use shed_record::record;
 
 /// `screen.watch` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WatchParams {
     /// The terminal's name.
     pub terminal: String,
@@ -17,7 +18,9 @@ pub struct WatchParams {
 /// as runs of cells with one pen: `fg` and `bg` (a palette index 0–255, or `[r, g, b]`; `null` is the default),
 /// `bold`, `italic`, `underline` and `inverse`. Trailing blank default cells are dropped, so a blank row has no
 /// runs. `full` marks an update that carries every row: the first, and the one after a resize.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScreenUpdate {
     /// The screen's change count it shows; pass it as `since` when watching again.
     pub seq: u64,
@@ -36,7 +39,9 @@ pub struct ScreenUpdate {
 }
 
 /// One row of a [`ScreenUpdate`].
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Line {
     /// The row, from 0.
     pub row: u16,
@@ -45,7 +50,9 @@ pub struct Line {
 }
 
 /// Consecutive cells with the same pen; `null` colours are the terminal's defaults.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "the four SGR attributes are independent flags"
@@ -54,10 +61,10 @@ pub struct Run {
     /// The cells' characters.
     pub text: String,
     /// Foreground.
-    #[record(null)]
+    #[cfg_attr(false, null)]
     pub fg: Option<Color>,
     /// Background.
-    #[record(null)]
+    #[cfg_attr(false, null)]
     pub bg: Option<Color>,
     /// Bold.
     pub bold: bool,
@@ -70,7 +77,8 @@ pub struct Run {
 }
 
 /// A colour: a palette index (0–15 the named colours, up to 255 the xterm palette) or `[r, g, b]`.
-#[record(Copy, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum Color {
     /// A palette index.
@@ -80,10 +88,12 @@ pub enum Color {
 }
 
 /// `terminal.resize` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TerminalResizeParams {
     /// The terminal's name; default the one this connection watches.
-    #[serde(alias = "name")]
+    #[cfg_attr(feature = "schema", serde(alias = "name"))]
     pub terminal: Option<String>,
     /// Columns, at least 1.
     pub cols: u16,
@@ -92,8 +102,12 @@ pub struct TerminalResizeParams {
 }
 
 /// `terminal.readonly` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TerminalParams {
     /// The terminal's name.
     pub terminal: String,
 }
+
+shed_record::tables!("screen");

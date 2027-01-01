@@ -1,12 +1,13 @@
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use crate::common::{Server, temp_dir};
 use shed_host::Paths;
 
 use crate::SHED;
+use crate::spawn::Program;
 const STATE: &str = "Zq7xK2mP9vL4nR8tW3yB6cD1fG5hJ0kA";
 const WAIT_IN: &str = "while [ ! -f \\\"$FAKE_HOME/in\\\" ]; do sleep 0.1; done";
 
@@ -33,7 +34,7 @@ fn setup(name: &str, records: &[(&str, String)]) -> (std::path::PathBuf, Server)
 }
 
 fn shed(dir: &Path, args: &[&str], stdin: &str) -> Output {
-    let mut child = Command::new(SHED)
+    let mut child = Program::new(SHED)
         .arg("--dir")
         .arg(dir)
         .args(args)
@@ -145,7 +146,7 @@ fn a_device_code_login_shows_the_code_and_takes_no_answer() {
         "remote-device",
         &[("device", record("device", &login, remote))],
     );
-    let mut child = Command::new(SHED)
+    let mut child = Program::new(SHED)
         .arg("--dir")
         .arg(&dir)
         .args(["account", "login", "device", "work", "--remote"])

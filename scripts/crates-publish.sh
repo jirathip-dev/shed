@@ -1,6 +1,6 @@
 #!/bin/sh
 # Publishes every workspace crate to crates.io (#640, #673, #675, #691, #745, #757, docs/releases/crates.md): the release
-# workflow's crates job. The members are read from crates/*/Cargo.toml and cargo orders them by dependency in one publish.
+# workflow's crates job. The members are read from crates/*/Cargo.toml, all but one marked `publish = false`, and cargo orders them by dependency in one publish.
 # A version already on crates.io is skipped, so a re-run publishes nothing twice. CARGO_REGISTRY_TOKEN is crates.io trusted
 # publishing's short-lived token from rust-lang/crates-io-auth-action, which revokes it when the job ends.
 set -eu
@@ -19,7 +19,7 @@ on_crates_io() {
 }
 
 cd "$(dirname "$0")/.."
-members=$(awk -F'"' '/^name = /{print $2; nextfile}' crates/*/Cargo.toml)
+members=$(grep -L '^publish = false' crates/*/Cargo.toml | xargs awk -F'"' '/^name = /{print $2; nextfile}')
 [ -n "$members" ] || { echo "no crate manifests under crates/" >&2; exit 1; }
 todo=
 for crate in $members; do

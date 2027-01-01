@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
-use std::process::Command;
 
 use shed_client::{Calls as _, Shed};
 use shed_host::proto::{
@@ -11,6 +10,7 @@ use shed_host::proto::{
 
 use super::{eventually, fake_hosts, ok, server};
 use crate::common::{self, temp_dir};
+use crate::spawn::Program;
 
 #[test]
 fn machine_add_links_file_mode_exec_env_procs_and_top_then_machine_rm() {
@@ -42,7 +42,7 @@ fn machine_add_links_file_mode_exec_env_procs_and_top_then_machine_rm() {
     });
     let link = row("box").link.expect("box link");
     let uname = |flag| {
-        let out = Command::new("uname").arg(flag).output().expect("uname");
+        let out = Program::new("uname").arg(flag).output().expect("uname");
         String::from_utf8(out.stdout)
             .expect("utf-8")
             .trim()

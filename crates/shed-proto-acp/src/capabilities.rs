@@ -1,9 +1,8 @@
-use shed_record::record;
-
 /// What a session's agent can do. Each flag is `true` or `false` where the ACP handshake, the session or the
 /// provider record's `[capabilities]` states it, and absent where none does: absent is unknown, never `false`.
-#[record(Copy, Default, Eq)]
-#[serde(default)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema), serde(default))]
 pub struct Capabilities {
     /// A prompt takes images (ACP `promptCapabilities.image`).
     pub images: Option<bool>,
@@ -62,3 +61,5 @@ impl Capabilities {
         }
     }
 }
+
+shed_record::tables!("capabilities");

@@ -15,7 +15,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::call::{blocking, internal, tell};
 use crate::dispatch::connection;
-use crate::proto::{DoctorCheck, LONG_VERSION, Provider, RpcError, TerminalInfo};
+use crate::proto::{DoctorCheck, Provider, RpcError, TerminalInfo, long_version};
 use crate::registry::{self, Registry};
 use crate::{Error, Paths, Shared, handover, links, lock, proctree, runner, stats};
 
@@ -194,7 +194,8 @@ async fn listen(
     let listener = open(paths, listener, early, &registry, &links)?;
     writeln!(
         io::stdout(),
-        "shed ready {LONG_VERSION} {}",
+        "shed ready {} {}",
+        long_version(),
         paths.socket.display()
     )
     .ok();
@@ -296,7 +297,8 @@ async fn serving(
             () = accept(listener, registry, links, false) => {}
             () = &mut stop => break,
             Some(()) = handovers.recv() => {
-                let (why, back) = handover::run(registry, links, listener).await;
+                let requests = &handover::REQUESTS;
+                let (why, back) = handover::run(registry, links, listener, requests).await;
                 for (_, term) in back {
                     watch(registry, term);
                 }

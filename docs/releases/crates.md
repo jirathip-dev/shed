@@ -1,6 +1,6 @@
 # crates.io releases (#640, #673, #675, #691)
 
-Every workspace crate (each folder under `crates/`) is published to crates.io: the libraries an orchestrator, cooee
+Every workspace crate (each folder under `crates/`, but `shed-gen`, which only writes the committed `generated/` files) is published to crates.io: the libraries an orchestrator, cooee
 and any other client depend on (`shed-client = "0.2"` instead of a git pin), and the program as `shed-cli` with the
 crates it needs. `cargo tree -p <crate> --depth 1` lists a crate's shed dependencies. The name `shed` on crates.io is
 an unrelated crate, so the program's package is `shed-cli`; its binary is still `shed`, so
@@ -16,8 +16,7 @@ so `0.2.0` is shed 0.2.0 and every crate at 0.2.0. Their `[workspace.dependencie
 entries together. The wire `PROTOCOL` moves on its own. The protocol compatibility rule and window are in
 [shed-client's README](../../crates/shed-client/README.md#protocol-compatibility).
 
-A crate builds only from files inside its folder. A file it shares with another place (the build scripts' `collect.rs`,
-the release's `allowed_signers`, the client skill shed-cli writes) is a symlink in the crate's folder, which
+A crate builds only from files inside its folder. A file it shares with another place (the release's `allowed_signers`, the client skill `shed skill` writes) is a symlink in the crate's folder, which
 `cargo package` copies into the tarball.
 
 The `package` gate runs `cargo package --workspace` (each crate built from its tarball, against its dependencies'
@@ -33,7 +32,7 @@ is made. It has `permissions: id-token: write`; `rust-lang/crates-io-auth-action
 short-lived crates.io token (trusted publishing) and revokes it when the job ends, and the job hands it to
 `scripts/crates-publish.sh` as `CARGO_REGISTRY_TOKEN`. No registry token is stored in the mirror's secrets.
 
-1. It reads the workspace's crates from `crates/*/Cargo.toml`, reads each crate's version and asks crates.io
+1. It reads the workspace's crates from `crates/*/Cargo.toml`, all but one with `publish = false`, reads each crate's version and asks crates.io
    whether that version exists; one that does is skipped, so a re-run publishes nothing twice.
 2. With no `CARGO_REGISTRY_TOKEN` it stops before publishing anything.
 3. One `cargo publish --locked -p <crate> -p <crate> …` publishes the rest; cargo orders them by dependency and

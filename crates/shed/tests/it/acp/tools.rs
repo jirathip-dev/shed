@@ -1,12 +1,13 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 
 use serde_json::{Value, json};
 
 use super::{events_until, is_state, ok, ready, shed, until};
 use crate::agent::FAKE;
 use crate::common::{Server, eventually, temp_dir};
+use crate::spawn::Program;
 
 const KEY: &str = "mcp-key-716-Zq7xK2mP9vL4nR8tW3yB";
 
@@ -25,7 +26,7 @@ fn fake_mcp() -> PathBuf {
 
 fn serve(dir: &Path, mode: &str) -> (Upstream, u16) {
     let port = dir.join(format!("{mode}.port"));
-    let child = Command::new("python3")
+    let child = Program::new("python3")
         .arg(fake_mcp())
         .args([mode, &dir.join("upstream.log").to_string_lossy()])
         .arg(&port)

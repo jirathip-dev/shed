@@ -7,14 +7,18 @@ use std::fmt;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use shed_record::record;
 
 use crate::Provider;
 use crate::calls::Class;
 
 /// How an app sets up a session on this harness: where each wish goes, and by absence what it cannot be told.
-#[record(Default, Eq)]
-#[serde(default, deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(default, deny_unknown_fields)
+)]
 pub struct Session {
     /// Where the brief goes; none: the first prompt.
     pub brief: Option<Brief>,
@@ -23,7 +27,7 @@ pub struct Session {
     /// The tool list that `tools` switches go through.
     pub tools: Option<ToolList>,
     /// How each built-in is switched; one with no entry stays on.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "schema", serde(skip_serializing_if = "BTreeMap::is_empty"))]
     pub builtins: BTreeMap<Builtin, Switch>,
     /// How it is made to ask before it acts; none: it acts on every class unasked.
     pub ask: Option<Ask>,
@@ -32,40 +36,66 @@ pub struct Session {
 }
 
 /// The brief's address, and the constants set with it.
-#[record(Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct Brief {
     /// Where the brief's text goes.
     pub at: Addr,
     /// The constants set with it.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
     pub set: BTreeMap<Addr, Value>,
 }
 
 /// The constants that hide the personal setup.
-#[record(Default, Eq)]
-#[serde(default, deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(default, deny_unknown_fields)
+)]
 pub struct Hide {
     /// Each constant by its address.
     pub set: BTreeMap<Addr, Value>,
 }
 
 /// A list of tool names the harness takes, kept or dropped.
-#[record(Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct ToolList {
     /// Where the list goes.
     pub at: Addr,
     /// Whether it names the tools kept or those dropped.
     pub list: Listed,
     /// Tools a kept list always holds.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub always: Vec<String>,
 }
 
 /// What a [`ToolList`] names.
-#[record(Copy, Eq)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "snake_case")
+)]
 pub enum Listed {
     /// The tools the session keeps.
     Kept,
@@ -74,8 +104,13 @@ pub enum Listed {
 }
 
 /// A harness built-in an app may turn off.
-#[record(Copy, Eq, PartialOrd, Ord, Hash)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "snake_case")
+)]
 pub enum Builtin {
     /// Web search and fetch.
     Web,
@@ -101,7 +136,8 @@ impl Builtin {
 }
 
 /// How one built-in is switched.
-#[record(Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Switch {
     /// By these tool names in the [`ToolList`].
@@ -115,25 +151,35 @@ pub enum Switch {
 }
 
 /// What makes the harness ask before it acts, and what it acts on unasked anyway.
-#[record(Default, Eq)]
-#[serde(default, deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(default, deny_unknown_fields)
+)]
 pub struct Ask {
     /// The constants that make it ask.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "schema", serde(skip_serializing_if = "BTreeMap::is_empty"))]
     pub set: BTreeMap<Addr, Value>,
     /// The tools it is told one by one to ask for.
     pub list: Option<AskList>,
     /// The classes it acts on unasked whatever it is told.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", serde(skip_serializing_if = "Vec::is_empty"))]
     pub silent: Vec<Class>,
     /// The classes it acts on unasked while that built-in stays on.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "schema", serde(skip_serializing_if = "BTreeMap::is_empty"))]
     pub silent_with: BTreeMap<Builtin, Vec<Class>>,
 }
 
 /// The tools a harness is told to ask for, and where the list goes.
-#[record(Eq)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(deny_unknown_fields)
+)]
 pub struct AskList {
     /// Where the list goes.
     pub at: Addr,
@@ -417,3 +463,5 @@ impl Provider {
         }
     }
 }
+
+shed_record::tables!("session");

@@ -1,8 +1,11 @@
-use shed_record::record;
-
 /// What became of a cloud lane's tunnel, in a `tunnel` event.
-#[record(Copy, Eq)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "snake_case")
+)]
 pub enum TunnelState {
     /// It stopped working; shed opens it again.
     Broken,
@@ -13,8 +16,13 @@ pub enum TunnelState {
 }
 
 /// How a cloud lane's tunnel broke, in a `tunnel` event.
-#[record(Copy, Eq)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "snake_case")
+)]
 pub enum TunnelBreak {
     /// Its process on this host ended.
     Ended,
@@ -23,3 +31,5 @@ pub enum TunnelBreak {
     /// The machine could not be asked.
     Unreachable,
 }
+
+shed_record::tables!("tunnel");

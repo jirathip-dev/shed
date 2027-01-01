@@ -1,4 +1,4 @@
-about = "the rows a build script joins are formatted: cargo fmt does not reach them, as they are no modules"
+about = "the rows shed-gen joins are formatted: cargo fmt does not reach them, as they are no modules"
 fix = "run the gate's rustfmt without --check on the files the log names, and commit what it writes"
 budget_secs = 30
 setup = ["rust"]

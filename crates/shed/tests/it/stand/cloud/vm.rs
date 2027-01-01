@@ -3,9 +3,8 @@ use std::fs;
 use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::net::TcpStream;
 use std::os::unix::fs::symlink;
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -13,6 +12,7 @@ use serde_json::{Value, json};
 use shed_host::runner::Run;
 
 use crate::program::program;
+use crate::spawn::Program;
 
 use super::{Exit, Go, appended, exit, forward, is_on, until, var};
 
@@ -36,10 +36,10 @@ impl Vm {
         }
     }
 
-    fn shell(&self, script: &str) -> Command {
+    fn shell(&self, script: &str) -> Program {
         let mut path = self.programs.as_os_str().to_owned();
         path.push(":/usr/bin:/bin");
-        let mut shell = Command::new("/bin/bash");
+        let mut shell = Program::new("/bin/bash");
         shell
             .args(["-c", script])
             .current_dir(&self.home)
@@ -93,7 +93,7 @@ fn drained(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<
     })
 }
 
-fn ran(run: &Run, mut shell: Command, typed: &str) -> Go<(i32, [Vec<u8>; 2])> {
+fn ran(run: &Run, mut shell: Program, typed: &str) -> Go<(i32, [Vec<u8>; 2])> {
     let root = var("FAKE_CLOUD_ROOT").expect("the provider's folder");
     appended(&Path::new(&root).join("shells.log"), &format!("{shell:?}"));
     let mut child = shell.spawn()?;

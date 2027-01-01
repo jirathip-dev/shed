@@ -8,9 +8,10 @@ mod login_share;
 mod manager;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use crate::common::Shed;
+use crate::spawn::Program;
 use crate::{SHED, ctl};
 
 fn shed(home: &Path, args: &[&str]) -> Output {
@@ -82,7 +83,7 @@ fn job_file(home: &Path) -> PathBuf {
 }
 
 fn uid() -> String {
-    let uid = Command::new("id").arg("-u").output().expect("id -u").stdout;
+    let uid = Program::new("id").arg("-u").output().expect("id -u").stdout;
     String::from_utf8_lossy(&uid).trim().to_owned()
 }
 

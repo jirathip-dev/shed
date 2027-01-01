@@ -1,8 +1,11 @@
-use shed_record::record;
-
 /// How an ACP bridge answers the agent's permission requests.
-#[record(Copy, Default, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Default, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum Policy {
     /// Pick the first `allow_once` (else `allow_always`) option.
     Allow,
@@ -14,3 +17,5 @@ pub enum Policy {
     /// Run `judge` for each request and pick by its `allow` or `deny`; it fails closed.
     Judge,
 }
+
+shed_record::tables!("policy");

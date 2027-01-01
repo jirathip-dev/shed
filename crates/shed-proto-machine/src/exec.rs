@@ -1,15 +1,15 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use shed_record::record;
-
 use crate::Span;
 
 /// The most bytes one `exec` or `file.read` reply carries: 8 MiB.
 pub const REPLY_LIMIT: u64 = 8 << 20;
 
 /// `exec` params.
-#[record(Default)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ExecParams {
     /// The program and its arguments.
     pub cmd: Vec<String>,
@@ -18,10 +18,16 @@ pub struct ExecParams {
     /// End it after this many seconds.
     pub timeout: Option<f64>,
     /// Bytes fed to its stdin, then closed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub stdin: Vec<u8>,
     /// Variables for it, over the server's own. Kept in memory only.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "schema",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
     pub env: BTreeMap<String, String>,
     /// Run it on this machine, over its held link.
     pub machine: Option<String>,
@@ -32,7 +38,9 @@ pub struct ExecParams {
 }
 
 /// `exec` result.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ExecResult {
     /// The exit code, or 128 + the signal that ended it.
     pub code: i32,
@@ -43,7 +51,9 @@ pub struct ExecResult {
 }
 
 /// `file.read` and `file.write` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FileParams {
     /// The file.
     pub path: PathBuf,
@@ -56,3 +66,5 @@ pub struct FileParams {
     /// The machine it is on, over its held link.
     pub machine: Option<String>,
 }
+
+shed_record::tables!("exec");

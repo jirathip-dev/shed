@@ -16,6 +16,7 @@ generated = [
     "docs/commands.md",
     "docs/acp/record-keys.md",
     "docs/README.md",
+    "crates/*/generated/**",
 ]
 generate = "sh \"$(git rev-parse --show-toplevel)/scripts/arch-gen.sh\""
 shared = [
@@ -43,7 +44,7 @@ shared = [
     "crates/shed-server/src/registry/mod.rs",
     "crates/shed-host/src/config/mod.rs",
     "crates/shed/src/main.rs",
-    "crates/shed/src/service.rs",
+    "crates/shed-commands/src/service.rs",
     ".github/workflows/ci.yml",
     "crates/shed-server/src/dispatch.rs",
     "crates/shed-host/src/lane/launch.rs",
@@ -60,7 +61,7 @@ shared = [
     "crates/shed-proto-accounts/src/account.rs",
     "crates/shed-proto-terminal/src/info.rs",
     "crates/shed-proto-terminal/src/run.rs",
-    "crates/shed/src/cmd/account.rs",
+    "crates/shed-commands/src/cmd/account.rs",
     "crates/shed-lane/src/lib.rs",
     "crates/shed-server/src/registry/acp.rs",
     "crates/shed-server/src/registry/run/mod.rs",
@@ -87,22 +88,14 @@ may_use = []
 [[layer]]
 name = "proto"
 paths = ["crates/shed-proto*/src/**"]
-mods = [
-    "shed_proto",
-    "shed_proto_accounts",
-    "shed_proto_acp",
-    "shed_proto_agents",
-    "shed_proto_events",
-    "shed_proto_flow",
-    "shed_proto_machine",
-    "shed_proto_terminal",
-]
+mods = ["shed_proto", "shed_proto_accounts", "shed_proto_acp", "shed_proto_agents", "shed_proto_events",
+    "shed_proto_flow", "shed_proto_machine", "shed_proto_terminal"]
 may_use = ["record", "tools"]
 
 [[layer]]
 name = "record"
-paths = ["crates/shed-record*/src/**"]
-mods = ["shed_record", "shed_record_derive"]
+paths = ["crates/shed-record/src/**"]
+mods = ["shed_record"]
 may_use = []
 
 [[layer]]
@@ -184,9 +177,21 @@ mods = ["shed_skills"]
 may_use = []
 
 [[layer]]
+name = "commands"
+paths = ["crates/shed-commands/src/**"]
+mods = ["shed_commands"]
+may_use = ["host", "lane", "client", "skills"]
+
+[[layer]]
 name = "cli"
 paths = ["crates/shed/src/**"]
-may_use = ["host", "lane", "server", "client", "skills"]
+may_use = ["host", "lane", "server", "commands"]
+
+[[layer]]
+name = "gen"
+paths = ["crates/shed-gen/src/**"]
+mods = ["shed_gen"]
+may_use = ["record", "proto"]
 
 [[ban]]
 pattern = "fs::"
@@ -217,9 +222,9 @@ reason = "shake hands through shed_client; only the server's hello handler answe
 
 [[ban]]
 pattern = "Command::new"
-paths = ["crates/*/src/**"]
-except = ["crates/shed-core/src/runner.rs", "crates/shed-core/src/runner/**"]
-reason = "start processes through shed_core::runner"
+paths = ["crates/*/src/**", "crates/shed/tests/it/**"]
+except = ["crates/shed-core/src/runner.rs", "crates/shed-core/src/runner/**", "crates/shed/tests/it/spawn.rs"]
+reason = "start processes through shed_core::runner; the `it` tests through spawn::Program, which takes its lock (#1006)"
 
 [[ban]]
 pattern = "std::process"
@@ -422,7 +427,7 @@ max_fn_lines = 105
 
 [comments]
 policy = "strict"
-except = ["crates/shed-proto*/src/**", "crates/shed-tools/src/**"]
+except = ["crates/shed-proto*/src/**", "crates/shed-tools/src/**", "crates/*/generated/**"]
 
 [[size]]
 paths = ["crates/*/src/**/*.rs"]
@@ -590,11 +595,11 @@ except = []
 reason = "a handler shares code through a module outside methods/, never through another handler"
 
 [[collect]]
-dir = "crates/shed/src/cmd"
+dir = "crates/shed-commands/src/cmd"
 glob = "*.rs"
 
 [[collect]]
-dir = "crates/shed/src/doctor"
+dir = "crates/shed-commands/src/doctor"
 glob = "*.rs"
 
 [[collect]]
@@ -606,24 +611,24 @@ paths = ["crates/shed/src/main.rs"]
 max_file_lines = 80
 
 [[size]]
-paths = ["crates/shed/src/service.rs"]
+paths = ["crates/shed-commands/src/service.rs"]
 max_file_lines = 180
 
 [[ban]]
 pattern = "super::"
-paths = ["crates/shed/src/cmd/**", "crates/shed/src/doctor/**"]
+paths = ["crates/shed-commands/src/cmd/**", "crates/shed-commands/src/doctor/**"]
 except = []
 reason = "a command or a doctor row shares code through a module outside its folder, never through another row"
 
 [[ban]]
 pattern = "cmd::"
-paths = ["crates/shed/src/cmd/**"]
+paths = ["crates/shed-commands/src/cmd/**"]
 except = []
 reason = "a command shares code through a module outside cmd/, never through another command"
 
 [[ban]]
 pattern = "out::"
-paths = ["crates/shed/src/doctor/**"]
+paths = ["crates/shed-commands/src/doctor/**"]
 except = []
 reason = "a doctor row returns its rows; cmd/doctor.rs prints them"
 
@@ -741,7 +746,7 @@ glob = "*.rs"
 
 [[size]]
 paths = ["crates/shed-proto-terminal/src/run.rs"]
-max_file_lines = 150
+max_file_lines = 160
 
 [[size]]
 paths = ["crates/shed-proto-terminal/src/info.rs"]
@@ -752,11 +757,11 @@ paths = ["crates/shed-proto-accounts/src/account.rs"]
 max_file_lines = 250
 
 [[collect]]
-dir = "crates/shed/src/cmd/account"
+dir = "crates/shed-commands/src/cmd/account"
 glob = "*.rs"
 
 [[size]]
-paths = ["crates/shed/src/cmd/account.rs"]
+paths = ["crates/shed-commands/src/cmd/account.rs"]
 max_file_lines = 30
 
 [[collect]]

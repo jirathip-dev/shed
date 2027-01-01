@@ -1,10 +1,11 @@
 use std::io::{BufRead as _, BufReader};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde_json::{Value, json};
 
 use super::{SHED, shed_in, stdout};
 use crate::common::{Server, eventually, temp_dir};
+use crate::spawn::Program;
 use shed_host::clock;
 
 #[test]
@@ -12,7 +13,7 @@ fn a_child_allocating_50_mb_fires_a_resources_event_and_tops_the_list() {
     let dir = temp_dir("resources");
     let d = dir.to_str().expect("utf-8 dir");
     let _server = Server::sampling(&dir, "0.2");
-    let mut events = Command::new(SHED)
+    let mut events = Program::new(SHED)
         .args(["--dir", d, "events", "--since", "0", "--label", "test=mem"])
         .stdout(Stdio::piped())
         .spawn()

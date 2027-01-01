@@ -14,7 +14,7 @@ use serde_json::Value;
 use shed_core::{Detached, Terminal, runner};
 pub(crate) use shed_host::fds::{BATCH, hand_over, take_over};
 use shed_host::files::private_dir;
-use shed_proto::{BUILD, ErrorCode, Handover, HandoverCheckParams, HandoverParams, Method};
+use shed_proto::{ErrorCode, Handover, HandoverCheckParams, HandoverParams, Method, build};
 use shed_proto::{OLDEST_PROTOCOL, Request, RpcError};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -26,8 +26,12 @@ const DRAIN: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(5);
 const RECENT_SECS: u64 = 24 * 60 * 60;
 
-static DRAINING: AtomicBool = AtomicBool::new(false);
-static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static REQUESTS: Requests = Requests::new();
+
+pub(crate) struct Requests {
+    draining: AtomicBool,
+    in_flight: AtomicUsize,
+}
 
 /// How serve starts itself again, built once by the CLI before any swap.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,7 +64,7 @@ pub(crate) struct Inherited {
 
 pub fn preflight(paths: &Paths) -> Result<String, Error> {
     crate::registry::Registry::readable(&paths.state)?;
-    let (build, oldest, inherits) = (BUILD.to_owned(), OLDEST_PROTOCOL, vec![FORMAT]);
+    let (build, oldest, inherits) = (build().to_owned(), OLDEST_PROTOCOL, vec![FORMAT]);
     Ok(serde_json::to_string(&Preflight {
         build,
         oldest,
@@ -93,7 +97,7 @@ pub(crate) struct Busy;
 
 impl Drop for Busy {
     fn drop(&mut self) {
-        IN_FLIGHT.fetch_sub(1, SeqCst);
+        REQUESTS.in_flight.fetch_sub(1, SeqCst);
     }
 }
 
@@ -102,8 +106,8 @@ pub(crate) async fn enter(method: &str) -> Option<Busy> {
         return None;
     }
     loop {
-        IN_FLIGHT.fetch_add(1, SeqCst);
-        if !DRAINING.load(SeqCst) {
+        REQUESTS.in_flight.fetch_add(1, SeqCst);
+        if !REQUESTS.draining.load(SeqCst) {
             return Some(Busy);
         }
         drop(Busy);
@@ -111,16 +115,25 @@ pub(crate) async fn enter(method: &str) -> Option<Busy> {
     }
 }
 
-async fn drain() -> bool {
-    DRAINING.store(true, SeqCst);
-    let until = shed_core::clock::now().checked_add(DRAIN);
-    while IN_FLIGHT.load(SeqCst) > 0 {
-        if until.is_none_or(|at| shed_core::clock::now() >= at) {
-            return false;
+impl Requests {
+    const fn new() -> Self {
+        Self {
+            draining: AtomicBool::new(false),
+            in_flight: AtomicUsize::new(0),
         }
-        shed_core::clock::rest(POLL).await;
     }
-    true
+
+    async fn drain(&self) -> bool {
+        self.draining.store(true, SeqCst);
+        let until = shed_core::clock::now().checked_add(DRAIN);
+        while self.in_flight.load(SeqCst) > 0 {
+            if until.is_none_or(|at| shed_core::clock::now() >= at) {
+                return false;
+            }
+            shed_core::clock::rest(POLL).await;
+        }
+        true
+    }
 }
 
 pub(crate) async fn answer(
@@ -183,7 +196,7 @@ pub(crate) async fn answer(
     if method == Method::Handover {
         control.asked.send(()).ok();
     }
-    let from = BUILD.to_owned();
+    let from = build().to_owned();
     crate::call::json(&Handover {
         from,
         to,
@@ -195,9 +208,10 @@ pub(crate) async fn run(
     registry: &Shared,
     links: &crate::links::Links,
     listener: &tokio::net::UnixListener,
+    requests: &Requests,
 ) -> (String, Vec<(String, Arc<Terminal>)>) {
-    if !drain().await {
-        DRAINING.store(false, SeqCst);
+    if !requests.drain().await {
+        requests.draining.store(false, SeqCst);
         return (
             "busy: a request outlived the 10 s drain".to_owned(),
             Vec::new(),
@@ -218,7 +232,7 @@ pub(crate) async fn run(
         Err(e) => format!("the state or its queue: {e}"),
     };
     let back = lock(registry).thaw(frozen);
-    DRAINING.store(false, SeqCst);
+    requests.draining.store(false, SeqCst);
     (why, back)
 }
 
@@ -300,7 +314,11 @@ mod tests {
         let (line, mut far) = std::os::unix::net::UnixStream::pair().expect("a pair");
         far.set_nonblocking(true).expect("nonblocking");
         lock(&held.lines).push(line);
-        let (why, back) = run(&registry, &links, &listener).await;
+        let _others = enter(Method::Ls.name())
+            .await
+            .expect("another server's request");
+        let own = Requests::new();
+        let (why, back) = run(&registry, &links, &listener, &own).await;
         assert!(why.starts_with("exec: "), "{why}");
         let mut buf = [0u8; 1];
         let read = std::io::Read::read(&mut far, &mut buf).expect("a read");
@@ -312,7 +330,7 @@ mod tests {
         let until = shed_core::clock::now().checked_add(shed_core::clock::PATIENCE);
         let woke = term.wait_until(|t| t.screen().contains("42"), until).await;
         assert_eq!(woke.expect("wait"), shed_core::Wake::Matched);
-        assert!(!DRAINING.load(SeqCst), "requests go on");
+        assert!(!own.draining.load(SeqCst), "requests go on");
     }
 
     #[test]

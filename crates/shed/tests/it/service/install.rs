@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use super::{SHED, ctl_log, job_file, shed, text, uid};
 use crate::common::temp_dir;
+use crate::spawn::Program;
 
 #[test]
 fn install_writes_the_five_minute_update_job() {
@@ -78,7 +78,7 @@ fn install_writes_and_loads_both_jobs_once_and_refuses_other_contents_without_fo
             "<key>StandardOutPath</key>\n  <string>{}</string>",
             log.display()
         )));
-        if let Ok(lint) = Command::new("plutil").arg("-lint").arg(&file).output() {
+        if let Ok(lint) = Program::new("plutil").arg("-lint").arg(&file).output() {
             assert!(lint.status.success(), "plutil -lint: {lint:?}");
         }
     } else {

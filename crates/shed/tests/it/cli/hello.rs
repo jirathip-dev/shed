@@ -1,13 +1,14 @@
 use std::io::{BufRead as _, BufReader};
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::json;
+use shed_cli::{BUILD, LONG_VERSION};
 use shed_client::MIN_PROTOCOL;
-use shed_host::proto::{BUILD, LONG_VERSION, PROTOCOL};
+use shed_host::proto::PROTOCOL;
 
 use super::{shed, shed_in, stdout};
 use crate::common::{Server, temp_dir};
+use crate::spawn::Program;
 use shed_host::clock;
 
 #[test]
@@ -66,7 +67,7 @@ fn version_flag_prints_the_version_and_the_git_sha() {
 }
 
 fn git_sha() -> String {
-    let out = Command::new("git")
+    let out = Program::new("git")
         .args(["rev-parse", "--short=7", "HEAD"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()

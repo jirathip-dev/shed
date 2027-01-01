@@ -1,15 +1,20 @@
-use shed_record::record;
-
 /// `doctor` params.
-#[record(Default, Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DoctorParams {
     /// Ask this machine, over its held link.
     pub machine: Option<String>,
 }
 
 /// How one `doctor` check came out.
-#[record(Copy, Eq)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Copy, Eq)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    serde(rename_all = "lowercase")
+)]
 pub enum CheckStatus {
     /// It passed.
     Ok,
@@ -20,7 +25,9 @@ pub enum CheckStatus {
 }
 
 /// One `doctor` check, as `shed doctor` prints it.
-#[record(Eq)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DoctorCheck {
     /// What it checks: `job`, `socket`, `version`, `provider`, ….
     pub check: String,
@@ -29,3 +36,5 @@ pub struct DoctorCheck {
     /// What it found, with the fix when it is not `ok`.
     pub detail: String,
 }
+
+shed_record::tables!("doctor");

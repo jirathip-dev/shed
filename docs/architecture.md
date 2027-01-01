@@ -5,7 +5,7 @@ or the CLI; the server puts it behind a socket; the binary only parses arguments
 
 ```
                     ┌──────────────┐
-                    │     shed     │  the CLI binary: thin client + `shed serve`
+                    │     shed     │  the binary: `shed-commands`, the thin client, + `shed serve`
                     └──┬────────┬──┘
                        │        │
          ┌─────────────▼┐      ┌▼─────────────┐
@@ -26,11 +26,24 @@ or the CLI; the server puts it behind a socket; the binary only parses arguments
 
 `shed-proto` re-exports its parts, one crate per area (`shed-proto-flow`, `-acp`, `-machine`, `-accounts`, `-agents`,
 `-terminal`, `-events`), so `cargo check` builds them side by side and a crate that needs one area waits for that one
-only. A wire type there is declared with `#[shed_record::record(...)]`, which adds the derives every one has and leaves an
-`Option` field out while it is `None`; a field marked `#[record(null)]` is sent as `null`. A plain record derives
-`shed_record::Record`: it reads serde's own `#[serde(...)]` attributes but writes a table that `shed-record` walks,
-which costs the compiler about a third of serde's derive. An enum with data, or a record with `flatten`, lists serde's
-`Serialize` and `Deserialize` instead. `shed-server` never depends on `shed-lane`: `shed serve` passes it three
+only. A plain record there is marked `#[cfg_attr(false, record)]`, which compiles to nothing: `shed-gen` reads the
+item and writes its codec, a table that `shed-record` walks, to the crate's `generated/tables/`, and the module joins
+it with `shed_record::tables!`. The table follows the item's `serde(...)` attributes, which stand in
+`cfg_attr(feature = "schema", ...)` as only the JSON schema's derive reads them. An `Option` field is left out while it is `None`; one
+marked `#[cfg_attr(false, null)]` is sent as `null`. An enum with data, or a record with `flatten`, derives serde's
+`Serialize` and `Deserialize` instead; its `Option` fields say `null` or, in every build that derives `Serialize`,
+`skip_serializing_if`, or `shed-gen` refuses them.
+
+No crate has a build script or a proc macro of shed's own that must be built and run before the code can be checked.
+What is written from a folder of rows (`Method`, the handlers' `match`, the CLI's `Command`, the flow tables) is committed
+in the crate's `generated/` folder and joined with `include!`. After a change to a row or a record, `just generate`
+writes them (`SHED_BLESS=1 cargo nextest run -p shed-gen` writes these alone), and `shed-gen`'s test fails while one is
+stale, or while a `generated/` folder holds, at any depth, a file that no row writes. It writes and
+removes nothing while the path to a generated file goes through a symlink. The one build script left is the binary's: it asks git for the commit `shed --version` prints, and the binary
+hands it to `shed_proto::set_build`.
+
+The commands are a crate of their own, `shed-commands`, which does not use `shed-server`; the binary hands it `shed serve`
+as a `Serve`. `shed-server` never depends on `shed-lane`: `shed serve` passes it three
 functions in `Hooks`. `close` ends a gone terminal's ACP session and `config` writes the MCP servers in the form an
 agent's record reads, both from the bridge; `doctor` runs the checks `shed doctor` prints, from the binary.
 

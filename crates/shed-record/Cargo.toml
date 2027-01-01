@@ -12,7 +12,6 @@ publish = true
 doctest = false
 
 [dependencies]
-shed-record-derive.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

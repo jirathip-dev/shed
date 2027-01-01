@@ -1,18 +1,20 @@
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 use std::sync::OnceLock;
 
 use crate::common::{Process, Server, Shed, eventually, sha256, temp_dir};
+use shed_cli::BUILD;
 use shed_client::{Calls as _, Conn};
 use shed_host::Paths;
 use shed_host::proto::{
-    BUILD, Dest, ErrorCode, Install, LsParams, Method, PROTOCOL, Source, Stage, Swap, TerminalInfo,
-    Tool, VERSION,
+    Dest, ErrorCode, Install, LsParams, Method, PROTOCOL, Source, Stage, Swap, TerminalInfo, Tool,
+    VERSION,
 };
 
 use crate::program::program;
+use crate::spawn::Program;
 use crate::{SHED, ctl};
 
 const ASSET: &str = if cfg!(target_os = "macos") {
@@ -31,7 +33,7 @@ struct Host {
 }
 
 fn run(program: impl AsRef<std::ffi::OsStr>, args: &[&str]) -> Output {
-    Command::new(program).args(args).output().expect("runs")
+    Program::new(program).args(args).output().expect("runs")
 }
 
 fn asset() -> String {

@@ -7,7 +7,7 @@ run = """
 set -eu
 PATH="$(dirname "{tool:cargo-nextest}"):$PATH"
 export PATH
-files="CHANGELOG.md changelog.d docs/protocol.md docs/shed.openrpc.json docs/flows.md crates/shed-script/tests/perf/counts.json Cargo.lock crates/shed/tests/golden docs/commands.md docs/README.md skill/script/methods.md"
+files="crates/*/generated CHANGELOG.md changelog.d docs/protocol.md docs/shed.openrpc.json docs/flows.md crates/shed-script/tests/perf/counts.json Cargo.lock crates/shed/tests/golden docs/commands.md docs/README.md skill/script/methods.md"
 state() { git status --porcelain --untracked-files=all -- $files; git diff HEAD --binary -- $files | git hash-object --stdin; }
 before=$(state)
 scripts/generate.sh

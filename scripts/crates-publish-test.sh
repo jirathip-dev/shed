@@ -56,10 +56,11 @@ grep -qxF "shed-core 0.9.0 is on crates.io already: skipped" "$t/out" || fail "n
 call=$(cat "$t/published")
 case $call in "cargo publish --locked -p "*" token=cio-short-lived") ;; *) fail "unexpected publish: $call" ;; esac
 ! printf '%s\n' "$call" | grep -qF -- "-p shed-core " || fail "shed-core was published: $call"
-manifests=$(ls "$root"/crates/*/Cargo.toml | wc -l)
-[ "$(printf '%s\n' "$call" | tr ' ' '\n' | grep -cxF -- -p)" -eq $((manifests - 1)) ] || fail "not one -p per other crate: $call"
-for m in "$root"/crates/*/Cargo.toml; do
+manifests=$(grep -L '^publish = false' "$root"/crates/*/Cargo.toml)
+[ "$(printf '%s\n' "$call" | tr ' ' '\n' | grep -cxF -- -p)" -eq $(($(echo "$manifests" | wc -l) - 1)) ] || fail "not one -p per other crate: $call"
+for m in $manifests; do
 	c=$(awk -F'"' '/^name = /{print $2; exit}' "$m")
 	[ "$c" = shed-core ] || printf '%s\n' "$call" | grep -qF -- "-p $c " || fail "$c not published: $call"
 done
+! printf '%s\n' "$call" | grep -qF -- "-p shed-gen " || fail "shed-gen, which is never published, was: $call"
 echo "crates-publish-test: ok"

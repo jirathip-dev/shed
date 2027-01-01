@@ -1,31 +1,32 @@
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde_json::Value;
-use shed_record::Record;
 
 /// An ACP session's context window use and cost, as the agent last reported it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct AcpUsage {
     /// Tokens in context, once the agent has reported them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub used: Option<u64>,
     /// The context window, in tokens, once the agent has reported it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub size: Option<u64>,
     /// The session's total cost so far (`amount`, `currency`), when the agent reports it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub cost: Option<Value>,
     /// The last turn's tokens, when the agent's prompt responses carry them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub turn: Option<Tokens>,
     /// The session's tokens over its turns so far, when the agent's prompt responses carry them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", serde(default))]
     pub total: Option<Tokens>,
 }
 
 /// Tokens a turn or a session spent, as the agent's prompt responses report them.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Record)]
+#[cfg_attr(false, record)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Tokens {
     /// Input tokens neither read from nor written to the prompt cache.
@@ -58,6 +59,8 @@ impl Tokens {
         u64::try_from((read * 100).checked_div(all)?).ok()
     }
 }
+
+shed_record::tables!("usage");
 
 #[cfg(test)]
 mod tests {

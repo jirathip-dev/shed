@@ -5,6 +5,7 @@ use shed_core::proctree::{self, ProcessTable as _};
 
 use super::{events_until, ok, row};
 use crate::common::{self, Process, temp_dir};
+use crate::spawn::Program;
 
 fn start_fake(dir: &Path, name: &str, id: &str) {
     let agent = crate::python_agent();
@@ -95,7 +96,7 @@ try: exec(held[0], child)
 except Enough: pass
 idle = [at for a, b in zip(ticks, ticks[1:]) for at in range(len(a)) if a[at] == b[at]]
 sys.exit(f'{len(ticks)} ticks of {len(ticks[0])} pages, idle: {idle}' if len(ticks) < 3 or len(ticks[0]) != 256 or idle else 0)";
-    let out = std::process::Command::new("python3")
+    let out = Program::new("python3")
         .args(["-B", "-c", watched])
         .arg(agent.parent().expect("a folder"))
         .stdin(std::process::Stdio::null())

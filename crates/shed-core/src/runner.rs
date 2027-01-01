@@ -23,7 +23,7 @@ pub mod sync;
 pub use over::{Over, over};
 pub use piped::{Input, Output as Outlet, Piped, piped};
 pub use stand::{Child as Started, Killed, Run, Stand, Takes, Woke, stand_in, stand_in_for};
-pub(crate) use start::one_at_a_time;
+pub use start::one_at_a_time;
 use start::{command, vars};
 
 const BUSY: Duration = Duration::from_secs(2);
