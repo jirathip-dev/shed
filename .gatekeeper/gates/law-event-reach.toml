@@ -1,0 +1,9 @@
+about = "Kani proof: a server started after a kill numbers its events past every one the killed server sent, however late, failed or cut off its saves were, and a client that names another log's event starts over"
+fix = "fix Reach in crates/shed-host/src/events/reach.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-host --lib --exact -j 2 --output-format terse --harness events::reach::laws::a_new_server_goes_on_past_every_event_of_the_killed_one --harness events::reach::laws::a_client_of_another_log_starts_over"
+setup = ["rust"]
+paths = ["crates/shed-host/src/events/reach.rs", "crates/shed-host/src/events.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-host/src/events/reach.rs"]

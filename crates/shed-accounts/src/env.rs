@@ -100,8 +100,15 @@ mod tests {
     use shed_proto::{AccountAdd, Cache, ErrorCode, Provider};
 
     use super::Injected;
-    use crate::store::{Reading, Store, tests::temp};
+    use crate::store::tests::{limited, ready, temp};
+    use crate::store::{Fact, Store};
     use crate::token::Token;
+
+    fn learns(store: &Store, provider: &Provider, name: &str, fact: Fact) {
+        let id = store.reading(provider, name).id;
+        let learned = store.learn(provider, name, id.as_deref(), fact);
+        learned.expect("kept");
+    }
 
     fn record() -> Provider {
         Provider {
@@ -145,11 +152,7 @@ mod tests {
             Some("sk-test-0123456789abcdef")
         );
         assert_eq!(run.unset, ["FAKE_SCRUB", "FAKE_API_KEY"]);
-        let ready = Reading {
-            signed_in: true,
-            ..store.reading(&provider, "work")
-        };
-        store.keep(&provider, "work", ready).expect("kept");
+        learns(&store, &provider, "work", ready(1));
         let run =
             Injected::for_run(&store, &provider, "work", &none, "/".as_ref()).expect("injected");
         assert_eq!(
@@ -208,22 +211,15 @@ mod tests {
         let refused = refused.expect_err("caller key");
         assert_eq!(refused.code, ErrorCode::InvalidParams.code());
         let none = BTreeMap::new();
-        let limited = Reading {
-            limited_until: Some(shed_core::clock::unix_now() + 60),
-            ..store.reading(&provider, "api")
-        };
-        store.keep(&provider, "api", limited).expect("kept");
+        let until = shed_core::clock::unix_now() + 60;
+        learns(&store, &provider, "api", limited(until));
         let refused = Injected::for_run(&store, &provider, "api", &none, "/".as_ref()).map(|_| ());
         assert_eq!(
             refused.expect_err("limited").code,
             ErrorCode::AccountLimited.code()
         );
-        let unlimited = Reading {
-            limited_until: None,
-            ..store.reading(&provider, "api")
-        };
-        let id = unlimited.id.clone();
-        store.keep(&provider, "api", unlimited).expect("kept");
+        learns(&store, &provider, "api", limited(0));
+        let id = store.reading(&provider, "api").id;
         let key = Token::read(&store.token_file(&provider, "api")).expect("its key");
         let rejected = store.reject(&provider, "api", id.as_deref(), &key);
         assert!(rejected.expect("rejected"));
@@ -252,20 +248,13 @@ mod tests {
             assert_eq!(refused.code, ErrorCode::InvalidParams.code(), "{var}");
             assert!(refused.message.contains(var), "{}", refused.message);
         }
-        let limited = Reading {
-            limited_until: Some(shed_core::clock::unix_now() + 60),
-            ..store.reading(&provider, "work")
-        };
-        store.keep(&provider, "work", limited).expect("kept");
+        let until = shed_core::clock::unix_now() + 60;
+        learns(&store, &provider, "work", limited(until));
         let refused = Injected::for_run(&store, &provider, "work", &BTreeMap::new(), "/".as_ref())
             .map(|_| ());
         let refused = refused.expect_err("limited");
         assert_eq!(refused.code, ErrorCode::AccountLimited.code());
-        let unlimited = Reading {
-            limited_until: None,
-            ..store.reading(&provider, "work")
-        };
-        store.keep(&provider, "work", unlimited).expect("kept");
+        learns(&store, &provider, "work", limited(0));
         fs::write(folder.expect("a folder").join("settings.json"), "{}").expect("write");
         let refused = Injected::for_run(&store, &provider, "work", &BTreeMap::new(), "/".as_ref())
             .map(|_| ());

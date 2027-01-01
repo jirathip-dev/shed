@@ -35,6 +35,7 @@ shed-lane.workspace = true
 shed-server.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 rustix = { workspace = true, features = ["termios"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }

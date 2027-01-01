@@ -20,10 +20,12 @@ shed send --steer t1 "Keep the old name as an alias"   # t1 joined the running t
 | `outcome` | What happened |
 |---|---|
 | `joined` | The message is part of the running turn. No `turn` event follows, and the turn still has one `reply`. |
-| `new_turn` | No turn was running, or none could take it, so shed sent it as a prompt, once. Its `turn` event follows. |
+| `new_turn` | No turn was running, or none could take it, so shed sent it as a prompt, once, after any move it waited for. Its `turn` event follows. |
 | `failed` | It was not delivered, as far as shed knows; `reason` says why. shed does not send it again. |
 
-Every steered message a bridge has read gets one `steer` event. When a turn ends while the agent has not yet said
+Every steered message a bridge has read gets one `steer` event. A plain prompt gets its `turn` event, or a `failed` one
+without an `id` when shed took it and could not deliver it, as when the [move to another account](../accounts/choice.md)
+that carried it failed or the lane ended first. When a turn ends while the agent has not yet said
 whether it took a message, shed holds that end back until the answer comes, for up to 30 s, so the transcript has the
 message on the right side of the reply. An agent that stops before it answers makes the message `failed`. So does a
 turn that fails first, such as one shed ends because the agent went silent, and so does an agent that starts a turn of

@@ -19,6 +19,9 @@ serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 
+[dev-dependencies]
+proptest.workspace = true
+
 [package.metadata.gate]
 test_secs = 20
 

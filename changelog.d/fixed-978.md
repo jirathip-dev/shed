@@ -1,0 +1,1 @@
+- A message sent to a rate-limited lane on `auto` is no longer lost when the move to the next account fails: its text stays in the transcript, a `steer` event says `failed`, the lane's note says it was not delivered, and `send --steer` exits 1 instead of reporting a new turn (#978).

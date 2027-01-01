@@ -1,7 +1,7 @@
 use std::os::unix::fs::PermissionsExt as _;
 
 use shed_accounts::check;
-use shed_accounts::store::{Reading, SLOWEST};
+use shed_accounts::store::{Check, Fact, SLOWEST, Said};
 use shed_core::clock;
 use shed_proto::flow::account::State;
 use shed_proto::{Account, CredentialsRecord, Drift, Provider};
@@ -93,12 +93,18 @@ fn a_usage_reading_older_than_the_last_check_does_not_show_the_login_works() {
     on_a_clock("drift-old", with_usage(), async |mut w| {
         two_copies(&mut w);
         in_use(&w, &w.check().await);
-        let read = w.store.reading(&w.provider, "work");
-        let later = Reading {
-            checked_at: Some(clock::unix_now() + 1),
-            ..read
+        let said = Said {
+            signed_in: true,
+            ..Said::default()
         };
-        w.store.keep(&w.provider, "work", later).expect("kept");
+        let later = Fact::Checked(Check {
+            began: clock::unix_now() + 1,
+            status: Some(Ok(said)),
+            ..Check::default()
+        });
+        let id = w.store.reading(&w.provider, "work").id;
+        let read = (w.store).learn(&w.provider, "work", id.as_deref(), later);
+        read.expect("kept");
         asks_for_a_login(&w, &w.account());
     });
 }

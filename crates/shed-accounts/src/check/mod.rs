@@ -13,12 +13,14 @@ use std::time::Duration;
 use shed_core::runner::{self, ExitStatus};
 use shed_proto::Provider;
 
+pub(crate) use balance::fell;
 pub(crate) use day::month_of;
 pub use day::{month, today};
 pub use drift::{drift, file_at, landed};
 pub(crate) use drift::{fix, keychain};
 pub use limit::limit;
 pub use status::{stale, status};
+pub(crate) use usage::with_why;
 pub use usage::{merge_quota, merge_usage};
 
 const TIMEOUT: Duration = Duration::from_mins(2);

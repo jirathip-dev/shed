@@ -1,13 +1,16 @@
-use shed_proto::{Balance, Provider};
+use shed_proto::{Balance, Money, Provider};
 
 use super::{LIMIT, TIMEOUT, exec, month};
 use crate::proxy::{quoted, signed};
-use crate::store::Began;
+use crate::store::{Asked, Began};
 
-pub(super) enum Asked {
-    Read(Balance, String),
-    Refused,
-    Failed,
+pub(crate) fn fell(was: Option<&Balance>, now: &Balance) -> Option<Money> {
+    let was = was.filter(|w| w.currency == now.currency)?;
+    let amount = was.total - now.total;
+    (amount > 0.0 && amount.is_finite()).then(|| Money {
+        amount,
+        currency: now.currency.clone(),
+    })
 }
 
 pub(super) async fn balance(provider: &Provider, began: &Began) -> Option<Asked> {

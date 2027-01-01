@@ -48,6 +48,7 @@ pub(crate) async fn login(cx: &Call<'_>, p: AccountLogin) -> Result<Login, RpcEr
         if let Some(terminal) = login_running(&reg, &p.provider, &p.name) {
             let term = reg.live(&terminal).ok().map(Arc::clone);
             let file_at = reg.login_file_at(&terminal);
+            reg.repeated(&terminal);
             (terminal, term, file_at, false)
         } else {
             let terminal = store::login_terminal(&p.provider, &p.name);

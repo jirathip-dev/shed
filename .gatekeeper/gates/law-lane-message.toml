@@ -1,0 +1,9 @@
+about = "Kani proof: whatever turns, cancels, restarts and account moves come, a message a lane took waits only where something ends its wait, joins only a running turn, and fails only with its client told"
+fix = "fix Course or Place in crates/shed-lane/src/course.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-lane --lib --exact -j 2 --output-format terse --harness course::laws::a_message_waits_where_something_ends_its_wait_or_its_client_is_told --harness course::laws::a_waiting_message_is_failed_only_by_the_end_or_by_a_failed_move_that_carried_it --harness course::laws::a_message_goes_into_a_turn_only_while_one_runs_and_starts_one_only_on_a_free_lane"
+setup = ["rust"]
+paths = ["crates/shed-lane/src/course.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-lane/src/course.rs"]

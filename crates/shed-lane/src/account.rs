@@ -1,16 +1,17 @@
+use super::course::{Fact, Place};
 use super::{Lane, MOVED};
 use shed_accounts::env::Injected;
 use shed_accounts::{Store, choice, session};
 use shed_client::Conn;
 use shed_host::call::io_error;
 use shed_host::lane::GO_ON;
-use shed_proto::{Account, AccountsParams, ErrorCode, EventKind, Input, Method, RpcError};
+use shed_proto::{Account, AccountsParams, ErrorCode, EventKind, Method, RpcError};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub(crate) struct Switch {
     pub(super) to: String,
-    pub(super) deliver: Option<Input>,
+    pub(super) go_on: Option<&'static str>,
     pub(super) why: &'static str,
 }
 
@@ -37,12 +38,8 @@ impl Lane {
         self.state_under("rate-limited", resets);
         match self.pick(true) {
             Ok(to) => {
-                let deliver = Some(Input::Prompt(GO_ON.to_owned()));
-                self.switch = Some(Switch {
-                    to,
-                    deliver,
-                    why: "limit",
-                });
+                let (go_on, why) = (Some(GO_ON), "limit");
+                self.moves(Switch { to, go_on, why }, false);
             }
             Err(e) if e.code == ErrorCode::AccountLimited.code() => {
                 self.state_under("rate-limited", Some(e.message));
@@ -51,24 +48,32 @@ impl Lane {
         }
     }
 
+    pub(super) fn elsewhere(&self) -> Option<String> {
+        let (on, _) = (self.auto.as_ref()).filter(|_| self.last.0 == "rate-limited")?;
+        self.pick(false).ok().filter(|to| to != on)
+    }
+
     pub(super) fn moving(&mut self, to: String) {
-        let deliver = if self.last.0 == "rate-limited" {
+        let go_on = if self.last.0 == "rate-limited" {
             Some(GO_ON)
         } else {
             (self.turns > 0).then_some(MOVED)
         };
-        let deliver = deliver.map(|text| Input::Prompt(text.to_owned()));
-        self.switch = Some(Switch {
-            to,
-            deliver,
-            why: "owner",
-        });
+        let why = "owner";
+        self.moves(Switch { to, go_on, why }, false);
     }
 
-    pub(super) fn stayed(&mut self, why: String) {
+    pub(super) fn stayed(&mut self, why: &str) {
         let was = self.last.0.clone();
         let state = if was == "working" { "error" } else { &was };
-        self.state(state, Some(why));
+        let carried = self.steers.any(Place::Carried);
+        self.step(Fact::Stayed, why);
+        let lost = if carried {
+            "; the message was not delivered"
+        } else {
+            ""
+        };
+        self.state(state, Some(format!("{why}{lost}")));
     }
 
     pub(super) fn switched(
@@ -88,7 +93,6 @@ impl Lane {
             copied.map_err(|e| format!("moving the session to {to}: {e}"))?;
         }
         self.auto = Some((to.to_owned(), socket.to_owned()));
-        self.last = ("idle".to_owned(), None);
         let (account, why) = (to.to_owned(), sw.why.to_owned());
         self.emit(EventKind::Account {
             account,

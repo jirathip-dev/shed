@@ -21,6 +21,36 @@ pub enum State {
     Gone,
 }
 
+/// What happened to a VM, the only thing that moves its record to another [`State`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    NeverAsked,
+    Ready,
+    Doomed,
+    Deleted,
+}
+
+impl State {
+    /// The state after `turn`: an ended VM stays ended, and a doomed one never runs again.
+    #[must_use]
+    pub fn after(self, turn: Turn) -> Self {
+        match (self, turn) {
+            (Self::Starting, Turn::Ready) => Self::Up,
+            (Self::Starting | Self::Up, Turn::Doomed) => Self::Doomed,
+            (Self::Starting | Self::Doomed, Turn::NeverAsked) | (Self::Doomed, Turn::Deleted) => {
+                Self::Gone
+            }
+            (state, _) => state,
+        }
+    }
+
+    /// Whether the provider may still have it, so it may cost money.
+    #[must_use]
+    pub fn held(self) -> bool {
+        self != Self::Gone
+    }
+}
+
 /// What the last copy before a VM's deletion found; what is absent it could not tell.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outcome {
@@ -243,7 +273,7 @@ impl Ledger {
 
 #[cfg(kani)]
 mod laws {
-    use super::{KEEP_GONE_SECS, START_SECS, State, keeps, lasts};
+    use super::{KEEP_GONE_SECS, START_SECS, State, Turn, keeps, lasts};
 
     fn any_state() -> State {
         match kani::any::<u8>() % 4 {
@@ -252,6 +282,28 @@ mod laws {
             2 => State::Doomed,
             _ => State::Gone,
         }
+    }
+
+    #[kani::proof]
+    fn a_vm_ends_once_and_only_when_the_provider_has_none() {
+        let turns = [Turn::NeverAsked, Turn::Ready, Turn::Doomed, Turn::Deleted];
+        let was = any_state();
+        let turn = turns[kani::any_where(|i: &usize| *i < turns.len())];
+        let next = was.after(turn);
+        if !was.held() {
+            assert_eq!(next, State::Gone);
+        }
+        if was.held() && !next.held() {
+            let never = was != State::Up && turn == Turn::NeverAsked;
+            assert!(never || (was == State::Doomed && turn == Turn::Deleted));
+        }
+        if next == State::Up && was != State::Up {
+            assert!(was == State::Starting && turn == Turn::Ready);
+        }
+        if was == State::Doomed {
+            assert!(next == State::Doomed || next == State::Gone);
+        }
+        assert_eq!(next.after(turn), next.after(turn).after(turn));
     }
 
     #[kani::proof]

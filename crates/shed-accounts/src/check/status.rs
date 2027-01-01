@@ -3,83 +3,25 @@ use std::path::Path;
 
 use shed_core::redact;
 use shed_proto::flow::account::State;
-use shed_proto::{Account, Drift, Provider, RpcError, Status, Usage};
+use shed_proto::{Account, Provider, RpcError};
 
-use super::balance::{Asked, balance};
+use super::balance::balance;
 use super::drift::compare;
-use super::usage::{merge_usage, usage, with_why};
+use super::usage::usage;
 use super::{command, run};
-use crate::choice::fullest;
-use crate::store::{Began, Reading, SLOWEST, Store, Unanswered};
+use crate::store::{Check, Fact, SLOWEST, Said, Store};
 
 const LINE: usize = 80;
 
-fn probed(provider: &Provider, reading: &mut Reading, now: u64, tried: Unanswered, done: bool) {
-    if done {
-        reading.checked_at = Some(now);
-    }
-    if provider.status.is_none() && !done {
-        reading.unanswered = Some(tried);
-    }
-}
-
-struct Learned {
-    at: u64,
-    asked: Option<Asked>,
-    drift: Option<Drift>,
-    said: Option<Result<Status, String>>,
-    used: Option<Result<Usage, String>>,
-}
-
-impl Learned {
-    fn put(self, provider: &Provider, began: &Began, reading: &mut Reading) {
-        let now = self.at;
-        let tried = Unanswered {
-            at: now,
-            tries: (reading.unanswered).map_or(1, |u| u.tries.saturating_add(1)),
-        };
-        if provider.status.is_none() {
-            reading.unanswered = None;
-        }
-        if let Some(asked) = self.asked {
-            let done = !matches!(asked, Asked::Failed);
-            probed(provider, reading, now, tried, done);
-            if let Asked::Read(balance, month) = asked {
-                reading.balanced(balance, &month);
-            }
-        }
-        if let Some(drift) = self.drift {
-            reading.drifted(drift, began);
-        }
-        match self.said {
-            Some(Ok(status)) => {
-                reading.signed_in = status.signed_in;
-                reading.who = status.who.as_deref().map(|w| redact(w, None));
-                reading.line = redact(&status.line, None).chars().take(LINE).collect();
-                reading.checked_at = Some(now);
-                reading.unanswered = None;
-            }
-            Some(Err(why)) => {
-                reading.line = format!("status not read: {why}");
-                reading.unanswered = Some(tried);
-            }
-            None => {}
-        }
-        if let Some(used) = self.used {
-            let why = used.as_ref().err().map(|w| redact(w, None));
-            reading.line = with_why(&reading.line, why.as_deref());
-            let read = used.ok();
-            if (read.as_ref())
-                .and_then(|u| fullest(u, now))
-                .is_some_and(|w| w.0 < 100)
-            {
-                reading.limited_until = None;
-                reading.limit_note = None;
-            }
-            probed(provider, reading, now, tried, read.is_some());
-            reading.usage = read.map(|u| merge_usage(reading.usage.take(), u));
-        }
-    }
+async fn said(provider: &Provider, folder: Option<&Path>, line: &str) -> Result<Said, String> {
+    let ran = run(&command(provider, folder, line, &BTreeMap::new(), &[])).await;
+    let (ok, out, err) = ran.map_err(|why| format!("status not read: {why}"))?;
+    let status = provider.read_status(ok, &out, &err);
+    Ok(Said {
+        signed_in: status.signed_in,
+        who: status.who.as_deref().map(|w| redact(w, None)),
+        line: redact(&status.line, None).chars().take(LINE).collect(),
+    })
 }
 
 pub async fn status(
@@ -89,43 +31,34 @@ pub async fn status(
     home: &Path,
 ) -> Result<Account, RpcError> {
     let began = store.began(provider, name)?;
-    let (folder, at) = (began.folder.as_deref(), began.at);
-    let asked = balance(provider, &began).await;
+    let folder = began.folder.as_deref();
+    let balance = balance(provider, &began).await;
     let drift = match &provider.credentials {
         Some(record) => Some(compare(record, folder, home).await),
         None => None,
     };
-    let none = BTreeMap::new();
-    let said = match &provider.status {
-        Some(line) => {
-            let ran = run(&command(provider, folder, line, &none, &[])).await;
-            Some(ran.map(|(ok, out, err)| provider.read_status(ok, &out, &err)))
-        }
+    let status = match &provider.status {
+        Some(line) => Some(said(provider, folder, line).await),
         None => None,
     };
-    let signed_in = match &said {
-        Some(Ok(status)) => status.signed_in,
+    let signed_in = match &status {
+        Some(Ok(said)) => said.signed_in,
         _ => store.reading(provider, name).signed_in,
     };
-    let used = if signed_in {
-        usage(provider, folder, at).await
+    let read = if signed_in {
+        usage(provider, folder, began.at).await
     } else {
         None
     };
-    let learned = Learned {
-        at,
-        asked,
+    let check = Check {
+        began: began.at,
+        saw: began.saw,
+        balance,
         drift,
-        said,
-        used,
+        status,
+        usage: read.map(|r| r.map_err(|why| redact(&why, None))),
     };
-    let refused = matches!(learned.asked, Some(Asked::Refused));
-    store.checked(provider, name, &began, |r| {
-        if refused {
-            store.refuse(provider, name, r);
-        }
-        learned.put(provider, &began, r);
-    })?;
+    store.land(provider, name, &began, Fact::Checked(check))?;
     store.account(provider, name)
 }
 
@@ -163,7 +96,7 @@ mod tests {
     use super::{stale, status};
     use crate::check::{drift, limit, logout};
     use crate::store::tests::{add, provider, remove, temp};
-    use crate::store::{SLOWEST, Store};
+    use crate::store::{Fact, SLOWEST, Store};
 
     #[tokio::test]
     async fn status_runs_in_the_folder_and_keeps_the_redacted_line() {
@@ -309,17 +242,16 @@ mod tests {
         assert!(signed_out.usage.is_none());
 
         let future = clock::unix_now() + 3600;
-        store
-            .keep(
-                &p,
-                "work",
-                crate::store::Reading {
-                    limited_until: Some(future),
-                    limit_note: Some("quota full".into()),
-                    ..store.reading(&p, "work")
-                },
-            )
-            .expect("limit");
+        let id = store.reading(&p, "work").id;
+        let limited = Fact::Limited {
+            at: future - 3600,
+            until: future,
+            guess: false,
+            note: Some("quota full".into()),
+            usage: None,
+        };
+        let hit = store.learn(&p, "work", id.as_deref(), limited);
+        hit.expect("limit");
         p.status = Some(r#"printf '{"signedIn":true,"email":"a@b.test","method":"oauth"}'"#.into());
         let at_full = checked(&p, &store).await;
         assert_eq!(at_full.who.as_deref(), Some("a@b.test"));
@@ -491,7 +423,9 @@ mod tests {
             late.expect("the older one");
             let now = store.reading(&new, "work");
             assert_eq!(now.drift, read.drift, "{case}");
-            assert_eq!(now.limited_until, read.limited_until, "{case}");
+            let untold = matches!((what, newer), (Slow::Limit, Slow::Status));
+            let limited = now.limited_until.is_some();
+            assert_eq!(limited, read.limited_until.is_some() || untold, "{case}");
             let counts = matches!((what, newer), (Slow::Status, Slow::Drift));
             assert_eq!(now.signed_in, read.signed_in || counts, "{case}");
         }

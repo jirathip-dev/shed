@@ -1,0 +1,1 @@
+- A status check that was still running when an agent hit a limit no longer erases that limit: each writer of an account's record hands over only what it learned, so no order of them loses anything (#904).

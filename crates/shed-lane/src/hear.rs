@@ -1,3 +1,4 @@
+use super::course::Fact;
 use super::judge::Decision;
 use super::output::Tail;
 use super::way::Ended;
@@ -115,10 +116,8 @@ impl Lane {
         ended: Ended,
         driver: &mut impl Driver,
     ) -> Result<(), String> {
-        self.turns = self.turns.saturating_sub(1);
-        if self.turns == 0 {
-            self.cancel_by = None;
-        }
+        let why = "the turn ended and the agent did not say whether it took the message";
+        self.step(Fact::TurnOver, why);
         self.awaits = self.awaits.filter(|p| *p == Phase::Ready);
         if let Some(failed) = ended.error {
             return self.fail(failed, driver);

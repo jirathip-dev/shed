@@ -79,8 +79,9 @@ impl Store {
         let ends = (reading.ends.as_ref()).and_then(|e| e.shown(token.as_ref(), now));
         let differ =
             (provider.credentials.as_ref()).filter(|_| reading.drift == Some(Drift::Drifted));
-        let unauthed =
-            (reading.unauthed.as_ref()).filter(|u| !u.cleared(provider, &reading, token.as_ref()));
+        let worked = reading.worked(provider.usage.is_some());
+        let worked = worked.max(token.as_ref().map(|t| t.saved_at));
+        let unauthed = (reading.unauthed.as_ref()).filter(|u| !u.cleared(worked));
         let drifted = differ.filter(|_| unauthed.is_some() || !works(provider, &reading));
         let retry_at = (unauthed.and_then(|u| u.retry_at(provider, &reading)))
             .or(reading.unanswered.map(super::Unanswered::retry_at));
@@ -187,8 +188,8 @@ mod tests {
 
     use shed_proto::ErrorCode;
 
-    use crate::store::tests::{add, provider, temp};
-    use crate::store::{Reading, Store};
+    use crate::store::Store;
+    use crate::store::tests::{add, provider, ready, temp};
 
     #[test]
     fn a_folder_holding_a_setup_is_refused_account_setup() {
@@ -255,11 +256,9 @@ mod tests {
         fs::create_dir_all(folder.join("skills/synced/x")).expect("mkdir");
         fs::create_dir_all(folder.join("plugins/store")).expect("mkdir");
         fs::write(folder.join("plugins/store/y.json"), "{}").expect("write");
-        let ready = Reading {
-            signed_in: true,
-            ..store.reading(&p, "jk")
-        };
-        store.keep(&p, "jk", ready).expect("kept");
+        let id = store.reading(&p, "jk").id;
+        let read = store.learn(&p, "jk", id.as_deref(), ready(100));
+        read.expect("kept");
         let jk = || store.account(&p, "jk").expect("read");
         assert!(jk().setup.is_empty(), "{:?}", jk().setup);
         assert!(crate::choice::usable(&jk()).is_ok());

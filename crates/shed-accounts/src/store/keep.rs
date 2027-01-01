@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
-use std::mem;
 use std::path::PathBuf;
 
 use shed_core::clock;
-use shed_proto::{Drift, Provider, RpcError, Usage};
+use shed_proto::{Provider, RpcError, Usage};
 
+use super::marks::Answer;
 use super::reading::hold;
-use super::{Reading, Store, Unauthed, replaced};
-use crate::check::merge_quota;
+use super::step::step;
+use super::{Asked, Check, Fact, Reading, Saw, Store, replaced};
 use crate::token::{self, Token};
 
 pub(crate) struct Began {
@@ -15,6 +15,7 @@ pub(crate) struct Began {
     pub(crate) id: Option<String>,
     pub(crate) key: Option<Token>,
     pub(crate) at: u64,
+    pub(crate) saw: Saw,
     turn: u64,
 }
 
@@ -28,16 +29,41 @@ fn later(last: u64, saved: u64) -> u64 {
     saved.max(last).saturating_add(1)
 }
 
-fn unauthed(provider: &Provider, was: &Reading, now: &Reading) -> Option<Unauthed> {
-    let mark = was.unauthed.clone();
-    mark.filter(|u| [was, now].iter().all(|r| !u.cleared(provider, r, None)))
-}
-
 impl Reading {
-    pub(crate) fn drifted(&mut self, drift: Drift, began: &Began) {
-        if !began.overtaken(self.drift_turn) {
-            (self.drift, self.drift_turn) = (Some(drift), began.turn);
+    pub(super) fn learn(&mut self, provider: &Provider, fact: Fact) {
+        *self = step(provider.usage.is_some(), std::mem::take(self), fact);
+    }
+
+    fn land(&mut self, provider: &Provider, began: &Began, mut fact: Fact) -> bool {
+        let turn = began.turn;
+        match &mut fact {
+            Fact::Checked(_) if began.overtaken(self.turn) => return false,
+            Fact::Checked(check) => {
+                check.drift = check.drift.filter(|_| !began.overtaken(self.drift_turn));
+                if check.completed() {
+                    self.turn = turn;
+                }
+                if check.drift.is_some() {
+                    self.drift_turn = turn;
+                }
+                if check.under() == Answer::Said(true) {
+                    self.under_turn = turn;
+                }
+            }
+            Fact::Limited { .. } if began.overtaken(self.under_turn) => return false,
+            Fact::Limited { at, .. } => {
+                if let Some(checked_at) = self.checked_at.filter(|_| began.overtaken(self.turn)) {
+                    *at = checked_at.saturating_sub(1).min(*at);
+                }
+                self.turn = self.turn.max(turn);
+            }
+            Fact::Drift(_) if began.overtaken(self.drift_turn) => return false,
+            Fact::Drift(_) => self.drift_turn = turn,
+            _ => {}
         }
+        self.order_limit(turn, &mut fact);
+        self.learn(provider, fact);
+        true
     }
 }
 
@@ -46,13 +72,14 @@ impl Store {
         let mut last = hold();
         let folder = self.folder(provider, name)?;
         let reading = self.known(provider, name)?;
-        let saved = reading.turn.max(reading.drift_turn);
+        let saved = (reading.turn.max(reading.drift_turn)).max(reading.under_turn);
         *last = later(*last, saved);
         let file = self.token_file(provider, name);
         let asked = token::info(&file, None)
             .filter(|t| provider.balance.is_some() && reading.rejected != Some(t.saved_at));
         Ok(Began {
             folder,
+            saw: (&reading).into(),
             id: reading.id,
             key: asked.and_then(|_| Token::read(&file).ok()),
             at: clock::unix_now(),
@@ -115,29 +142,34 @@ impl Store {
         now.and_then(|r| r.id.as_deref()) == id && self.folder(provider, name).is_ok()
     }
 
-    /// Keeps `reading`, changed from one [`Store::reading`] gave: dropped when its account is gone or its `id` is not the account's.
-    pub fn keep(&self, provider: &Provider, name: &str, reading: Reading) -> Result<(), RpcError> {
+    /// Hands over what a writer learned of the account with `id`; dropped when that one is gone or replaced.
+    pub fn learn(
+        &self,
+        provider: &Provider,
+        name: &str,
+        id: Option<&str>,
+        fact: Fact,
+    ) -> Result<(), RpcError> {
+        self.update_of(provider, name, id, |now| now.learn(provider, fact))
+    }
+
+    pub(super) fn stepped(
+        &self,
+        provider: &Provider,
+        name: &str,
+        fact: Fact,
+    ) -> Result<[Reading; 2], RpcError> {
         let key = format!("{}/{name}", provider.agent);
+        let mut stepped = Err(super::bad("no account"));
         self.update(|all| {
-            if !self.is_still(all, provider, name, reading.id.as_deref()) {
-                return;
-            }
-            let was = all.entry(key).or_default();
-            *was = Reading {
-                unauthed: unauthed(provider, was, &reading),
-                rejected: was.rejected,
-                balance: was.balance.take(),
-                preferred: was.preferred,
-                spend: was.spend.take(),
-                fell: was.fell.take(),
-                daily: mem::take(&mut was.daily),
-                ends: was.ends.take(),
-                drift: was.drift,
-                drift_turn: was.drift_turn,
-                turn: was.turn,
-                ..reading
-            };
-        })
+            stepped = self.folder(provider, name).map(|_| {
+                let now = all.entry(key).or_default();
+                let was = now.clone();
+                now.learn(provider, fact);
+                [was, now.clone()]
+            });
+        })?;
+        stepped
     }
 
     /// Merges the plan usage a session of the account with `id` reported into what is known now; a report older than that is dropped.
@@ -148,81 +180,38 @@ impl Store {
         id: Option<&str>,
         usage: Usage,
     ) -> Result<(), RpcError> {
-        self.update_of(provider, name, id, |now| {
-            if (now.usage.as_ref()).is_some_and(|u| u.read_at > usage.read_at) {
-                return;
-            }
-            let was = now.clone();
-            now.usage = Some(merge_quota(now.usage.take(), usage));
-            now.unauthed = unauthed(provider, &was, now);
-        })
+        self.learn(provider, name, id, Fact::Quota(usage))
     }
 
-    pub(crate) fn learned(
+    pub(crate) fn land(
         &self,
         provider: &Provider,
         name: &str,
         began: &Began,
-        learn: impl FnOnce(&mut Reading),
+        fact: Fact,
     ) -> Result<(), RpcError> {
-        let key = format!("{}/{name}", provider.agent);
-        self.update(|all| {
+        self.update_of(provider, name, began.id.as_deref(), |now| {
             let other = |k: &Token| !self.holds(provider, name, k);
-            if !self.is_still(all, provider, name, began.id.as_deref())
-                || began.key.as_ref().is_some_and(other)
-            {
+            if began.key.as_ref().is_some_and(other) {
                 return;
             }
-            let was = all.entry(key).or_default();
-            if !began.overtaken(was.turn) {
-                learn(was);
+            let refused = matches!(
+                &fact,
+                Fact::Checked(Check {
+                    balance: Some(Asked::Refused),
+                    ..
+                })
+            );
+            if now.land(provider, began, fact) && refused {
+                self.refuse(provider, name, now);
             }
-        })
-    }
-
-    pub(crate) fn checked(
-        &self,
-        provider: &Provider,
-        name: &str,
-        began: &Began,
-        learn: impl FnOnce(&mut Reading),
-    ) -> Result<(), RpcError> {
-        self.learned(provider, name, began, |was| {
-            let mut now = Reading {
-                checked_at: None,
-                ..was.clone()
-            };
-            learn(&mut now);
-            if now.checked_at.is_some() {
-                now.turn = began.turn;
-            } else {
-                now.checked_at = was.checked_at;
-            }
-            now.unauthed = unauthed(provider, was, &now).map(|u| u.tried(began.at));
-            *was = now;
-        })
-    }
-
-    pub(crate) fn limited(
-        &self,
-        provider: &Provider,
-        name: &str,
-        began: &Began,
-        learn: impl FnOnce(&mut Reading),
-    ) -> Result<(), RpcError> {
-        self.learned(provider, name, began, |was| {
-            let mut now = was.clone();
-            learn(&mut now);
-            now.turn = began.turn;
-            now.unauthed = unauthed(provider, was, &now);
-            *was = now;
         })
     }
 }
 
 #[cfg(kani)]
 mod laws {
-    use super::{Began, later};
+    use super::{Began, Saw, later};
 
     fn began(turn: u64) -> Began {
         Began {
@@ -230,6 +219,7 @@ mod laws {
             id: None,
             key: None,
             at: kani::any(),
+            saw: Saw::default(),
             turn,
         }
     }
@@ -253,13 +243,14 @@ mod tests {
     use std::time::Duration;
 
     use shed_core::clock;
-    use shed_proto::{Balance, Provider, Usage};
+    use shed_proto::{Balance, Drift, Provider, Usage};
 
     use super::{Began, hold};
+    use crate::check::month;
     use crate::oauth::{Login, Logins, ResolvedAuth, resolve};
     use crate::store::reading::Held;
-    use crate::store::tests::{Temp, add, provider, remove, temp};
-    use crate::store::{Reading, Store};
+    use crate::store::tests::{Temp, add, limited, provider, ready, remove, temp};
+    use crate::store::{Asked, Check, Fact, Reading, Said, Store};
     use crate::token::Token;
 
     fn world(tag: &str) -> (Temp, Store, Provider) {
@@ -272,14 +263,27 @@ mod tests {
         store.began(p, "a").expect("began")
     }
 
+    fn lands(store: &Store, p: &Provider, began: &Began, check: Check) {
+        let check = Fact::Checked(Check {
+            began: began.at,
+            saw: began.saw,
+            ..check
+        });
+        store.land(p, "a", began, check).expect("landed");
+    }
+
     fn ends(store: &Store, p: &Provider, began: &Began) {
-        let learn = |r: &mut Reading| {
-            r.signed_in = true;
-            r.who = Some("old".into());
-            r.line = "in as old".into();
-            r.checked_at = Some(began.at);
+        let said = Said {
+            signed_in: true,
+            who: Some("old".into()),
+            line: "in as old".into(),
         };
-        store.checked(p, "a", began, learn).expect("checked");
+        let status = Some(Ok(said));
+        let check = Check {
+            status,
+            ..Check::default()
+        };
+        lands(store, p, began, check);
     }
 
     fn pays(store: &Store, p: &Provider, began: &Began, total: f64) {
@@ -288,11 +292,12 @@ mod tests {
             total,
             read_at: began.at,
         };
-        let learn = |r: &mut Reading| {
-            r.balanced(balance, &crate::check::month());
-            r.checked_at = Some(began.at);
+        let balance = Some(Asked::Read(balance, month()));
+        let check = Check {
+            balance,
+            ..Check::default()
         };
-        store.checked(p, "a", began, learn).expect("checked");
+        lands(store, p, began, check);
     }
 
     fn paid(store: &Store, p: &Provider) -> (Option<f64>, Option<serde_json::Value>) {
@@ -331,7 +336,9 @@ mod tests {
         let (began, reading) = (begin(&store, &p), store.reading(&p, "a"));
         remove(&store, &p, "a").expect("removed");
         ends(&store, &p, &began);
-        store.keep(&p, "a", reading).expect("kept");
+        store
+            .learn(&p, "a", reading.id.as_deref(), ready(1))
+            .expect("dropped");
         let kept = std::fs::read_to_string(dir.path().join("accounts/accounts.json"));
         assert_eq!(kept.expect("readings"), "{}");
     }
@@ -346,13 +353,14 @@ mod tests {
         ends(&store, &p, &began);
         let reading = store.reading(&p, "a");
         assert!(reading.signed_in);
-        store.keep(&p, "a", reading.clone()).expect("kept");
+        let later = |at| store.learn(&p, "a", reading.id.as_deref(), ready(at));
+        later(began.at).expect("kept");
         assert!(store.reading(&p, "a").signed_in, "its own reading counts");
         remove(&store, &p, "a").expect("removed");
         store.add(&p, &add("a", None)).expect("added again");
         ends(&store, &p, &began);
         untouched(&store, &p);
-        store.keep(&p, "a", reading).expect("kept");
+        later(began.at).expect("dropped");
         untouched(&store, &p);
         assert!(store.reading(&p, "a").id.is_some(), "it lost its id");
     }
@@ -393,10 +401,17 @@ mod tests {
         store.add(&p, &add("a", None)).expect("added");
         pays(&store, &p, &begin(&store, &p), 5.0);
         let (older, newer) = (begin(&store, &p), begin(&store, &p));
-        let failed = |began| store.checked(&p, "a", began, |r| r.line = "not read".into());
-        failed(&newer).expect("a failed check");
+        let failed = || {
+            let status = Some(Err("not read".into()));
+            let check = Check {
+                status,
+                ..Check::default()
+            };
+            lands(&store, &p, &newer, check);
+        };
+        failed();
         pays(&store, &p, &older, 3.0);
-        failed(&newer).expect("a failed check");
+        failed();
         let once = (Some(3.0), Some(2.0.into()));
         assert_eq!(paid(&store, &p), once);
         assert_eq!(store.reading(&p, "a").checked_at, Some(older.at));
@@ -563,11 +578,7 @@ mod tests {
         let id = store.reading(&p, "a").id;
         let quota = |at, pct| store.quota(&p, "a", id.as_deref(), used(at, pct));
         quota(100, 10).expect("the first");
-        let limit = |r: &mut Reading| {
-            (r.signed_in, r.limited_until) = (true, Some(900));
-            (r.limit_note, r.checked_at) = (Some("at 9".into()), Some(150));
-        };
-        (store.limited(&p, "a", &begin(&store, &p), limit)).expect("limited");
+        (store.land(&p, "a", &begin(&store, &p), limited(900))).expect("limited");
         let mut want = serde_json::to_value(store.reading(&p, "a")).expect("json");
         for (at, pct, now) in [(200, 20, (200, 20)), (120, 12, (200, 20))] {
             quota(at, pct).expect("a report");
@@ -575,6 +586,85 @@ mod tests {
             let read = serde_json::to_value(store.reading(&p, "a")).expect("json");
             assert_eq!(read, want, "at {at}");
         }
+    }
+
+    fn hits(began: &Began, usage: Option<Usage>) -> Fact {
+        Fact::Limited {
+            at: began.at,
+            until: began.at + 900,
+            guess: true,
+            note: None,
+            usage,
+        }
+    }
+
+    #[test]
+    fn bug_904_a_limit_found_before_a_newer_check_goes_only_when_that_one_read_it_under() {
+        for (tag, signed_in, read, holds) in [
+            ("full", true, Some(Ok(100)), true),
+            ("no-probe", true, None, true),
+            ("failed", true, Some(Err("401".to_owned())), true),
+            ("signed-out", false, None, true),
+            ("under", true, Some(Ok(40)), false),
+        ] {
+            let (_dir, store, p) = world(&format!("keep-limit-{tag}"));
+            store.add(&p, &add("a", None)).expect("added");
+            let (hit, newer) = (begin(&store, &p), begin(&store, &p));
+            let said = Said {
+                signed_in,
+                ..Said::default()
+            };
+            let check = Check {
+                status: Some(Ok(said)),
+                usage: read.map(|r| r.map(|pct| used(newer.at, pct))),
+                ..Check::default()
+            };
+            lands(&store, &p, &newer, check);
+            let was = store.reading(&p, "a");
+            store.land(&p, "a", &hit, hits(&hit, None)).expect("landed");
+            let now = store.reading(&p, "a");
+            let until = holds.then_some(hit.at + 900);
+            assert_eq!(now.limited_until, until, "{tag}");
+            assert_eq!((now.signed_in, now.turn), (signed_in, was.turn), "{tag}");
+            assert_eq!((now.usage, now.checked_at), (was.usage, was.checked_at));
+            pays(&store, &p, &hit, 1.0);
+            assert_eq!(paid(&store, &p).0, None, "{tag}: an older check landed");
+        }
+    }
+
+    #[test]
+    fn a_limit_brings_back_no_older_usage_and_loses_none_of_a_newer_one() {
+        let (_dir, store, p) = world("keep-limit-usage");
+        store.add(&p, &add("a", None)).expect("added");
+        let id = store.reading(&p, "a").id;
+        let mut known = used(200, 100);
+        (known.windows[0].resets_at, known.extra) = (Some(9_000), Some(true));
+        let quota = store.quota(&p, "a", id.as_deref(), known.clone());
+        quota.expect("quota");
+        for (at, pct, read_at, used_pct) in [(100, 30, 200, 100), (300, 50, 300, 50)] {
+            let began = begin(&store, &p);
+            let fact = hits(&began, Some(used(at, pct)));
+            store.land(&p, "a", &began, fact).expect("landed");
+            (known.read_at, known.windows[0].used_pct) = (read_at, used_pct);
+            assert_eq!(store.reading(&p, "a").usage.as_ref(), Some(&known), "{at}");
+        }
+    }
+
+    #[test]
+    fn a_drift_check_gives_way_only_to_a_newer_one() {
+        let (_dir, store, p) = world("keep-drift");
+        store.add(&p, &add("a", None)).expect("added");
+        let (older, newer) = (begin(&store, &p), begin(&store, &p));
+        ends(&store, &p, &newer);
+        let drifts = |began: &Began, drift| {
+            let landed = store.land(&p, "a", began, Fact::Drift(drift));
+            landed.expect("landed");
+            store.reading(&p, "a").drift
+        };
+        let found = Some(Drift::Drifted);
+        assert_eq!(drifts(&older, Drift::Drifted), found, "no other told it");
+        assert_eq!(drifts(&newer, Drift::Clear), Some(Drift::Clear));
+        assert_eq!(drifts(&older, Drift::Drifted), Some(Drift::Clear));
     }
 
     #[test]

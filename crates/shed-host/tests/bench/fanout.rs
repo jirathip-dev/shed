@@ -1,5 +1,6 @@
 use super::tests::t;
 use super::*;
+use shed_proto::EventsParams;
 
 const BURST: usize = 5_000;
 

@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use shed_proto::{Cost, RpcError, Tokens, UsageDay, UsageParams, day_start};
 
-use super::{DAY, Reading, Store};
+use super::step::step;
+use super::{DAY, Fact, Reading, Store};
 
 /// Tokens and what they cost.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,7 +62,7 @@ impl Store {
         }
         self.update(|all| {
             for reading in all.values_mut() {
-                reading.daily.retain(|day, _| !old(day));
+                *reading = step(false, std::mem::take(reading), Fact::Aged(cut));
             }
         })
     }
@@ -71,10 +72,11 @@ impl Store {
 mod tests {
     use std::fs;
 
-    use shed_proto::{Cost, Money, Tokens, UsageParams};
+    use shed_proto::flow::account::State;
+    use shed_proto::{Cost, Money, Provider, Tokens, UsageParams};
 
-    use crate::store::Store;
-    use crate::store::tests::{add, provider, temp};
+    use crate::store::tests::{add, probe, provider, ready, temp};
+    use crate::store::{Check, Fact, Store};
 
     #[test]
     fn readings_on_two_days_and_two_agents_roll_up_per_day_and_agent_and_age_out() {
@@ -107,7 +109,9 @@ mod tests {
                 .spent(&p, name, id.as_deref(), (agent, day), tokens, cost)
                 .expect("spent");
         }
-        store.keep(&p, "a", store.reading(&p, "a")).expect("kept");
+        let id = store.reading(&p, "a").id;
+        let read = store.learn(&p, "a", id.as_deref(), ready(1));
+        read.expect("kept");
         let rows = |from: &str, to: &str, account: Option<&str>, agent: Option<&str>| {
             let params = UsageParams {
                 from: from.into(),
@@ -153,6 +157,36 @@ mod tests {
             .and_then(|m| m.modified())
             .expect("mtime");
         assert_eq!(written, again);
+    }
+
+    #[test]
+    fn an_old_day_that_goes_leaves_a_login_error_a_usage_probe_has_not_ended() {
+        let dir = temp("store-age-login");
+        let store = Store::beside(&dir.path().join("state.json"));
+        let p = Provider {
+            usage: Some(probe("false")),
+            ..provider()
+        };
+        store.add(&p, &add("a", None)).expect("added");
+        let id = store.reading(&p, "a").id;
+        let id = id.as_deref();
+        store.unauthed(&p, "a", id, "s", 100).expect("unauthed");
+        let Fact::Checked(check) = ready(200) else {
+            panic!("a check");
+        };
+        let usage = Some(Err("401".into()));
+        let check = Fact::Checked(Check { usage, ..check });
+        store.learn(&p, "a", id, check).expect("checked");
+        let day = ("x-acp", "2026-12-01");
+        let spent = store.spent(&p, "a", id, day, Tokens::default(), None);
+        spent.expect("spent");
+        let state = || (store.account(&p, "a").expect("a").flow).map(|f| f.state);
+        assert_eq!(state(), Some(State::SignedOut));
+        let was = store.reading(&p, "a");
+        store.age("2026-12-31", 1).expect("aged");
+        let now = store.reading(&p, "a");
+        assert!(now.daily.is_empty() && now.unauthed == was.unauthed);
+        assert_eq!(state(), Some(State::SignedOut), "it signed the account in");
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use super::course::Fact;
 use super::{Driver, Lane, Policy};
 use crate::drivers::stream;
 use shed_proto::Setting;
@@ -23,7 +24,8 @@ impl Lane {
             );
         }
         if restart {
-            (self.relaunch, self.restart) = (Some(to), true);
+            self.relaunch = Some(to);
+            self.step(Fact::Restarts, "");
             return Ok(());
         }
         if let Some(policy) = to.policy {

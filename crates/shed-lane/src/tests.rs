@@ -6,6 +6,31 @@ use shed_proto::{AcpStats, AnswerAction, Capabilities, Quota};
 use std::ops::ControlFlow;
 use tokio::sync::mpsc::unbounded_channel;
 
+macro_rules! takes_all {
+    () => {
+        fn gone(&self) -> impl Future<Output = ()> + 'static {
+            std::future::pending()
+        }
+
+        fn cancel(&mut self) -> Result<Stop, String> {
+            Ok(Stop::No)
+        }
+
+        fn model(&mut self, _: &str) -> Result<Stop, String> {
+            Ok(Stop::No)
+        }
+
+        fn mode(&mut self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn effort(&mut self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    };
+}
+pub(crate) use takes_all;
+
 enum Step {
     Wait(u64),
     Hear(Box<Heard>),
@@ -30,6 +55,8 @@ struct Scripted {
 
 impl Driver for Scripted {
     const NAME: &'static str = "scripted";
+
+    takes_all!();
 
     async fn open(&mut self, _: &Path, _: &Start) -> Result<Opened, Failed> {
         Ok(Opened {
@@ -71,32 +98,13 @@ impl Driver for Scripted {
         }
     }
 
-    fn gone(&self) -> impl Future<Output = ()> + 'static {
-        std::future::pending()
-    }
-
     fn prompt(&mut self, _: &str, _: &[PathBuf]) -> Result<(), String> {
-        self.steps = self.turns.pop_front().expect("a scripted turn").into();
+        let turn = self.turns.pop_front();
+        self.steps = turn.ok_or("the agent's stdin is closed")?.into();
         Ok(())
     }
 
     fn steer(&mut self, _: u64, _: &str, _: &[PathBuf]) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn cancel(&mut self) -> Result<Stop, String> {
-        Ok(Stop::No)
-    }
-
-    fn model(&mut self, _: &str) -> Result<Stop, String> {
-        Ok(Stop::No)
-    }
-
-    fn mode(&mut self, _: &str) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn effort(&mut self, _: &str) -> Result<(), String> {
         Ok(())
     }
 
@@ -758,7 +766,7 @@ async fn a_restart_or_a_switch_under_an_open_form_or_approval_leaves_no_state_th
             .await;
         assert_eq!(ended, Ok(true));
         assert!(!lane.waiting(), "nothing asks once its agent is gone");
-        lane.stayed("no copy".to_owned());
+        lane.stayed("no copy");
         assert_eq!(states(&mut outs), want);
     }
 }
@@ -798,7 +806,8 @@ fn steer(text: &str) -> Step {
 }
 
 fn answer(n: u64, answer: steer::Steered) -> Step {
-    Step::Hear(Box::new(Heard::Steered(n, answer)))
+    let after_the_first_prompt = n + 1;
+    hear(Heard::Steered(after_the_first_prompt, answer))
 }
 
 fn shown(outs: &mut UnboundedReceiver<Out>) -> Vec<String> {
@@ -994,6 +1003,46 @@ async fn messages_no_turn_could_take_wait_out_a_cancel_and_the_agents_restart_in
     drop(lane);
     let unsent = "Failed m: the agent ended before the message was sent";
     assert_eq!(shown(&mut outs), [unsent]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_the_agent_refuses_as_a_prompt_is_told_failed_once_and_starts_no_turn() {
+    let closed = "the agent's stdin is closed";
+    for typed in [Step::Type(Input::Prompt("m".into())), steer("m")] {
+        let turns = vec![vec![
+            text("one"),
+            end(1),
+            Step::Wait(1),
+            typed,
+            Step::Wait(1),
+        ]];
+        let (mut lane, mut driver, mut inputs, mut outs) =
+            harness("go", turns, Provider::default(), false);
+        let drove = lane.drive(&mut driver, &mut inputs, Path::new("/"), Start::default());
+        assert_eq!(drove.await, Err(closed.to_owned().into()));
+        drop(lane);
+        let failed = format!("Failed m: {closed}");
+        let want = ["turn go", "reply one (end_turn)", &failed];
+        assert_eq!(shown(&mut outs), want);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_that_wakes_a_lane_whose_agent_never_starts_again_is_told_failed_once() {
+    let (text, id) = ("m".to_owned(), None);
+    for input in [Input::Prompt("m".into()), Input::Steer { text, id }] {
+        let (typed, mut inputs) = unbounded_channel();
+        let (out, mut outs) = unbounded_channel();
+        let mut lane = Lane::new(out, Policy::Ask, Provider::default(), Duration::MAX);
+        typed.send(input).expect("open");
+        let never = |_: &mut Lane, _: &Switch| Err("no switch".to_owned());
+        let woken = lane.between(&mut inputs, false, never).await;
+        assert!(matches!(woken, ControlFlow::Continue(None)));
+        lane.unread(&mut inputs);
+        drop(lane);
+        let failed = "Failed m: the agent ended before the message was sent";
+        assert_eq!(shown(&mut outs), [failed]);
+    }
 }
 
 #[tokio::test(start_paused = true)]

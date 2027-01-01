@@ -1,7 +1,7 @@
 `shed run [--name N] [--id ID] [--replace] [--label k=v…] [--cwd D] [--keep] [--size RxC] [--mem-max SIZE] -- <cmd…>`
 
 Start a terminal.
-`--id`: the run's id; the same id again answers the same run, so a retry never starts a second.
+`--id`: the run's id; the same id again answers the same run, so a retry never starts a second; with another name it is `NAME_TAKEN` while that run is listed.
 `--replace`: take the name from a holder that is `exited` or `gone`; a live holder is still `NAME_TAKEN`, which names its state and run id.
 `--keep`: a lost program is replaced by a shell.
 `--size`: rows by columns, default `$SHED_SIZE` of `shed serve`, else 50x200.

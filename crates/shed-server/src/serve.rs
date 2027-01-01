@@ -49,7 +49,7 @@ pub(crate) async fn kill_run(
     let (was, term) = {
         let mut reg = lock(registry);
         reg.refresh()?.settled(name)?;
-        reg.run_of(name, run)?;
+        reg.run_of(name, run).inspect_err(|_| reg.repeated(name))?;
         let term = reg.kill(name)?;
         (reg.kept(name)?, term)
     };
@@ -201,8 +201,7 @@ async fn listen(
     .ok();
     serving(&listener, &registry, &links, stop, &mut handovers).await;
     links.close_all();
-    drain(&registry).await;
-    Ok(())
+    Ok(drain(&registry).await?)
 }
 
 pub(crate) fn load(
@@ -308,14 +307,15 @@ async fn serving(
     }
 }
 
-pub(crate) async fn drain(registry: &Shared) {
-    let saved = lock(registry).close();
-    saved.await;
+pub(crate) async fn drain(registry: &Shared) -> io::Result<()> {
+    let closed = lock(registry).close();
+    let saved = closed.await;
     let rest = lock(registry).release_lanes();
     let ends = rest
         .into_iter()
         .map(|t| blocking(move || t.kill(registry::GRACE)));
     futures::future::join_all(ends).await;
+    saved.map_err(|why| io::Error::other(format!("the state is not saved: {why}")))
 }
 
 pub(crate) fn bind(socket: &Path) -> io::Result<tokio::net::UnixListener> {

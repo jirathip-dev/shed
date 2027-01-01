@@ -95,12 +95,12 @@ mod laws {
     use super::Tokens;
 
     #[kani::proof]
+    #[kani::solver(kissat)]
     fn cache_share_is_the_exact_floor_percentage() {
-        let count = || u64::from(kani::any::<u8>());
         let t = Tokens {
-            input: count(),
-            cache_read: count(),
-            cache_write: count(),
+            input: kani::any(),
+            cache_read: kani::any(),
+            cache_write: kani::any(),
             output: kani::any(),
         };
         let read = u128::from(t.cache_read);
@@ -110,8 +110,9 @@ mod laws {
             Some(share) => {
                 let share = u128::from(share);
                 assert!(share <= 100);
-                assert!(share * all <= read * 100);
-                assert!(read * 100 < (share + 1) * all);
+                let part = share * all;
+                assert!(part <= read * 100);
+                assert!(read * 100 - part < all);
                 if t.input == 0 && t.cache_write == 0 && t.cache_read > 0 {
                     assert_eq!(share, 100);
                 }

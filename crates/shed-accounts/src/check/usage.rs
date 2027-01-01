@@ -30,7 +30,7 @@ pub(super) async fn usage(
     }))
 }
 
-pub(super) fn with_why(line: &str, why: Option<&str>) -> String {
+pub(crate) fn with_why(line: &str, why: Option<&str>) -> String {
     let line = line.split(" · usage:").next().unwrap_or(line);
     why.map_or_else(|| line.to_owned(), |w| format!("{line} · {w}"))
 }

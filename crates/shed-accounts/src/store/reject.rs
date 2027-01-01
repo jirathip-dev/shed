@@ -2,20 +2,8 @@ use shed_core::clock;
 use shed_proto::{Account, Provider, RpcError};
 
 use super::reading::hold;
-use super::{Reading, Store, key_of};
+use super::{Fact, Reading, Store, key_of};
 use crate::token::{self, Token};
-
-impl Reading {
-    pub(super) fn rekeyed(&mut self, provider: &Provider, same: bool) {
-        self.rejected = None;
-        if !same && provider.balance.is_some() {
-            self.balance = None;
-            self.checked_at = None;
-            self.unanswered = None;
-            self.unauthed = None;
-        }
-    }
-}
 
 pub(crate) enum Setup {
     None,
@@ -73,7 +61,9 @@ impl Store {
         let Some(now) = token::info(&self.token_file(provider, name), None) else {
             return false;
         };
-        reading.rejected.replace(now.saved_at) != Some(now.saved_at)
+        let was = reading.rejected;
+        reading.learn(provider, Fact::Refused(now.saved_at));
+        was != reading.rejected
     }
 
     /// Marks `token` refused by its upstream, while the account is still the one with `id` and holds that token; true the first time.

@@ -54,6 +54,7 @@ impl Registry {
         check::options(&p)?;
         let context = crate::lane::portable::prepare(&self.path, &mut p, redacted)?;
         if let Some(info) = self.same_run(&p) {
+            self.repeated(&info.name);
             return Ok(info);
         }
         let (account, auto) = match &cloud {

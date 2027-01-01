@@ -8,6 +8,7 @@ mod exec;
 mod faults;
 mod flow;
 mod golden;
+mod laws;
 mod link;
 mod mutual;
 mod proxy;

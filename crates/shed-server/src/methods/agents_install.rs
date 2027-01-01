@@ -14,7 +14,10 @@ pub(super) fn call(cx: &mut Call<'_>) -> Reply {
     let name = format!("agents-install-{}", p.id);
     let mut reg = cx.reg()?;
     match reg.get(&name) {
-        Ok(info) if info.live() => return json(&info),
+        Ok(info) if info.live() => {
+            reg.repeated(&name);
+            return json(&info);
+        }
         Ok(_) => reg.rm(&name)?.1(),
         Err(_) => {}
     }

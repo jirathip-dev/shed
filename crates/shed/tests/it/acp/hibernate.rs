@@ -219,3 +219,27 @@ fn no_hibernation_without_load_session_with_no_hibernate_or_before_a_turn() {
     assert_ne!(reported(&dir, "c")["state"], "hibernated");
     settles_at(&dir, "c", 2);
 }
+
+#[test]
+fn a_message_that_wakes_an_agent_that_cannot_start_again_is_told_failed() {
+    let dir = temp_dir("acp-wake-fails");
+    let server = sleepy_server(&dir);
+    let (agent, cwd) = (crate::python_agent(), dir.join("cwd"));
+    std::fs::create_dir(&cwd).expect("its folder");
+    let history = dir.join("history.jsonl");
+    let [agent, at, history] = [&agent, &cwd, &history].map(|p| p.to_str().expect("utf-8"));
+    let run = ["run", "--name", "w", "--label", "run=w", "--cwd", at];
+    let cmd = ["--acp", "fake", "--", "python3", agent, "--history"];
+    ok(&dir, &[&run[..], &cmd, &[history]].concat());
+    first_turn(&dir, "w");
+    asleep(&server.1, &dir, "w");
+    std::fs::remove_dir(&cwd).expect("its folder goes");
+    ok(&dir, &["send", "w", "wake up"]);
+    let events = events_until(&dir, "w", |e| e["event"] == "exited");
+    let told = |what: &str| {
+        let of = |l: &&String| l.contains("wake up") && l.contains(what);
+        events.iter().filter(of).count()
+    };
+    let counts = [r#""outcome":"failed""#, r#""event":"turn""#].map(told);
+    assert_eq!(counts, [1, 0], "{events:?}");
+}

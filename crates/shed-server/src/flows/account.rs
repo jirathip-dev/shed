@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use shed_accounts::Store;
@@ -61,7 +61,7 @@ async fn switch(registry: &Shared, links: &Links, id: &str) {
     };
     let state = lock(registry).path.clone();
     let (keys, store) = (Keys::beside(&state), Store::beside(&state));
-    for terminal in keys.auto_on(agent, name) {
+    for terminal in BTreeSet::from_iter(keys.auto_on(agent, name)) {
         let Ok(to) = crate::proxy::pick(registry, &store, &provider, Some(name)) else {
             return;
         };
@@ -88,7 +88,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use shed_accounts::check;
-    use shed_accounts::store::Reading;
+    use shed_accounts::store::Fact;
     use shed_proto::{AccountAdd, EventKind, EventsParams, Provider};
 
     use super::*;
@@ -111,11 +111,15 @@ mod tests {
 
     fn run_out(registry: &Shared, p: &Provider) -> Account {
         let store = Store::beside(&lock(registry).path);
-        let past = Reading {
-            limited_until: Some(1),
-            ..store.reading(p, "a")
+        let past = Fact::Limited {
+            at: 0,
+            guess: false,
+            until: 1,
+            note: None,
+            usage: None,
         };
-        store.keep(p, "a", past).unwrap();
+        let id = store.reading(p, "a").id;
+        store.learn(p, "a", id.as_deref(), past).unwrap();
         stepped(registry, store.account(p, "a").unwrap())
     }
 
@@ -169,6 +173,7 @@ mod tests {
             Some(("no-switch".into(), "A4".into()))
         );
         assert_eq!(run_out(&registry, &p).flow.unwrap().row, "A7");
+        keys.mint(("box/l", "rl"), ("capped", "a"), true).unwrap();
         add("b");
         let mut seen = lock(&registry).log.events.subscribe(EventsParams {
             since: Some(0),
@@ -177,7 +182,7 @@ mod tests {
         let a = limit(&registry, &p, later).await.flow.unwrap();
         assert_eq!((a.state, a.row.as_str()), (State::AtLimit, "A4"));
         act(&registry, &links).await;
-        assert_eq!(keys.auto_on("capped", "b"), ["box/l"]);
+        assert_eq!(keys.auto_on("capped", "b"), ["box/l"; 2], "both its keys");
         let moved = seen.events().into_iter().map(|e| (e.name, e.kind));
         let moved: Vec<_> = moved.collect();
         let want = EventKind::Account {

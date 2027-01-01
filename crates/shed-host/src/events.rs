@@ -1,13 +1,15 @@
 mod format;
+mod reach;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 
-use shed_proto::{Event, EventKind, EventsParams, PROTOCOL, TerminalInfo};
+use shed_proto::{Event, EventKind, TerminalInfo};
 use tokio::net::unix::OwnedWriteHalf;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 
 pub use format::redacted;
+pub use reach::Reach;
 
 use crate::{HEARTBEAT, send};
 
@@ -32,7 +34,8 @@ struct Log {
 
 #[derive(Default)]
 pub struct Events {
-    seq: u64,
+    reach: Reach,
+    due: Arc<Notify>,
     log: Arc<RwLock<Log>>,
     last: watch::Sender<u64>,
     buf: Vec<u8>,
@@ -84,12 +87,15 @@ impl Events {
     }
 
     pub fn push(&mut self, mut event: Event, linked: bool) {
-        self.seq += 1;
-        event.seq = self.seq;
+        let Some((reach, due)) = self.reach.pushed() else {
+            return;
+        };
+        self.reach = reach;
+        event.seq = reach.seq;
         let bytes = format::line(&mut self.buf, &mut self.kind_buf, &event);
         let mut log = self.log.write().unwrap_or_else(PoisonError::into_inner);
         let log = &mut *log;
-        log.seq = self.seq;
+        log.seq = reach.seq;
         if matches!(event.kind, EventKind::Text { .. }) {
             if let Some(ring) = log.texts.get_mut(&event.name) {
                 ring.push_back((event, bytes, linked));
@@ -113,31 +119,13 @@ impl Events {
             }
             log.events.push_back((event, bytes, linked));
         }
-        if self.seq.is_multiple_of(SWEEP) && !log.texts.is_empty() {
-            let floor = self.seq.saturating_sub(RING);
+        if reach.seq.is_multiple_of(SWEEP) && !log.texts.is_empty() {
+            let floor = reach.seq.saturating_sub(RING);
             log.texts.values_mut().for_each(|ring| trim(ring, floor));
         }
-        self.last.send_replace(self.seq);
-    }
-
-    #[must_use]
-    pub fn seq(&self) -> u64 {
-        self.seq
-    }
-
-    pub fn resume(&mut self, seq: u64) {
-        let mut log = self.log.write().unwrap_or_else(PoisonError::into_inner);
-        (self.seq, log.seq, log.evicted) = (seq, seq, seq);
-    }
-
-    pub fn subscribe(&mut self, p: EventsParams) -> Subscriber {
-        Subscriber {
-            log: Arc::clone(&self.log),
-            cursor: p.since.map_or(self.seq, |s| s.min(self.seq)),
-            filter: p.labels,
-            last: self.last.subscribe(),
-            own: false,
-            protocol: Some(PROTOCOL),
+        self.last.send_replace(reach.seq);
+        if due {
+            self.due.notify_one();
         }
     }
 }
@@ -145,6 +133,7 @@ impl Events {
 pub struct Subscriber {
     log: Arc<RwLock<Log>>,
     cursor: u64,
+    other: bool,
     filter: Labels,
     last: watch::Receiver<u64>,
     pub own: bool,
@@ -170,15 +159,17 @@ impl Subscriber {
         self.last.changed().await.is_ok()
     }
 
-    fn missed(&self) -> Option<u64> {
+    /// The last `seq` this client can no longer get, when it gets a `reset`.
+    #[must_use]
+    pub fn missed(&self) -> Option<u64> {
         let evicted = read_log(&self.log).evicted;
-        (evicted > self.cursor).then_some(evicted)
+        (self.other || evicted > self.cursor).then_some(evicted)
     }
 
     fn take_with<T>(&mut self, mut f: impl FnMut(&(Event, Line, bool)) -> T) -> Vec<T> {
         let log = read_log(&self.log);
         let cursor = self.cursor;
-        self.cursor = self.cursor.max(log.seq);
+        (self.cursor, self.other) = (self.cursor.max(log.seq), false);
         let keep = |(e, _, linked): &&(Event, Line, bool)| {
             !(self.own && *linked) && matches(&self.filter, e)
         };
@@ -275,6 +266,7 @@ mod props;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shed_proto::EventsParams;
     use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
 
     pub fn t(labels: &Labels) -> TerminalInfo {
@@ -339,13 +331,16 @@ mod tests {
     }
 
     #[test]
-    fn since_beyond_seq_still_gets_new_events() {
+    fn since_beyond_seq_gets_a_reset_and_every_event() {
         let mut events = Events::default();
+        events.emit(&t(&Labels::new()), EventKind::Started);
         let mut sub = events.subscribe(EventsParams {
             labels: Labels::new(),
             since: Some(5),
         });
-        assert!(sub.take().is_empty());
+        assert_eq!(sub.missed(), Some(0), "it starts over");
+        assert_eq!(sub.take().len(), 1, "with every event there is");
+        assert_eq!(sub.missed(), None);
         for _ in 0..3 {
             events.emit(&t(&Labels::new()), EventKind::Started);
         }

@@ -6,7 +6,7 @@ use proptest::sample::Index;
 use shed_proto::{Provider, Tokens};
 
 use super::tests::{Temp, add, provider, remove, temp};
-use super::{Began, Reading, Store, Unauthed};
+use super::{Began, Check, Fact, Reading, Said, Store, Unauthed};
 use crate::token::Token;
 
 const NAMES: [&str; 2] = ["a", "b"];
@@ -124,12 +124,18 @@ impl World {
     fn finish(&mut self, slow: &Slow) -> Result<(), TestCaseError> {
         let was = self.read(slow.name);
         let at = slow.began.at;
-        let learn = |r: &mut Reading| {
-            r.signed_in = slow.signed_in;
-            r.checked_at = Some(at);
+        let said = Said {
+            signed_in: slow.signed_in,
+            ..Said::default()
         };
+        let check = Fact::Checked(Check {
+            began: at,
+            saw: slow.began.saw,
+            status: Some(Ok(said)),
+            ..Check::default()
+        });
         self.store
-            .checked(&self.provider, NAMES[slow.name], &slow.began, learn)
+            .land(&self.provider, NAMES[slow.name], &slow.began, check)
             .expect("checked");
         let now = self.read(slow.name);
         let facts = &mut self.facts[slow.name];
@@ -165,14 +171,17 @@ impl World {
             }
             Op::Finish(_) => {}
             Op::Limit(name, secs) => {
-                let until = Some(self.now + secs);
+                let until = self.now + secs;
                 let (turn, began) = self.began(name);
-                let limit = |r: &mut Reading| (r.signed_in, r.limited_until) = (true, until);
-                (self
-                    .store
-                    .limited(&self.provider, NAMES[name], &began, limit))
-                .expect("limited");
-                self.facts[name].limited_until = until;
+                let limit = Fact::Limited {
+                    at: self.now,
+                    until,
+                    guess: false,
+                    note: None,
+                    usage: None,
+                };
+                (self.store.land(&self.provider, NAMES[name], &began, limit)).expect("limited");
+                self.facts[name].limited_until = Some(until);
                 self.facts[name].done = turn;
             }
             Op::Unauthed(name) => {

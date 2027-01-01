@@ -870,6 +870,7 @@ An error's `message` starts with its name: `NAME: detail`. `NAME_TAKEN` and `STI
 | -32023 | `SANDBOX_MISSING` |
 | -32024 | `LOCAL_ONLY` |
 | -32025 | `TOOLS_MISSING` |
+| -32026 | `NOT_SAVED` |
 | -32600 | `INVALID_REQUEST` |
 | -32601 | `NO_SUCH_METHOD` |
 | -32602 | `INVALID_PARAMS` |

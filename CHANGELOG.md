@@ -14,6 +14,21 @@ All notable changes to this project are documented here. The format follows
 - `shed-record-derive` is gone: the plain wire records' codecs are committed code. The CLI's commands are a new crate,
   `shed-commands`; the program is still `shed-cli` (#1006).
 
+### Fixed
+
+- A wait for a terminal's output no longer answers that the program exited when its last output holds what was waited for (#881).
+- A status check that was still running when an agent hit a limit no longer erases that limit: each writer of an account's record hands over only what it learned, so no order of them loses anything (#904).
+- After a server is killed, a client that asks for events `since` its last one always gets a `reset` and every event of the new server, also on a hub that had only linked events or thousands of unsaved ones (#905).
+- A message sent to a rate-limited lane on `auto` is no longer lost when the move to the next account fails: its text stays in the transcript, a `steer` event says `failed`, the lane's note says it was not delivered, and `send --steer` exits 1 instead of reporting a new turn (#978).
+- An account's limit keeps the end it is known to have when the lane reports the limit again without one; a one-hour guess replaced it before (#997).
+- Dropping old usage days no longer clears an account's login error, a limit found while a newer check ran is kept unless that check read the account under its limit, and a limit's own usage reading never replaces a newer one (#997).
+- `run`, `kill`, `rm` and a normal stop no longer report success when the state file could not be written: after three tries they fail with `NOT_SAVED`, and so does the same call again until the change is on disk. A run on another machine that could not be saved there keeps its account key. The state file now reserves the event numbers a server may use, so a client of a killed server gets its `reset` however late the last save was (#997).
+- A message the agent's connection refused, or one that woke a hibernated lane whose agent could not start again, is told `failed` once instead of `new_turn` or nothing (#997).
+- A limit whose usage was read slowly no longer replaces the later reset of a newer limit, and no longer outlives a newer check that read the account under its limit (#997).
+- A run on `auto` on another machine that was sent again after `NOT_SAVED` moves to the next account on a limit; the limit was looked up by a key that had signed nothing (#997).
+- A run id belongs to one terminal: `run` with an `id` another terminal has is `NAME_TAKEN`, which names that terminal, and a warm spare gets an id of its own. Two terminals could share one, and the end of either ended the proxy key of both (#997).
+- `rm` and `kill` of a terminal that does not exist say `NO_SUCH_TERMINAL` while another terminal's change is not saved yet; they said `NOT_SAVED` (#997).
+
 ## [0.7.0] - 2026-12-30
 
 ### Added

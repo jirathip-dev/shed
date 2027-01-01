@@ -1,6 +1,6 @@
-about = "Kani proof: the cloud ledger forgets a machine only once it has been gone for a day, never moves the time it was found gone, and gives every machine that is not gone a time limit: its TTL once made, none at all once doomed"
-fix = "fix keeps or lasts in crates/shed-cloud/src/ledger.rs to satisfy the counterexample Kani printed"
-run = "{tool:kani} kani -p shed-cloud --lib --exact --harness ledger::laws::only_a_machine_gone_for_a_day_is_forgotten --harness ledger::laws::every_machine_not_gone_has_a_time_limit -j 2 --output-format terse"
+about = "Kani proof: the cloud ledger forgets a machine only once it has been gone for a day, never moves the time it was found gone, and gives every machine that is not gone a time limit: its TTL once made, none at all once doomed; and a machine ends once, only when the provider has none"
+fix = "fix State::after, keeps or lasts in crates/shed-cloud/src/ledger.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-cloud --lib --exact --harness ledger::laws::a_vm_ends_once_and_only_when_the_provider_has_none --harness ledger::laws::only_a_machine_gone_for_a_day_is_forgotten --harness ledger::laws::every_machine_not_gone_has_a_time_limit -j 2 --output-format terse"
 setup = ["rust"]
 paths = ["crates/shed-cloud/src/ledger.rs", "Cargo.toml", "Cargo.lock"]
 budget_secs = 300

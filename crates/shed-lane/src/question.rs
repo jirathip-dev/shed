@@ -1,3 +1,4 @@
+use super::course::Place;
 use super::{Driver, Lane};
 use serde_json::{Map, Value};
 use shed_host::lane::withdrawn;
@@ -13,7 +14,8 @@ impl Lane {
         self.open.clear();
         self.children.clear();
         let waited = ["blocked", "waiting-approval"].contains(&self.last.0.as_str());
-        let goes_on = (self.switch.as_ref()).is_some_and(|s| s.deliver.is_some());
+        let goes_on = (self.switch.as_ref()).is_some_and(|s| s.go_on.is_some())
+            || self.steers.any(Place::Carried);
         if waited && goes_on {
             self.state("working", None);
         } else {

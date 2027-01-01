@@ -140,7 +140,8 @@ impl Terminal {
                 return Ok(Wake::Matched);
             }
             if self.try_wait()?.is_some() {
-                return Ok(Wake::Exited);
+                let last = done(self);
+                return Ok(if last { Wake::Matched } else { Wake::Exited });
             }
             let now = crate::clock::now();
             if deadline.is_some_and(|d| now >= d) {

@@ -4,7 +4,7 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use shed_proto::{Event, EventKind, EventsParams};
 
-use super::{Events, Labels, RING, SWEEP, Subscriber, TEXT_RING, read_log};
+use super::{Events, Labels, RING, Reach, SWEEP, Subscriber, TEXT_RING, read_log};
 
 const NAMES: [&str; 3] = ["a", "b", "c"];
 
@@ -59,6 +59,7 @@ struct Sent {
 struct Reader {
     sub: Subscriber,
     cursor: u64,
+    other: bool,
     only: Option<usize>,
 }
 
@@ -66,8 +67,9 @@ fn take(reader: &mut Reader, sent: &[Sent], evicted: u64) -> Result<(), TestCase
     let last = u64::try_from(sent.len()).expect("small");
     prop_assert_eq!(
         reader.sub.missed(),
-        (evicted > reader.cursor).then_some(evicted)
+        (reader.other || evicted > reader.cursor).then_some(evicted)
     );
+    reader.other = false;
     let got: Vec<u64> = reader.sub.events().iter().map(|e| e.seq).collect();
     prop_assert!(got.windows(2).all(|w| w[0] < w[1]), "in order, once");
     prop_assert!(got.iter().all(|seq| *seq > reader.cursor && *seq <= last));
@@ -129,8 +131,9 @@ proptest! {
                     let labels = BTreeMap::from_iter(labels);
                     let mut sub = events.subscribe(EventsParams { labels, since });
                     sub.own = own;
-                    let cursor = since.map_or(events.seq(), |s| s.min(events.seq()));
-                    readers.push(Reader { sub, cursor, only });
+                    let other = since.is_some_and(|s| s > events.seq());
+                    let cursor = if other { 0 } else { since.unwrap_or(events.seq()) };
+                    readers.push(Reader { sub, cursor, other, only });
                 }
                 Op::Take(at) if !readers.is_empty() => {
                     let at = at.index(readers.len());
@@ -148,10 +151,38 @@ proptest! {
     #[test]
     fn prop_a_resumed_log_resets_every_older_reader(seq in 1_u64..1 << 40, since in any::<u64>()) {
         let mut events = Events::default();
-        events.resume(seq);
+        events.resume(Reach::at(seq));
         let sub = events.subscribe(EventsParams { since: Some(since), ..EventsParams::default() });
-        prop_assert_eq!(sub.missed(), (since < seq).then_some(seq));
+        prop_assert_eq!(sub.missed(), (since != seq).then_some(seq));
         events.push(event(0, false), false);
         prop_assert_eq!(events.seq(), seq + 1);
+    }
+
+    #[test]
+    fn prop_a_killed_servers_every_event_is_behind_the_next_ones(
+        steps in vec((0_u8..5, 0_u64..1 << 33), 1..60)
+    ) {
+        let (reach, mut disk) = Reach::at(7).saving();
+        let (mut events, mut writing) = (Events::default(), None);
+        events.resume(reach);
+        for (step, far) in steps {
+            match step {
+                0 | 1 => {
+                    let seq = events.reach.seq;
+                    events.reach.seq = seq + far.min(disk - seq);
+                    let last = events.seq();
+                    events.push(event(0, false), false);
+                    prop_assert_eq!(events.seq(), if last < disk { last + 1 } else { last });
+                }
+                2 => writing = Some(events.saving()),
+                3 => if let Some(upto) = writing.take() {
+                    disk = upto;
+                    events.saved(upto);
+                },
+                _ => writing = None,
+            }
+            prop_assert!(events.seq() <= disk, "sent past what the file reserves");
+            prop_assert!(Reach::after(Some(disk)).seq > events.seq());
+        }
     }
 }

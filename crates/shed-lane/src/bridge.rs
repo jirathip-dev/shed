@@ -1,3 +1,5 @@
+use super::account::Switch;
+use super::course::Fact;
 use super::judge::Judge;
 use super::way::Watched;
 use super::writer::{Missed, Out, Writer};
@@ -302,7 +304,9 @@ pub(super) fn run(
     let work = async move {
         let agent = (&mut launch, &mut cmd);
         let Some(cloud) = &order.cloud else {
-            return turns(&mut lane, agent, &mut inputs, (order, cwd), None).await;
+            let ran = turns(&mut lane, agent, &mut inputs, (order, cwd), None).await;
+            lane.unread(&mut inputs);
+            return ran;
         };
         let hold = cloud::hold(cloud);
         let told = (tell, syncer);
@@ -310,7 +314,9 @@ pub(super) fn run(
             Ok(vm) => on_vm(&mut lane, agent, &mut inputs, (order, cwd), &vm).await,
             Err(why) => Err(Error::Acp(why)),
         };
-        lane.closed(ran, cloud::finish(cloud, hold).await)
+        let ran = lane.closed(ran, cloud::finish(cloud, hold).await);
+        lane.unread(&mut inputs);
+        ran
     };
     let result = runtime.block_on(async {
         tokio::select! {
@@ -343,7 +349,8 @@ async fn on_vm(
             None => Ok(code),
         },
         Err(e) => {
-            lane.undelivered("the lane ended before the agent said whether it took the message");
+            let why = "the lane ended before the agent said whether it took the message";
+            lane.step(Fact::Unsaid, why);
             lane.withdraw(None);
             Err(e)
         }
@@ -389,33 +396,22 @@ async fn turns(
             return Ok(child.wait().await?.code().unwrap_or(1));
         }
         stop(child);
-        let mut deliver = None;
-        if let Some(to) = lane.relaunch.take() {
-            lane.restart = false;
+        let relaunched = lane.relaunch.take().map(|to| {
             lane.relaunched(to, launch.cmd(cmd));
             if let Launch::Acp(launch) = &mut *launch {
                 launch.restarted(lane.shown.effort.as_ref());
             }
-        } else if lane.switch.is_none() {
-            match lane.asleep(inputs).await {
-                ControlFlow::Continue(Some(Input::Account(to))) => lane.moving(to),
-                ControlFlow::Continue(input) => deliver = input,
-                ControlFlow::Break(()) => return Ok(0),
-            }
-        }
-        if let Some(sw) = lane.switch.take() {
-            let at = (order.socket.as_path(), order.state.as_path());
-            deliver = match lane.switched(&sw, at) {
-                Ok(account) => {
-                    launch.set_account(account);
-                    sw.deliver
-                }
-                Err(why) => {
-                    lane.stayed(why);
-                    None
-                }
-            };
-        }
+        });
+        let at = (order.socket.as_path(), order.state.as_path());
+        let go = |lane: &mut Lane, sw: &Switch| {
+            let account = lane.switched(sw, at)?;
+            launch.set_account(account);
+            Ok(())
+        };
+        let ControlFlow::Continue(deliver) = lane.between(inputs, relaunched.is_some(), go).await
+        else {
+            return Ok(0);
+        };
         let session = lane.shown.id.clone();
         start = Start {
             session,

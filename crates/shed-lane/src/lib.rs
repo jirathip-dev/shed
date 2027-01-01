@@ -4,6 +4,7 @@ mod account;
 mod bridge;
 mod children;
 mod cloud;
+mod course;
 mod driver;
 mod drivers;
 mod hear;
@@ -28,6 +29,7 @@ pub use tools::config;
 
 use account::Switch;
 use bridge::hibernate_after;
+use course::Fact;
 use judge::Judge;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -88,6 +90,7 @@ pub(crate) struct Lane {
     hibernate_set: Option<String>,
     auto: Option<(String, PathBuf)>,
     switch: Option<Switch>,
+    go_on: Option<&'static str>,
     attached: Vec<PathBuf>,
     steers: steer::Steers,
     way: way::Watched,
@@ -136,6 +139,7 @@ impl Lane {
             hibernate_set: None,
             auto: None,
             switch: None,
+            go_on: None,
             attached: Vec::new(),
             steers: steer::Steers::default(),
             way: way::Watched::default(),
@@ -202,11 +206,10 @@ impl Lane {
     }
 
     fn fail(&mut self, failed: Failed, driver: &mut impl Driver) -> Result<(), String> {
-        self.cancel_by = None;
-        self.turns = 0;
         self.way.let_go();
         self.steers.drop_held();
-        self.undelivered("the turn failed before the agent said whether it took the message");
+        let why = "the turn failed before the agent said whether it took the message";
+        self.step(Fact::Failed, why);
         let cancelled = self.cancel(driver);
         driver.forget();
         let (error, now) = (failed.text(), shed_core::clock::unix_now());
@@ -270,11 +273,12 @@ impl Lane {
         let ready = format!("shed: ACP session ready ({}); send a prompt", self.shown.id);
         self.say(ready)?;
         if let Some(input) = start.deliver {
-            if !matches!(input, Input::Prompt(_)) {
-                let (state, note) = self.last.clone();
-                self.state(&state, note);
-            }
+            let (state, note) = self.last.clone();
+            self.state(&state, note);
             self.input(input, driver)?;
+        }
+        if let Some(text) = self.go_on.take() {
+            self.prompt(text, driver)?;
         }
         let set = self.hibernate_set.clone();
         self.sleep_after =
@@ -344,6 +348,8 @@ pub(crate) fn turn_idle_timeout() -> Duration {
 
 #[cfg(test)]
 mod fake;
+#[cfg(test)]
+mod props;
 #[cfg(test)]
 mod temp;
 #[cfg(test)]

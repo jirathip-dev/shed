@@ -7,7 +7,7 @@ pub enum ErrorCode {
     NoHello,
     #[doc = "No terminal has that name."]
     NoSuchTerminal,
-    #[doc = "Another terminal already has that name."]
+    #[doc = "Another terminal already has that name, or the run id asked for; the message names it."]
     NameTaken,
     #[doc = "The terminal is still running (`rm` needs it exited; `kill` it first)."]
     StillRunning,
@@ -51,6 +51,8 @@ pub enum ErrorCode {
     LocalOnly,
     #[doc = "`run` with `tools` named a server or CLI the agent cannot load on this host (the same list `tools.check` answers, one `kind name: why` each); nothing started."]
     ToolsMissing,
+    #[doc = "The change is made, but the state file could not be written, so a crash can undo it until a later save lands. The same call again answers once it is saved."]
+    NotSaved,
     #[doc = "The JSON is not a valid request."]
     InvalidRequest,
     #[doc = "No such method."]
@@ -65,7 +67,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// Every code, in code order from -32000 down.
-    pub const ALL: [Self; 30] = [Self::Version, Self::NoHello, Self::NoSuchTerminal, Self::NameTaken, Self::StillRunning, Self::SpawnFailed, Self::ReadOnly, Self::NoLink, Self::Io, Self::DraftHeld, Self::HandoverRefused, Self::Limit, Self::NoAccount, Self::AccountSetup, Self::AccountSignedOut, Self::AccountLimited, Self::AccountLocalOnly, Self::NoProxy, Self::NotOwnBinary, Self::NoRelease, Self::Unstaged, Self::SecretStore, Self::SandboxMissing, Self::LocalOnly, Self::ToolsMissing, Self::InvalidRequest, Self::MethodNotFound, Self::InvalidParams, Self::Internal, Self::Parse];
+    pub const ALL: [Self; 31] = [Self::Version, Self::NoHello, Self::NoSuchTerminal, Self::NameTaken, Self::StillRunning, Self::SpawnFailed, Self::ReadOnly, Self::NoLink, Self::Io, Self::DraftHeld, Self::HandoverRefused, Self::Limit, Self::NoAccount, Self::AccountSetup, Self::AccountSignedOut, Self::AccountLimited, Self::AccountLocalOnly, Self::NoProxy, Self::NotOwnBinary, Self::NoRelease, Self::Unstaged, Self::SecretStore, Self::SandboxMissing, Self::LocalOnly, Self::ToolsMissing, Self::NotSaved, Self::InvalidRequest, Self::MethodNotFound, Self::InvalidParams, Self::Internal, Self::Parse];
 
     /// The numeric JSON-RPC code.
     #[must_use]
@@ -96,6 +98,7 @@ impl ErrorCode {
             Self::SandboxMissing => -32023,
             Self::LocalOnly => -32024,
             Self::ToolsMissing => -32025,
+            Self::NotSaved => -32026,
             Self::InvalidRequest => -32600,
             Self::MethodNotFound => -32601,
             Self::InvalidParams => -32602,
@@ -133,6 +136,7 @@ impl ErrorCode {
             Self::SandboxMissing => "SANDBOX_MISSING",
             Self::LocalOnly => "LOCAL_ONLY",
             Self::ToolsMissing => "TOOLS_MISSING",
+            Self::NotSaved => "NOT_SAVED",
             Self::InvalidRequest => "INVALID_REQUEST",
             Self::MethodNotFound => "NO_SUCH_METHOD",
             Self::InvalidParams => "INVALID_PARAMS",

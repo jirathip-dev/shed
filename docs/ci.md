@@ -94,6 +94,14 @@ A field is a value, `{ like = "a*b", unlike = "*c*" }`, where a `*` is any text 
 around each deadline, resumes from the kept record, starts near `u64::MAX`) beside a plain interpreter of
 `flows/*.md`, and fails on any difference or on a row no walk fires.
 
+A record several writers share changes only by a step, a pure function of the record and one fact: an account's reading
+(`crates/shed-accounts/src/store/step.rs`), the event log's `seq` (`crates/shed-host/src/events/reach.rs`), a cloud VM's
+state (`crates/shed-cloud/src/ledger.rs`) and a lane's turns and messages (`crates/shed-lane/src/course.rs`). Kani proves each
+step's law by induction, so it holds in every order. Whether the server really goes through the steps is checked by one
+simulated world, `crates/shed/tests/it/machines/laws.rs`: two linked servers, a lane and its accounts in one process,
+under random calls, limits, clock jumps, cut links, failed writes, crashes and restarts, with every law checked after
+each step.
+
 `.cargo/mutants.toml` sets how `cargo mutants` runs: with all features, so the `schema` tests run, and without the
 `#[cfg(kani)]` `laws` modules, which no test build compiles, or any `*laws.rs` file. `rust/mutants` stays off until
 every crate is at no surviving mutant (#821).

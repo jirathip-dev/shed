@@ -12,6 +12,26 @@ const RECORD: &str = "id = \"fake\"\nagent = \"fake\"\nconfig_dir_var = \"FAKE_H
                       status = \"echo in\"\nlimit = [\"hit your limit\"]\nresets = [\"resets \"]\n\
                       session_files = [\"projects/*/{session}.jsonl\"]\n";
 
+fn serve_fake(dir: &Path) -> Server {
+    let providers = Paths::in_dir(dir).providers();
+    std::fs::create_dir_all(&providers).expect("providers dir");
+    std::fs::write(providers.join("fake.toml"), RECORD).expect("write the record");
+    Server::start(dir)
+}
+
+fn add(dir: &Path, name: &str) {
+    ok(dir, &["account", "add", "fake", name]);
+    ok(dir, &["account", "status", "fake", name]);
+}
+
+fn steered_lane(dir: &Path) {
+    let run = ["run", "--name", "l", "--acp", "fake", "--account", "auto"];
+    let fake = ["--", FAKE, "--unique", "--steer", "--history"];
+    let history = dir.join("h.jsonl");
+    let history = [history.to_str().expect("utf-8")];
+    ok(dir, &[&run[..], &fake, &history].concat());
+}
+
 fn json_of(dir: &Path, args: &[&str]) -> Value {
     serde_json::from_str(&ok(dir, args)).expect("JSON")
 }
@@ -19,10 +39,7 @@ fn json_of(dir: &Path, args: &[&str]) -> Value {
 #[test]
 fn a_lane_on_auto_moves_to_the_next_account_on_a_limit_and_goes_on() {
     let dir = temp_dir("account-auto");
-    let providers = Paths::in_dir(&dir).providers();
-    std::fs::create_dir_all(&providers).expect("providers dir");
-    std::fs::write(providers.join("fake.toml"), RECORD).expect("write the record");
-    let _server = Server::start(&dir);
+    let _server = serve_fake(&dir);
     let refused = shed(
         &dir,
         &["run", "--acp", "fake", "--account", "auto", "--", "true"],
@@ -114,20 +131,10 @@ fn a_lane_on_auto_moves_to_the_next_account_on_a_limit_and_goes_on() {
 #[test]
 fn a_steered_message_moves_a_limited_lane_to_a_free_account_and_starts_its_turn_there() {
     let dir = temp_dir("auto-steer");
-    let providers = Paths::in_dir(&dir).providers();
-    std::fs::create_dir_all(&providers).expect("providers dir");
-    std::fs::write(providers.join("fake.toml"), RECORD).expect("write the record");
-    let _server = Server::start(&dir);
-    let add = |name: &str| {
-        ok(&dir, &["account", "add", "fake", name]);
-        ok(&dir, &["account", "status", "fake", name]);
-    };
+    let _server = serve_fake(&dir);
+    let add = |name: &str| add(&dir, name);
     add("a");
-    let history = dir.join("h.jsonl");
-    let run = ["run", "--name", "l", "--acp", "fake", "--account", "auto"];
-    let fake = ["--", FAKE, "--unique", "--steer", "--history"];
-    let history = [history.to_str().expect("utf-8")];
-    ok(&dir, &[&run[..], &fake, &history].concat());
+    steered_lane(&dir);
     let wait = |until: &[&str]| ok(&dir, &[&["wait", "l", "--timeout", "60"], until].concat());
     wait(&["--output", "ACP session ready"]);
     ok(&dir, &["send", "l", "account limit"]);
@@ -142,6 +149,51 @@ fn a_steered_message_moves_a_limited_lane_to_a_free_account_and_starts_its_turn_
     assert_eq!(said, "l started a new turn\n");
     wait(&["--output", "on c, session file: yes"]);
     wait(&["--until", "done"]);
+    assert_eq!(json_of(&dir, &["get", "l"])["account"], json!("c"));
+}
+
+#[test]
+fn bug_978_a_message_whose_move_fails_is_kept_and_said_not_to_be_delivered() {
+    let dir = temp_dir("auto-blocked");
+    let _server = serve_fake(&dir);
+    let add = |name: &str| add(&dir, name);
+    add("a");
+    steered_lane(&dir);
+    let wait = |until: &[&str]| ok(&dir, &[&["wait", "l", "--timeout", "60"], until].concat());
+    wait(&["--output", "ACP session ready"]);
+    ok(&dir, &["send", "l", "account limit"]);
+    wait(&["--until", "rate-limited"]);
+    let account = |name: &str| {
+        let listed = json_of(&dir, &["account", "ls", "fake", "--json"]);
+        let mut all = listed.as_array().expect("a list").iter();
+        all.find(|a| a["name"] == name).expect("listed").clone()
+    };
+    crate::common::eventually("the limit on a", || account("a")["limited_until"].is_u64());
+    add("c");
+    let folder = account("c")["folder"]
+        .as_str()
+        .expect("a folder")
+        .to_owned();
+    std::fs::write(Path::new(&folder).join("projects"), "").expect("block the folder");
+    ok(&dir, &["send", "l", "MY-MESSAGE"]);
+    let kept = ">> MY-MESSAGE (not delivered: moving the session to c";
+    crate::common::eventually("the message in the transcript", || {
+        ok(&dir, &["read", "l"]).contains(kept)
+    });
+    crate::common::eventually("the note says so", || {
+        let reported = json_of(&dir, &["get", "l"])["reported"].clone();
+        let note = reported["note"].as_str().unwrap_or_default();
+        reported["state"] == "rate-limited"
+            && note.starts_with("moving the session to c")
+            && note.ends_with("; the message was not delivered")
+    });
+    let steered = shed(&dir, &["send", "--steer", "l", "MY-STEER"]);
+    let said = String::from_utf8_lossy(&steered.stderr);
+    assert!(!steered.status.success(), "no new turn: {steered:?}");
+    assert!(said.contains("moving the session to c"), "{said}");
+    std::fs::remove_file(Path::new(&folder).join("projects")).expect("free the folder");
+    ok(&dir, &["send", "l", "account"]);
+    wait(&["--output", "on c, session file: yes"]);
     assert_eq!(json_of(&dir, &["get", "l"])["account"], json!("c"));
 }
 
@@ -162,10 +214,7 @@ fn start(dir: &Path, name: &str, account: &str) {
 #[test]
 fn a_session_s_auth_error_marks_its_account_signed_out_and_auto_skips_it() {
     let dir = temp_dir("account-auth");
-    let providers = Paths::in_dir(&dir).providers();
-    std::fs::create_dir_all(&providers).expect("providers dir");
-    std::fs::write(providers.join("fake.toml"), RECORD).expect("write the record");
-    let server = Server::start(&dir);
+    let server = serve_fake(&dir);
     for name in ["a", "b"] {
         ok(&dir, &["account", "add", "fake", name]);
         ok(&dir, &["account", "status", "fake", name]);

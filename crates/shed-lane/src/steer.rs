@@ -1,3 +1,5 @@
+use super::account::Switch;
+use super::course::{Course, Fact, Next, Place};
 use super::input::next_wake;
 use super::{Driver, Failed, Heard, Lane, Start};
 use serde::Deserialize;
@@ -20,7 +22,7 @@ pub(crate) enum Steered {
     Failed(String),
 }
 
-struct Message {
+pub(super) struct Message {
     text: String,
     id: Option<String>,
     files: Vec<PathBuf>,
@@ -30,8 +32,7 @@ struct Message {
 #[derive(Default)]
 pub(crate) struct Steers {
     next: u64,
-    sent: BTreeMap<u64, Message>,
-    later: BTreeMap<u64, Message>,
+    books: BTreeMap<u64, (Place, Message)>,
     held: Vec<Heard>,
     pub(super) by: Option<Instant>,
 }
@@ -39,12 +40,38 @@ pub(crate) struct Steers {
 impl Steers {
     pub(super) fn hold(&mut self, heard: Heard) -> Option<Heard> {
         let ended = !self.held.is_empty() || matches!(heard, Heard::TurnEnd { .. });
-        if self.sent.is_empty() || !ended || matches!(heard, Heard::Steered(..)) {
+        if !self.any(Place::Sent) || !ended || matches!(heard, Heard::Steered(..)) {
             return Some(heard);
         }
         self.by.get_or_insert_with(|| tokio_now() + ANSWER_WITHIN);
         self.held.push(heard);
         None
+    }
+
+    pub(super) fn any(&self, place: Place) -> bool {
+        self.books.values().any(|(at, _)| *at == place)
+    }
+
+    pub(super) fn step(&mut self, next: Course, fact: Fact) -> Vec<(Message, SteerOutcome)> {
+        let mut told = Vec::new();
+        for (n, (place, message)) in std::mem::take(&mut self.books) {
+            match place.after(next, fact) {
+                Next::Waits(place) => _ = self.books.insert(n, (place, message)),
+                Next::Told(outcome) => told.push((message, outcome)),
+            }
+        }
+        told
+    }
+
+    fn keep(&mut self, place: Place, message: Message) {
+        self.books.insert(self.next, (place, message));
+        self.next += 1;
+    }
+
+    fn first_later(&mut self) -> Option<Message> {
+        let mut later = self.books.iter().filter(|(_, (at, _))| *at == Place::Later);
+        let n = later.next().map(|(n, _)| *n)?;
+        self.books.remove(&n).map(|(_, message)| message)
     }
 
     pub(super) fn drop_held(&mut self) {
@@ -58,12 +85,8 @@ impl Lane {
         driver: &mut D,
         inputs: &mut UnboundedReceiver<Input>,
         cwd: &Path,
-        mut start: Start,
+        start: Start,
     ) -> Result<bool, Failed> {
-        let steers = |i: &mut Input| matches!(i, Input::Steer { .. });
-        if let Some(Input::Steer { text, id }) = start.deliver.take_if(steers) {
-            self.steer(text, id, driver);
-        }
         let drove = self.converse(driver, inputs, cwd, start).await;
         let why = "the agent stopped before it said whether it took the message";
         self.unanswered(why, driver).await.ok();
@@ -74,6 +97,33 @@ impl Lane {
         drove
     }
 
+    pub(super) async fn between(
+        &mut self,
+        inputs: &mut UnboundedReceiver<Input>,
+        relaunched: bool,
+        go: impl FnOnce(&mut Self, &Switch) -> Result<(), String>,
+    ) -> ControlFlow<(), Option<Input>> {
+        let mut deliver = None;
+        if relaunched {
+            self.step(Fact::Relaunched, "");
+        } else if self.switch.is_none() {
+            match self.asleep(inputs).await? {
+                Some(Input::Account(to)) => self.moving(to),
+                input => deliver = input.and_then(|input| self.keep(input)),
+            }
+        }
+        if let Some(sw) = self.switch.take() {
+            match go(self, &sw) {
+                Ok(()) => {
+                    (self.last, self.go_on) = (("idle".to_owned(), None), sw.go_on);
+                    self.step(Fact::Moved, "");
+                }
+                Err(why) => self.stayed(&why),
+            }
+        }
+        ControlFlow::Continue(deliver)
+    }
+
     pub(super) async fn asleep(
         &mut self,
         inputs: &mut UnboundedReceiver<Input>,
@@ -82,11 +132,13 @@ impl Lane {
             Some(input) => ControlFlow::Continue(Some(input)),
             None => ControlFlow::Break(()),
         };
-        if std::mem::take(&mut self.restart) {
+        let restarts = self.restart;
+        self.step(Fact::Relaunched, "");
+        if restarts {
             if !self.resumable && self.ended.as_deref() == Some("cancelled") {
                 return ControlFlow::Break(());
             }
-            if !self.steers.later.is_empty() {
+            if self.steers.any(Place::Later) {
                 return ControlFlow::Continue(None);
             }
             let after = self.sleep_after.unwrap_or(Duration::MAX);
@@ -98,11 +150,8 @@ impl Lane {
         woken(next_wake(inputs).await)
     }
 
-    fn tell(&self, message: &Message, outcome: SteerOutcome, reason: Option<String>) {
-        if message.prompt {
-            if let Some(why) = reason {
-                self.say(format!("shed: a prompt was not sent: {why}")).ok();
-            }
+    pub(super) fn tell(&self, message: &Message, outcome: SteerOutcome, reason: Option<String>) {
+        if message.prompt && outcome == SteerOutcome::NewTurn {
             return;
         }
         self.emit(EventKind::Steer {
@@ -113,38 +162,53 @@ impl Lane {
         });
     }
 
-    fn message(&mut self, text: String, id: Option<String>, prompt: bool) -> (u64, Message) {
-        let n = self.steers.next;
-        self.steers.next += 1;
-        let message = Message {
+    fn message(&mut self, text: String, id: Option<String>, prompt: bool) -> Message {
+        let files = std::mem::take(&mut self.attached);
+        Message {
             text,
             id,
-            files: std::mem::take(&mut self.attached),
+            files,
             prompt,
-        };
-        (n, message)
+        }
     }
 
     pub(super) fn prompt_later(&mut self, text: String) {
-        let (n, message) = self.message(text, None, true);
-        self.steers.later.insert(n, message);
+        let message = self.message(text, None, true);
+        self.steers.keep(Place::Later, message);
+    }
+
+    fn keep(&mut self, input: Input) -> Option<Input> {
+        let message = match input {
+            Input::Prompt(text) => self.message(text, None, true),
+            Input::Steer { text, id } => self.message(text, id, false),
+            input => return Some(input),
+        };
+        self.steers.keep(Place::Later, message);
+        None
+    }
+
+    pub(super) fn unread(&mut self, inputs: &mut UnboundedReceiver<Input>) {
+        inputs.close();
+        while let Ok(input) = inputs.try_recv() {
+            self.keep(input);
+        }
     }
 
     pub(super) fn steer(&mut self, text: String, id: Option<String>, driver: &mut impl Driver) {
-        let (n, message) = self.message(text, id, false);
-        if self.turns == 0 || self.restart || self.switch.is_some() || self.way.holds() {
-            self.steers.later.insert(n, message);
-            return;
+        let message = self.message(text, id, false);
+        let place = self.steers_to();
+        if place == Place::Sent {
+            let sent = if self.shown.capabilities.steer == Some(true) {
+                driver.steer(self.steers.next, &message.text, &message.files)
+            } else {
+                Err("the agent takes no message into a running turn (capability steer)".to_owned())
+            };
+            if let Err(why) = sent {
+                self.tell(&message, SteerOutcome::Failed, Some(why));
+                return;
+            }
         }
-        let sent = if self.shown.capabilities.steer == Some(true) {
-            driver.steer(n, &message.text, &message.files)
-        } else {
-            Err("the agent takes no message into a running turn (capability steer)".to_owned())
-        };
-        match sent {
-            Ok(()) => _ = self.steers.sent.insert(n, message),
-            Err(why) => self.tell(&message, SteerOutcome::Failed, Some(why)),
-        }
+        self.steers.keep(place, message);
     }
 
     pub(super) async fn steered(
@@ -152,19 +216,24 @@ impl Lane {
         (n, answer): (u64, Steered),
         driver: &mut impl Driver,
     ) -> Result<(), String> {
-        let Some(message) = self.steers.sent.remove(&n) else {
+        let sent = self
+            .steers
+            .books
+            .get(&n)
+            .is_some_and(|m| m.0 == Place::Sent);
+        let Some((_, message)) = self.steers.books.remove(&n).filter(|_| sent) else {
             return Ok(());
         };
         match answer {
             Steered::Joined => self.tell(&message, SteerOutcome::Joined, None),
             Steered::Failed(why) => self.tell(&message, SteerOutcome::Failed, Some(why)),
-            Steered::Idle => _ = self.steers.later.insert(n, message),
+            Steered::Idle => _ = self.steers.books.insert(n, (Place::Later, message)),
         }
         self.release(driver).await
     }
 
     async fn release(&mut self, driver: &mut impl Driver) -> Result<(), String> {
-        if self.steers.sent.is_empty() {
+        if !self.steers.any(Place::Sent) {
             self.steers.by = None;
             for heard in std::mem::take(&mut self.steers.held) {
                 Box::pin(self.hear(heard, driver)).await?;
@@ -173,18 +242,12 @@ impl Lane {
         Ok(())
     }
 
-    pub(super) fn undelivered(&mut self, why: &str) {
-        for message in std::mem::take(&mut self.steers.sent).into_values() {
-            self.tell(&message, SteerOutcome::Failed, Some(why.to_owned()));
-        }
-    }
-
     pub(super) async fn unanswered(
         &mut self,
         why: &str,
         driver: &mut impl Driver,
     ) -> Result<(), String> {
-        self.undelivered(why);
+        self.step(Fact::Unsaid, why);
         self.release(driver).await
     }
 
@@ -197,17 +260,19 @@ impl Lane {
     }
 
     pub(super) fn start_later(&mut self, driver: &mut impl Driver) -> Result<(), String> {
-        while self.cancel_by.is_none()
-            && !self.restart
-            && self.switch.is_none()
-            && !self.way.holds()
-            && let Some((_, message)) = self.steers.later.pop_first()
-        {
-            self.tell(&message, SteerOutcome::NewTurn, None);
-            let next = std::mem::replace(&mut self.attached, message.files);
-            self.input(Input::Prompt(message.text), driver)?;
-            if self.attached.is_empty() {
-                self.attached = next;
+        while self.free() && self.steers.any(Place::Later) {
+            if let Some(to) = self.elsewhere() {
+                let (go_on, why) = (None, "limit");
+                self.moves(Switch { to, go_on, why }, true);
+                return Ok(());
+            }
+            if let Some(message) = self.steers.first_later() {
+                if let Err(why) = self.submit(&message.text, &message.files, driver) {
+                    self.tell(&message, SteerOutcome::Failed, Some(why.clone()));
+                    return Err(why);
+                }
+                self.tell(&message, SteerOutcome::NewTurn, None);
+                self.submitted(message.text);
             }
         }
         Ok(())
@@ -216,9 +281,6 @@ impl Lane {
 
 impl Drop for Lane {
     fn drop(&mut self) {
-        for message in std::mem::take(&mut self.steers.later).into_values() {
-            let why = "the agent ended before the message was sent".to_owned();
-            self.tell(&message, SteerOutcome::Failed, Some(why));
-        }
+        self.step(Fact::Ended, "the agent ended before the message was sent");
     }
 }

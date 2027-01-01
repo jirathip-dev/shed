@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use shed_proto::{Balance, Drift, ErrorCode, Provider, RpcError, Spend, Usage};
 
-use super::{Ends, Store, Unanswered, Unauthed, Used, io, key_of, write_private};
+use super::{Ends, Fact, LastLimit, Store, Unanswered, Unauthed, Used, io, key_of, write_private};
 
 static KEEPING: Mutex<u64> = Mutex::new(0);
 
@@ -30,7 +30,7 @@ fn read_signed_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Err
     }
 }
 
-/// What shed last read of one account.
+/// What shed last read of one account; it changes only by a [`Fact`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Reading {
     /// Which account of the name it is of; only `add` makes one, and an account from before ids has none.
@@ -47,16 +47,19 @@ pub struct Reading {
     pub checked_at: Option<u64>,
     /// The last usage reading.
     pub usage: Option<Usage>,
-    /// The last balance reading of the key it holds; only an accepted check writes it, and another key drops it.
+    /// The last balance reading of the key it holds; only [`Fact::Checked`] writes it, and [`Fact::Keyed`] drops it.
     #[serde(default)]
     pub balance: Option<Balance>,
     /// When its last limit ends.
     #[serde(default)]
     pub limited_until: Option<u64>,
+    /// How many limits were recorded, so a check can tell one that came while it ran.
+    #[serde(default)]
+    pub limits: u64,
     /// The provider's reset text while a limit is held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_note: Option<String>,
-    /// The `saved_at` of the token the proxy's upstream refused; only `refuse` writes it, and a newly saved token drops it.
+    /// The `saved_at` of the token the proxy's upstream refused; only [`Fact::Refused`] writes it, and [`Fact::Keyed`] drops it.
     #[serde(default)]
     pub rejected: Option<u64>,
     /// What the last drift check found; only a check writes it.
@@ -65,30 +68,36 @@ pub struct Reading {
     /// The turn of the check that found it.
     #[serde(default)]
     pub drift_turn: u64,
-    /// `auto` picks it first while it is ready; only `prefer` writes it.
+    /// `auto` picks it first while it is ready; only [`Fact::Preferred`] writes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub preferred: bool,
-    /// Its tokens and cost this month; only `spent` writes it.
+    /// Its tokens and cost this month; only [`Fact::Spent`] writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend: Option<Spend>,
-    /// Its balance's drops this month; only an accepted check writes it.
+    /// Its balance's drops this month; only [`Fact::Checked`] writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fell: Option<Spend>,
-    /// Its tokens and cost by day (`YYYY-MM-DD`), then ACP agent id; only `spent` and `age` write it.
+    /// Its tokens and cost by day (`YYYY-MM-DD`), then ACP agent id; only [`Fact::Spent`] and [`Fact::Aged`] write it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub daily: BTreeMap<String, BTreeMap<String, Used>>,
-    /// A session's auth failure; only `unauthed` writes it, and a check counts its try or drops it.
+    /// A session's auth failure; only [`Fact::Unauthed`] writes it, and a check counts its try; it goes once the login is seen to work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unauthed: Option<Unauthed>,
-    /// Its end date; only `set_ends`, `signed_in` and `ending` write it.
+    /// Its end date; only [`Fact::Ends`], [`Fact::SignedIn`] and [`Fact::Warned`] write it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends: Option<Ends>,
-    /// Its last checks that did not complete; only `status` writes it.
+    /// Its last checks that did not complete; only [`Fact::Checked`] writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unanswered: Option<Unanswered>,
     /// The turn of the last check that completed or found a limit; checks take theirs in the order they begin.
     #[serde(default)]
     pub turn: u64,
+    /// The turn of the last check that read it under its limit; only a limit found after that one began still holds.
+    #[serde(default)]
+    pub under_turn: u64,
+    /// What its last limits leave to an older one that lands after them.
+    #[serde(default)]
+    pub last_limit: LastLimit,
 }
 
 impl Store {
@@ -135,12 +144,14 @@ impl Store {
 
     pub fn prefer(&self, provider: &Provider, name: Option<&str>) -> Result<(), RpcError> {
         let ours = format!("{}/", provider.agent);
+        let chosen = name.map(|name| key_of(provider, name));
         self.update(|all| {
-            for (key, reading) in all.iter_mut() {
-                reading.preferred &= !key.starts_with(&ours);
+            if let Some(chosen) = &chosen {
+                all.entry(chosen.clone()).or_default();
             }
-            if let Some(name) = name {
-                all.entry(key_of(provider, name)).or_default().preferred = true;
+            for (key, reading) in all.iter_mut().filter(|(key, _)| key.starts_with(&ours)) {
+                let fact = Fact::Preferred(chosen.as_ref() == Some(key));
+                reading.learn(provider, fact);
             }
         })
     }
@@ -178,15 +189,10 @@ mod tests {
 
     #[test]
     fn legacy_accounts_json_state_strings_deserialize_into_signed_in() {
-        let ready: super::Reading = serde_json::from_str(
-            r#"{"state":"ready","who":null,"line":"","checked_at":1,"usage":null}"#,
-        )
-        .expect("ready");
-        let out: super::Reading = serde_json::from_str(
-            r#"{"state":"signed-out","who":null,"line":"","checked_at":1,"usage":null}"#,
-        )
-        .expect("signed-out");
-        assert!(ready.signed_in);
-        assert!(!out.signed_in);
+        for (state, signed_in) in [("ready", true), ("signed-out", false)] {
+            let old = serde_json::json!({"state": state, "line": "", "checked_at": 1});
+            let read: super::Reading = serde_json::from_value(old).expect(state);
+            assert_eq!(read.signed_in, signed_in, "{state}");
+        }
     }
 }

@@ -10,7 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use serde::Deserialize;
 use shed_accounts::check::{drift, merge_quota, merge_usage, stale};
-use shed_accounts::store::{Reading, Store, Unanswered};
+use shed_accounts::store::{Check, Fact, Said, Store, Unanswered};
 use shed_catalog::Catalog;
 use shed_core::proctree::{ProcessInfo, tree};
 use shed_core::redact::redact;
@@ -421,20 +421,13 @@ fn run_account_backoff(s: &AccountBackoffSeed) {
         ..AccountAdd::default()
     };
     store.add(&p, &add).expect("added");
-    let ready = |checked_at| Reading {
-        signed_in: true,
-        checked_at: Some(checked_at),
-        line: "in".into(),
-        ..store.reading(&p, "work")
-    };
-    store
-        .keep(&p, "work", ready(s.unauthed_at - 10))
-        .expect("kept");
     let id = store.reading(&p, "work").id;
+    let reads = |at| store.learn(&p, "work", id.as_deref(), ready(at));
+    reads(s.unauthed_at - 10).expect("kept");
     store
         .unauthed(&p, "work", id.as_deref(), "s", s.unauthed_at)
         .expect("unauthed");
-    store.keep(&p, "work", ready(s.unauthed_at)).expect("same");
+    reads(s.unauthed_at).expect("same");
     assert_eq!(
         store
             .account(&p, "work")
@@ -443,9 +436,7 @@ fn run_account_backoff(s: &AccountBackoffSeed) {
             .map(|f| f.state),
         Some(account_flow::State::SignedOut)
     );
-    store
-        .keep(&p, "work", ready(s.unauthed_at + 1))
-        .expect("later");
+    reads(s.unauthed_at + 1).expect("later");
     assert_eq!(
         store
             .account(&p, "work")
@@ -630,6 +621,19 @@ fn run_cost_sum(s: &CostSumSeed) {
     }
 }
 
+fn ready(began: u64) -> Fact {
+    let said = Said {
+        signed_in: true,
+        line: "in".into(),
+        ..Said::default()
+    };
+    Fact::Checked(Check {
+        began,
+        status: Some(Ok(said)),
+        ..Check::default()
+    })
+}
+
 async fn run_login_drift(s: &LoginDriftSeed) {
     let dir = temp("bug-295");
     let store = Store::beside(&dir.0.join("state.json"));
@@ -659,12 +663,9 @@ async fn run_login_drift(s: &LoginDriftSeed) {
             let folder = added.folder.expect("its folder");
             fs::write(folder.join("login"), text).expect("login file");
         }
-        let signed = Reading {
-            signed_in: true,
-            checked_at: Some(1),
-            ..store.reading(&provider, "work")
-        };
-        store.keep(&provider, "work", signed).expect("kept");
+        let id = store.reading(&provider, "work").id;
+        let read = store.learn(&provider, "work", id.as_deref(), ready(1));
+        read.expect("kept");
         let found = drift(&store, &provider, "work", &dir.0).await;
         assert_eq!(found.expect("checked"), Some(c.drift), "case {n}");
         let account = store.account(&provider, "work").expect("account");

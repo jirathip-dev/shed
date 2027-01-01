@@ -7,10 +7,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 use shed_accounts::choice::{self, Choice};
-use shed_accounts::keys::Keys;
 use shed_accounts::proxy::Proxy;
 use shed_accounts::relay::Relay;
-use shed_accounts::signers::Signers;
 use shed_accounts::{Store, check, store::DEFAULT};
 use shed_host::cloud::split_kept;
 use tokio::sync::OnceCell;
@@ -20,8 +18,7 @@ use crate::call::{invalid, io_error, json};
 use crate::links::{Held, Links};
 use crate::machines::Machine;
 use crate::proto::{
-    Account, ErrorCode, Event, EventKind, Input, Method, Provider, ProxyKey, ProxyRecord, RpcError,
-    RunParams,
+    Account, ErrorCode, Event, EventKind, Input, Method, Provider, ProxyRecord, RpcError, RunParams,
 };
 use crate::{Shared, accounts, lock};
 
@@ -198,9 +195,7 @@ async fn watch(registry: Shared, mut watched: UnboundedReceiver<Event>) {
 }
 
 async fn limited(registry: &Shared, terminal: &str, note: Option<&str>) {
-    let keys = Keys::beside(&state(registry)).ls();
-    let live = |k: &&ProxyKey| k.terminal == terminal && crate::flows::key::is_live(k);
-    let Some(key) = keys.iter().find(live) else {
+    let Some((key, id)) = crate::flows::key::serving(&state(registry), terminal) else {
         return;
     };
     let Some(provider) = record(registry, &key.provider) else {
@@ -208,7 +203,6 @@ async fn limited(registry: &Shared, terminal: &str, note: Option<&str>) {
     };
     let store = Store::beside(&state(registry));
     let resets = note.and_then(|n| crate::proto::when(n, shed_core::clock::unix_now()));
-    let id = Signers::beside(&state(registry)).of(&key.id);
     let on = (key.account.as_str(), id.as_deref());
     if let Ok(account) = check::limit(&store, &provider, on, resets, note).await {
         accounts::flowed(&lock(registry), &provider, vec![account]);

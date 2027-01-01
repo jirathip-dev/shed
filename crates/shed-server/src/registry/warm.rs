@@ -80,6 +80,7 @@ impl Registry {
         let (parent, warm) = (None, false);
         let p = RunParams {
             name: Some(name.clone()),
+            id: None,
             labels,
             parent,
             warm,

@@ -32,7 +32,9 @@ When a lane on `auto` hits a limit (the record's limit line, or the stream drive
 4. it sends one prompt to go on, and emits `account` with `was` (the old account) and `why: limit`.
 
 A `rate-limited` lane on `auto` picks again when its next turn starts: if another account is ready the turn
-starts there, else on the same account. shed starts no turn by itself, and moves a lane only on a limit or on
+starts there, else on the same account. When that move fails, the lane stays `rate-limited`: the message is in the
+transcript and in a [`steer` event](../acp/steer.md) as `failed`, and the note ends with `the message was not delivered`. A prompt
+sent while a move or a restart is due waits for it. shed starts no turn by itself, and moves a lane only on a limit or on
 `account use` ([accounts.md](accounts.md)). An agent whose record has no `session_files` never moves: its lane
 stays `rate-limited`. A fallback to another agent (Claude, then Codex) is the caller's.
 

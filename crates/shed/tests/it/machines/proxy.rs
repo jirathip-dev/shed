@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
@@ -194,30 +195,26 @@ fn a_run_on_a_machine_gets_a_key_never_the_token_and_the_key_moves_on_a_limit_an
         "{head}"
     );
 
-    let secret = no_token_sent(&root);
-    ended_key_is_refused(&root, &seen, &secret);
+    no_token_sent(&root);
+    ended_key_is_refused(&root, &seen);
 }
 
-fn no_token_sent(root: &Path) -> String {
+fn no_token_sent(root: &Path) {
     let sent = net(root).1.sent();
     let sent = String::from_utf8_lossy(&sent);
-    let at = sent
-        .find("shk-")
-        .expect("the run's key went to the machine");
-    let secret = sent[at..at + 52].to_owned();
     for (_, token) in TOKENS {
         assert!(!sent.contains(token), "a token reached the machine");
     }
-
-    secret
 }
 
-fn ended_key_is_refused(root: &Path, seen: &Seen, secret: &str) {
-    assert_eq!(ok(root, &["kill", "box/a"]), "box/a exited 143\n");
-    common::eventually("the key ended with its terminal", || {
-        let key = &keys(root)[0];
-        key["flow"]["state"] == "ended" && key["flow"]["row"] == "K6"
-    });
+fn secrets(root: &Path) -> BTreeSet<String> {
+    let sent = net(root).1.sent();
+    let sent = String::from_utf8_lossy(&sent);
+    let keys = sent.match_indices("shk-");
+    keys.map(|(at, _)| sent[at..at + 52].to_owned()).collect()
+}
+
+fn refused(root: &Path, secret: &str) {
     let relay = link(root, "box")["proxy"].as_u64().expect("the relay port");
     let mut call = std::net::TcpStream::connect(("127.0.0.1", u16::try_from(relay).unwrap()))
         .expect("the relay");
@@ -227,6 +224,19 @@ fn ended_key_is_refused(root: &Path, seen: &Seen, secret: &str) {
     let mut answer = String::new();
     call.read_to_string(&mut answer).expect("an answer");
     assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+}
+
+fn ended_key_is_refused(root: &Path, seen: &Seen) {
+    assert_eq!(ok(root, &["kill", "box/a"]), "box/a exited 143\n");
+    common::eventually("the key ended with its terminal", || {
+        let key = &keys(root)[0];
+        key["flow"]["state"] == "ended" && key["flow"]["row"] == "K6"
+    });
+    let secrets = secrets(root);
+    assert_eq!(secrets.len(), 1, "the run's key went to the machine");
+    for secret in &secrets {
+        refused(root, secret);
+    }
     assert_eq!(
         seen.lock().expect("seen").len(),
         2,
@@ -276,4 +286,124 @@ fn a_key_ends_with_its_terminal_not_with_one_links_guess() {
         "ended",
         "a still runs where it started"
     );
+}
+
+fn retried_run_moves_on_a_limit(root: &Path, name: &str, seen: &Seen) {
+    let first = keys(root)[0]["account"].clone();
+    let other = TOKENS.iter().find(|t| first != t.0).expect("a spare");
+    ok(root, &["send", name, "proxy limit"]);
+    common::eventually("every key of the run on the spare account", || {
+        keys(root).iter().all(|k| k["account"] == other.0)
+    });
+    common::eventually("the go-on prompt", || {
+        ok(root, &["read", name]).contains("shed moved this session")
+    });
+    ok(root, &["send", name, "proxy /v1/messages"]);
+    common::eventually("the next account's reply", || {
+        let read = ok(root, &["read", name]);
+        read.matches("proxied 200: upstream").count() == 2
+    });
+    let seen = seen.lock().expect("seen");
+    assert_eq!(seen.len(), 2);
+    let bearer = format!("authorization: bearer {}", other.1.to_lowercase());
+    assert!(seen[1].contains(&bearer), "{}", seen[1]);
+}
+
+#[test]
+fn a_run_its_machine_could_not_save_keeps_its_keys_moves_on_a_limit_and_a_repeat_waits_for_the_save()
+ {
+    let root = temp_dir("proxy-save");
+    let (port, seen) = upstream();
+    let _servers = lab(&root, port);
+    let cwd = root.join("remote");
+    let block = cwd.join("state.json.tmp");
+    common::eventually("the blocked save", || std::fs::create_dir(&block).is_ok());
+    let cwd = cwd.to_str().expect("utf-8 dir");
+    let run = ["--on", "box", "run", "--id", "r1", "--acp", "fake"];
+    let run = [&run[..], &["--account", "auto", "--cwd", cwd]].concat();
+    for _ in 0..2 {
+        let out = shed_on(&root, &run).output().expect("run");
+        let why = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success() && why.contains("NOT_SAVED"), "{why}");
+    }
+    std::fs::remove_dir(&block).expect("free");
+    let name = ok(&root, &run);
+    let name = name.trim();
+    eventually(&root, "every key of the run in use", || {
+        let keys = keys(&root);
+        let used = |k: &Value| k["flow"]["state"] == "in_use" && k["terminal"] == name;
+        keys.len() == 3 && keys.iter().all(used)
+    });
+    let ready = ["--output", "ACP session ready", "--timeout", "60"];
+    ok(&root, &[&["wait", name], &ready[..]].concat());
+    ok(&root, &["send", name, "proxy /v1/messages"]);
+    common::eventually("the proxied reply", || {
+        ok(&root, &["read", name]).contains("proxied 200: upstream")
+    });
+    retried_run_moves_on_a_limit(&root, name, &seen);
+
+    ok(&root, &["kill", name]);
+    let all_ended = |n: usize| {
+        let keys = keys(&root);
+        keys.len() == n && keys.iter().all(|k| k["flow"]["state"] == "ended")
+    };
+    eventually(&root, "every key of the run ended with it", || all_ended(3));
+    assert_eq!(ok(&root, &run).trim(), name, "the ended run answers");
+    eventually(&root, "a repeat of the ended run signs nothing", || {
+        all_ended(4)
+    });
+    let secrets = secrets(&root);
+    assert_eq!(secrets.len(), 4, "each call sent its own key");
+    for secret in &secrets {
+        refused(&root, secret);
+    }
+    assert_eq!(seen.lock().expect("seen").len(), 2, "none reaches upstream");
+}
+
+#[test]
+fn a_second_terminal_never_takes_the_run_id_of_one_that_runs_nor_ends_its_key() {
+    let root = temp_dir("proxy-id");
+    let (port, seen) = upstream();
+    let _servers = lab(&root, port);
+    let cwd = root.join("remote");
+    let cwd = cwd.to_str().expect("utf-8 dir");
+    let run = |name: &str| {
+        let on = ["--on", "box", "run", "--id", "r1", "--name", name];
+        let run = [
+            &on[..],
+            &["--acp", "fake", "--account", "auto", "--cwd", cwd],
+        ]
+        .concat();
+        shed_on(&root, &run).output().expect("run")
+    };
+    let first = run("first");
+    assert!(first.status.success(), "{first:?}");
+    let second = run("second");
+    let why = String::from_utf8_lossy(&second.stderr).into_owned();
+    assert!(
+        !second.status.success() && why.contains("NAME_TAKEN"),
+        "{why}"
+    );
+    assert!(why.contains("first already has the run id r1"), "{why}");
+    let states = || {
+        let keys = keys(&root);
+        let state = |k: &Value| {
+            let shown = |v: &Value| v.as_str().expect("text").to_owned();
+            (shown(&k["terminal"]), shown(&k["flow"]["state"]))
+        };
+        keys.iter().map(state).collect::<Vec<_>>()
+    };
+    let key = |name: &str, state: &str| (format!("box/{name}"), state.to_owned());
+    assert_eq!(states(), [key("second", "ended"), key("first", "in_use")]);
+    let ready = ["--output", "ACP session ready", "--timeout", "60"];
+    ok(&root, &[&["wait", "box/first"], &ready[..]].concat());
+    ok(&root, &["send", "box/first", "proxy /v1/messages"]);
+    common::eventually("the proxied reply", || {
+        ok(&root, &["read", "box/first"]).contains("proxied 200: upstream")
+    });
+    assert_eq!(seen.lock().expect("seen").len(), 1);
+    ok(&root, &["kill", "box/first"]);
+    eventually(&root, "the key ended with its run", || {
+        states() == [key("second", "ended"), key("first", "ended")]
+    });
 }

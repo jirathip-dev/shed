@@ -1296,6 +1296,7 @@ name = "shed-cli"
 version = "0.7.0"
 dependencies = [
  "anyhow",
+ "proptest",
  "rustix",
  "serde",
  "serde_json",
@@ -1324,6 +1325,7 @@ dependencies = [
 name = "shed-cloud"
 version = "0.7.0"
 dependencies = [
+ "proptest",
  "serde",
  "serde_json",
  "shed-core",

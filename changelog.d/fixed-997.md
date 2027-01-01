@@ -1,0 +1,8 @@
+- An account's limit keeps the end it is known to have when the lane reports the limit again without one; a one-hour guess replaced it before (#997).
+- Dropping old usage days no longer clears an account's login error, a limit found while a newer check ran is kept unless that check read the account under its limit, and a limit's own usage reading never replaces a newer one (#997).
+- `run`, `kill`, `rm` and a normal stop no longer report success when the state file could not be written: after three tries they fail with `NOT_SAVED`, and so does the same call again until the change is on disk. A run on another machine that could not be saved there keeps its account key. The state file now reserves the event numbers a server may use, so a client of a killed server gets its `reset` however late the last save was (#997).
+- A message the agent's connection refused, or one that woke a hibernated lane whose agent could not start again, is told `failed` once instead of `new_turn` or nothing (#997).
+- A limit whose usage was read slowly no longer replaces the later reset of a newer limit, and no longer outlives a newer check that read the account under its limit (#997).
+- A run on `auto` on another machine that was sent again after `NOT_SAVED` moves to the next account on a limit; the limit was looked up by a key that had signed nothing (#997).
+- A run id belongs to one terminal: `run` with an `id` another terminal has is `NAME_TAKEN`, which names that terminal, and a warm spare gets an id of its own. Two terminals could share one, and the end of either ended the proxy key of both (#997).
+- `rm` and `kill` of a terminal that does not exist say `NO_SUCH_TERMINAL` while another terminal's change is not saved yet; they said `NOT_SAVED` (#997).

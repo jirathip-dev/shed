@@ -1,6 +1,6 @@
-use super::log::{Held, StateFile, write_state};
+use super::log::{FILE_VERSION, Held, StateFile};
 use super::{Change, Entry, Registry, handover::picked_up, run::size, run::spawn};
-use crate::events::RING;
+use crate::events::Reach;
 use shed_core::History;
 use shed_proto::flow::Life;
 use shed_proto::flow::terminal::{Action, Fact};
@@ -75,10 +75,9 @@ impl Registry {
         let handed = (file.handover.clone()).filter(|h| h.format == crate::handover::FORMAT);
         let mut adopted = picked_up(path, socket, &file, handed.as_ref(), masters);
         let mut registry = Self::new(path, socket);
-        let unsaved = if file.seq == 0 { 0 } else { RING };
-        let past = file.seq.saturating_add(unsaved);
-        let seq = handed.as_ref().map_or(past, |h| h.seq);
-        registry.log.events.resume(seq);
+        let past = Reach::after((file.version >= FILE_VERSION).then_some(file.seq));
+        let reach = handed.as_ref().map_or(past, |h| Reach::at(h.seq));
+        registry.log.events.resume(reach);
         let (now, this_boot) = (shed_core::clock::unix_now(), this_boot(path));
         for held in file.terminals {
             let mut held = revived(held, now, this_boot);
@@ -103,7 +102,7 @@ impl Registry {
             }
         }
         drop_stray_histories(path, &registry.entries);
-        write_state(path, &registry.state_file())?;
+        registry.save_now()?;
         Ok(registry)
     }
 
@@ -139,7 +138,8 @@ mod bridge_tests;
 mod tests {
     use super::*;
     use crate::registry::GRACE;
-    use crate::registry::tests::{dir, sleeper};
+    use crate::registry::log::write_state;
+    use crate::registry::tests::{dir, saved, sleeper};
 
     use crate::lane::sessions;
 
@@ -223,6 +223,7 @@ mod tests {
         registry.log.append(entry, Change::Emit(mode, false));
         let (all, seq) = (LsParams::default(), registry.log.events.seq());
         write_state(&path, &registry.state_file()).unwrap();
+        let kept = Reach::after(saved(&path)["seq"].as_u64()).seq;
         let mut again = load();
         assert_eq!(again.ls(&all), registry.ls(&all));
         let (was, is) = (&registry.entries["lane"], &again.entries["lane"]);
@@ -235,7 +236,7 @@ mod tests {
         });
         again.set_labels("lane", &["issue".into()]).unwrap();
         let seqs: Vec<u64> = seen.events().iter().map(|e| e.seq).collect();
-        assert_eq!(seqs, [seq + RING + 1], "past any unsaved event");
+        assert_eq!(seqs, [kept + 1], "past any unsaved event");
     }
 
     #[test]
@@ -245,7 +246,9 @@ mod tests {
         fs::write(&path, old).unwrap();
         let registry = Registry::load(&path, Path::new("shed.sock"), Vec::new()).unwrap();
         let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!((&file["version"], &file["seq"]), (&2.into(), &41.into()));
+        let seq = Reach::at(41).saving().1;
+        assert_eq!((&file["version"], &file["seq"]), (&2.into(), &seq.into()));
+        assert_eq!(registry.log.events.seq(), 41);
         let kept: Vec<TerminalInfo> = serde_json::from_value(file["terminals"].clone()).unwrap();
         assert_eq!(kept, registry.ls(&LsParams::default()));
         assert_eq!(kept[0].flow.state, Life::Gone);

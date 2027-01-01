@@ -22,7 +22,7 @@ pub use bridge::{
 };
 pub use error::CloudError;
 use ledger::START_SECS;
-pub use ledger::{Ledger, Outcome, Record, State};
+pub use ledger::{Ledger, Outcome, Record, State, Turn};
 pub use provider::{CreateOrder, Provider, SpawnSpec, TunnelSpec};
 pub use setup::Setup;
 use shared::Shared;
@@ -341,7 +341,7 @@ impl<P: Provider> Cloud<P> {
             if records.iter().any(|r| r.key == key && r.live()) {
                 return Err(CloudError::AlreadyActive(key.to_owned()));
             }
-            let in_use = records.iter().filter(|r| r.state != State::Gone).count();
+            let in_use = records.iter().filter(|r| r.state.held()).count();
             if in_use >= self.limits.max_machines {
                 return Err(CloudError::MachineLimit {
                     in_use,
@@ -435,9 +435,7 @@ impl<P: Provider> Cloud<P> {
         let enter = format!("mkdir -p {at} && cd {at} && pwd -P");
         let workdir = self.on_vm(&id, &enter, "entering the VM's folder")?;
         let record = self.save(name, |r| {
-            if r.state == State::Starting {
-                r.state = State::Up;
-            }
+            r.state = r.state.after(Turn::Ready);
         })?;
         if record.state != State::Up {
             return Err(CloudError::other(
@@ -487,7 +485,7 @@ impl<P: Provider> Cloud<P> {
         self.save(name, |r| {
             r.refused = why.is_definite();
             if never_asked {
-                r.state = State::Gone;
+                r.state = r.state.after(Turn::NeverAsked);
             }
         })?;
         if never_asked {
@@ -667,7 +665,7 @@ impl<P: Provider> Cloud<P> {
 
     fn of(&self, key: &str) -> Result<Vec<String>, CloudError> {
         let records = self.ledger.read()?.into_iter();
-        let left = records.filter(|r| r.key == key && r.state != State::Gone);
+        let left = records.filter(|r| r.key == key && r.state.held());
         Ok(left.map(|r| r.name).collect())
     }
 
@@ -903,9 +901,7 @@ impl<P: Provider> Cloud<P> {
 
     fn doom(&self, name: &str) -> Result<(), CloudError> {
         let record = self.save(name, |r| {
-            if r.live() {
-                r.state = State::Doomed;
-            }
+            r.state = r.state.after(Turn::Doomed);
         })?;
         self.settle(&record)
     }
@@ -935,7 +931,7 @@ impl<P: Provider> Cloud<P> {
                 )));
             }
         }
-        self.save(&record.name, |r| r.state = State::Gone)?;
+        self.save(&record.name, |r| r.state = r.state.after(Turn::Deleted))?;
         self.ledger.forget_locks(&record.name);
         Ok(())
     }

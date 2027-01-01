@@ -1,0 +1,1 @@
+- After a server is killed, a client that asks for events `since` its last one always gets a `reset` and every event of the new server, also on a hub that had only linked events or thousands of unsaved ones (#905).

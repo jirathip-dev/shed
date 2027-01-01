@@ -51,7 +51,7 @@ pub(crate) async fn connection(
         if trimmed.is_empty() || fast_text::try_fast_text(&registry, &mut session, trimmed).await {
             continue;
         }
-        let (response, changed) = match parse_request(trimmed) {
+        let (mut response, changed) = match parse_request(trimmed) {
             Ok(request) => {
                 let ends = gone::Ends::of(&request.method, &session);
                 let answering = Box::pin(registry::answering(respond(
@@ -68,7 +68,9 @@ pub(crate) async fn connection(
         };
         if changed > 0 {
             let flushed = lock(&registry).log.saver.flushed_to(changed);
-            flushed.await;
+            if let Err(why) = flushed.await {
+                response = response.map(|r| unsaved(r, &why));
+            }
         } else {
             tokio::task::coop::consume_budget().await;
         }
@@ -87,6 +89,16 @@ pub(crate) async fn connection(
             streaming.spawn(stream.run(out, session.beats));
         }
     }
+}
+
+fn unsaved(response: Response, why: &str) -> Response {
+    let told = match &response.error {
+        None => String::new(),
+        Some(e) if e.code == ErrorCode::NoSuchTerminal.code() => format!("{}; ", e.message),
+        Some(_) => return response,
+    };
+    let why = format!("{told}it is done but not saved, so a crash can undo it: {why}");
+    Response::err(response.id, RpcError::new(ErrorCode::NotSaved, why))
 }
 
 fn parse_request(line: &str) -> Result<Request, Box<Response>> {
@@ -463,4 +475,5 @@ setup_files = ["settings.json"]
 
     mod older;
     mod slots;
+    mod unsaved;
 }

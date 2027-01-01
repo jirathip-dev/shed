@@ -25,6 +25,7 @@ pub(super) fn run(agent: &mut Agent, text: &str) -> Go<Value> {
         "effort" => effort,
         "env" => env,
         "join" => join,
+        "limit" => limit,
         "mcp" => mcp,
         "mode" => mode,
         "pair" => pair,
@@ -60,6 +61,15 @@ fn account(agent: &mut Agent, text: &str) -> Go<Value> {
         said += "\nYou've hit your limit · resets 3pm";
     }
     agent.say(&said)?;
+    Ok("end_turn".into())
+}
+
+fn limit(agent: &mut Agent, _: &str) -> Go<Value> {
+    let folder = Path::new(agent.var("FAKE_HOME").expect("$FAKE_HOME")).join("projects/p");
+    let file = folder.join(format!("{}.jsonl", agent.session));
+    let kept = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(file, "{}\n"));
+    let kept = if kept.is_ok() { "kept" } else { "not kept" };
+    agent.say(&format!("{kept}\nYou've hit your limit · resets 3pm"))?;
     Ok("end_turn".into())
 }
 

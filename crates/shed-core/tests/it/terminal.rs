@@ -5,14 +5,14 @@ use std::time::Duration;
 use shed_core::proctree::{self, ProcessTable as _};
 use shed_core::{Size, Terminal, clock};
 
-const SIZE: Size = Size { rows: 24, cols: 80 };
+pub(crate) const SIZE: Size = Size { rows: 24, cols: 80 };
 const NO_ENV: [(&str, &str); 0] = [];
 
-fn sh(script: &str, size: Size) -> Terminal {
+pub(crate) fn sh(script: &str, size: Size) -> Terminal {
     Terminal::spawn(&["sh", "-c", script], Path::new("/"), NO_ENV, size).expect("spawn")
 }
 
-fn eventually(what: &str, check: impl FnMut() -> bool) {
+pub(crate) fn eventually(what: &str, check: impl FnMut() -> bool) {
     assert!(
         clock::poll(clock::PATIENCE, check),
         "timed out waiting for {what}"

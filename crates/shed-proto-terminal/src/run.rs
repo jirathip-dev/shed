@@ -15,7 +15,7 @@ use shed_proto_acp::Policy;
 pub struct RunParams {
     /// The terminal's name, unique per server; `[A-Za-z0-9._-]+`.
     pub name: Option<String>,
-    /// The run's id, `[A-Za-z0-9._-]{1,64}`: the same id again answers the same run, so a retry never starts a second; default one shed makes.
+    /// The run's id, `[A-Za-z0-9._-]{1,64}`: the same id again answers the same run, so a retry never starts a second, and with another `name` it is `NAME_TAKEN` while that run is listed; default one shed makes.
     pub id: Option<String>,
     /// Take the name from a holder that is `exited` or `gone`, in the same call; a live holder is still `NAME_TAKEN`.
     #[cfg_attr(

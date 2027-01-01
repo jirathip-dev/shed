@@ -4,10 +4,13 @@ mod days;
 mod ends;
 mod home;
 mod keep;
+mod marks;
+mod order;
 mod reading;
 mod reject;
 mod remove;
 mod spend;
+mod step;
 
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write as _;
@@ -22,8 +25,11 @@ pub use days::Used;
 pub use ends::Ends;
 pub use home::owners;
 pub(crate) use keep::Began;
+pub use marks::Saw;
+pub use order::LastLimit;
 pub use reading::Reading;
 pub(crate) use reject::{Opened, Setup};
+pub use step::{Asked, Check, Fact, Said};
 
 use crate::keys::random_hex;
 use crate::token::Token;
@@ -223,7 +229,8 @@ impl Store {
         self.write(held, |all| {
             if let Some(reading) = all.get_mut(&key) {
                 was = Some(reading.clone());
-                reading.rekeyed(provider, same);
+                let paid = !same && provider.balance.is_some();
+                reading.learn(provider, Fact::Keyed { paid });
             }
         })?;
         token.save(&path).map_err(|why| {
@@ -255,6 +262,8 @@ impl Store {
 
 #[cfg(test)]
 mod props;
+#[cfg(test)]
+mod step_props;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -263,9 +272,9 @@ pub(crate) mod tests {
     use std::path::{Path, PathBuf};
 
     use shed_proto::flow::account::State;
-    use shed_proto::{AccountAdd, ErrorCode, Provider, RpcError};
+    use shed_proto::{AccountAdd, ErrorCode, Provider, RpcError, UsageProbe, WindowRead};
 
-    use super::Store;
+    use super::{Check, Fact, Said, Store};
 
     pub(crate) struct Temp(PathBuf);
 
@@ -295,6 +304,46 @@ pub(crate) mod tests {
             config_dir_var: Some("FAKE_HOME".into()),
             setup_files: vec!["settings.json".into(), "skills".into()],
             ..Provider::default()
+        }
+    }
+
+    pub(crate) fn probe(command: &str) -> UsageProbe {
+        UsageProbe {
+            command: command.into(),
+            env: std::collections::BTreeMap::new(),
+            unset: Vec::new(),
+            fresh: 300,
+            hold: 3600,
+            windows: vec![WindowRead {
+                id: "5h".into(),
+                line: "Session:".into(),
+                used: "% used".into(),
+                resets: "resets ".into(),
+            }],
+            extra: None,
+        }
+    }
+
+    pub(crate) fn ready(began: u64) -> Fact {
+        let said = Said {
+            signed_in: true,
+            line: "in".into(),
+            ..Said::default()
+        };
+        Fact::Checked(Check {
+            began,
+            status: Some(Ok(said)),
+            ..Check::default()
+        })
+    }
+
+    pub(crate) fn limited(until: u64) -> Fact {
+        Fact::Limited {
+            at: 0,
+            until,
+            guess: false,
+            note: None,
+            usage: None,
         }
     }
 

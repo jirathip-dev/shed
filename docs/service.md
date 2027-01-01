@@ -78,10 +78,16 @@ ACP terminals (`run --acp`) keep running while the server is down and are taken 
 listed as `exited` with no exit status while shed ends what they left running, then `gone`. `shed hello` exits 1 when the running server is another build.
 
 The file is written compactly at most every 500 ms, so a killed server loses at most the last half second;
-it is written at once on a normal stop, and before `run`, `kill` and `rm` answer. It is a snapshot of the event
-log: the terminals as every change so far left them, and the log's `seq`. After a restart the log goes on 4,096 past
-that `seq`, so a client that asks for events `since` its last one gets a `reset` and then every event of the new
-server; a server killed with more events than that since its last save sends no `reset`. A handover goes on from the exact
+it is written at once on a normal stop and before `run`, `kill` and `rm` answer. A write that failed is tried again every
+500 ms. After three failures in a row such a call answers `NOT_SAVED`: its change is made, but a crash can
+undo it until a later try lands. The same call again waits for that save too, so it is no success before the change is
+on disk. A stop that cannot write ends with that error.
+
+The file is a snapshot of the event log: the terminals as every change so far left them, and the `seq` the log may come
+to before the next save, 2^32 past the last event. The server sends no event past the `seq` in the file, and saves it
+again once half of those are used, so after a restart the log goes on past every event the last server sent, however late
+its saves were. A client that asks for events `since` its last one gets a `reset` and then every event of the new
+server. So does one whose `since` is ahead of the log, which only another log can have given it. A handover goes on from the exact
 `seq`. A version 1 file is read once and rewritten, and the release before reads the new one. For that release, a
 context window no agent reported is saved as `used` and `size` 0, and a `size` of 0 is read back as none reported. A terminal that is `gone`
 (nothing of it runs) is dropped from the list with its log `$SHED_PRUNE_AFTER` seconds (default a day) after it went.

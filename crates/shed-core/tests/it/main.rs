@@ -6,3 +6,4 @@ mod temp;
 mod drain_raw;
 mod history;
 mod terminal;
+mod wait;

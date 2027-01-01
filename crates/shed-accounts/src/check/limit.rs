@@ -1,9 +1,9 @@
 use shed_core::redact;
 use shed_proto::{Account, Provider, RpcError};
 
-use super::usage::{merge_usage, usage};
+use super::usage::usage;
 use crate::choice::fullest;
-use crate::store::{Store, replaced};
+use crate::store::{Fact, Store, replaced};
 
 const HOLD: u64 = 3600;
 const NOTE: usize = 80;
@@ -44,30 +44,139 @@ pub async fn limit(
     };
     let reset = (read.as_ref()).and_then(|u| fullest(u, now)?.1);
     let hold = provider.usage.as_ref().map_or(HOLD, |u| u.hold);
-    let until = resets.or(reset.filter(|t| *t > now)).unwrap_or(now + hold);
-    store.limited(provider, name, &began, |r| {
-        r.signed_in = true;
-        r.limited_until = Some(until);
-        r.limit_note = note_text(note);
-        if let Some(read) = read {
-            r.usage = Some(merge_usage(r.usage.take(), read));
-        }
-    })?;
+    let known = resets.or(reset.filter(|t| *t > now));
+    let fact = Fact::Limited {
+        at: now,
+        until: known.unwrap_or(now + hold),
+        guess: known.is_none(),
+        note: note_text(note),
+        usage: read,
+    };
+    store.land(provider, name, &began, fact)?;
     store.account(provider, name)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::fs;
 
+    use shed_core::clock;
     use shed_proto::flow::account::State;
-    use shed_proto::{AccountAdd, UsageProbe, WindowRead};
+    use shed_proto::{AccountAdd, Provider};
 
     use super::limit;
     use crate::check::{stale, status};
     use crate::store::Store;
-    use crate::store::tests::{provider, temp};
+    use crate::store::tests::{add, probe, provider, temp};
+
+    async fn overlapped(name: &str, usage: Option<&str>) -> bool {
+        let dir = temp(name);
+        let store = Store::beside(&dir.path().join("state.json"));
+        let mut p = provider();
+        p.status = Some("echo in".into());
+        p.usage = usage.map(|said| probe(&format!("echo '{said}'")));
+        let folder = store.add(&p, &add("work", None)).expect("added").folder;
+        let folder = folder.expect("a folder");
+        let held = "until test -f \"$FAKE_HOME/go\"; do sleep 0.02; done; echo in";
+        let slow = Provider {
+            status: Some(format!(": > \"$FAKE_HOME/began\"; {held}")),
+            ..p.clone()
+        };
+        let (began, until) = (folder.join("began"), clock::unix_now() + 7200);
+        let hits = async {
+            let there = move || clock::poll(clock::PATIENCE, || began.exists());
+            assert!(tokio::task::spawn_blocking(there).await.expect("joined"));
+            let id = store.reading(&p, "work").id;
+            let hit = limit(
+                &store,
+                &p,
+                ("work", id.as_deref()),
+                Some(until),
+                Some("at noon"),
+            )
+            .await;
+            fs::write(folder.join("go"), "").expect("write");
+            hit.expect("limit")
+        };
+        let home = "/".as_ref();
+        let (read, hit) = tokio::join!(status(&store, &slow, "work", home), hits);
+        for a in [hit, read.expect("status")] {
+            assert_eq!(a.flow.map(|f| f.state), Some(State::AtLimit), "{name}");
+            assert_eq!(a.limited_until, Some(until), "{name}");
+            assert!(a.line.contains("resets at noon"), "{}", a.line);
+        }
+        let after = status(&store, &p, "work", home).await.expect("status");
+        after.limited_until.is_some()
+    }
+
+    #[tokio::test]
+    async fn bug_904_a_check_that_was_running_keeps_a_limit_that_came_meanwhile() {
+        for (name, usage, holds) in [
+            ("limit-no-probe", None, true),
+            ("limit-full", Some("Session: 100% used, resets in 2h"), true),
+            (
+                "limit-under",
+                Some("Session: 40% used, resets in 2h"),
+                false,
+            ),
+        ] {
+            assert_eq!(
+                Box::pin(overlapped(name, usage)).await,
+                holds,
+                "{name}: the next check"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slow_usage_probe_of_an_older_limit_keeps_the_newer_reset() {
+        let dir = temp("limit-slow");
+        let store = Store::beside(&dir.path().join("state.json"));
+        let mut p = provider();
+        let folder = store.add(&p, &add("work", None)).expect("added").folder;
+        let folder = folder.expect("a folder");
+        let held = "until test -f \"$FAKE_HOME/go\"; do sleep 0.02; done";
+        let said = "echo 'Session: 100% used, resets in 2h'";
+        p.usage = Some(probe(&format!(": > \"$FAKE_HOME/began\"; {held}; {said}")));
+        let id = store.reading(&p, "work").id;
+        let on = ("work", id.as_deref());
+        let (began, until) = (folder.join("began"), clock::unix_now() + 86_400);
+        let newer = async {
+            let there = move || clock::poll(clock::PATIENCE, || began.exists());
+            assert!(tokio::task::spawn_blocking(there).await.expect("joined"));
+            let hit = limit(&store, &p, on, Some(until), Some("in a day")).await;
+            fs::write(folder.join("go"), "").expect("write");
+            hit.expect("the newer limit")
+        };
+        let (older, newer) = tokio::join!(limit(&store, &p, on, None, None), newer);
+        for a in [newer, older.expect("the older limit")] {
+            assert_eq!(a.limited_until, Some(until));
+            assert!(a.line.contains("resets in a day"), "{}", a.line);
+        }
+        assert!(
+            store.reading(&p, "work").usage.is_some(),
+            "its usage counts"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_limit_told_again_without_a_reset_keeps_the_known_end_that_is_ahead() {
+        let dir = temp("limit-again");
+        let store = Store::beside(&dir.path().join("state.json"));
+        let p = provider();
+        store.add(&p, &add("work", None)).expect("added");
+        let id = store.reading(&p, "work").id;
+        let on = ("work", id.as_deref());
+        let until = clock::unix_now() + 7200;
+        for (resets, note) in [(Some(until), "at noon"), (None, "moving the session: no")] {
+            let read = limit(&store, &p, on, resets, Some(note)).await;
+            let read = read.expect("limit");
+            assert_eq!(read.limited_until, Some(until), "{note}");
+            assert!(read.line.contains("resets at noon"), "{}", read.line);
+        }
+        let later = limit(&store, &p, on, Some(until + 60), Some("at one")).await;
+        assert_eq!(later.expect("limit").limited_until, Some(until + 60));
+    }
 
     #[tokio::test]
     async fn a_limit_holds_until_its_reset_and_a_reading_under_full_ends_it() {
@@ -75,20 +184,7 @@ mod tests {
         let store = Store::beside(&dir.path().join("state.json"));
         let mut p = provider();
         p.status = Some("echo in".into());
-        p.usage = Some(UsageProbe {
-            command: "cat \"$FAKE_HOME/usage\"".into(),
-            env: BTreeMap::new(),
-            unset: Vec::new(),
-            fresh: 300,
-            hold: 3600,
-            windows: vec![WindowRead {
-                id: "5h".into(),
-                line: "Session:".into(),
-                used: "% used".into(),
-                resets: "resets ".into(),
-            }],
-            extra: None,
-        });
+        p.usage = Some(probe("cat \"$FAKE_HOME/usage\""));
         let add = AccountAdd {
             provider: "fake".into(),
             name: "work".into(),
@@ -148,10 +244,10 @@ mod tests {
             (Some(State::SignedIn), None)
         );
         assert!(!cleared.line.contains("resets Dec 23"), "{}", cleared.line);
-        fs::write(&usage, "Session: 100% used, resets in 2h").expect("write");
-        for (hold, probe) in [(7200, true), (3600, false)] {
-            if !probe {
-                fs::remove_file(&usage).expect("rm");
+        fs::remove_file(&usage).expect("rm");
+        for (hold, probe) in [(3600, false), (7200, true)] {
+            if probe {
+                fs::write(&usage, "Session: 100% used, resets in 2h").expect("write");
             }
             let past = Some("2025-01-01T00:00:00Z");
             let read = limit(&store, &p, on, Some(1_735_689_600), past).await;

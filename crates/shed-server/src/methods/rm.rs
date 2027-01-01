@@ -5,8 +5,8 @@ pub(super) async fn call(cx: &mut Call<'_>) -> Reply {
     let Target { name } = cx.params()?;
     let (mut info, remove) = {
         let mut reg = cx.reg()?;
-        reg.settled(&name)?;
-        reg.rm(&name)?
+        let removed = reg.settled(&name).and_then(|()| reg.rm(&name));
+        removed.inspect_err(|_| reg.repeated(&name))?
     };
     blocking(remove).await?;
     let closed = crate::cloud::end(cx.registry, &info).await;

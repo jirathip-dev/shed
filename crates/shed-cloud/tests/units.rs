@@ -27,6 +27,9 @@ use shed_proto::{
     CloudBranch, CloudEnded, CloudWorkspace, Provider as ProviderRecord, ProxyRecord, ProxyVm,
 };
 
+#[path = "units/lifecycle.rs"]
+mod lifecycle;
+
 const STEP: Duration = Duration::from_secs(30);
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 

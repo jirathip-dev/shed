@@ -24,8 +24,10 @@ protocol 5, is `NO_PROXY`.
 ## A key's life
 
 A key is bound to its run's id: the main host sends `run` an `id` (the caller's, else one it makes) and the key keeps
-it as `run`. Every fact about the key is matched by that id, never by the terminal's name. `proxy.keys` shows its
-place in the key flow as `flow` ([the table](../flows.md)); `state` is read from it.
+it as `run`. A fact speaks for a key only when it names the key's run id, and also the key's terminal once that is
+known. A shed gives one id to one terminal only (another name is `NAME_TAKEN`), but an older one may run two with
+the same id. `proxy.keys` shows the key's place in the key flow as `flow` ([the table](../flows.md)); `state` is read
+from it.
 
 | event | the key |
 |---|---|
@@ -36,6 +38,11 @@ place in the key flow as `flow` ([the table](../flows.md)); `state` is read from
 | the shed there says the run is `gone` or freed (a `flow` event, or the listing read when the link comes up) | `ended` |
 | `proxy.revoke <id>` (`shed proxy revoke`) | `ended` (`revoked`) |
 | the lane, on `auto`, hits a limit | the account is marked `limited`, the key signs with the next account's token, and the lane gets one prompt to go on |
+
+A `run` sent again with the same `id` makes one more key, because the main host cannot tell which call started the
+run. All of them move and end with that run. A limit the lane reports counts for the account of the key that signed
+its calls, not of the newest one. A repeat answered with a run that is already `gone` ends its key at once,
+and when the run ends before the answer arrives, the main host lists the machine to check.
 
 Another run of the same name, a listing that does not show the run (a machine moved to another shed), or a
 removed machine end nothing: `proxy.revoke` does. `proxy.keys` (`shed proxy keys`) lists every key, newest first,

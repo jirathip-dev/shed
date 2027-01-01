@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 mod emit;
 mod save;
 
-pub(super) use save::{Held, StateFile, write_state};
+#[cfg(test)]
+pub(super) use save::write_state;
+pub(super) use save::{FILE_VERSION, Held, StateFile};
 pub(crate) use save::{answering, keep_saved};
 
 pub(super) struct Entry {

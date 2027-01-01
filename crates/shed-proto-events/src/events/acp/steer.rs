@@ -3,7 +3,8 @@ enum Kind {
     ///
     /// `joined`: the message is part of the running turn, which goes on, and no `turn` event follows. `new_turn`:
     /// no turn could take it, so shed sent it as a prompt, once, and its `turn` event follows. `failed`: `reason`
-    /// says why, and shed does not send it again.
+    /// says why, and shed does not send it again. A plain prompt that shed took and could not deliver gets a `failed`
+    /// one too, without an `id`.
     Steer {
         /// The message.
         prompt: String,

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
-use shed_proto::{EndPhase, Provider, RpcError, TokenInfo, day_start};
+use shed_proto::{Provider, RpcError};
 
-use super::{Reading, Store};
+use super::{Fact, Reading, Store};
 use crate::token;
 
 /// The longest wait between two checks of an account, in seconds.
@@ -41,19 +41,8 @@ impl Unanswered {
 }
 
 impl Unauthed {
-    pub(super) fn cleared(
-        &self,
-        provider: &Provider,
-        reading: &Reading,
-        token: Option<&TokenInfo>,
-    ) -> bool {
-        let worked = match provider.usage {
-            Some(_) => reading.usage.as_ref().map(|u| u.read_at),
-            None => reading.checked_at.filter(|_| reading.signed_in),
-        };
-        let paid = reading.balance.as_ref().filter(|_| !reading.signed_in);
-        let key = paid.map(|b| b.read_at).max(token.map(|t| t.saved_at));
-        worked.max(key).is_some_and(|t| t > self.at)
+    pub(super) fn cleared(&self, worked: Option<u64>) -> bool {
+        worked.is_some_and(|t| t > self.at)
     }
 
     pub(super) fn retry_at(&self, provider: &Provider, reading: &Reading) -> Option<u64> {
@@ -65,17 +54,6 @@ impl Unauthed {
             tries: self.tries.saturating_add(1),
         };
         (!said_out).then(|| last.retry_at())
-    }
-
-    pub(super) fn tried(self, began: u64) -> Self {
-        if began < self.at {
-            return self;
-        }
-        Self {
-            tries: self.tries.saturating_add(1),
-            tried_at: Some(began),
-            ..self
-        }
     }
 }
 
@@ -93,14 +71,15 @@ impl Store {
         let session = session.to_owned();
         self.update_of(provider, name, id, |reading| {
             let token = token::info(&self.token_file(provider, name), None);
-            let was = reading.unauthed.take();
-            let held = was.filter(|u| !u.cleared(provider, reading, token.as_ref()));
-            reading.unauthed = Some(Unauthed {
-                session,
-                at,
-                tries: held.as_ref().map_or(0, |u| u.tries),
-                tried_at: held.map(|u| u.tried_at.unwrap_or(u.at)),
-            });
+            let saved_at = token.map(|t| t.saved_at);
+            reading.learn(
+                provider,
+                Fact::Unauthed {
+                    session,
+                    at,
+                    saved_at,
+                },
+            );
         })
     }
 
@@ -112,19 +91,7 @@ impl Store {
         id: Option<&str>,
         at: u64,
     ) -> Result<(), RpcError> {
-        let key = format!("{}/{name}", provider.agent);
-        self.update(|all| {
-            if !self.is_still(all, provider, name, id) {
-                return;
-            }
-            let Some(reading) = all.get_mut(&key) else {
-                return;
-            };
-            let day = reading.ends.as_ref().and_then(|e| day_start(&e.on));
-            if day.is_some_and(|d| EndPhase::of(d, at) != EndPhase::Ends) {
-                reading.ends = None;
-            }
-        })
+        self.learn(provider, name, id, Fact::SignedIn(at))
     }
 }
 
@@ -151,8 +118,8 @@ mod tests {
 
     use shed_proto::flow::account::State;
 
-    use crate::store::tests::{add, provider, temp};
-    use crate::store::{Reading, Store};
+    use crate::store::tests::{add, provider, ready, temp};
+    use crate::store::{Check, Fact, Reading, Store};
     use crate::token::Token;
 
     #[test]
@@ -160,15 +127,13 @@ mod tests {
         let dir = temp("store-unauthed");
         let store = Store::beside(&dir.path().join("state.json"));
         let p = provider();
-        let ready = |name, checked_at| Reading {
-            signed_in: true,
-            checked_at: Some(checked_at),
-            line: "in".into(),
-            ..store.reading(&p, name)
+        let reads = |name, at| {
+            let id = store.reading(&p, name).id;
+            store.learn(&p, name, id.as_deref(), ready(at))
         };
         for name in ["a", "b"] {
             store.add(&p, &add(name, None)).expect("added");
-            store.keep(&p, name, ready(name, 100)).expect("kept");
+            reads(name, 100).expect("kept");
         }
         store.prefer(&p, Some("a")).expect("preferred");
         let pick = || crate::choice::pick(&store.ls(&p), None, 0).expect("picked");
@@ -186,9 +151,7 @@ mod tests {
             state(store.account(&p, "b").expect("b")),
             Some(State::SignedIn)
         );
-        store
-            .keep(&p, "a", ready("a", 150))
-            .expect("an earlier reading");
+        reads("a", 150).expect("an earlier reading");
         assert_eq!(state(a()), Some(State::SignedOut));
         let token = store.token_file(&p, "a");
         let saved = |at| {
@@ -203,9 +166,7 @@ mod tests {
         assert_eq!(state(a()), Some(State::SignedIn), "a new token");
         fs::remove_file(&token).expect("rm");
         assert_eq!(state(a()), Some(State::SignedOut));
-        store
-            .keep(&p, "a", ready("a", 201))
-            .expect("a later reading");
+        reads("a", 201).expect("a later reading");
         assert_eq!(
             (state(a()), a().line),
             (Some(State::SignedIn), "in".to_owned())
@@ -246,31 +207,19 @@ mod tests {
             tries: 0,
             tried_at: None,
         };
-        let at_same = Reading {
+        let checked = |at| Reading {
             signed_in: true,
-            checked_at: Some(200),
+            checked_at: Some(at),
             ..Reading::default()
         };
-        let at_after = Reading {
-            signed_in: true,
-            checked_at: Some(201),
-            ..Reading::default()
-        };
-        let tok_same = shed_proto::TokenInfo {
-            saved_at: 200,
-            expires_at: None,
-            rejected: false,
-        };
-        let tok_after = shed_proto::TokenInfo {
-            saved_at: 201,
-            expires_at: None,
-            rejected: false,
-        };
-        let p = provider();
-        assert!(!mark.cleared(&p, &at_same, None));
-        assert!(mark.cleared(&p, &at_after, None));
-        assert!(!mark.cleared(&p, &Reading::default(), Some(&tok_same)));
-        assert!(mark.cleared(&p, &Reading::default(), Some(&tok_after)));
+        assert!(!mark.cleared(checked(200).worked(false)));
+        assert!(mark.cleared(checked(201).worked(false)));
+        assert!(!mark.cleared(Reading::default().worked(false).max(Some(200))));
+        assert!(mark.cleared(Reading::default().worked(false).max(Some(201))));
+        assert!(
+            !mark.cleared(checked(201).worked(true)),
+            "a usage probe has to show it"
+        );
     }
 
     #[test]
@@ -284,11 +233,16 @@ mod tests {
         let saved = store.save_token(&p, "a", id.as_deref(), &token);
         saved.expect("token");
         store.prefer(&p, Some("a")).expect("a");
-        let began = store.reading(&p, "a");
+        let saw = (&store.reading(&p, "a")).into();
         store.prefer(&p, None).expect("cleared");
         let refuse = || store.reject(&p, "a", id.as_deref(), &token);
         assert!(refuse().expect("refused"));
-        store.keep(&p, "a", began).expect("the check ends");
+        let check = Fact::Checked(Check {
+            saw,
+            ..Check::default()
+        });
+        let ended = store.learn(&p, "a", id.as_deref(), check);
+        ended.expect("the check ends");
         assert!(!store.reading(&p, "a").preferred);
         assert!(!refuse().expect("known"), "it was forgotten");
     }

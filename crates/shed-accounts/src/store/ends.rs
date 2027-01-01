@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use shed_proto::{AccountEnd, EndPhase, Provider, RpcError, TokenInfo, day_start};
 
-use super::{DAY, Store, bad, key_of};
+use super::{DAY, Fact, Store, bad, key_of};
 
 /// The owner's end date for an account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,15 +36,8 @@ impl Store {
         if on.is_some_and(|d| day_start(d).is_none()) {
             return Err(bad("an end date is YYYY-MM-DD"));
         }
-        self.update(|all| {
-            let reading = all.entry(key_of(provider, name)).or_default();
-            let same = |e: &&Ends| Some(e.on.as_str()) == on;
-            let warned = reading.ends.as_ref().filter(same).is_some_and(|e| e.warned);
-            reading.ends = on.map(|on| Ends {
-                on: on.to_owned(),
-                warned,
-            });
-        })
+        let ends = Fact::Ends(on.map(str::to_owned));
+        self.stepped(provider, name, ends).map(drop)
     }
 
     /// The warning for an account whose end date's last day has begun at `now`, once per date.
@@ -61,19 +54,14 @@ impl Store {
         let Some(end) = account.ends.filter(|e| e.phase != EndPhase::Ends) else {
             return Ok(None);
         };
-        let key = key_of(provider, name);
-        let mut fresh = false;
-        self.update(|all| {
-            let held = all.get_mut(&key).and_then(|r| r.ends.as_mut());
-            if let Some(ends) = held.filter(|e| e.on == end.on && !e.warned) {
-                (ends.warned, fresh) = (true, true);
-            }
-        })?;
+        let warned = Fact::Warned(end.on.clone());
+        let [was, next] = self.stepped(provider, name, warned)?;
         let why = format!(
-            "account {key} ends {}: auto no longer picks it; sign in again or set a later date",
+            "account {} ends {}: auto no longer picks it; sign in again or set a later date",
+            key_of(provider, name),
             end.on
         );
-        Ok(fresh.then_some(why))
+        Ok((was.ends != next.ends).then_some(why))
     }
 }
 
@@ -83,22 +71,21 @@ mod tests {
 
     use shed_proto::EndPhase;
 
-    use crate::store::tests::{add, provider, temp};
-    use crate::store::{DAY, Reading, Store};
+    use crate::store::tests::{add, provider, ready, temp};
+    use crate::store::{DAY, Store};
 
     #[test]
     fn auto_skips_an_account_from_the_day_before_its_end_and_warns_once() {
         let dir = temp("store-ends");
         let store = Store::beside(&dir.path().join("state.json"));
         let p = provider();
-        let ready = |name| Reading {
-            signed_in: true,
-            checked_at: Some(100),
-            ..store.reading(&p, name)
+        let reads = |name| {
+            let id = store.reading(&p, name).id;
+            store.learn(&p, name, id.as_deref(), ready(100))
         };
         for name in ["a", "b"] {
             store.add(&p, &add(name, None)).expect("added");
-            store.keep(&p, name, ready(name)).expect("kept");
+            reads(name).expect("kept");
         }
         store.prefer(&p, Some("a")).expect("preferred");
         let end = shed_proto::day_start("2027-01-01").expect("a date");
@@ -113,7 +100,7 @@ mod tests {
         };
         assert!(store.set_ends(&p, "a", Some("2027-1-1")).is_err());
         store.set_ends(&p, "a", Some("2027-01-01")).expect("set");
-        store.keep(&p, "a", ready("a")).expect("a reading keeps it");
+        reads("a").expect("a reading keeps it");
         assert_eq!(phase(before), Some(EndPhase::Ends));
         assert_eq!(pick(before), "a");
         assert_eq!(store.ending(&p, "a", before).expect("read"), None);

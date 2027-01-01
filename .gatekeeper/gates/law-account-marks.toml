@@ -1,0 +1,9 @@
+about = "Kani proof: whatever order an account's writers come in, its recorded limit, refusal, preference, login error and check time each change only by the fact that may change them, and an older check never replaces a newer one"
+fix = "fix Marks::after in crates/shed-accounts/src/store/marks.rs to satisfy the counterexample Kani printed"
+run = "{tool:kani} kani -p shed-accounts --lib --exact -j 2 --output-format terse --harness store::marks::laws::a_limit_goes_only_by_a_later_probe_under_it --harness store::marks::laws::a_refusal_and_a_preference_change_only_by_their_own_fact --harness store::marks::laws::a_login_error_goes_only_by_something_later_that_worked --harness store::marks::laws::an_older_reading_never_replaces_a_newer_one"
+setup = ["rust"]
+paths = ["crates/shed-accounts/src/store/marks.rs", "crates/shed-accounts/src/store/marks_laws.rs", "crates/shed-accounts/src/store/auth.rs", "Cargo.toml", "Cargo.lock"]
+budget_secs = 300
+
+[law]
+holds = ["crates/shed-accounts/src/store/marks.rs", "crates/shed-accounts/src/store/marks_laws.rs"]

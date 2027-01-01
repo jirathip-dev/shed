@@ -96,7 +96,7 @@ async fn serve(
     };
     links.close_all();
     match how {
-        Stop::Gently => drain(&registry).await,
+        Stop::Gently => drain(&registry).await?,
         Stop::Now => {
             drop(listener);
             kill(&registry).await;

@@ -1594,7 +1594,7 @@
               "prompt",
               "outcome"
             ],
-            "description": "ACP: what became of a message `send` with `steer`, one event for each.\n\n`joined`: the message is part of the running turn, which goes on, and no `turn` event follows. `new_turn`:\nno turn could take it, so shed sent it as a prompt, once, and its `turn` event follows. `failed`: `reason`\nsays why, and shed does not send it again."
+            "description": "ACP: what became of a message `send` with `steer`, one event for each.\n\n`joined`: the message is part of the running turn, which goes on, and no `turn` event follows. `new_turn`:\nno turn could take it, so shed sent it as a prompt, once, and its `turn` event follows. `failed`: `reason`\nsays why, and shed does not send it again. A plain prompt that shed took and could not deliver gets a `failed`\none too, without an `id`."
           },
           {
             "type": "object",
@@ -3230,7 +3230,7 @@
               "string",
               "null"
             ],
-            "description": "The run's id, `[A-Za-z0-9._-]{1,64}`: the same id again answers the same run, so a retry never starts a second; default one shed makes."
+            "description": "The run's id, `[A-Za-z0-9._-]{1,64}`: the same id again answers the same run, so a retry never starts a second, and with another `name` it is `NAME_TAKEN` while that run is listed; default one shed makes."
           }
         },
         {
@@ -9972,7 +9972,7 @@
               "prompt",
               "outcome"
             ],
-            "description": "ACP: what became of a message `send` with `steer`, one event for each.\n\n`joined`: the message is part of the running turn, which goes on, and no `turn` event follows. `new_turn`:\nno turn could take it, so shed sent it as a prompt, once, and its `turn` event follows. `failed`: `reason`\nsays why, and shed does not send it again."
+            "description": "ACP: what became of a message `send` with `steer`, one event for each.\n\n`joined`: the message is part of the running turn, which goes on, and no `turn` event follows. `new_turn`:\nno turn could take it, so shed sent it as a prompt, once, and its `turn` event follows. `failed`: `reason`\nsays why, and shed does not send it again. A plain prompt that shed took and could not deliver gets a `failed`\none too, without an `id`."
           },
           {
             "type": "object",
@@ -12111,7 +12111,7 @@
               "prompt",
               "outcome"
             ],
-            "description": "ACP: what became of a message `send` with `steer`, one event for each.\n\n`joined`: the message is part of the running turn, which goes on, and no `turn` event follows. `new_turn`:\nno turn could take it, so shed sent it as a prompt, once, and its `turn` event follows. `failed`: `reason`\nsays why, and shed does not send it again."
+            "description": "ACP: what became of a message `send` with `steer`, one event for each.\n\n`joined`: the message is part of the running turn, which goes on, and no `turn` event follows. `new_turn`:\nno turn could take it, so shed sent it as a prompt, once, and its `turn` event follows. `failed`: `reason`\nsays why, and shed does not send it again. A plain prompt that shed took and could not deliver gets a `failed`\none too, without an `id`."
           },
           {
             "type": "object",
@@ -13453,6 +13453,10 @@
       "TOOLS_MISSING": {
         "code": -32025,
         "message": "TOOLS_MISSING"
+      },
+      "NOT_SAVED": {
+        "code": -32026,
+        "message": "NOT_SAVED"
       },
       "INVALID_REQUEST": {
         "code": -32600,

@@ -1,0 +1,1 @@
+- A wait for a terminal's output no longer answers that the program exited when its last output holds what was waited for (#881).

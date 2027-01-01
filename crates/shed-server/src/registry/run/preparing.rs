@@ -17,6 +17,12 @@ fn busy(code: ErrorCode, name: &str, id: &str) -> RpcError {
     RpcError::new(code, why)
 }
 
+fn has_id(info: &TerminalInfo) -> RpcError {
+    let why = format!("{} already has the run id {}", info.name, info.id);
+    let data = serde_json::json!({"id": info.id, "flow": info.flow});
+    RpcError::new(ErrorCode::NameTaken, why).with_data(data)
+}
+
 impl Registry {
     pub(crate) fn admit(&mut self, p: &RunParams) -> Result<Option<TerminalInfo>, RpcError> {
         let same = self.vet(p)?;
@@ -104,8 +110,12 @@ impl Registry {
         let taken = |(id, held): &(&String, &Reserved)| {
             p.id.as_ref() == Some(*id) || p.name.as_ref() == Some(&held.name)
         };
-        match self.preparing.iter().find(taken) {
-            Some((id, held)) => Err(busy(ErrorCode::NameTaken, &held.name, id)),
+        if let Some((id, held)) = self.preparing.iter().find(taken) {
+            return Err(busy(ErrorCode::NameTaken, &held.name, id));
+        }
+        let mut entries = self.entries.values();
+        match entries.find(|e| p.id.as_ref() == Some(&e.info.id)) {
+            Some(e) => Err(has_id(&e.info)),
             None => Ok(()),
         }
     }
@@ -135,11 +145,12 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
-    use crate::registry::Registry;
     use crate::registry::tests::{dir, sleeper};
+    use crate::registry::{GRACE, Registry};
     use serde_json::json;
     use shed_proto::flow::Life;
-    use shed_proto::{CloudInfo, CloudPlace, EventKind, LsParams, RpcError};
+    use shed_proto::{CloudInfo, CloudPlace, ErrorCode, EventKind, LsParams, RpcError};
+    use std::sync::Arc;
 
     fn registry(name: &str) -> Registry {
         let path = dir(name).join("state.json");
@@ -175,6 +186,42 @@ mod tests {
         let first = run();
         assert!(!held.contains(&first) && first.ends_with("0002"), "{first}");
         assert!(run().ends_with("0003"));
+    }
+
+    #[tokio::test]
+    async fn a_run_id_is_one_terminal_s_until_that_terminal_is_removed() {
+        let mut registry = registry("one-run-id");
+        let run = |registry: &mut Registry, name: &str| {
+            let p = json!({"name": name, "id": "one", "replace": true, "cwd": "/", "cmd": ["sleep", "100"]});
+            registry.run(serde_json::from_value(p).unwrap(), "test")
+        };
+        let end = |registry: &mut Registry, name: &str| {
+            let term = Arc::clone(registry.live(name).unwrap());
+            registry.kill(name).unwrap();
+            let status = term.kill(GRACE).unwrap();
+            registry.ended(name, &term, status);
+        };
+        let first = run(&mut registry, "first").unwrap();
+        for life in [Life::Running, Life::Gone] {
+            let taken = run(&mut registry, "second").unwrap_err();
+            assert_eq!(taken.code, ErrorCode::NameTaken.code());
+            let why = "first already has the run id one";
+            assert!(taken.message.contains(why), "{taken}");
+            assert_eq!(taken.data.unwrap()["flow"]["state"], json!(life));
+            let again = run(&mut registry, "first").unwrap();
+            assert_eq!((again.id, again.flow.state), (first.id.clone(), life));
+            if life == Life::Running {
+                end(&mut registry, "first");
+            }
+        }
+        assert_eq!(registry.ls(&LsParams::default()).len(), 1);
+        registry.rm("first").unwrap().1();
+        let second = run(&mut registry, "second").unwrap();
+        assert_eq!(
+            (second.name.as_str(), second.id.as_str()),
+            ("second", "one")
+        );
+        end(&mut registry, "second");
     }
 
     type Ask = fn(&mut Registry) -> Result<(), RpcError>;

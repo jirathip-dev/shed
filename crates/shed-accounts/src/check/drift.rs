@@ -8,7 +8,7 @@ use shed_core::runner::ExitStatus;
 use shed_proto::{Account, CredentialsRecord, Drift, ErrorCode, Provider, RpcError};
 
 use super::{LIMIT, exec};
-use crate::store::Store;
+use crate::store::{Fact, Store};
 
 const KEYCHAIN: Duration = Duration::from_secs(10);
 
@@ -124,7 +124,7 @@ pub async fn drift(
         return Ok(None);
     };
     let drift = compare(record, began.folder.as_deref(), home).await;
-    store.learned(provider, name, &began, |r| r.drifted(drift, &began))?;
+    store.land(provider, name, &began, Fact::Drift(drift))?;
     Ok(Some(drift))
 }
 

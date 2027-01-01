@@ -34,7 +34,7 @@ watch = ["crates/shed-commands/src/cmd/**", "crates/shed-host/src/config/**", "c
 "crates/shed-skills/src/**" = "#671: the skills library cooee and drover build against; its library callers live outside this workspace"
 
 [rust.proptest]
-paths = ["crates/shed-accounts/**", "crates/shed-core/**", "crates/shed-host/**", "crates/shed-lane/**", "crates/shed-pattern/**", "crates/shed-script/**", "crates/shed-server/**", "crates/shed-skills/**"]
+paths = ["crates/shed/tests/**", "crates/shed-accounts/**", "crates/shed-cloud/**", "crates/shed-core/**", "crates/shed-host/**", "crates/shed-lane/**", "crates/shed-pattern/**", "crates/shed-script/**", "crates/shed-server/**", "crates/shed-skills/**"]
 
 [scope]
 graphs = ["cargo"]

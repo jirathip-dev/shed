@@ -33,8 +33,8 @@ fn spares(dir: &Path) -> Vec<(String, Value)> {
 fn start_warm(dir: &Path, name: &str, cwd: &Path, history: &Path) {
     let label = format!("run={name}");
     let cwd = cwd.to_str().expect("utf-8");
-    let run = ["run", "--name", name, "--label", &label, "--cwd", cwd];
-    let cmd = ["--acp", "fake", "--warm", "--", FAKE];
+    let run = ["run", "--name", name, "--id", name, "--label", &label];
+    let cmd = ["--cwd", cwd, "--acp", "fake", "--warm", "--", FAKE];
     let history = history.to_str().expect("utf-8");
     let fake = ["--history", history, "--unique"];
     ok(dir, &[&run[..], &cmd, &fake].concat());
@@ -57,9 +57,11 @@ fn a_warm_spare_is_taken_renamed_and_replaced_within_its_limits_and_hibernates_a
     let (spare, pid) = first[0].clone();
     assert_eq!(spare, ".warm-1");
     ready(&dir, &spare);
+    let own: Value = serde_json::from_str(&ok(&dir, &["get", &spare])).expect("JSON");
+    assert_ne!(own["id"], "a", "a spare is a run of its own");
     start_warm(&dir, "b", &dir, &history);
     let b: Value = serde_json::from_str(&ok(&dir, &["get", "b"])).expect("JSON");
-    assert_eq!(b["pid"], pid, "b is the spare");
+    assert_eq!((&b["pid"], &b["id"]), (&pid, &json!("b")), "b is the spare");
     let id = b["session"]["id"].clone();
     assert!(id.as_str().is_some_and(|id| id.starts_with("sess-")), "{b}");
     assert_eq!(

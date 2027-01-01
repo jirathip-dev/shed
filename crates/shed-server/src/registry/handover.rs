@@ -113,6 +113,7 @@ impl Registry {
 
     pub(crate) fn thaw(&mut self, frozen: Frozen) -> Vec<(String, Arc<Terminal>)> {
         self.handed = None;
+        self.save_now().ok();
         let mut back = Vec::new();
         for (name, Detached { master, repaint }) in frozen {
             let Some(entry) = self.entries.get_mut(&name) else {
@@ -123,6 +124,7 @@ impl Registry {
                 back.push((name, term));
             }
         }
-        self.saved(back)
+        self.log.saver.changed(true);
+        back
     }
 }
