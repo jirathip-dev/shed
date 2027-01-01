@@ -2,9 +2,11 @@
 """A change that drops or retypes a method, field or type in docs/shed.openrpc.json raises PROTOCOL (#200).
 
 `protocol.py [--base REV]` compares the document at REV (default HEAD) with the working tree's;
+`protocol.py --merged REV` compares it with the one a merge of HEAD into REV gives, and fails on a conflict (#1018);
+both fail on a revision git can't read, and pass with nothing to compare when REV has no document;
 `protocol.py DIR` compares DIR/base.json with DIR/head.json. A field's or type's shape is its schema's
 `type`, `$ref`, `format` and `items`; descriptions and defaults may change freely, and additions never
-need a raise. PROTOCOL is the document's `info.x-protocol`.
+need a raise. PROTOCOL is the document's `info.x-protocol`, and only a higher one than the base's is a raise.
 
 A field gone from a type a method returns, while the head's `info.x-oldest` (OLDEST_PROTOCOL) still covers
 the base's protocol, fails too: a client on that protocol is still accepted and would no longer decode it (#767).
@@ -67,15 +69,42 @@ def dropped(base, head, was):
     ]
 
 
+def git(*args):
+    run = subprocess.run(["git", *args], capture_output=True, text=True)
+    if run.returncode != 0:
+        sys.exit(f"protocol: git {' '.join(args)} failed:\n{run.stderr}")
+    return run.stdout
+
+
+def merged(rev):
+    git("rev-parse", "--verify", f"{rev}^{{commit}}")
+    merge = subprocess.run(["git", "merge-tree", "--write-tree", rev, "HEAD"], capture_output=True, text=True)
+    if merge.returncode != 0:
+        sys.exit(f"protocol: HEAD does not merge into {rev}:\n{merge.stdout}{merge.stderr}")
+    return merge.stdout.split()[0]
+
+
+def document(rev):
+    if not git("ls-tree", "--full-tree", "--name-only", rev, "--", DOC):
+        return None
+    return git("show", f"{rev}:{DOC}")
+
+
 def docs(args):
-    if args and args[0] != "--base":
+    if args and args[0] not in ("--base", "--merged"):
         folder = pathlib.Path(args[0])
         return [json.loads((folder / f).read_text()) for f in ("base.json", "head.json")]
+    if args == ["--merged"]:
+        sys.exit("protocol: --merged needs the revision to merge into")
     rev = args[1] if len(args) > 1 else "HEAD"
-    base = subprocess.run(["git", "show", f"{rev}:{DOC}"], capture_output=True, text=True)
-    if base.returncode != 0:
+    tree = merged(rev) if args and args[0] == "--merged" else None
+    base = document(rev)
+    if base is None:
         return None
-    return [json.loads(base.stdout), json.loads(pathlib.Path(DOC).read_text())]
+    head = document(tree) if tree else pathlib.Path(DOC).read_text()
+    if head is None:
+        sys.exit(f"protocol: {DOC} is at {rev}, but the merge drops it")
+    return [json.loads(base), json.loads(head)]
 
 
 def main(args):
@@ -84,11 +113,11 @@ def main(args):
         print(f"protocol: no {DOC} at the base; nothing to compare")
         return 0
     base, head = pair
-    was, now = (d.get("info", {}).get("x-protocol") for d in (base, head))
+    was, now = (d.get("info", {}).get("x-protocol", 0) for d in (base, head))
     old, new = surface(base), surface(head)
     broken = [f"{k}: {'gone' if k not in new else 'retyped'}" for k in old if new.get(k) != old[k]]
-    if broken and was == now:
-        print(f"protocol: these break protocol {now}; raise PROTOCOL in crates/shed-proto/src/lib.rs:")
+    if broken and now <= was:
+        print(f"protocol: these break protocol {was}, and {now} is no raise; raise PROTOCOL past {was} in crates/shed-proto/src/lib.rs:")
         print("\n".join(f"  {line}" for line in broken))
         return 1
     gone = dropped(base, head, was)

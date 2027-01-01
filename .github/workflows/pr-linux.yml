@@ -22,18 +22,30 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Check the revision and base
+      - name: Check the revision and find its base
+        id: revision
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          git merge-base --is-ancestor "$BASE_SHA" HEAD
+          base=$(git merge-base "$BASE_SHA" HEAD)
+          echo "base=$base" >>"$GITHUB_OUTPUT"
+      - name: Check the protocol against the promotion target
+        if: github.base_ref == 'main'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: scripts/protocol.py --base "$BASE_SHA"
+      - name: Check the merged protocol against staging
+        if: github.base_ref == 'staging'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: scripts/protocol.py --merged "$BASE_SHA"
       - name: Set up Rust
         run: |
           rustup toolchain install stable --profile minimal
           rustup show active-toolchain
       - name: Run Rust and project gates
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: ./.gatekeeper/run check --ci --base "$BASE_SHA" --pack rust --pack local
+          MERGE_BASE: ${{ steps.revision.outputs.base }}
+        run: ./.gatekeeper/run check --ci --base "$MERGE_BASE" --pack rust --pack local
