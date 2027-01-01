@@ -1,0 +1,39 @@
+name: PR checks
+on:
+  pull_request:
+    branches: [staging, main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Gatekeeper Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the revision and base
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          git merge-base --is-ancestor "$BASE_SHA" HEAD
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup show active-toolchain
+      - name: Run Rust and project gates
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: ./.gatekeeper/run check --ci --base "$BASE_SHA" --pack rust --pack local
