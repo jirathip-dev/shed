@@ -27,7 +27,9 @@ over `--judge-secs` (default 30): the `run` method in [protocol.md](../protocol.
 after `--`, `run --acp <id> -- <cmd…>` runs that command as the adapter instead of the installed one.
 
 The state is `working` from `send` until the turn ends, and `done` (note: the stop reason, e.g. `end_turn` or
-`cancelled`) after; an agent error is `error`; [Lane states](lane-states.md) has them all. A turn also
+`cancelled`) after; an agent error is `error`; [Lane states](lane-states.md) has them all. When a message
+moves the lane to `working`, `shed events` shows that before the `turn` it starts, however quick the agent is. A lane
+already `working` gets no second one, and a lane with an open form stays `blocked` ([Questions](questions.md)). A turn also
 ends as `error` when the agent's login failed (note `auth: <the line>`, see [Accounts](../accounts/accounts.md)) or when
 it hears nothing from the agent for `$SHED_TURN_IDLE_TIMEOUT` seconds in the environment of `shed serve`
 (default 1800; note `no response`). Anything the agent sends counts: every update (thought chunks, plans,

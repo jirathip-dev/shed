@@ -129,7 +129,7 @@ impl Sent {
             );
             return Err(RpcError::new(ErrorCode::DraftHeld, why));
         }
-        lock(registry).admitted(&self.name, &self.term)?;
+        lock(registry).admitted(&self.name, &self.term, self.turn)?;
         self.admitted = Some(turn);
         Ok(())
     }
@@ -138,7 +138,6 @@ impl Sent {
         if self.admitted.is_none() {
             self.admit(registry).await?;
         }
-        working(&self.term, self.turn);
         write(self.term, self.bytes).await
     }
 }

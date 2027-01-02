@@ -94,6 +94,25 @@ fn a_message_that_finds_no_running_turn_becomes_one_new_turn() {
         json!(["reply", "you said: idle"]),
     ];
     assert_eq!(told(&dir, "s", 3), [&late[..], &idle].concat());
+    assert_eq!(before_turns(&dir, "s", 3), ["working"; 3]);
+}
+
+fn before_turns(dir: &Path, name: &str, turns: usize) -> Vec<String> {
+    let seen = std::cell::Cell::new(0);
+    let events = events_until(dir, name, |e| {
+        seen.set(seen.get() + usize::from(e["event"] == "turn"));
+        seen.get() == turns
+    });
+    let (mut state, mut before) = (String::new(), Vec::new());
+    for event in events {
+        let event: Value = serde_json::from_str(&event).expect("JSON");
+        match event["event"].as_str() {
+            Some("state") => state = event["state"].as_str().unwrap_or("-").to_owned(),
+            Some("turn") => before.push(state.clone()),
+            _ => {}
+        }
+    }
+    before
 }
 
 #[test]

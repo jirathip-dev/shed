@@ -28,6 +28,8 @@ All notable changes to this project are documented here. The format follows
 - A run on `auto` on another machine that was sent again after `NOT_SAVED` moves to the next account on a limit; the limit was looked up by a key that had signed nothing (#997).
 - A run id belongs to one terminal: `run` with an `id` another terminal has is `NAME_TAKEN`, which names that terminal, and a warm spare gets an id of its own. Two terminals could share one, and the end of either ended the proxy key of both (#997).
 - `rm` and `kill` of a terminal that does not exist say `NO_SUCH_TERMINAL` while another terminal's change is not saved yet; they said `NOT_SAVED` (#997).
+- When a message or a child's note moves a lane to `working`, `shed events` always shows that before the `turn` it starts. On a busy machine the two could swap places (#1026).
+- One terminal the server cannot read no longer costs another its news: a lane's report is kept whatever else fails, a child's `blocked`, `error` or exit still reaches its parent, and a message refused for a lane that cannot be read leaves that lane as it was (#1026).
 
 ## [0.7.0] - 2026-12-30
 

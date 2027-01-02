@@ -99,6 +99,7 @@ fn a_turn_with_an_approval_matches_the_golden_event_log() {
         [0o700, 0o600, 0o600]
     );
 
+    assert_eq!(before_turns(&events), ["working", "working"], "{events}");
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/acp.txt");
     if std::env::var_os("SHED_BLESS").is_some() {
         std::fs::write(&golden, &log).expect("write golden");
@@ -110,6 +111,17 @@ fn a_turn_with_an_approval_matches_the_golden_event_log() {
         "{} differs; SHED_BLESS=1 to update",
         golden.display()
     );
+}
+
+fn before_turns(events: &str) -> Vec<String> {
+    let events = events
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("JSON"));
+    let events: Vec<Value> = events.collect();
+    let turns = events.windows(2).filter(|two| two[1]["event"] == "turn");
+    turns
+        .map(|two| two[0]["state"].as_str().unwrap_or("-").to_owned())
+        .collect()
 }
 
 fn steady(text: &str) -> String {

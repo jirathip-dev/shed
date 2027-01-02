@@ -1,5 +1,5 @@
 use super::Registry;
-use crate::call::invalid;
+use crate::call::{internal, invalid};
 use crate::input::{DRAFT_WAIT, Sent, Turn};
 use shed_core::Terminal;
 use shed_proto::{ErrorCode, Input, RpcError, SendParams, TerminalInfo};
@@ -77,7 +77,7 @@ impl Registry {
         let wait = p.draft_wait.unwrap_or(DRAFT_WAIT);
         let admitted = draft.admit(wait);
         if admitted.is_some() {
-            self.input(&p.name)?;
+            self.admits(&p.name, &term, makes)?;
         }
         Ok(Sent {
             name: p.name,
@@ -90,12 +90,30 @@ impl Registry {
         })
     }
 
-    pub(crate) fn admitted(&mut self, name: &str, term: &Arc<Terminal>) -> Result<(), RpcError> {
+    pub(crate) fn admitted(
+        &mut self,
+        name: &str,
+        term: &Arc<Terminal>,
+        turn: Turn,
+    ) -> Result<(), RpcError> {
         self.refresh()?;
         if self.live(name).is_ok_and(|now| !Arc::ptr_eq(now, term)) {
             let why = format!("{name}: the run this send was for has ended");
             return Err(RpcError::new(ErrorCode::NoSuchTerminal, why));
         }
-        self.input(name).map(drop)
+        self.admits(name, term, turn)
+    }
+
+    fn admits(&mut self, name: &str, term: &Arc<Terminal>, turn: Turn) -> Result<(), RpcError> {
+        if turn == Turn::None {
+            return self.input(name).map(drop);
+        }
+        term.try_wait().map_err(internal)?;
+        self.input(name)?;
+        crate::input::working(term, turn);
+        if let Some(entry) = self.entries.get_mut(name) {
+            self.log.hear(entry, term);
+        }
+        Ok(())
     }
 }

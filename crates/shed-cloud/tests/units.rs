@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use program::program;
 use shed_cloud::{
-    BridgeConfig, Cloud, CloudError, CreateOrder, Limits, Provider, Setup, SpawnSpec, Start, Tree,
-    TunnelSpec, acp_authenticate, agent_command, free_port_script, open_cloud, open_provider,
+    BridgeConfig, Cloud, CloudError, CreateOrder, Limits, Provider, Setup, Since, SpawnSpec, Start,
+    Tree, TunnelSpec, acp_authenticate, agent_command, free_port_script, open_cloud, open_provider,
     probe_script, render_remote_script, tunnel_ends,
 };
 use shed_core::clock::{PATIENCE, poll};
@@ -86,7 +86,16 @@ struct FakeState {
 struct FakeVm {
     label: String,
     home: PathBuf,
+    looked: Option<Looked>,
 }
+
+struct Looked {
+    again: String,
+    files: Vec<Seen>,
+    said: String,
+}
+
+type Seen = (PathBuf, u32, Option<Vec<u8>>);
 
 #[derive(Clone)]
 struct FakeProvider {
@@ -104,6 +113,35 @@ impl FakeProvider {
 
     fn vm_home(&self, id: &str) -> PathBuf {
         self.state.lock().expect("lock").vms[id].home.clone()
+    }
+
+    fn look(
+        &self,
+        id: &str,
+        home: &Path,
+        script: &str,
+        timeout: Duration,
+    ) -> Result<(i32, String), CloudError> {
+        let looked = |new: Option<Looked>| {
+            let mut st = self.state.lock().expect("lock");
+            let vm = st.vms.get_mut(id)?;
+            std::mem::replace(&mut vm.looked, new)
+        };
+        if let Some(last) = looked(None)
+            && last.again == script
+            && all_files(home).as_ref() == Some(&last.files)
+        {
+            return Ok((0, last.said));
+        }
+        let (code, said) = replay(home, script, timeout)?;
+        if let (0, Some(again)) = (code, once_kept(script, &said)) {
+            looked(all_files(home).map(|files| Looked {
+                again,
+                files,
+                said: said.clone(),
+            }));
+        }
+        Ok((code, said))
     }
 }
 
@@ -133,6 +171,7 @@ impl Provider for FakeProvider {
             FakeVm {
                 label: order.label.to_owned(),
                 home,
+                looked: None,
             },
         );
         Ok(id)
@@ -151,6 +190,14 @@ impl Provider for FakeProvider {
                     message: "gone".into(),
                 })?
         };
+        if script == "mkdir -p ~/workspace/'' && cd ~/workspace/'' && pwd -P" {
+            let folder = home.join("workspace");
+            fs::create_dir_all(&folder)?;
+            return Ok((0, format!("{}\n", folder.canonicalize()?.display())));
+        }
+        if script.starts_with(SAVE) && lists_no_process(&home) {
+            return self.look(id, &home, script, timeout);
+        }
         if FILES_DECIDE.iter().any(|start| script.starts_with(start)) && lists_no_process(&home) {
             return replay(&home, script, timeout);
         }
@@ -265,11 +312,8 @@ fn said(out: &Output) -> (i32, String) {
     (out.status.code().unwrap_or(1), text)
 }
 
-const FILES_DECIDE: [&str; 3] = [
-    "set -eu\nrefuse() ",
-    "set -e\ngit init -q ~/repo\n",
-    "VM_MARK=SHED_VM REF=",
-];
+const FILES_DECIDE: [&str; 2] = ["set -eu\nrefuse() ", "set -e\ngit init -q ~/repo\n"];
+const SAVE: &str = "VM_MARK=SHED_VM REF=";
 const SAVE_FOLDER: &str = ".shed-unsaved";
 
 type Ran = Arc<Mutex<Option<(String, Files)>>>;
@@ -310,8 +354,19 @@ fn replay(home: &Path, script: &str, timeout: Duration) -> Result<(i32, String),
     Ok((code, text))
 }
 
-fn plain_files(home: &Path) -> Option<Files> {
-    let (mut files, mut left) = (Files::new(), vec![PathBuf::new()]);
+fn once_kept(script: &str, said: &str) -> Option<String> {
+    let commit = said.lines().last()?.split(' ').nth(1)?;
+    let (first, rest) = script.split_once('\n')?;
+    let (start, kept) = first.strip_suffix('\'')?.rsplit_once(" KEPT='")?;
+    if commit == "clean" || kept.contains(commit) {
+        return None;
+    }
+    let kept = format!("{kept} {commit}");
+    Some(format!("{start} KEPT='{}'\n{rest}", kept.trim_start()))
+}
+
+fn all_files(home: &Path) -> Option<Vec<Seen>> {
+    let (mut files, mut left) = (Vec::new(), vec![PathBuf::new()]);
     while let Some(folder) = left.pop() {
         for entry in fs::read_dir(home.join(&folder)).ok()? {
             let entry = entry.ok()?;
@@ -319,18 +374,26 @@ fn plain_files(home: &Path) -> Option<Files> {
             if name == Path::new(SAVE_FOLDER) {
                 continue;
             }
-            if meta.is_dir() {
-                files.push((name.clone(), None));
-                left.push(name);
-            } else if meta.is_file() && meta.permissions().mode() & 0o111 == 0 {
-                files.push((name, Some(fs::read(entry.path()).ok()?)));
+            let text = if meta.is_dir() {
+                left.push(name.clone());
+                None
+            } else if meta.is_file() {
+                Some(fs::read(entry.path()).ok()?)
             } else {
                 return None;
-            }
+            };
+            files.push((name, meta.permissions().mode(), text));
         }
     }
     files.sort();
     Some(files)
+}
+
+fn plain_files(home: &Path) -> Option<Files> {
+    let files = all_files(home)?.into_iter();
+    let plain = files
+        .map(|(name, mode, text)| (text.is_none() || mode & 0o111 == 0).then_some((name, text)));
+    plain.collect()
 }
 
 fn lists_no_process(home: &Path) -> bool {
@@ -1329,6 +1392,22 @@ fn ready_lab(tag: &str) -> (GitLab, shed_cloud::Machine) {
     lab_like(&REAL, tag, "", || started_lab("real", "", |_| {}))
 }
 
+fn ready_lab_with(tag: &str, prepare: impl FnOnce(&Path)) -> (GitLab, shed_cloud::Machine) {
+    let (lab, machine) = ready_lab(tag);
+    prepare(&lab.repo);
+    let mut files = Files::new();
+    read_all(&lab.repo, &lab.repo, &mut files);
+    files.retain(|(name, _)| name != Path::new(".git/config"));
+    put(&lab.provider.vm_home(&machine.id).join("repo"), &files);
+    let base = Some(head_of(&lab.repo));
+    let sent = |r: &mut shed_cloud::Record| {
+        (r.base, r.head, r.local) = (base.clone(), base.clone(), base.clone());
+    };
+    let changed = lab.ledger().update(test_clock(), &machine.name, sent);
+    changed.expect("changed");
+    (lab, machine)
+}
+
 struct Real {
     record: shed_cloud::Record,
     here: Files,
@@ -1758,7 +1837,7 @@ fn a_change_is_told_lost_only_when_shed_saw_it_and_has_no_copy() {
 
 #[test]
 fn a_change_the_repository_s_settings_or_flags_hide_is_kept_as_it_is() {
-    let (lab, machine) = started_lab("hidden", "", |repo| {
+    let (lab, machine) = ready_lab_with("hidden", |repo| {
         let rules = "*.cut filter=cut\n*.bat text eol=crlf\n";
         write(repo, ".gitattributes", rules);
         for name in ["assumed it's", "both", "gone", "old.cut", "skipped"] {
@@ -1827,13 +1906,14 @@ fn a_change_the_repository_s_settings_or_flags_hide_is_kept_as_it_is() {
 
 #[test]
 fn files_a_sparse_checkout_leaves_out_are_not_taken_for_deleted() {
-    let (lab, machine) = started_lab("sparse", "", |repo| {
+    let (lab, machine) = ready_lab_with("sparse", |repo| {
         write(repo, "in/a", "old\n");
         write(repo, "out/b", "old\n");
         git_in(repo, &["add", "."]);
         commit(repo, "out/c", "old\n");
     });
     let vm_repo = lab.provider.vm_home(&machine.id).join("repo");
+    git_in(&vm_repo, &["update-index", "-q", "--refresh"]);
     let sparse = ["sparse-checkout", "set", "--cone", "--sparse-index", "in"];
     git_in(&vm_repo, &sparse);
     assert!(!vm_repo.join("out/b").exists(), "left out");
@@ -1864,7 +1944,7 @@ impl Drop for Locked {
 
 #[test]
 fn a_save_that_cannot_read_or_copy_everything_leaves_ignored_files_out_and_is_tried_again() {
-    let (lab, machine) = started_lab("unreadable", "", |repo| {
+    let (lab, machine) = ready_lab_with("unreadable", |repo| {
         write(repo, "part/.gitignore", "*.key\n");
         write(repo, "rules/.gitignore", "private.key\n");
         git_in(repo, &["add", "."]);
@@ -2318,6 +2398,8 @@ fn a_local_commit_made_during_the_copy_stays_on_the_branch() {
     }
 }
 
+const ONE_NEW: Since = Since { new: 1, dropped: 0 };
+
 fn moving_repo(tag: &str, dropped: bool, meanwhile: &str) -> (TempDir, [String; 3]) {
     static MADE: [OnceLock<(Files, [String; 3])>; 2] = [const { OnceLock::new() }; 2];
     let (files, commits) = MADE[usize::from(dropped)].get_or_init(|| {
@@ -2333,6 +2415,8 @@ fn moving_repo(tag: &str, dropped: bool, meanwhile: &str) -> (TempDir, [String; 
             } else {
                 [base.clone(), first]
             };
+            let since = by_real_git(|| Tree(repo).commits(&base, &theirs)).expect("both");
+            assert_eq!((since.new, since.dropped), (ONE_NEW.new, ONE_NEW.dropped));
             git_in(repo, &["reset", "-q", "--hard", &at]);
             commits = [base, at, theirs];
         });
@@ -2357,16 +2441,12 @@ fn moving_repo(tag: &str, dropped: bool, meanwhile: &str) -> (TempDir, [String; 
 #[test]
 fn a_local_commit_made_while_the_commits_land_is_put_back() {
     let meanwhile = "git update-ref HEAD other";
-    let (tmp, [base, at, theirs]) = moving_repo("commit-in-move", true, meanwhile);
+    let (tmp, [_, at, theirs]) = moving_repo("commit-in-move", true, meanwhile);
     let repo = tmp.path();
     let mine = commit(repo, "mine.txt", "mine\n");
     write(repo, ".git/refs/heads/other", &mine);
     git_in(repo, &["reset", "-q", "--hard", &at]);
-    let moved = by_real_git(|| {
-        let tree = Tree(repo);
-        let since = tree.commits(&base, &theirs)?;
-        tree.forward(Some("feature"), &at, &theirs, since)
-    });
+    let moved = by_real_git(|| Tree(repo).forward(Some("feature"), &at, &theirs, ONE_NEW));
     let why = moved.expect_err("a local commit").to_string();
     assert!(why.contains("moved independently"), "{why}");
     assert_eq!(head_of(repo), mine);
@@ -2378,15 +2458,9 @@ fn a_local_commit_made_while_the_commits_land_is_put_back() {
 #[test]
 fn bug_934_a_branch_switched_to_while_the_commits_land_gets_none_of_them() {
     let meanwhile = "git symbolic-ref HEAD refs/heads/other";
-    let (tmp, [base, at, theirs]) = moving_repo("switch-in-move", true, meanwhile);
+    let (tmp, [_, at, theirs]) = moving_repo("switch-in-move", true, meanwhile);
     let repo = tmp.path();
-    let forward = || {
-        by_real_git(|| {
-            let tree = Tree(repo);
-            let since = tree.commits(&base, &theirs)?;
-            tree.forward(Some("feature"), &at, &theirs, since)
-        })
-    };
+    let forward = || by_real_git(|| Tree(repo).forward(Some("feature"), &at, &theirs, ONE_NEW));
     let tips = || ["feature", "other"].map(|b| ref_at(repo, &format!("refs/heads/{b}")));
     let waits = |reason: &str| {
         let why = forward().expect_err("they wait").to_string();
@@ -2421,7 +2495,7 @@ fn host_with_shim(repo: &Path, cases: &str) -> Arc<Host> {
 
 #[test]
 fn a_switch_a_merge_or_a_pick_between_the_last_check_and_the_move_of_the_branch_stops_it() {
-    let (tmp, [base, at, theirs]) = moving_repo("switch-at-move", false, "true");
+    let (tmp, [_, at, theirs]) = moving_repo("switch-at-move", false, "true");
     let repo = tmp.path();
     let git = real_git().display();
     let host = host_with_shim(
@@ -2433,9 +2507,7 @@ fn a_switch_a_merge_or_a_pick_between_the_last_check_and_the_move_of_the_branch_
     );
     let forward = || {
         within(Some(Arc::clone(&host)), || {
-            let tree = Tree(repo);
-            let since = tree.commits(&base, &theirs)?;
-            tree.forward(Some("feature"), &at, &theirs, since)
+            Tree(repo).forward(Some("feature"), &at, &theirs, ONE_NEW)
         })
     };
     let tips = || ["feature", "other"].map(|b| ref_at(repo, &format!("refs/heads/{b}")));
@@ -2483,20 +2555,14 @@ fn leaves_nothing_behind(repo: &Path) {
 #[test]
 fn a_sync_taken_back_keeps_a_local_file_that_the_branch_switched_to_tracks() {
     let meanwhile = "git symbolic-ref HEAD refs/heads/other";
-    let (tmp, [base, at, theirs]) = moving_repo("ignored-in-rollback", false, meanwhile);
+    let (tmp, [_, at, theirs]) = moving_repo("ignored-in-rollback", false, meanwhile);
     let repo = tmp.path();
     switch(repo, "other");
     let other = commit(repo, ".env", "of the other branch\n");
     git_in(repo, &["checkout", "-q", "feature"]);
     write(repo, ".git/info/exclude", ".env\n");
     write(repo, ".env", "mine\n");
-    let forward = || {
-        by_real_git(|| {
-            let tree = Tree(repo);
-            let since = tree.commits(&base, &theirs)?;
-            tree.forward(Some("feature"), &at, &theirs, since)
-        })
-    };
+    let forward = || by_real_git(|| Tree(repo).forward(Some("feature"), &at, &theirs, ONE_NEW));
     let tips = || ["feature", "other"].map(|b| ref_at(repo, &format!("refs/heads/{b}")));
     let env = || fs::read_to_string(repo.join(".env")).expect("read");
 
@@ -2529,7 +2595,7 @@ fn a_sync_keeps_an_ignored_file_made_after_its_last_look() {
         } else {
             "true"
         };
-        let (tmp, [base, at, theirs]) = moving_repo("ignored-in-move", false, meanwhile);
+        let (tmp, [_, at, theirs]) = moving_repo("ignored-in-move", false, meanwhile);
         let repo = tmp.path();
         let local = if taken_back { ".env" } else { "vm.txt" };
         let mut other = at.clone();
@@ -2545,9 +2611,7 @@ fn a_sync_keeps_an_ignored_file_made_after_its_last_look() {
             "*' checkout '*) [ ! -e .git/before ] || {{ rm .git/before; echo mine > {local}; }} ;;"
         );
         let why = within(Some(host_with_shim(repo, &make)), || {
-            let tree = Tree(repo);
-            let since = tree.commits(&base, &theirs)?;
-            tree.forward(Some("feature"), &at, &theirs, since)
+            Tree(repo).forward(Some("feature"), &at, &theirs, ONE_NEW)
         });
         let why = why.expect_err("a file in the way").to_string();
         assert!(why.contains(local) && why.contains("git checkout"), "{why}");
@@ -2651,7 +2715,7 @@ fn a_sync_moves_a_branch_of_a_repository_that_has_its_refs_in_a_table() {
 
 #[test]
 fn a_merge_run_during_a_sync_keeps_a_file_that_the_vm_added_too() {
-    let (tmp, [base, at, theirs]) = moving_repo("merge-in-move", false, "true");
+    let (tmp, [_, at, theirs]) = moving_repo("merge-in-move", false, "true");
     let repo = tmp.path();
     switch_new(repo, "side");
     git_in(repo, &["checkout", "-q", &theirs, "--", "vm.txt"]);
@@ -2668,9 +2732,7 @@ fn a_merge_run_during_a_sync_keeps_a_file_that_the_vm_added_too() {
     let host = host_with_shim(repo, &cases);
     let forward = || {
         within(Some(Arc::clone(&host)), || {
-            let tree = Tree(repo);
-            let since = tree.commits(&base, &theirs)?;
-            tree.forward(Some("feature"), &at, &theirs, since)
+            Tree(repo).forward(Some("feature"), &at, &theirs, ONE_NEW)
         })
     };
     let lock = repo.join(".git/index.lock");
@@ -2792,10 +2854,10 @@ fn a_branch_is_told_to_lack_the_last_commit_only_when_its_history_here_can_tell(
     commit_first_work(theirs.path());
     commit(theirs.path(), "more.txt", "more\n");
     let from = format!("file://{}", theirs.path().display());
-    let fetched = |lab: &GitLab, onto: &str| {
-        git_in(&lab.repo, &["fetch", "-q", "--depth=1", &from, "feature"]);
-        git_in(&lab.repo, &["reset", "-q", "--hard", onto]);
-    };
+    let fetched = files_of(|repo| {
+        init_repo(repo);
+        git_in(repo, &["fetch", "-q", "--depth=1", &from, "feature"]);
+    });
     for (case, told) in [
         ("cut", None),
         ("cut, and it never came", None),
@@ -2813,10 +2875,13 @@ fn a_branch_is_told_to_lack_the_last_commit_only_when_its_history_here_can_tell(
                 write(&lab.repo, "hello.txt", "mine\n");
             }
             "cut elsewhere" => {
-                fetched(&lab, "HEAD");
+                put(&lab.repo, &fetched);
                 commit(&lab.repo, "mine.txt", "mine\n");
             }
-            _ => fetched(&lab, "FETCH_HEAD"),
+            _ => {
+                put(&lab.repo, &fetched);
+                git_in(&lab.repo, &["reset", "-q", "--hard", "FETCH_HEAD"]);
+            }
         }
         let came = case != "cut, and it never came";
         if came {
@@ -2886,7 +2951,7 @@ fn a_sync_moves_the_branch_only_while_no_other_does() {
     let kept = format!("refs/shed-cloud/{theirs}");
     let (brought, mine) = std::thread::scope(|scope| {
         let sync = scope.spawn(|| lab.cloud.bring_back("lane", &[]));
-        let there = || by_real_git(|| Tree(&lab.repo).keeps(&theirs));
+        let there = || loose_ref(&lab.repo, &kept).is_some_and(|at| at == theirs);
         assert!(poll(PATIENCE, there), "{kept} never came");
         let mine = commit(&lab.repo, "mine.txt", "mine\n");
         other.unlock().expect("unlocked");
@@ -3053,7 +3118,7 @@ fn the_author_is_the_last_name_and_email_that_are_set() {
 
 #[test]
 fn a_ledger_that_names_no_branch_still_loads_and_its_vms_end() {
-    let (lab, machine, work) = git_lab("old-ledger");
+    let (lab, machine, work) = synced_lab("old-ledger");
     let at = lab.tmp.path().join("ledger/machines.json");
     let text = fs::read(&at).expect("the ledger");
     let mut old: serde_json::Value = serde_json::from_slice(&text).expect("json");

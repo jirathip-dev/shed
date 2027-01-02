@@ -934,12 +934,12 @@ async fn a_message_sent_into_a_turn_the_watchdog_ends_fails_there_and_not_in_the
         }
     }
     let want = [
-        "turn go",
         "working",
+        "turn go",
         "Failed",
         "error",
-        "turn next",
         "working",
+        "turn next",
         "done",
     ];
     assert_eq!(told, want);
