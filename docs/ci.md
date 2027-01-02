@@ -31,6 +31,13 @@ target fails the run, and the pipeline's failure alert carries its miss lines.
 - **Fake programs.** macOS checks each new program the first time it runs, about 0.3 s. A test puts a fake program in place with
   `program(path, text)` (`crates/shed/tests/common/program.rs`), which links one copy kept in `target/tmp/programs`.
 - **Disk.** State and account files go through `shed_core::host::settle`: a debug build does not empty the drive's own cache, a release build does.
+- **Hangs.** Once no test of a binary has ended for 300 s, `scripts/budget.py` kills the binary with all it started, detached servers
+  included, and then names the tests that were still running, at once (#1020), so a hang fails `local/test` by name before the gate's own limit.
+  A helper starts each binary and leads its session. What the binary starts stays tied to the helper: Linux hands it every orphan, and macOS
+  records it as their responsible process. The helper ends only after its result is taken or the cleanup is done. Asking the binary for its
+  tests runs under such a helper too, with a limit of 30 s, and all it started is ended, answer or not; without one the hang is reported
+  with its tests unknown. If the processes cannot be listed, the binary's process group is killed and the run fails with `cleanup
+  incomplete`. `scripts/budget-hang.sh` proves it on `ci/fixtures/hang`.
 - **Doctests.** There are none, and every library states `doctest = false`. `local/doctests` refuses one in any form rustdoc reads (`scripts/doctests.py`), since it would never run.
 
 ## Stand-ins for programs (#1005)
