@@ -306,5 +306,5 @@ fn a_fixed_star_matches_only_a_star() {
     };
     let pattern = Pattern::with("a*b", flags).expect("valid pattern");
     assert!(pattern.is_match("at a*b now"));
-    assert!(pattern.is_match("at aab now"));
+    assert!(!pattern.is_match("at aab now"));
 }
