@@ -1,3 +1,5 @@
+use std::fs::File;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -82,9 +84,16 @@ fn a_state_save_that_never_finishes_holds_up_no_other_request() {
     let _server = Process::start(&dir);
     let mut c = client(&dir);
     run(&mut c, &dir, "other", "echo ready; exec cat >/dev/null");
-    let tmp = Paths::in_dir(&dir).state.with_extension("json.tmp");
-    let made = Program::new("mkfifo").arg(&tmp).status();
+    let more_than_a_fifo_holds = "x".repeat(100_000);
+    let large = json!({"name": "large", "cwd": dir, "cmd": ["true", more_than_a_fifo_holds]});
+    call(&mut c, Method::Run, &large);
+    let state = Paths::in_dir(&dir).state;
+    let (tmp, fifo) = (state.with_extension("json.tmp"), dir.join("save.fifo"));
+    let made = Program::new("mkfifo").arg(&fifo).status();
     assert!(made.expect("mkfifo").success());
+    eventually("no save at that moment", || {
+        std::fs::hard_link(&fifo, &tmp).is_ok()
+    });
     let cwd = dir.clone();
     let saving = in_thread(&dir, move |c| {
         let params = json!({"name": "late", "cwd": cwd, "cmd": ["sleep", "100"]});
@@ -99,12 +108,26 @@ fn a_state_save_that_never_finishes_holds_up_no_other_request() {
         call(c, Method::Send, &json!({"name": "other", "text": "hi\r"}));
     });
     let answered = clock::poll(clock::PATIENCE, || others.is_finished());
-    let mut saved = String::new();
-    std::io::Read::read_to_string(&mut std::fs::File::open(&tmp).expect("fifo"), &mut saved)
-        .expect("drain the save");
+    let early = saving.is_finished();
+    let opened = std::thread::spawn(move || File::open(fifo));
+    eventually("the save to open the fifo", || opened.is_finished());
+    let mut reader = opened.join().expect("opened").expect("the fifo");
+    std::fs::remove_file(&tmp).expect("the next save has a file of its own");
+    let drained = std::thread::spawn(move || {
+        let mut text = String::new();
+        reader.read_to_string(&mut text).map(|_| text)
+    });
+    eventually("the save to end", || {
+        drained.is_finished() && others.is_finished() && saving.is_finished()
+    });
+    let drained = drained.join().expect("drained").expect("the held save");
+    let drained: Value = serde_json::from_str(&drained).expect("the whole held save");
+    assert!(drained["terminals"].is_array(), "{drained}");
     others.join().expect("others");
     assert_eq!(saving.join().expect("run")["name"], "late");
     assert!(answered, "ls and send waited for another request's save");
+    assert!(!early, "run was answered before its save ended");
+    let saved = std::fs::read_to_string(&state).expect("the state file");
     assert!(saved.contains("late"), "{saved}");
 }
 

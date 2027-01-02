@@ -12,15 +12,25 @@ async fn a_call_and_its_repeats_are_no_success_until_the_change_is_saved() {
     let run = |name: &str| serde_json::json!({"name": name, "id": format!("{name}-1"), "cwd": "/", "cmd": ["true"]});
     let rm = serde_json::json!({"name": "saved"});
     let crashed = || {
-        let next = Registry::load(&path, Path::new("shed.sock"), Vec::new()).expect("a restart");
+        let left = temp_dir("unsaved-crashed").join("state.json");
+        std::fs::copy(&path, &left).expect("what the crash leaves");
+        let next = Registry::load(&left, Path::new("shed.sock"), Vec::new()).expect("a restart");
         let all = next.ls(&proto::LsParams::default()).into_iter();
         all.map(|t| t.id).collect::<Vec<_>>()
     };
     let ok = call(&mut peer, Method::Run, run("saved")).await;
     assert!(ok["result"].is_object(), "{ok}");
     assert!(std::fs::read_to_string(&path).is_ok_and(|f| f.contains("saved-1")));
-    let wait = serde_json::json!({"name": "saved", "exit": true, "timeout": 10});
-    call(&mut peer, Method::Wait, wait).await;
+    let wait = serde_json::json!({"name": "saved", "until": ["done"], "timeout": 10});
+    let lost = clock::now() + clock::PATIENCE;
+    let ended = loop {
+        let told = call(&mut peer, Method::Wait, wait.clone()).await;
+        if told["result"]["outcome"] != "timeout" {
+            break told;
+        }
+        assert!(clock::now() < lost, "the program never ends");
+    };
+    assert_eq!(ended["result"]["outcome"], "exited", "{ended}");
 
     while std::fs::create_dir(&block).is_err() {
         clock::rest(Duration::from_millis(10)).await;

@@ -290,8 +290,8 @@ mod tests {
         assert!(matches!(ended, Ok(Wake::Exited)), "{ended:?}");
         let on = (Store::beside(&state), provider.clone(), "work".into(), id);
         let reg = Arc::new(Mutex::new(reg));
-        let login = checked(reg, "login".into(), term, on, Some("sk-test-".into()), None);
-        let mut login = std::pin::pin!(login);
+        let token = Some("sk-test-".into());
+        let mut login = Box::pin(checked(reg, "login".into(), term, on, token, None));
         let early = clock::timeout(Duration::ZERO, &mut login).await;
         assert!(early.is_err(), "it waits for the last words");
         meanwhile(&store, &provider, &state);
