@@ -106,11 +106,11 @@ impl Lane {
         (self.ended, self.children) = (None, Vec::new());
         self.open.clear();
         self.own.clone_from(&self.seen);
+        self.state_under("working", self.way.note());
         self.emit(EventKind::Turn {
             prompt,
             agent: self.own.iter().copied().collect(),
         });
-        self.state_under("working", self.way.note());
         self.prompting();
         self.step(Fact::Prompted, "");
         self.clock(false);

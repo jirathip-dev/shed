@@ -41,6 +41,8 @@ pub(in crate::registry) struct Held {
     pub(in crate::registry) was: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::registry) notes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::registry) owed: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::registry) speaks: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

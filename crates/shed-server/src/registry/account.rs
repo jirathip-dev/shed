@@ -129,9 +129,14 @@ impl Registry {
         name: &str,
         report: Reported,
     ) -> Result<TerminalInfo, RpcError> {
-        self.live(name)?.set_report(to_report(report));
-        self.refresh()?;
-        self.get(name)
+        let term = Arc::clone(self.live(name)?);
+        term.set_report(to_report(report));
+        if let Some(entry) = self.entries.get_mut(name) {
+            self.log.hear(entry, &term);
+        }
+        let told = self.get(name);
+        self.deliver(Vec::new());
+        told
     }
 
     pub(crate) fn login_began(&mut self, terminal: &str, file_at: Option<u64>) {

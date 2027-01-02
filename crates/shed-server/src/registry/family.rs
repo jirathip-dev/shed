@@ -1,4 +1,5 @@
 use super::Registry;
+use crate::input::Turn;
 use shed_proto::TerminalInfo;
 use std::sync::Arc;
 
@@ -12,8 +13,16 @@ fn working(t: &TerminalInfo) -> bool {
 }
 
 impl Registry {
-    pub(super) fn deliver(&mut self, notes: Vec<(String, String)>) {
-        for (parent, note) in notes {
+    pub(super) fn deliver(&mut self, mut notes: Vec<(String, String)>) {
+        notes.retain(|n| !self.entries.values().any(|e| e.said(n)));
+        let mut owed = Vec::new();
+        for entry in self.entries.values_mut() {
+            self.log.step_due(entry);
+            if !entry.owed.is_empty() {
+                self.log.set(entry, |held| owed.append(&mut held.owed));
+            }
+        }
+        for (parent, note) in owed.into_iter().chain(notes) {
             if let Some(entry) = self.entries.get_mut(&parent) {
                 self.log.set(entry, |held| held.notes.push(note));
             }
@@ -24,9 +33,16 @@ impl Registry {
                 continue;
             }
             let (term, notes) = (Arc::clone(term), entry.notes.clone());
+            let lane = entry.info.acp.is_some();
+            if lane {
+                if term.try_wait().is_err() {
+                    continue;
+                }
+                crate::input::working(&term, Turn::New);
+                self.log.hear(entry, &term);
+            }
             self.log.set(entry, |held| held.notes.clear());
-            let text = if entry.info.acp.is_some() {
-                crate::input::working(&term, crate::input::Turn::New);
+            let text = if lane {
                 shed_proto::frame(&shed_proto::Input::Prompt(notes.join("\n")))
             } else {
                 notes.into_iter().map(|n| n + "\r").collect()

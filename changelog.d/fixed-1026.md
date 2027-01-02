@@ -1,0 +1,2 @@
+- When a message or a child's note moves a lane to `working`, `shed events` always shows that before the `turn` it starts. On a busy machine the two could swap places (#1026).
+- One terminal the server cannot read no longer costs another its news: a lane's report is kept whatever else fails, a child's `blocked`, `error` or exit still reaches its parent, and a message refused for a lane that cannot be read leaves that lane as it was (#1026).
